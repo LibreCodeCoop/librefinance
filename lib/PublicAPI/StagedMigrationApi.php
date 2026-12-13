@@ -58,6 +58,11 @@ final class StagedMigrationApi {
         return $this->snapshots->verifyNext($spaceId, $captureId);
     }
 
+    /** Retention is required before native apply; it cannot be undone by stage cleanup. */
+    public function retain(int $spaceId, string $captureId, string $chain, bool $confirmed): array {
+        return $this->snapshots->retain($spaceId, $captureId, $chain, $confirmed);
+    }
+
     public function discardNext(int $spaceId, string $captureId): array {
         return $this->snapshots->discardNext($spaceId, $captureId);
     }

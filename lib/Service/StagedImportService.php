@@ -54,15 +54,18 @@ final class StagedImportService {
         string $mappingHash, string $planHash, bool $confirmed): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
         if (!$confirmed) throw new DomainException('import_confirmation_required');
+        if ($this->staging->status($spaceId, $captureId)['state'] !== 'retained') {
+            throw new DomainException('capture_retention_required');
+        }
         if (preg_match('/^[a-f0-9]{64}$/D', $planHash) !== 1) {
             throw new DomainException('invalid_import_plan_binding');
         }
         $mapping = $this->mapping($spaceId, $captureId, $resource, $after);
         $batch = $this->confirmedBatch($mapping, $mappingHash);
         $preview = $this->import->preview($spaceId, $batch['json']);
-        // Revalidate the sealed capture and source namespace immediately before
-        // entering native application. Discard is not a rollback of writes that
-        // have already entered application; it prevents later page reads.
+        // Revalidate the retained capture and source namespace immediately
+        // before entering native application. Retention prevents stage cleanup
+        // from erasing source evidence after any destination write.
         $evidence = $this->bindings->inspectCaptureEvidence($spaceId, $captureId);
         if (!hash_equals($mapping['evidenceDigest'], $evidence['evidenceDigest'])) {
             throw new DomainException('import_mapping_stale');

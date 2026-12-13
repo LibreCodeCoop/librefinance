@@ -114,7 +114,8 @@ try {
         && $run['verifiedThrough'] <= 100 && $run['state'] === 'verifying', 'verification checkpoint');
 
     // Reconstruct the service so continuation depends on the database, not object memory.
-    $service = new StagedSnapshotService($db, Server::get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $session);
+    $service = new StagedSnapshotService($db, Server::get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $session,
+        Server::get(\OCA\LibreFinance\Service\AccessService::class));
     while ($run['state'] === 'verifying') {
         $before = $run['verifiedThrough'];
         $run = $service->verifyNext($spaceId, $id);

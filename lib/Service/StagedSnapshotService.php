@@ -33,6 +33,7 @@ use stdClass;
 final class StagedSnapshotService {
     private const MODULE = 'librefinance_import';
     private const PAGE = 100;
+    private const VERIFIED_STATES = ['sealed', 'retained'];
     private const PAGE_BYTES = 1048576;
     private const FLAGS = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS;
 
@@ -40,6 +41,7 @@ final class StagedSnapshotService {
         private IDBConnection $db,
         private FinanceApi $finance,
         private IUserSession $session,
+        private AccessService $access,
         private BundleValidator $validator = new BundleValidator(),
     ) {}
 
@@ -174,7 +176,7 @@ final class StagedSnapshotService {
             if (!is_int($count) || $count < 0) throw new DomainException('capture_count_mismatch');
         }
         if ($run['state'] !== 'capturing') {
-            if (in_array($run['state'], ['verifying', 'sealed'], true)
+            if (in_array($run['state'], ['verifying', ...self::VERIFIED_STATES], true)
                 && $run['counts_json'] === self::encode($counts)) return $this->summary($run);
             throw new DomainException('capture_state_conflict');
         }
@@ -202,7 +204,7 @@ final class StagedSnapshotService {
     public function verifyNext(int $spaceId, string $id): array {
         $actor = $this->actor($spaceId, 'imports.apply');
         $run = $this->load($spaceId, $actor, $id);
-        if ($run['state'] === 'sealed') return $this->summary($run);
+        if (in_array($run['state'], self::VERIFIED_STATES, true)) return $this->summary($run);
         if ($run['state'] !== 'verifying') throw new DomainException('capture_state_conflict');
         $cursor = (int)$run['verified_through'];
         $total = (int)$run['row_count'];
@@ -250,17 +252,88 @@ final class StagedSnapshotService {
     /** Read only verified, immutable source records. No mapping or posting capability. */
     public function read(int $spaceId, string $id, string $resource, int $after = 0, int $limit = self::PAGE): array {
         $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
-        if ($run['state'] !== 'sealed') throw new DomainException('capture_state_conflict');
-        if ($after < 0 || $limit < 1 || $limit > self::PAGE || !in_array($resource, $this->resources($run), true)) {
-            throw new DomainException('invalid_capture_scope');
-        }
-        $page = $this->rows($id, $after, $limit, $resource);
-        $rows = $page['rows'];
-        $records = array_map(fn(array $row): array => ['ordinal' => (int)$row['ordinal'],
-            'sha256' => $row['body_sha'], 'record' => $this->decodeRow($row)], $rows);
+        if (!in_array($run['state'], self::VERIFIED_STATES, true)) throw new DomainException('capture_state_conflict');
+        $page = $this->readPage($run, $resource, $after, $limit);
         // A discard may have removed a whole page before the metadata query.
         // Never report that as an ordinary end of a sealed capture.
         $this->assertStillSealed($run);
+        return $page;
+    }
+
+    /**
+     * Promote the already verified capture, not a second copy of its records.
+     * The same state CAS fences both retention and ordinary stage cleanup.
+     * No ledger or native domain data is written by retention.
+     */
+    public function retain(int $spaceId, string $id, string $chain, bool $confirmed): array {
+        $run = $this->load($spaceId, $this->actor($spaceId, 'imports.apply'), $id);
+        if (!$confirmed) throw new DomainException('import_confirmation_required');
+        if (!in_array($run['state'], self::VERIFIED_STATES, true)
+            || (int)$run['verified_through'] !== (int)$run['row_count'] || $run['counts_json'] === null) {
+            throw new DomainException('capture_state_conflict');
+        }
+        if (preg_match('/^[a-f0-9]{64}$/D', $chain) !== 1 || !hash_equals($run['chain_sha'], $chain)) {
+            throw new DomainException('capture_retention_evidence_mismatch');
+        }
+        if ($run['state'] === 'retained') return $this->summary($run);
+        $this->advance($run, ['state' => 'retained', 'retained_at' => time()]);
+        return $this->status($spaceId, $id);
+    }
+
+    /** Discover retained historical captures without requiring the original actor or source app. */
+    public function listRetained(int $spaceId, string $after = '', int $limit = 50): array {
+        $this->access->requireFinancialCapability($spaceId, 'audit.read');
+        if ($limit < 1 || $limit > self::PAGE || ($after !== '' && preg_match('/^[a-f0-9]{32}$/D', $after) !== 1)) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfm_stage_runs')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('state', $q->createNamedParameter('retained')));
+        if ($after !== '') $q->andWhere($q->expr()->gt('id', $q->createNamedParameter($after)));
+        $q->orderBy('id', 'ASC')->setMaxResults($limit + 1);
+        $rows = $this->all($q);
+        $more = count($rows) > $limit;
+        if ($more) array_pop($rows);
+        $this->access->requireFinancialCapability($spaceId, 'audit.read');
+        return ['captures' => array_map(fn(array $row): array => $this->summary($row), $rows),
+            'nextAfter' => $more ? end($rows)['id'] : null, 'applyAuthorized' => false];
+    }
+
+    /** Audit all original record states with their verified bodies, IDs and hashes. */
+    public function readRetained(int $spaceId, string $id, string $resource, int $after = 0, int $limit = self::PAGE): array {
+        $run = $this->loadRetained($spaceId, $id);
+        $page = $this->readPage($run, $resource, $after, $limit);
+        $current = $this->loadRetained($spaceId, $id);
+        if (!hash_equals($run['chain_sha'], $current['chain_sha'])) throw new DomainException('capture_content_integrity');
+        return $page;
+    }
+
+    private function loadRetained(int $spaceId, string $id): array {
+        $this->access->requireFinancialCapability($spaceId, 'audit.read');
+        if (preg_match('/^[a-f0-9]{32}$/D', $id) !== 1) throw new DomainException('capture_not_found');
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfm_stage_runs')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($id)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('state', $q->createNamedParameter('retained')));
+        $run = $this->one($q);
+        if ($run === null) throw new DomainException('capture_not_found');
+        if ($run['retained_at'] === null || $run['counts_json'] === null
+            || (int)$run['verified_through'] !== (int)$run['row_count']) {
+            throw new DomainException('capture_content_integrity');
+        }
+        return $run;
+    }
+
+    private function readPage(array $run, string $resource, int $after, int $limit): array {
+        if ($after < 0 || $limit < 1 || $limit > self::PAGE || !in_array($resource, $this->resources($run), true)) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $page = $this->rows($run['id'], $after, $limit, $resource);
+        $rows = $page['rows'];
+        $records = array_map(fn(array $row): array => ['ordinal' => (int)$row['ordinal'],
+            'sha256' => $row['body_sha'], 'record' => $this->decodeRow($row)], $rows);
         return ['records' => $records, 'nextAfter' => $page['more'] ? (int)end($rows)['ordinal'] : null,
             'applyAuthorized' => false];
     }
@@ -268,7 +341,7 @@ final class StagedSnapshotService {
     /** Exact indexed lookup from the immutable, verified capture. */
     public function lookup(int $spaceId, string $id, string $resource, array $sourceIds): array {
         $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
-        if ($run['state'] !== 'sealed') throw new DomainException('capture_state_conflict');
+        if (!in_array($run['state'], self::VERIFIED_STATES, true)) throw new DomainException('capture_state_conflict');
         if (!in_array($resource, $this->resources($run), true) || !array_is_list($sourceIds)
             || count($sourceIds) > self::PAGE) throw new DomainException('invalid_capture_scope');
         foreach ($sourceIds as $sourceId) {
@@ -327,7 +400,7 @@ final class StagedSnapshotService {
     public function children(int $spaceId, string $id, string $resource, string $parentResource,
         string $parentId, int $after = 0, int $limit = self::PAGE): array {
         $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
-        if ($run['state'] !== 'sealed') throw new DomainException('capture_state_conflict');
+        if (!in_array($run['state'], self::VERIFIED_STATES, true)) throw new DomainException('capture_state_conflict');
         if ($after < 0 || $limit < 1 || $limit > self::PAGE || !$this->identity($parentId, 128)
             || !in_array($resource, $this->resources($run), true)
             || !in_array($parentResource, $this->resources($run), true)) {
@@ -358,7 +431,7 @@ final class StagedSnapshotService {
      */
     public function mappingConflicts(int $spaceId, string $id, string $resource, array $entries): array {
         $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
-        if ($run['state'] !== 'sealed') throw new DomainException('capture_state_conflict');
+        if (!in_array($run['state'], self::VERIFIED_STATES, true)) throw new DomainException('capture_state_conflict');
         if ((int)$run['key_version'] !== NativeMappingKey::VERSION) {
             throw new DomainException('capture_mapping_index_required');
         }
@@ -418,6 +491,7 @@ final class StagedSnapshotService {
      */
     public function discardNext(int $spaceId, string $id): array {
         $run = $this->load($spaceId, $this->actor($spaceId, 'imports.apply'), $id);
+        if ($run['state'] === 'retained') throw new DomainException('capture_retained');
         if (!in_array($run['state'], ['capturing', 'verifying', 'sealed', 'discarding'], true)) {
             throw new DomainException('capture_state_conflict');
         }
@@ -471,7 +545,8 @@ final class StagedSnapshotService {
     private function assertStillSealed(array $run): void {
         $space = (int)$run['space_id'];
         $current = $this->load($space, $this->actor($space, 'imports.read'), $run['id']);
-        if ($current['state'] !== 'sealed' || !hash_equals($run['chain_sha'], $current['chain_sha'])) {
+        if (!in_array($current['state'], self::VERIFIED_STATES, true)
+            || !hash_equals($run['chain_sha'], $current['chain_sha'])) {
             throw new DomainException('capture_state_conflict');
         }
     }
@@ -573,6 +648,8 @@ final class StagedSnapshotService {
         return ['id' => $run['id'], 'state' => $run['state'], 'nextPage' => (int)$run['next_page'],
             'rowCount' => (int)$run['row_count'], 'verifiedThrough' => (int)$run['verified_through'],
             'chainSha256' => $run['chain_sha'], 'cutoff' => $run['cutoff'],
+            'capturedAt' => (int)$run['created_at'],
+            'retainedAt' => $run['retained_at'] === null ? null : (int)$run['retained_at'],
             'source' => ['system' => $run['source_system'], 'instanceId' => $run['instance_id'],
                 'workspaceId' => $run['source_company_id']],
             'counts' => $run['counts_json'] === null ? null : json_decode($run['counts_json'], true, 8, JSON_THROW_ON_ERROR),

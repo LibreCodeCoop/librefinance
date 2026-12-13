@@ -66,7 +66,10 @@ $make = static function (int $n): array {
         'observed' => ['name' => 'Original synthetic contact ' . $n]];
     $state = 'active';
     $kind = 'master_data';
-    if ($n === 151) $state = 'deleted';
+    if ($n === 151) {
+        $state = 'deleted';
+        $fields['observed']['deleted_at'] = '2026-11-01 12:00:00';
+    }
     if ($n === 152) $fields['email'] = 'invalid';
     if ($n === 153) { unset($fields['layout']); $kind = 'source_only'; }
     return ['id' => $id, 'version' => 'v1', 'kind' => $kind, 'state' => $state,
@@ -89,6 +92,8 @@ try {
         fn() => $bindings->inspectCaptureEvidence($space, $id));
     $reject('unsealed capture cannot be reviewed', 'capture_state_conflict',
         fn() => $apply->review($space, $id, 'contacts'));
+    $reject('incomplete capture cannot be retained', 'capture_state_conflict',
+        fn() => $stage->retain($space, $id, $run['chainSha256'], true));
     $sequence = 0;
     for ($from = 1; $from <= 153; $from += 75) {
         $records = [];
@@ -159,6 +164,19 @@ try {
                     fn() => $apply->apply($space, $id, 'contacts', $after, $mh, $ph, false));
                 $reject('stale mapping cannot be planned', 'import_mapping_stale',
                     fn() => $apply->plan($space, $id, 'contacts', $after, str_repeat('0', 64)));
+                $reject('native application requires durable retention of original evidence', 'capture_retention_required',
+                    fn() => $apply->apply($space, $id, 'contacts', $after, $mh, $ph, true));
+                $reject('retention requires explicit confirmation', 'import_confirmation_required',
+                    fn() => $stage->retain($space, $id, $run['chainSha256'], false));
+                $reject('retention requires exact capture evidence', 'capture_retention_evidence_mismatch',
+                    fn() => $stage->retain($space, $id, str_repeat('0', 64), true));
+                $retained = $stage->retain($space, $id, $run['chainSha256'], true);
+                $t->record('retention is immutable, idempotent and preserves the reviewed binding and plan',
+                    $retained['state'] === 'retained' && $retained['retainedAt'] > 0
+                    && $retained === $stage->retain($space, $id, $run['chainSha256'], true)
+                    && $bindings->inspectCaptureEvidence($space, $id)['evidenceDigest'] === $digest
+                    && $apply->plan($space, $id, 'contacts', $after, $mh)['plan']['planHash'] === $ph
+                    && $countOrigins() === 0, 'retention');
             } else {
                 $reject('another page plan hash cannot authorize this page', 'import_mapping_stale',
                     fn() => $apply->apply($space, $id, 'contacts', $after, $mh, $firstPlanHash, true));
@@ -196,16 +214,59 @@ try {
     ksort($actual, SORT_STRING);
     $t->record('destination names and durable source identities match independently expected records',
         $actual === $expected, 'destination equivalence');
-    $run = $stage->discardNext($space, $id);
-    $reject('discarded capture cannot be used for another application', 'capture_state_conflict',
+    $reject('ordinary cleanup cannot remove retained source history', 'capture_retained',
+        fn() => $stage->discardNext($space, $id));
+    $t->record('all original source identities remain discoverable after native application',
+        $stage->listRetained($space)['captures'][0]['id'] === $id
+        && $stage->status($space, $id)['rowCount'] === 153
+        && $countOrigins() === 150, 'retained coverage');
+    // Audit uses the existing audit.read capability, independently of capture
+    // ownership. Viewers and unrelated workspaces must not see source bodies.
+    $t->check('grant the second actor audit access', $a, 'POST', '/spaces/' . $space . '/members',
+        ['uid' => $b, 'role' => 'auditor'], 200);
+    $session->setUser($users->get($b));
+    $listed = $stage->listRetained($space);
+    $count = 0;
+    $after = 0;
+    $deleted = null;
+    do {
+        $history = $stage->readRetained($space, $id, 'contacts', $after, 7);
+        foreach ($history['records'] as $entry) {
+            ++$count;
+            if ($entry['record']->id === 'contact-0151') $deleted = $entry;
+        }
+        $after = $history['nextAfter'];
+    } while ($after !== null);
+    $t->record('authorized auditor reads every original record including the deleted contact and its deletion timestamp',
+        count($listed['captures']) === 1 && $listed['captures'][0]['id'] === $id
+        && $count === 153 && $deleted['record']->state === 'deleted'
+        && $deleted['record']->fields->observed->deleted_at === '2026-11-01 12:00:00'
+        && $deleted['record']->fields->observed->name === 'Original synthetic contact 151'
+        && preg_match('/^[a-f0-9]{64}$/D', $deleted['sha256']) === 1, 'retained original body');
+    $reject('auditor cannot use historical data to apply native records', 'permission_denied',
         fn() => $apply->review($space, $id, 'contacts'));
-    $t->record('discard of source staging never rolls back native destination writes',
-        $countOrigins() === 150, 'separate retention');
+    $reject('auditor cannot discard retained source', 'permission_denied',
+        fn() => $stage->discardNext($space, $id));
+    $reject('an auditor in another workspace cannot read the retained capture', 'capture_not_found',
+        fn() => $stage->readRetained($other, $id, 'contacts'));
+    $t->record('other workspace lists no retained capture', $stage->listRetained($other)['captures'] === [], 'workspace isolation');
+    $session->setUser($users->get($a));
+    $t->check('downgrade second actor to viewer', $a, 'POST', '/spaces/' . $space . '/members',
+        ['uid' => $b, 'role' => 'viewer'], 200);
+    $session->setUser($users->get($b));
+    $reject('viewer cannot read audit source data', 'permission_denied',
+        fn() => $stage->readRetained($space, $id, 'contacts'));
+    $reject('viewer cannot discover retained captures', 'permission_denied',
+        fn() => $stage->listRetained($space));
+    $session->setUser($users->get($a));
+    $t->check('revoke audit fixture membership', $a, 'DELETE', '/spaces/' . $space . '/members/' . $b, null, 200);
 } finally {
-    // Only capture rows in the disposable, test-created workspace are removed.
+    // Retained fixtures deliberately survive stage cleanup until the owned
+    // disposable integration database is removed. Other captures are cleaned.
     $session->setUser($users->get($a));
     foreach ($runs as $runId) {
         try {
+            if ($stage->status($space, $runId)['state'] === 'retained') continue;
             $discard = $stage->discardNext($space, $runId);
             while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $runId);
         } catch (DomainException $e) {

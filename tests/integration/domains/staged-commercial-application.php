@@ -83,6 +83,9 @@ $docMoney = [$money('total', '990'), $money('subtotal', '900'), $money('tax', '9
 $lineFields = ['description' => 'Synthetic two-unit service', 'quantity' => '2', 'tax_evidence' => 'rules'];
 $lineMoney = [$money('unit_price', '500'), $money('discount', '100')];
 $records['bills'] = [
+    $record('bills', 'bill-deleted', ['number' => 'STAGED BILL',
+        'observed' => ['document_number' => 'STAGED BILL', 'deleted_at' => '2026-04-01 08:30:00']] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], $docMoney, 'deleted'),
     $record('bills', 'bill-good', ['number' => 'STAGED BILL'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
     $record('bills', 'bill-paid', ['number' => 'STAGED BILL PAID', 'status' => 'paid'] + $docFields,
@@ -124,6 +127,9 @@ foreach (['bill-good', 'bill-paid', 'bill-adjustment', 'bill-bad-paid', 'bill-ba
     $records['bill_lines'][] = $record('bill_lines', $parent . '-line', $lineFields,
         [$ref('bills', $parent, 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney);
 }
+$records['bill_lines'][] = $record('bill_lines', 'deleted-bill-line',
+    ['observed' => ['deleted_at' => '2026-04-01 08:30:00']] + $lineFields,
+    [$ref('bills', 'bill-deleted', 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney, 'deleted');
 $records['bill_lines'][] = $record('bill_lines', 'adjustment-line',
     ['description' => 'Synthetic untaxed adjustment', 'quantity' => '-1', 'tax_evidence' => 'none'],
     [$ref('bills', 'bill-adjustment', 'bill', 'parent')],
@@ -177,6 +183,7 @@ try {
         && $more['records'][0]['record']->id === 'raw-child', 'child index');
     $e = $bindings->inspectCaptureEvidence($space, $id);
     $bindings->confirmCapture($space, $id, $e['evidenceDigest']);
+    $stage->retain($space, $id, $run['chainSha256'], true);
     $before = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
     $totals = [];
     $diagnostics = [];
@@ -204,7 +211,7 @@ try {
         } while ($after !== null);
     }
     $expected = ['accounts' => [1, 1], 'contacts' => [2, 2], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [7, 3], 'invoices' => [4, 2]];
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [4, 2]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
@@ -297,12 +304,29 @@ try {
         && (int)($evidence['source_paid_minor'] ?? -1) === 990 && (int)($evidence['outstanding_minor'] ?? -1) === 0
         && ($payable['kind'] ?? null) === 'payable' && ($payable['status'] ?? null) === 'settled'
         && (int)($payable['paid_minor'] ?? -1) === 990 && (int)$settlements === 0, 'no repeated settlement');
+    $deletedBills = array_values(array_filter($stage->readRetained($space, $id, 'bills')['records'],
+        static fn(array $r): bool => $r['record']->id === 'bill-deleted'));
+    $deletedLines = array_values(array_filter($stage->readRetained($space, $id, 'bill_lines')['records'],
+        static fn(array $r): bool => $r['record']->id === 'deleted-bill-line'));
+    $t->record('deleted document and its deleted line remain retained with exact original amounts, date and relationships',
+        count($deletedBills) === 1 && count($deletedLines) === 1
+        && $deletedBills[0]['record']->state === 'deleted'
+        && $deletedBills[0]['record']->fields->observed->deleted_at === '2026-04-01 08:30:00'
+        && array_column($deletedBills[0]['record']->money, 'minor', 'role') ===
+            ['total' => '990', 'subtotal' => '900', 'tax' => '90', 'paid' => '0']
+        && $deletedLines[0]['record']->state === 'deleted'
+        && $deletedLines[0]['record']->references[0]->id === 'bill-deleted'
+        && $deletedLines[0]['record']->fields->observed->deleted_at === '2026-04-01 08:30:00'
+        && count($destination) === 5, 'historical data not reactivated');
     $afterJournals = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
     $t->record('staged commercial import does not invent historical cash postings',
         $before['code'] === 200 && $afterJournals['code'] === 200 && $before['body'] === $afterJournals['body'], 'no cash write');
 } finally {
-    $discard = $stage->discardNext($space, $id);
-    while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $id);
+    if ($stage->status($space, $id)['state'] !== 'retained') {
+        $discard = $stage->discardNext($space, $id);
+        while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $id);
+    }
+    // The retained synthetic fixture is removed only with the disposable lab.
     $session->setUser($previous);
 }
 $t->finish();

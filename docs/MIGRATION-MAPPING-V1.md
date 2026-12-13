@@ -973,3 +973,24 @@ import requires independently stated subtotal, tax, withholding and net total;
 checks component uniqueness and arithmetic; and stores the original components
 in the line snapshot without creating tax rules or fiscal documents. Ordinary
 invoice drafts cannot supply recorded historical tax evidence.
+
+## Retained original migration history
+
+Before staged native application, explicitly retain the fully verified capture
+using its exact chain SHA-256. Retention changes its lifecycle state in place;
+all captured records, including deleted, archived and unmapped rows, remain in
+the same core-owned immutable evidence store with original identities, source
+fields, monetary evidence, relationships, body hashes and timestamps.
+Ordinary stage discard cannot remove retained evidence. Retention does not
+reactivate a deleted record, settle or post anything, or attest that uncaptured
+source resources were migrated. The migration owner alone can retain its own
+verified run; workspace users with audit.read may discover and page through
+retained data independently of the original actor and source connector.
+
+The read-only native OCC command librefinance:migration:history accepts list
+or read, an enabled Nextcloud actor ID, workspace ID and pagination parameters.
+The stored source scope, counts, cut-off and unavailable collections remain
+visible in the audit receipt. Backups, statutory retention and authorized
+purging policies still need to be managed as part of the deployment. Raw
+history is private, and this facility does not recover records physically
+removed from the source before capture.

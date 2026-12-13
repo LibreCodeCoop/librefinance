@@ -103,7 +103,7 @@ final class SourceInstanceBindingService {
      */
     public function inspectCaptureEvidence(int $spaceId, string $captureId): array {
         $run = $this->staging->status($spaceId, $captureId);
-        if ($run['state'] !== 'sealed' || $run['verifiedThrough'] !== $run['rowCount']
+        if (!in_array($run['state'], ['sealed', 'retained'], true) || $run['verifiedThrough'] !== $run['rowCount']
             || !is_array($run['counts'])) {
             throw new DomainException('capture_state_conflict');
         }
