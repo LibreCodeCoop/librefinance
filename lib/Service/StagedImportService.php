@@ -90,17 +90,30 @@ final class StagedImportService {
         if (!hash_equals($bound[$source['workspaceId']], $source['instanceId'])) {
             throw new DomainException('source_binding_conflict');
         }
-        $page = $this->staging->read($spaceId, $captureId, $resource, $after, self::PAGE[$resource]);
-        [$groups, $blocked, $groupDiagnostics] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts']);
-        foreach ($groups as $kind => $entries) {
-            if ($kind === 'contacts' || in_array($kind, ['bill_lines', 'invoice_lines'], true) || $entries === []) continue;
-            foreach ($this->staging->mappingConflicts($spaceId, $captureId, $kind, $entries) as $conflict) {
-                $blocked[$kind][$conflict] = 'duplicate_destination_key';
+        // The reader and native normalized batch have different byte budgets.
+        // Shrink a multi-record page on the exact native size error; re-read
+        // from the same cursor so skipped suffix records remain on the next
+        // page. Single-record groups must remain atomic and fail closed.
+        $limit = self::PAGE[$resource];
+        while (true) {
+            $page = $this->staging->read($spaceId, $captureId, $resource, $after, $limit);
+            [$groups, $blocked, $groupDiagnostics] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts']);
+            foreach ($groups as $kind => $entries) {
+                if ($kind === 'contacts' || in_array($kind, ['bill_lines', 'invoice_lines'], true) || $entries === []) continue;
+                foreach ($this->staging->mappingConflicts($spaceId, $captureId, $kind, $entries) as $conflict) {
+                    $blocked[$kind][$conflict] = 'duplicate_destination_key';
+                }
+            }
+            $primaryIds = array_map(static fn(array $entry): string => $entry['record']->id, $page['records']);
+            try {
+                $mapped = $this->mapper->mapStagedPage($groups, $resource, $primaryIds, $blocked,
+                    $source['system'], $source['workspaceId']);
+                break;
+            } catch (DomainException $e) {
+                if ($e->getMessage() !== 'invalid_import_size' || count($page['records']) <= 1) throw $e;
+                $limit = max(1, intdiv(count($page['records']), 2));
             }
         }
-        $primaryIds = array_map(static fn(array $entry): string => $entry['record']->id, $page['records']);
-        $mapped = $this->mapper->mapStagedPage($groups, $resource, $primaryIds, $blocked,
-            $source['system'], $source['workspaceId']);
         $mapped['diagnostics'] = array_merge($groupDiagnostics, $mapped['diagnostics']);
         $batch = $mapped['batch'];
         $digest = $evidence['evidenceDigest'];

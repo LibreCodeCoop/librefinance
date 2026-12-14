@@ -17,9 +17,9 @@ use stdClass;
  * first page. Tax revisions may share a code only for disjoint known periods.
  */
 final class NativeMappingKey {
-    public const VERSION = 1;
+    public const VERSION = 2;
 
-    public static function project(string $resource, stdClass $record): array {
+    public static function project(string $resource, stdClass $record, int $version = self::VERSION): array {
         $empty = ['native_key' => null, 'native_from' => null, 'native_through' => null];
         $field = match ($resource) {
             'accounts', 'categories', 'tax_rules' => 'code',
@@ -29,7 +29,8 @@ final class NativeMappingKey {
         };
         $layout = NeutralRecordLayout::forResource($resource);
         if ($field === null || $layout === null || $record->state !== 'active'
-            || $record->kind !== $layout['kind'] || ($record->fields->layout ?? null) !== $layout['id']) {
+            || ($version < 2 && $record->kind !== $layout['kind'])
+            || ($record->fields->layout ?? null) !== $layout['id']) {
             return $empty;
         }
         $raw = $record->fields->$field ?? null;

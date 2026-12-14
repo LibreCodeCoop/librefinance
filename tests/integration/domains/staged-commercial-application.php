@@ -51,10 +51,27 @@ $records['contacts'] = [
     $record('contacts', 'supplier', ['name' => 'Synthetic supplier', 'contact_kind' => 'vendor']),
     $record('contacts', 'customer', ['name' => 'Synthetic customer', 'contact_kind' => 'customer']),
 ];
+// A page of valid full-length multibyte profiles may exceed the native
+// normalized batch byte budget, despite fitting the sealed reader page.
+$wide = str_repeat("\u{754C}", 255);
+for ($n = 0; $n < 50; ++$n) {
+    $records['contacts'][] = $record('contacts', 'wide-' . str_pad((string)$n, 2, '0', STR_PAD_LEFT), [
+        'name' => str_repeat("\u{754C}", 147) . str_pad((string)$n, 3, '0', STR_PAD_LEFT),
+        'contact_kind' => 'vendor', 'billing_line1' => $wide, 'billing_line2' => $wide,
+        'shipping_line1' => $wide, 'shipping_line2' => $wide,
+    ]);
+}
 $records['accounts'] = [
     $record('accounts', 'bank', ['code' => 'STAGED-BANK', 'name' => 'Synthetic staged bank', 'account_kind' => 'bank',
         'enabled' => true, 'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', '1000'), $money('current_balance', '3000')]),
 ];
+$records['accounts'][] = $record('accounts', 'conflict-valid', ['code' => 'STAGED-CONFLICT',
+    'name' => 'Valid collision claimant', 'account_kind' => 'bank', 'enabled' => true,
+    'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', '1000'), $money('current_balance', '3000')]);
+$records['accounts'][] = array_replace($record('accounts', 'conflict-wrong-kind', ['code' => 'STAGED-CONFLICT',
+    'name' => 'Malformed collision claimant', 'account_kind' => 'bank', 'enabled' => true,
+    'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', '1000'), $money('current_balance', '3000')]),
+    ['kind' => 'commercial_document']);
 $records['categories'] = [
     $record('categories', 'child', ['code' => 'STAGED-CHILD', 'name' => 'Synthetic child', 'category_kind' => 'expense'],
         [$ref('categories', 'parent', 'parent_category')]),
@@ -155,6 +172,13 @@ foreach (['invoice-retained', 'invoice-retained-bad', 'invoice-retained-duplicat
             [$ref('invoices', $parent, 'invoice', 'parent')], [$money('unit_price', '1000'), $money('discount', '0')]);
     }
 }
+$validKey = json_decode(json_encode($records['accounts'][1], JSON_THROW_ON_ERROR));
+$wrongKey = json_decode(json_encode($records['accounts'][2], JSON_THROW_ON_ERROR));
+$keyClass = \OCA\LibreFinance\Import\Interchange\NativeMappingKey::class;
+$t->record('old key projection stays reproducible while new index counts malformed declarations',
+    $keyClass::project('accounts', $wrongKey, 1)['native_key'] === null
+    && $keyClass::project('accounts', $wrongKey)['native_key'] !== null
+    && $keyClass::project('accounts', $wrongKey) === $keyClass::project('accounts', $validKey), 'index version boundary');
 $run = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($records));
 $id = $run['id'];
 try {
@@ -166,7 +190,8 @@ try {
         foreach ($entries as $entry) {
             $chunkId = 'page-' . $sequence;
             $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $source,
-                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR);
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
             $run = $stage->append($space, $id, $sequence++, ['id' => $chunkId, 'workspaceId' => $source,
                 'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
         }
@@ -174,7 +199,7 @@ try {
     $run = $stage->finishCapture($space, $id, $sequence, $run['chainSha256'], $counts);
     while ($run['state'] === 'verifying') $run = $stage->verifyNext($space, $id);
     $t->record('complete capture verifies cross-page reference and native-key evidence',
-        $run['state'] === 'sealed' && $run['rowCount'] === array_sum($counts) && $run['keyVersion'] === 1, 'sealed');
+        $run['state'] === 'sealed' && $run['rowCount'] === array_sum($counts) && $run['keyVersion'] === 2, 'sealed');
     $children = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-child', 0, 1);
     $more = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-child', $children['nextAfter'], 1);
     $t->record('indexed children include both canonical and unqualified parent roles on separate pages',
@@ -184,6 +209,13 @@ try {
     $e = $bindings->inspectCaptureEvidence($space, $id);
     $bindings->confirmCapture($space, $id, $e['evidenceDigest']);
     $stage->retain($space, $id, $run['chainSha256'], true);
+    $wideReview = $apply->review($space, $id, 'contacts', 0);
+    $wideReplay = $apply->review($space, $id, 'contacts', 0);
+    $t->record('large valid contact page returns a deterministic advancing byte-safe cursor',
+        $wideReview['verified'] > 0 && $wideReview['verified'] < 50 && $wideReview['mapped'] === $wideReview['verified']
+        && $wideReview['nextAfter'] !== null && $wideReview['nextAfter'] > 0
+        && $wideReplay['mappingHash'] === $wideReview['mappingHash'] && $wideReplay['nextAfter'] === $wideReview['nextAfter'],
+        'byte-safe staged page');
     $before = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
     $totals = [];
     $diagnostics = [];
@@ -210,13 +242,17 @@ try {
             $after = $review['nextAfter'];
         } while ($after !== null);
     }
-    $expected = ['accounts' => [1, 1], 'contacts' => [2, 2], 'categories' => [5, 2],
+    $expected = ['accounts' => [3, 1], 'contacts' => [52, 52], 'categories' => [5, 2],
         'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [4, 2]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
                 'withheld' => $verified - $mapped, 'created' => $mapped], json_encode($totals[$resource], JSON_THROW_ON_ERROR));
     }
+    $t->record('wrong-kind active declaration blocks otherwise valid same-key account',
+        in_array('conflict-valid', array_column(array_filter($diagnostics['accounts'],
+            static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key'), 'recordId'), true),
+        'global key collision');
     $t->record('active unqualified child blocks document rather than silently dropping it',
         in_array('capture_mapping_child_unqualified', array_column($diagnostics['bills'], 'detail'), true),
         'explicit incomplete document');
@@ -283,6 +319,20 @@ try {
     } catch (DomainException $e) {
         $t->record('ordinary draft calculation rejects historical-only negative quantity',
             $e->getMessage() === 'invalid_line_amount', $e->getMessage());
+    }
+    $max = \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR;
+    $big = ['description' => 'Maximum', 'quantity' => 1, 'unitPriceMinor' => $max];
+    $plus = ['description' => 'Positive', 'quantity' => 1, 'unitPriceMinor' => 1];
+    $minus = ['description' => 'Adjustment', 'quantity' => -1, 'unitPriceMinor' => 1];
+    $aTotals = $invoiceService->previewTotals($space, '2026-03-01', [$big, $plus, $minus], 'BR', null, true);
+    $bTotals = $invoiceService->previewTotals($space, '2026-03-01', [$big, $minus, $plus], 'BR', null, true);
+    $t->record('historical document final bounds do not depend on line order',
+        $aTotals === $bTotals && $aTotals['totalMinor'] === $max && $aTotals['baseMinor'] === $max, 'signed final total');
+    try {
+        $invoiceService->previewTotals($space, '2026-03-01', [$big, $plus], 'BR', null, true);
+        $t->record('historical final total above bound is still rejected', false, 'unexpected acceptance');
+    } catch (DomainException $e) {
+        $t->record('historical final total above bound is still rejected', $e->getMessage() === 'invalid_invoice_total', $e->getMessage());
     }
     $paidBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED BILL PAID'))[0] ?? [];
     $q = $db->getQueryBuilder();

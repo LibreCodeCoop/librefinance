@@ -1024,8 +1024,11 @@ items, tax rules, bills, invoices). Each page is independently confirmed and
 replayable. A page's primary coverage count is distinct from its native
 batch count when a category ancestor must also be applied.
 
-Captures made before native key indexing must be captured again for keyed
-resources. The current native document/group limits remain explicit review
+Captures made before the current native key index version must be captured
+again for keyed resources. Earlier captures remain readable and retain their
+original evidence; their older indexes cannot authorize keyed application.
+The current index includes malformed active declarations of the same layout
+and canonical key in collision detection, even when their kind is invalid. The current native document/group limits remain explicit review
 blocks; no record is silently truncated. Source-only resources, deleted or
 archived records, unsupported layouts and withheld relationships remain in
 the capture, not financial postings. This internal service does not yet

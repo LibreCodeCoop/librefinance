@@ -137,7 +137,7 @@ final class StagedSnapshotService {
                     'resource' => $descriptor['resource'], 'source_id' => $record->id,
                     'record_key' => $this->key($descriptor['resource'], $record->id),
                     'body_sha' => hash('sha256', $body), 'body_bytes' => strlen($body), 'body' => $body]
-                    + NativeMappingKey::project($descriptor['resource'], $record));
+                    + NativeMappingKey::project($descriptor['resource'], $record, (int)$run['key_version']));
                 foreach ($record->references as $index => $ref) {
                     $this->insert('lfm_stage_refs', ['run_id' => $id, 'from_ordinal' => $ordinal,
                         'ref_index' => $index, 'target_key' => $this->key($ref->resource, $ref->id),
@@ -214,8 +214,8 @@ final class StagedSnapshotService {
         foreach ($rows as $row) {
             if ((int)$row['ordinal'] !== ++$cursor) throw new DomainException('capture_content_integrity');
             $record = $this->decodeRow($row);
-            if ((int)$run['key_version'] === NativeMappingKey::VERSION) {
-                foreach (NativeMappingKey::project($row['resource'], $record) as $column => $value) {
+            if (in_array((int)$run['key_version'], [1, NativeMappingKey::VERSION], true)) {
+                foreach (NativeMappingKey::project($row['resource'], $record, (int)$run['key_version']) as $column => $value) {
                     if ($row[$column] !== $value) throw new DomainException('capture_content_integrity');
                 }
             }

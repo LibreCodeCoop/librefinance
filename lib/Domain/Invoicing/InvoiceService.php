@@ -839,7 +839,7 @@ final class InvoiceService {
             }
             foreach($totals as $key=>$current){
                 $value=$current+$calculated[$key];
-                if(abs($value)>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
+                if(!$historical && abs($value)>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
                 $totals[$key]=$value;
             }
             $details[]=[
@@ -849,6 +849,11 @@ final class InvoiceService {
                 'base_minor'=>$calculated['baseMinor'],'tax_minor'=>$calculated['taxMinor'],
                 'withheld_minor'=>$calculated['withheldMinor'],'total_minor'=>$calculated['totalMinor'],
             ];
+        }
+        // Historical signed adjustments can temporarily exceed the final document bound.
+        // At most 20 independently bounded lines fit safely into a 64-bit accumulator.
+        foreach($totals as $total){
+            if(abs($total)>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
         }
         if($totals['totalMinor']<=0 || $totals['baseMinor']<0){throw new DomainException('invalid_invoice_total');}
         return ['details'=>$details,'totals'=>$totals];
