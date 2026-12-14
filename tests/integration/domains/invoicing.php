@@ -766,6 +766,73 @@ $t->checkModule('legacy and component rule fields cannot mix', $a, $app, 'POST',
         'taxRuleIds' => [(int)$vat['id']]]), 422);
 $t->checkModule('other space cannot create component draft', $b, $app, 'POST',
     $base . '/invoices', $componentLine(['taxRuleIds' => [(int)$vat['id']]]), 404);
+// Native draft editor contract (issue #444): legacy single-rule line, exact component
+// round trip through PUT, and rejected invalid discounts and rules without writes.
+$legacyDraft = $t->checkModule('create legacy single-rule draft', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'LEG-' . bin2hex(random_bytes(4)), 'lines' => [[
+        'description' => 'Legacy rule', 'quantity' => 1, 'unitPriceMinor' => 10000,
+        'taxRuleId' => (int)$vat['id']]]]), 201,
+    static fn(array $v): bool => $v['subtotalMinor'] === 10000 && $v['taxMinor'] === 2000
+        && $v['totalMinor'] === 12000);
+$t->checkModule('legacy single-rule line keeps its rule and has no component snapshot', $a, $app, 'GET',
+    $base . '/invoices/' . (int)$legacyDraft['id'], null, 200, static fn(array $v): bool =>
+        $v['lines'][0]['tax_rule_id'] === (int)$vat['id']
+        && !isset($v['lines'][0]['tax_snapshot']['components'])
+        && !isset($v['lines'][0]['tax_snapshot']['discountMinor']));
+$roundTrip = $t->checkModule('create component draft for editor round trip', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['discountMinor' => 1000,
+        'taxRuleIds' => [(int)$vat['id'], (int)$whtGb['id']]]), 201,
+    static fn(array $v): bool => $v['totalMinor'] === 10350);
+$rid = (int)$roundTrip['id'];
+$stored = $t->checkModule('component draft reloads every rule and the discount', $a, $app, 'GET',
+    $base . '/invoices/' . $rid, null, 200, static fn(array $v): bool =>
+        $v['lines'][0]['tax_snapshot']['discountMinor'] === 1000
+        && array_column($v['lines'][0]['tax_snapshot']['components'], 'ruleId')
+            === [(int)$vat['id'], (int)$whtGb['id']]);
+$storedLine = $stored['lines'][0];
+$roundLine = [[
+    'description' => $storedLine['description'], 'quantity' => $storedLine['quantity'],
+    'unitPriceMinor' => $storedLine['unit_price_minor'],
+    'discountMinor' => $storedLine['tax_snapshot']['discountMinor'],
+    'taxRuleIds' => array_map(static fn(array $c): int => (int)$c['ruleId'],
+        $storedLine['tax_snapshot']['components']),
+]];
+$roundBody = static fn(int $version, array $lines): array => [
+    'expectedVersion' => $version, 'contactId' => $cId, 'issueOn' => $date,
+    'dueOn' => '2026-12-22', 'country' => 'GB', 'lines' => $lines];
+$t->checkModule('component draft saved from its own reload keeps exact amounts', $a, $app, 'PUT',
+    $base . '/invoices/' . $rid, $roundBody(0, $roundLine), 200, static fn(array $v): bool =>
+        $v['subtotalMinor'] === 9000 && $v['taxMinor'] === 1800 && $v['withheldMinor'] === 450
+        && $v['totalMinor'] === 10350 && $v['version'] === 1);
+$t->checkModule('round trip preserves component amounts and rule order', $a, $app, 'GET',
+    $base . '/invoices/' . $rid, null, 200, static fn(array $v): bool =>
+        $v['lines'][0]['base_minor'] === 9000 && $v['lines'][0]['tax_minor'] === 1800
+        && $v['lines'][0]['withheld_minor'] === 450 && $v['lines'][0]['tax_snapshot']['discountMinor'] === 1000
+        && array_column($v['lines'][0]['tax_snapshot']['components'], 'amountMinor') === [1800, 450]);
+$badLine = static fn(array $extra): array => [[
+    'description' => 'Synthetic components', 'quantity' => 1, 'unitPriceMinor' => 10000] + $extra];
+$t->checkModule('negative discount rejected on create', $a, $app, 'POST', $base . '/invoices',
+    $componentLine(['discountMinor' => -1, 'taxRuleIds' => [(int)$vat['id']]]), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_discount');
+$t->checkModule('negative discount rejected on update', $a, $app, 'PUT', $base . '/invoices/' . $rid,
+    $roundBody(1, $badLine(['discountMinor' => -1, 'taxRuleIds' => [(int)$vat['id']]])), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_discount');
+$t->checkModule('discount above gross rejected on update', $a, $app, 'PUT', $base . '/invoices/' . $rid,
+    $roundBody(1, $badLine(['discountMinor' => 10001, 'taxRuleIds' => [(int)$vat['id']]])), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_discount');
+$t->checkModule('non-integer discount rejected on update', $a, $app, 'PUT', $base . '/invoices/' . $rid,
+    $roundBody(1, $badLine(['discountMinor' => '10', 'taxRuleIds' => [(int)$vat['id']]])), 422);
+$t->checkModule('rule outside jurisdiction rejected on update', $a, $app, 'PUT', $base . '/invoices/' . $rid,
+    $roundBody(1, $badLine(['taxRuleIds' => [(int)$withholding['id']]])), 422);
+$t->checkModule('mixed legacy and component fields rejected on update', $a, $app, 'PUT',
+    $base . '/invoices/' . $rid, $roundBody(1, $badLine(['taxRuleId' => (int)$vat['id'],
+        'taxRuleIds' => [(int)$vat['id']]])), 422);
+$t->checkModule('other space cannot update component draft', $b, $app, 'PUT', $base . '/invoices/' . $rid,
+    $roundBody(1, $roundLine), 404);
+$t->checkModule('rejected updates wrote nothing', $a, $app, 'GET', $base . '/invoices/' . $rid,
+    null, 200, static fn(array $v): bool => $v['invoice']['version'] === 1
+        && (int)$v['invoice']['total_minor'] === 10350
+        && $v['lines'][0]['tax_snapshot']['discountMinor'] === 1000);
 // Service-level revisioned draft update (no HTTP endpoint exists yet). Uses the
 // synthetic actors and restores the original session user afterwards.
 \OC_App::loadApp('librefinance');

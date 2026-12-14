@@ -126,6 +126,14 @@ revoked or mismatched connection is skipped. A real provider app is still requir
 4. Generation by the background job creates drafts only, once per occurrence; revoked permission, party, currency or tax changes block the occurrence with a stated reason, and number conflicts block instead of duplicating.
 5. **Pause**, **Resume** and **Stop** (with a confirmation dialog) update the schedule; results and errors are announced through `role="status"` and `role="alert"` regions. Journals, obligations and balances stay unchanged (browser evidence: [recurring-commercial-documents.spec.mjs](../tests/e2e/recurring-commercial-documents.spec.mjs)).
 
+### Draft discounts and several tax components (#444)
+
+1. In **Edit draft** (and in a new draft) each line keeps the single **Tax** selector. A legacy line stays exactly as before and is saved with `taxRuleId` only.
+2. **Use discount and several tax components** opens an exact discount field (minor units at the workspace scale, never a percentage) and a checklist of tax and withholding rules, up to 10 per line.
+3. Reopening a component draft restores the discount and every rule in stored order; saving without changes keeps the amounts. Users without write permission cannot change the form or save.
+4. After saving, the detail shows the persisted, server-calculated gross, discount, base and each component's nature, code, rate, inclusive flag, taxable base and amount. The browser performs no tax arithmetic.
+5. A discount outside zero to the line gross or an invalid rule selection is announced with `role="alert"` and writes nothing; a 403 shows the generic unavailable message. Nothing is issued or posted (browser evidence: [invoice-draft-edit.spec.mjs](../tests/e2e/invoice-draft-edit.spec.mjs)).
+
 ## Scope and observed baseline
 
 The 2026-11-24 synthetic browser review exercised the current navigation

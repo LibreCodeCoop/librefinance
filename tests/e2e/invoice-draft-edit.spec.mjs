@@ -93,3 +93,174 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   await expect(issuedDetail.getByRole('button', { name: 'Remover rascunho' })).toHaveCount(0)
   expect(await request('GET', '/journals', 200)).toEqual(ledgerBefore)
 })
+
+test('draft editor round-trips line discounts and several tax components with server amounts', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const contact = await request('POST', '/contacts', 201, { name: 'Synthetic customer', kind: 'both' })
+  const baseTax = { code: 'VAT_CMP', label: 'Synthetic VAT', country: 'GB', kind: 'vat', rateBps: 2000,
+    inclusive: false, validFrom: '2026-01-01', validThrough: '2026-12-31', sourceRef: 'synthetic:components' }
+  const vat = await request('POST', '/tax-rules', 201, baseTax)
+  const wht = await request('POST', '/tax-rules', 201, { ...baseTax, code: 'WHT_CMP',
+    label: 'Synthetic withholding', kind: 'withholding', rateBps: 500 })
+  await request('POST', '/tax-rules', 201, { ...baseTax, code: 'VAT_FR', label: 'Synthetic foreign VAT', country: 'FR' })
+  const draft = (number, line) => ({ number, kind: 'invoice', contactId: contact.id,
+    issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'GB',
+    lines: [{ description: 'Synthetic service', quantity: 1, unitPriceMinor: 10000, ...line }] })
+  const legacy = await request('POST', '/invoices', 201, draft('CMP-LEGACY', { taxRuleId: vat.id }))
+  // gross 10000 - discount 1000 = base 9000; VAT 20% = 1800; withholding 5% = 450; total 10350.
+  const multi = await request('POST', '/invoices', 201,
+    draft('CMP-MULTI', { discountMinor: 1000, taxRuleIds: [vat.id, wht.id] }))
+
+  await page.reload()
+  await goToView(page, 'Faturas')
+  const row = number => page.getByRole('row').filter({ hasText: number })
+  const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
+  const toggle = { name: 'Usar desconto e vários componentes de imposto' }
+  const closeDetail = () => detail.getByRole('button', { name: 'Fechar detalhes' }).click()
+
+  // A legacy single-rule draft keeps the single-rule control and its payload.
+  await row('CMP-LEGACY').getByRole('button', { name: 'Detalhes' }).click()
+  await detail.getByRole('button', { name: 'Editar rascunho' }).click()
+  await expect(edit.getByRole('checkbox', toggle)).not.toBeChecked()
+  await expect(edit.getByRole('textbox', { name: 'Desconto da linha 1' })).toHaveCount(0)
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Rascunho atualizado.' })).toBeVisible()
+  const legacySaved = await request('GET', '/invoices/' + legacy.id, 200)
+  expect(legacySaved.lines[0].tax_rule_id).toBe(vat.id)
+  expect(legacySaved.lines[0].tax_snapshot.components).toBeUndefined()
+  expect(legacySaved.invoice.total_minor).toBe(12000)
+  await closeDetail()
+
+  // A component draft shows the persisted server amounts without client arithmetic.
+  await row('CMP-MULTI').getByRole('button', { name: 'Detalhes' }).click()
+  await expect(detail.getByTestId('component-gross')).toContainText('100,00')
+  await expect(detail.getByTestId('component-discount')).toContainText('10,00')
+  await expect(detail.getByTestId('component-base')).toContainText('90,00')
+  await expect(detail.getByTestId('component-row')).toHaveCount(2)
+  await expect(detail.getByTestId('component-row').nth(0)).toContainText('VAT_CMP')
+  await expect(detail.getByTestId('component-row').nth(0)).toContainText('18,00')
+  await expect(detail.getByTestId('component-row').nth(1)).toContainText('WHT_CMP')
+  await expect(detail.getByTestId('component-row').nth(1)).toContainText('4,50')
+
+  // Editing reloads every rule and the discount without loss.
+  await detail.getByRole('button', { name: 'Editar rascunho' }).click()
+  await expect(edit.getByRole('checkbox', toggle)).toBeChecked()
+  await expect(edit.getByRole('textbox', { name: 'Desconto da linha 1' })).toHaveValue('10,00')
+  const vatBox = edit.getByRole('checkbox', { name: /Synthetic VAT/ })
+  const whtBox = edit.getByRole('checkbox', { name: /Synthetic withholding/ })
+  const foreignBox = edit.getByRole('checkbox', { name: /Synthetic foreign VAT/ })
+  await expect(vatBox).toBeChecked()
+  await expect(whtBox).toBeChecked()
+  await expect(foreignBox).not.toBeChecked()
+
+  // Validation errors are mapped by financeError and nothing is written.
+  const before = await request('GET', '/invoices/' + multi.id, 200)
+  await edit.getByRole('textbox', { name: 'Desconto da linha 1' }).fill('999,99')
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(edit.getByRole('alert')).toContainText('O desconto deve ser zero ou mais')
+  await edit.getByRole('textbox', { name: 'Desconto da linha 1' }).fill('20,00')
+  await foreignBox.check({ force: true })
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(edit.getByRole('alert')).toContainText('Revise as regras de imposto e retenção')
+  await foreignBox.uncheck({ force: true })
+  const unchanged = await request('GET', '/invoices/' + multi.id, 200)
+  expect(unchanged.invoice.version).toBe(before.invoice.version)
+  expect(unchanged.invoice.total_minor).toBe(10350)
+
+  // An authorization error is shown without echoing the response and keeps the form open.
+  await page.route('**/invoices/' + multi.id, route => route.request().method() === 'PUT'
+    ? route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'forbidden' }) })
+    : route.fallback())
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(edit.getByRole('alert')).toContainText('indisponíveis ou você não tem mais acesso')
+  await page.unroute('**/invoices/' + multi.id)
+
+  // A valid save persists server-calculated amounts for the new discount.
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Rascunho atualizado.' })).toBeVisible()
+  // gross 10000 - 2000 = base 8000; VAT 1600; withholding 400; total 9200.
+  const saved = await request('GET', '/invoices/' + multi.id, 200)
+  const line = saved.lines[0]
+  expect(line.tax_rule_id).toBeNull()
+  expect(line.base_minor).toBe(8000)
+  expect(line.tax_minor).toBe(1600)
+  expect(line.withheld_minor).toBe(400)
+  expect(line.total_minor).toBe(9200)
+  expect(line.tax_snapshot.discountMinor).toBe(2000)
+  expect(line.tax_snapshot.components.map(item => item.ruleId)).toEqual([vat.id, wht.id])
+  expect(saved.invoice.total_minor).toBe(9200)
+  await expect(detail.getByTestId('component-discount')).toContainText('20,00')
+  await expect(detail.getByTestId('component-base')).toContainText('80,00')
+
+  // Reloading the page keeps the persisted amounts.
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await row('CMP-MULTI').getByRole('button', { name: 'Detalhes' }).click()
+  await expect(detail.getByTestId('component-base')).toContainText('80,00')
+  await expect(detail.getByTestId('component-row')).toHaveCount(2)
+
+  // A read-only role sees the persisted server amounts but no draft editing control
+  // (server-side denial is covered by the integration suite).
+  await page.route('**/apps/librefinance/api/spaces', async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const body = await response.json()
+    await route.fulfill({ response, json: { ...body,
+      spaces: body.spaces.map(item => String(item.id) === String(spaceId) ? { ...item, role: 'viewer' } : item) } })
+  })
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await row('CMP-MULTI').getByRole('button', { name: 'Detalhes' }).click()
+  await expect(detail.getByTestId('component-base')).toContainText('80,00')
+  await expect(detail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
+  await expect(detail.getByRole('button', { name: 'Remover rascunho' })).toHaveCount(0)
+})
+
+test('draft editor saves a component draft with a zero-priced line unchanged', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const contact = await request('POST', '/contacts', 201, { name: 'Synthetic customer', kind: 'both' })
+  const created = await request('POST', '/invoices', 201, { number: 'CMP-ZERO', kind: 'invoice',
+    contactId: contact.id, issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'GB',
+    lines: [
+      { description: 'Synthetic free item', quantity: 1, unitPriceMinor: 0, discountMinor: 0, taxRuleIds: [] },
+      { description: 'Synthetic paid item', quantity: 1, unitPriceMinor: 10000, discountMinor: 0, taxRuleIds: [] },
+    ] })
+
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await page.getByRole('row').filter({ hasText: 'CMP-ZERO' }).getByRole('button', { name: 'Detalhes' }).click()
+  const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await detail.getByRole('button', { name: 'Editar rascunho' }).click()
+  const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
+  const put = page.waitForRequest(item => item.method() === 'PUT' && item.url().endsWith('/invoices/' + created.id))
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  const body = (await put).postDataJSON()
+  expect(body.lines.map(item => item.unitPriceMinor)).toEqual([0, 10000])
+  await expect(page.getByRole('status').filter({ hasText: 'Rascunho atualizado.' })).toBeVisible()
+  const saved = await request('GET', '/invoices/' + created.id, 200)
+  expect(saved.lines.map(item => item.unit_price_minor)).toEqual([0, 10000])
+  expect(saved.invoice.total_minor).toBe(10000)
+})

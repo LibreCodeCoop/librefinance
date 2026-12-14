@@ -401,8 +401,22 @@ encerrar, o script confere o próprio bloco de evidência (marcadores BEGIN/END,
 valores independentes não vazios, sem linha `UNSUPPORTED`) e reprova se
 estiver incompleto.
 
-Ensaio pós-SaaS de reinício/idempotência (mesma fonte, sem transição de versão;
-issue #420): depois das asserções legadas do cenário
+Dois caminhos distintos (issue #420). (a) Histórico pré-SaaS (`192bfb0b`): as
+tabelas SaaS permanecem vazias e idênticas byte a byte após o upgrade. (b)
+Encadeado, pela versão intermediária SaaS 0.18.38 (commit
+`6c828473b763f92f62229097a13bb019d00fe0a6`): quando
+`LF_UPGRADE_INTERMEDIATE_SOURCE` está definido, `tests/ci/upgrade-import.sh`
+exige versão estritamente anterior à de destino, confere `installed_version`,
+executa `postseed`, o snapshot `post_saas:` idêntico byte a byte e `postverify`.
+O workflow existente (`.github/workflows/finance-integration.yml:243-258`)
+fornece essa variável no passo "Verify legacy accounting rows and grants
+survive SaaS upgrade". Sem o checkout intermediário a fase é apenas o ensaio
+de reinício/idempotência descrito a seguir e não pode ser relatada como
+transição de versão. A linha `RESULT|upgrade-post-saas-summary` traz
+`engine=` e `intermediate_phase=yes|no` para distinguir os dois casos.
+
+Ensaio pós-SaaS de reinício/idempotência (mesma fonte, sem transição de versão,
+usado quando não há checkout intermediário; issue #420): depois das asserções legadas do cenário
 `saas` (que permanecem inalteradas), `tests/ci/upgrade-import.sh` executa, na
 mesma instância descartável e a partir da revisão de esquema SaaS que o
 primeiro upgrade acabou de instalar, a sequência (o segundo `occ upgrade` usa a
@@ -443,24 +457,30 @@ grupo: `tests/integration/saas-lifecycle.php` e
 existem após a criação de um workspace); fase `postseed`/`postverify` e expiração de convite
 (rótulos `EXPIRY-01` a `EXPIRY-06`): `tests/integration/saas-access.php` e
 `tests/ci/upgrade-import.sh` (linha `RESULT|upgrade-post-saas-summary|engine=...`
-por motor). Um upgrade de versão pós-SaaS encadeado segue como lacuna aberta (não
-há migração pós-SaaS). Nenhuma aprovação manual de acessibilidade foi realizada
+por motor, com `intermediate_phase`). A asserção de concorrência está em
+`saas-lifecycle.php:231` e, depois dela, a suíte imprime
+`RESULT|saas-lifecycle-provisioning-concurrency|database=<motor>|status=passed`;
+a expiração de convite está em `saas-access.php:972-992` (409
+`invitation_expired`, fora da lista do destinatário, sem acesso ao diário,
+ainda revogável). Nenhuma aprovação manual de acessibilidade foi realizada
 nem é afirmada.
 
-Matriz de execução (revisão × motor × PASS/FAIL contados). Nenhuma execução
-desta fase foi realizada por esta alteração; as linhas abaixo só devem ser
-preenchidas pelo coordenador com execuções reais do CI:
+Matriz de execução (revisão × motor). Só consta evidência existente; "não
+observado" significa que nenhuma linha de log foi fornecida (não é PASS nem FAIL):
 
-| Revisão (SHA) | Motor | PASS | FAIL |
-| --- | --- | --- | --- |
-| não executado | SQLite | não executado | não executado |
-| não executado | MariaDB | não executado | não executado |
-| não executado | PostgreSQL | não executado | não executado |
+| Revisão / execução | Motor | postseed | snapshot `post_saas` | postverify | `RESULT\|upgrade-saas-seed-postverify\|status=passed` | Resultado do job |
+| --- | --- | --- | --- | --- | --- | --- |
+| `f079dd7f253a963283611c568c34cf8970a89b41`, run `47011184385` | SQLite | não observado | não observado | não observado | não observado | sucesso (apenas nível de job) |
+| `f079dd7f253a963283611c568c34cf8970a89b41`, run `47011184385` | MariaDB | não observado | não observado | não observado | não observado | sucesso (apenas nível de job) |
+| `f079dd7f253a963283611c568c34cf8970a89b41`, run `47011184385` | PostgreSQL | não observado | não observado | não observado | não observado | sucesso (apenas nível de job) |
+| run `49103372905` | SQLite | não observado | não observado | não observado | não observado | não registrado aqui |
+| run `49103372905` | MariaDB | não observado | não observado | não observado | não observado | não registrado aqui |
+| run `49103372905` | PostgreSQL | não observado | não observado | não observado | não observado | não registrado aqui |
 
-Lacunas remanescentes, declaradas: não existe revisão de código-fonte nem
-migração pós-SaaS, portanto um upgrade de versão pós-SaaS não está verificado
-(o segundo `occ upgrade` é apenas um ensaio de reinício/idempotência); nenhuma execução real nos três motores foi
-registrada para a fase encadeada nem para o novo caso de expiração; a
+Lacunas remanescentes, declaradas: as linhas de log por caso da run
+`49103372905` em SQLite, MariaDB e PostgreSQL não foram fornecidas, logo nenhum
+PASS é registrado para elas (nem para as linhas `RESULT|upgrade-post-saas-summary`
+e `RESULT|saas-lifecycle-provisioning-concurrency`); a
 aprovação manual de acessibilidade não foi realizada e não é alegada; o
 ensaio de restauração só cobre o estado pós-SaaS se o segundo upgrade e a
 verificação forem concluídos antes dele; dados de produção não são usados.
