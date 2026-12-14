@@ -895,3 +895,58 @@ test('neutral bundle journey: an unresolved tax rule reference withholds the bil
   await expect(controls.filter({ hasText: 'bills_total' })).toHaveCount(0)
   await expect(controls.filter({ hasText: 'bills_tax_total' })).toHaveCount(0)
 })
+
+
+test('imported historical withholding is displayed without recalculating the recorded amount', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const space = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + space
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const source = { system: 'generic', companyId: 'historical-withholding-' + Date.now() }
+  const apply = async (rows) => {
+    const exportJson = JSON.stringify({ format: 'librefinance.normalized.v1', source, contacts: [], categories: [], ...rows })
+    const preview = await request('POST', '/preview', 200, { exportJson })
+    const plan = await request('POST', '/mapping-plan', 200, { exportJson })
+    expect(plan.ready).toBe(true)
+    expect(preview.ready).toBe(true)
+    const result = await request('POST', '/import', 200, { exportJson, previewHash: preview.previewHash,
+      planHash: plan.planHash, confirmed: true })
+    expect(result.complete).toBe(true)
+  }
+  const before = await request('GET', '/journals', 200)
+  await apply({ contacts: [{ sourceId: 'historical-customer', name: 'Synthetic historical customer',
+    kind: 'customer', email: null, taxId: null }] })
+  const recorded = [{ source_id: 'source-1', tax_id: 'tax-historical', label: '<b>Recorded source</b>',
+    rate_bps: 500, amount_minor: 50 }]
+  await apply({ salesInvoices: [{ sourceId: 'historical-invoice', number: 'HIST-WHT-1',
+    customerSourceId: 'historical-customer', issueOn: '2026-03-10', dueOn: '2026-04-10',
+    reference: null, currency: 'BRL', currencyScale: 2, status: 'open', totalMinor: 850,
+    subtotalMinor: 900, taxMinor: 0, withheldMinor: 50, paidMinor: 0, country: 'BR', region: null,
+    unmappedFields: [], lines: [{ sourceId: 'historical-line', description: 'Synthetic service', quantity: 1,
+      unitPriceMinor: 1000, discountMinor: 100, taxRuleSourceIds: [], recordedWithholdings: recorded }] }] })
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await page.getByRole('row').filter({ hasText: 'HIST-WHT-1' }).getByRole('button', { name: 'Detalhes' }).click()
+  const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await expect(detail.getByTestId('component-gross')).toContainText('10,00')
+  await expect(detail.getByTestId('component-discount')).toContainText('1,00')
+  await expect(detail.getByTestId('component-base')).toContainText('9,00')
+  const row = detail.getByTestId('recorded-withholding-row')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('source-1')
+  await expect(row).toContainText('tax-historical')
+  await expect(row).toContainText('<b>Recorded source</b>')
+  await expect(row.locator('b')).toHaveCount(0)
+  // 5 percent of the base would be 45 cents, but the historical amount is 50.
+  await expect(row).toContainText('0,50')
+  await expect(detail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
+  expect(await request('GET', '/journals', 200)).toEqual(before)
+})

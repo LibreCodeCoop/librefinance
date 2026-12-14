@@ -128,6 +128,9 @@ $recordedComponents = [
         'rate_bps' => 500, 'amount_minor' => 51],
 ];
 $records['invoices'] = [
+    $record('invoices', 'invoice-oversized', ['number' => 'STAGED OVERSIZED'] + $docFields,
+        [$ref('contacts', 'customer', 'customer')], [$money('total', '19800'), $money('subtotal', '20000'),
+            $money('tax', '0'), $money('paid', '0'), $money('withheld', '200')]),
     $record('invoices', 'invoice-retained', ['number' => 'STAGED RETAINED'] + $docFields,
         [$ref('contacts', 'customer', 'customer')], $retainedMoney),
     $record('invoices', 'invoice-retained-bad', ['number' => 'STAGED RETAINED BAD'] + $docFields,
@@ -162,6 +165,17 @@ $records['invoice_lines'] = [
     $record('invoice_lines', 'invoice-line', $lineFields,
         [$ref('invoices', 'invoice-good', 'invoice', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney),
 ];
+for ($i = 0; $i < 20; ++$i) {
+    $parts = [];
+    for ($j = 0; $j < 10; ++$j) {
+        $parts[] = ['source_id' => str_pad($i . '-' . $j, 80, 'x'), 'tax_id' => str_repeat('t', 80),
+            'label' => str_repeat('\\', 255), 'rate_bps' => 1, 'amount_minor' => 1];
+    }
+    $records['invoice_lines'][] = $record('invoice_lines', 'oversized-' . $i,
+        ['description' => 'Large atomic document', 'quantity' => '1', 'tax_evidence' => 'recorded_withholding',
+            'recorded_withholdings' => $parts], [$ref('invoices', 'invoice-oversized', 'invoice', 'parent')],
+        [$money('unit_price', '1000'), $money('discount', '0')]);
+}
 foreach (['invoice-retained', 'invoice-retained-bad', 'invoice-retained-duplicate'] as $parent) {
     $fields = ['description' => 'Synthetic recorded withholding', 'quantity' => '1',
         'tax_evidence' => 'recorded_withholding', 'recorded_withholdings' => $recordedComponents];
@@ -216,6 +230,20 @@ try {
         && $wideReview['nextAfter'] !== null && $wideReview['nextAfter'] > 0
         && $wideReplay['mappingHash'] === $wideReview['mappingHash'] && $wideReplay['nextAfter'] === $wideReview['nextAfter'],
         'byte-safe staged page');
+    $large = $apply->review($space, $id, 'invoices', 0);
+    $largeAgain = $apply->review($space, $id, 'invoices', 0);
+    $t->record('oversized first document is withheld with an advancing repeatable cursor',
+        $large['verified'] === 1 && $large['mapped'] === 0 && $large['withheld'] === 1
+        && $large['batchSha256'] === null && $large['nextAfter'] !== null && $large['nextAfter'] > 0
+        && in_array('capture_mapping_group_too_large', array_column($large['diagnostics'], 'code'), true)
+        && $largeAgain['mappingHash'] === $large['mappingHash'] && $largeAgain['nextAfter'] === $large['nextAfter'],
+        'oversized group withheld');
+    try {
+        $apply->plan($space, $id, 'invoices', 0, $large['mappingHash']);
+        $t->record('oversized group cannot be planned', false, 'unexpected plan');
+    } catch (DomainException $e) {
+        $t->record('oversized group cannot be planned', $e->getMessage() === 'capture_page_no_mapping', $e->getMessage());
+    }
     $before = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
     $totals = [];
     $diagnostics = [];
@@ -243,7 +271,7 @@ try {
         } while ($after !== null);
     }
     $expected = ['accounts' => [3, 1], 'contacts' => [52, 52], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [4, 2]];
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [5, 2]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,

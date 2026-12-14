@@ -93,7 +93,8 @@ final class StagedImportService {
         // The reader and native normalized batch have different byte budgets.
         // Shrink a multi-record page on the exact native size error; re-read
         // from the same cursor so skipped suffix records remain on the next
-        // page. Single-record groups must remain atomic and fail closed.
+        // page. Oversized single-record groups remain atomic and are withheld
+        // with diagnostics; review can continue at the next source cursor.
         $limit = self::PAGE[$resource];
         while (true) {
             $page = $this->staging->read($spaceId, $captureId, $resource, $after, $limit);

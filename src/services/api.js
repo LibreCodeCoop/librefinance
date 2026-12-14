@@ -740,6 +740,13 @@ export function normalizeInvoiceLine(line, { amountInput, discountInput }) {
     components: false, discount: '', taxRuleIds: [], persisted: null,
   }
   const snapshot = line.tax_snapshot
+  if (snapshot?.contractVersion === 'librefinance.historical-withholding.v1' && Array.isArray(snapshot.recordedWithholdings)) {
+    // Historical components are immutable source amounts, not native rule IDs.
+    return { ...form, persisted: {
+      grossMinor: snapshot.grossMinor, discountMinor: snapshot.discountMinor,
+      baseMinor: line.base_minor, components: [], recordedWithholdings: snapshot.recordedWithholdings,
+    } }
+  }
   if (!snapshot || !Array.isArray(snapshot.components)) return form
   const fromComponents = snapshot.components.map(item => Number(item.ruleId))
   const fromRules = Array.isArray(snapshot.rules) ? snapshot.rules.map(item => Number(item.id)) : []

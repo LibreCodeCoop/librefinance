@@ -79,7 +79,7 @@ function toggleRule(id, checked) {
       </template>
     </template>
     <section v-if="persisted" class="lf-muted" data-testid="invoice-line-components">
-      <h4>{{ t('librefinance', 'Calculated by the server') }}</h4>
+      <h4>{{ persisted.recordedWithholdings ? t('librefinance', 'Withholding') : t('librefinance', 'Calculated by the server') }}</h4>
       <dl>
         <dt>{{ t('librefinance', 'Gross') }}</dt>
         <dd data-testid="component-gross">{{ formatAmount(persisted.grossMinor) }}</dd>
@@ -88,7 +88,27 @@ function toggleRule(id, checked) {
         <dt>{{ t('librefinance', 'Base') }}</dt>
         <dd data-testid="component-base">{{ formatAmount(persisted.baseMinor) }}</dd>
       </dl>
-      <table v-if="persisted.components.length">
+      <table v-if="readonly && persisted.recordedWithholdings?.length">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('librefinance', 'Source reference') }}</th>
+            <th scope="col">{{ t('librefinance', 'Code') }}</th>
+            <th scope="col">{{ t('librefinance', 'Label') }}</th>
+            <th scope="col">{{ t('librefinance', 'Rate') }}</th>
+            <th scope="col">{{ t('librefinance', 'Amount') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in persisted.recordedWithholdings" :key="item.source_id" data-testid="recorded-withholding-row">
+            <td>{{ item.source_id }}</td>
+            <td>{{ item.tax_id }}</td>
+            <td>{{ item.label }}</td>
+            <td>{{ percent(item.rate_bps) }}</td>
+            <td>{{ formatAmount(item.amount_minor) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table v-else-if="persisted.components.length">
         <thead>
           <tr>
             <th scope="col">{{ t('librefinance', 'Nature') }}</th>

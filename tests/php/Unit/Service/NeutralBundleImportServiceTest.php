@@ -1316,6 +1316,62 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['tb'], self::sourceIds($this->build($manifest, $chunks, 'co-a'), 'bills'));
     }
 
+    public function testHistoricalAggregateBaseAndBoundsAreCheckedAfterAllLines(): void {
+        foreach ([['negative', '150', '50', false], ['control', '50', '150', true]] as [$id, $adjustment, $total, $valid]) {
+            $resources = self::taxed($total, ['vat100'], ['quantity' => 1], [],
+                [self::taxRule('vat100', ['rate_bps' => 10000])]);
+            $resources['bill_lines'][0]['money'] = [self::brl('unit_price', '100'), self::brl('discount', '0')];
+            $resources['bill_lines'][] = self::line('co-a', 'tl-adjust', 'tb', $adjustment, ['quantity' => '-1']);
+            [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertSame($valid ? ['tb'] : [], self::sourceIds($mapped, 'bills'), $id);
+            if (!$valid) self::assertContains('bills/tb/total', self::codes($mapped, 'incompatible_bill_layout'));
+        }
+    }
+
+    public function testStagedHistoricalMapperAcceptsBothSignedLineOrdersAtFinalBound(): void {
+        $max = (string)\OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR;
+        $party = self::lrec('v', 'master_data', 'librefinance.neutral.contact.v1', ['name' => 'Vendor', 'contact_kind' => 'vendor']);
+        $tax = self::lrec('zero', 'master_data', 'librefinance.neutral.tax_rule.v1', ['code' => 'ZERO', 'label' => 'Zero', 'country' => 'BR', 'tax_kind' => 'vat', 'rate_bps' => 0, 'inclusive' => false, 'valid_from' => '2026-01-01', 'source_ref' => 'synthetic']);
+        $bill = self::lrec('b', 'commercial_document', 'librefinance.neutral.bill.v1', ['number' => 'BOUND', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'], [self::brl('total', $max), self::brl('subtotal', $max), self::brl('tax', '0'), self::brl('paid', '0')], [self::ref('co-a', 'contacts', 'v', 'supplier')]);
+        $mapper = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        $entry = static function (array $record): array { $bytes = self::enc($record); return ['record' => json_decode($bytes), 'sha256' => hash('sha256', $bytes)]; };
+        foreach ([['b-plus', 'c-minus'], ['c-plus', 'b-minus']] as [$plus, $minus]) {
+            $lines = [];
+            foreach ([['a-big', '1', $max, 'rules'], [$plus, '1', '1', 'none'], [$minus, '-1', '1', 'none']] as [$id, $qty, $price, $kind]) {
+                $refs = [self::ref('co-a', 'bills', 'b', 'bill', 'parent')];
+                if ($kind === 'rules') $refs[] = self::ref('co-a', 'tax_rules', 'zero', 'tax_rule');
+                $lines[] = self::lrec($id, 'commercial_document', 'librefinance.neutral.bill_line.v1', ['description' => 'Line', 'quantity' => $qty, 'tax_evidence' => $kind], [self::brl('unit_price', $price), self::brl('discount', '0')], $refs);
+            }
+            $mapped = $mapper->mapStagedPage(['contacts' => [$entry($party)], 'tax_rules' => [$entry($tax)], 'bills' => [$entry($bill)], 'bill_lines' => array_map($entry, $lines)], 'bills', ['b'], [], 'akaunting', 'co-a');
+            self::assertSame(1, $mapped['mapped'], json_encode($mapped['diagnostics']));
+            self::assertSame((int)$max, json_decode($mapped['batch']['json'], true)['bills'][0]['totalMinor']);
+        }
+    }
+
+    public function testOversizedSingleStagedDocumentIsWithheldWithoutOfferingPartialBatch(): void {
+        $entry = static function (array $record): array { $bytes = self::enc($record); return ['record' => json_decode($bytes), 'sha256' => hash('sha256', $bytes)]; };
+        $party = self::lrec('v', 'master_data', 'librefinance.neutral.contact.v1', ['name' => 'Vendor', 'contact_kind' => 'vendor']);
+        $bill = self::lrec('b', 'commercial_document', 'librefinance.neutral.bill.v1', ['number' => 'LARGE', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'], [self::brl('total', '19800'), self::brl('subtotal', '20000'), self::brl('tax', '0'), self::brl('paid', '0'), self::brl('withheld', '200')], [self::ref('co-a', 'contacts', 'v', 'supplier')]);
+        $lines = [];
+        for ($i = 0; $i < 20; ++$i) {
+            $parts = [];
+            for ($j = 0; $j < 10; ++$j) {
+                $parts[] = ['source_id' => str_pad($i . '-' . $j, 80, 'x'), 'tax_id' => str_repeat('t', 80), 'label' => str_repeat('\\', 255), 'rate_bps' => 1, 'amount_minor' => 1];
+            }
+            $lines[] = self::lrec('l-' . $i, 'commercial_document', 'librefinance.neutral.bill_line.v1', ['description' => 'Line', 'quantity' => '1', 'tax_evidence' => 'recorded_withholding', 'recorded_withholdings' => $parts], [self::brl('unit_price', '1000'), self::brl('discount', '0')], [self::ref('co-a', 'bills', 'b', 'bill', 'parent')]);
+        }
+        $mapper = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        $mapped = $mapper->mapStagedPage(['contacts' => [$entry($party)], 'bills' => [$entry($bill)], 'bill_lines' => array_map($entry, $lines)], 'bills', ['b'], [], 'akaunting', 'co-a');
+        self::assertSame(0, $mapped['mapped']);
+        self::assertNull($mapped['batch']);
+        self::assertContains('bills/b/-', self::codes($mapped, 'record_too_large'));
+        // Control: exact same recorded components on a one-line document fit.
+        $bill['money'] = [self::brl('total', '990'), self::brl('subtotal', '1000'), self::brl('tax', '0'), self::brl('paid', '0'), self::brl('withheld', '10')];
+        $control = $mapper->mapStagedPage(['contacts' => [$entry($party)], 'bills' => [$entry($bill)], 'bill_lines' => [$entry($lines[0])]], 'bills', ['b'], [], 'akaunting', 'co-a');
+        self::assertSame(1, $control['mapped'], json_encode($control['diagnostics']));
+    }
+
     public function testUntaxedBundleNearTheByteLimitKeepsTheLegacyBudget(): void {
         // Pad the last record so the batch is exactly MAX_BYTES - 1: it fits the legacy budget
         // only if the empty taxRules key is not reserved.

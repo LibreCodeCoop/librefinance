@@ -1036,8 +1036,10 @@ provide an operator UI, complete historical settlement application or
 cutover attestation.
 
 Historical commercial document numbers retain internal ASCII spaces within the
-native uppercase key grammar (2–80 characters). Outer spaces are normalized;
-control characters and ambiguous destination keys are rejected. The original
+native uppercase key grammar (2–80 characters). The normalized importer trims
+outer ASCII spaces; sealed staged layouts require already trimmed numbers and
+withhold records containing outer whitespace. Control characters and ambiguous
+destination keys are rejected. The original
 source identifier remains in the capture evidence.
 
 A historical commercial line may have an exact negative whole quantity and

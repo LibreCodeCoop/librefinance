@@ -1371,10 +1371,19 @@ final class NeutralBundleImportService {
         // Other dependencies have their own earlier resource pages; native
         // mapping plans require those durable origin mappings to exist.
         $selected = $resource === 'categories' && $mapped > 0 ? $rows[$section] : $primary;
-        $batches = $this->batches([$section => $selected] + array_fill_keys(array_keys(self::SECTIONS), []),
-            $system, $workspaceId, $diag);
-        if (count($batches) > 1 || ($selected !== [] && ($batches[0]['records'] ?? 0) !== count($selected))) {
-            throw new DomainException('invalid_import_size');
+        try {
+            $batches = $this->batches([$section => $selected] + array_fill_keys(array_keys(self::SECTIONS), []),
+                $system, $workspaceId, $diag);
+            if (count($batches) > 1 || ($selected !== [] && ($batches[0]['records'] ?? 0) !== count($selected))) {
+                throw new DomainException('invalid_import_size');
+            }
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'invalid_import_size' || count($primaryIds) !== 1) throw $e;
+            // A single primary record and its dependencies are atomic. Withhold
+            // the complete group rather than offering a partial batch or stopping
+            // the capture cursor. Multi-record pages are retried with fewer rows.
+            $diag[] = self::diagnostic('capture_mapping_group_too_large', $resource, $primaryIds[0], null, null);
+            return ['mapped' => 0, 'batch' => null, 'diagnostics' => $diag];
         }
         return ['mapped' => $mapped, 'batch' => $batches[0] ?? null, 'diagnostics' => $diag];
     }
@@ -1747,12 +1756,18 @@ final class NeutralBundleImportService {
                 $taxSum += $calc['taxMinor'];
                 $expected += $calc['totalMinor'];
                 $withheldSum += $calc['withheldMinor'];
-                foreach ([$base, $taxSum, $withheldSum, $expected] as $component) {
-                    if (abs($component) > \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR) {
-                        $ok = false;
-                        $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
-                        break 2;
-                    }
+            }
+            // The historical contract bounds the final totals, not each prefix.
+            // At most 20 individually bounded lines fit in a 64-bit accumulator.
+            if ($ok && ($base < 0 || $expected <= 0)) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
+            }
+            foreach ([$base, $taxSum, $withheldSum, $expected] as $component) {
+                if ($ok && abs($component) > \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR) {
+                    $ok = false;
+                    $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
+                    break;
                 }
             }
             if ($ok && ($expected !== $total
