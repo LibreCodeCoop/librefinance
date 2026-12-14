@@ -71,12 +71,13 @@ $conns = new BankConnectionService(\OC::$server->get(\OCA\LibreFinance\PublicAPI
     \OC::$server->get(\OCP\BackgroundJob\IJobList::class), \OC::$server->get(\OCP\IGroupManager::class));
 $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
     public int $offset = 0;
+    public int $baseTime;
     /** Call-count hook: a no-op unless set. Runs after the time is computed, so the current caller sees it. */
     public ?\Closure $onCall = null;
     public int $calls = 0;
     private bool $inHook = false;
     public function getTime(): int {
-        $time = parent::getTime() + $this->offset;
+        $time = $this->baseTime + $this->offset;
         ++$this->calls;
         if ($this->onCall !== null && !$this->inHook) {
             $this->inHook = true;
@@ -89,6 +90,9 @@ $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
         return $time;
     }
 };
+// Use a deterministic clock within the current UTC day. Only explicit fixture
+// offsets advance it; the wall clock must not change an expected window.
+$clock->baseTime = intdiv(time(), 86400) * 86400 + 43200;
 $svc = new BankSyncCheckpointService($db, $conns, $clock);
 $expect = static function (string $name, callable $operation, string $code) use ($t): void {
     try {
@@ -654,6 +658,12 @@ if ($midTaken !== null) {
 }
 
 // Long run kept alive: each gap is below LEASE_TTL, the total elapsed time exceeds it; renewals keep the lease.
+// Start two minutes before UTC midnight, so the first simulated chunk crosses the
+// day boundary. The run must complete the window planned at its start, not a
+// different window calculated after the clock has advanced.
+$clock->offset += $limitNow() + $day - 120 - $clock->getTime();
+$liveStart = $clock->getTime();
+$liveWindowEnd = intdiv($liveStart, $day) * $day;
 $rewindTo($multiStart);
 $feed = $midEntries('midlive');
 $liveTx = $txCount($spId);
@@ -668,7 +678,6 @@ $clock->onCall = static function () use (&$liveSeen, &$liveExpiries, $clock, $sv
         $clock->offset += BankSynchronizationService::LEASE_TTL - 60;
     }
 };
-$liveStart = $clock->getTime();
 try {
     $liveRun = $sync->run($spId, $cid2);
 } finally {
@@ -682,8 +691,11 @@ for ($i = 1; $i < count($liveExpiries); ++$i) {
 $t->record('a run longer than the lease TTL completes because the lease is renewed between chunks',
     $liveElapsed > BankSynchronizationService::LEASE_TTL && $increasing
     && $liveRun['status'] === 'completed' && $liveRun['entries'] === 250 && $liveRun['created'] === 250
-    && $txCount($spId) === $liveTx + 250 && $svc->status($spId, $cid2)['windowEnd'] === $limitNow()
-    && $svc->status($spId, $cid2)['revision'] === $liveRevision + 1, 'mid-batch live', $liveRun);
+    && $limitNow() === $liveWindowEnd + $day
+    && $liveRun['windowEnd'] === $liveWindowEnd
+    && $txCount($spId) === $liveTx + 250 && $svc->status($spId, $cid2)['windowEnd'] === $liveWindowEnd
+    && $svc->status($spId, $cid2)['revision'] === $liveRevision + 1, 'mid-batch live',
+    $liveRun + ['plannedEnd' => $liveWindowEnd, 'currentDay' => $limitNow(), 'elapsed' => $liveElapsed, 'expiries' => $liveExpiries]);
 $rewindTo($limitNow());
 $feed = [];
 
