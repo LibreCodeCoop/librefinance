@@ -22,8 +22,26 @@ import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
-import { cancelInvoice, createAllocationAttempts, financeApi, financeError } from '../services/api.js'
-import { ledgerLocale } from '../money.js'
+import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
+import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, normalizeInvoiceLine } from '../services/api.js'
+import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
+const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
+  components: false, discount: '', taxRuleIds: [], persisted: null })
+// Exact minor-unit discount at the workspace scale; empty and zero are zero.
+function discountPrecision() {
+  const context = resolveMoneyContext(w.space.value)
+  if (!context) throw new Error(t('librefinance', 'Amount outside the permitted limits.'))
+  return context.precision
+}
+const linePayloadOptions = {
+  // A zero unit price is valid for the server; postings stay positive-only.
+  parsePrice: price => parseContextMoney(price, w.space.value, [], { allowZero: true }),
+  parseDiscount: value => {
+    try { return parseMinorUnits(value, discountPrecision()) } catch (cause) {
+      throw Object.assign(cause instanceof Error ? cause : new Error(), { code: 'invalid_amount' })
+    }
+  },
+}
 import { formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
@@ -143,7 +161,7 @@ const allocated=ref(false)
 const form=ref({
   number:'',kind:creationKind.value,contactId:0,country:'',region:'',
   issueOn:today,dueOn:today,
-  lines:[{description:'',quantity:1,price:'',taxRuleId:0}],customFields:{},
+  lines:[newLine()],customFields:{},
 })
 const rule=ref({
   code:'',label:'',country:'',region:'',kind:'vat',rate:taxRatePlaceholder,
@@ -195,6 +213,19 @@ const editTaxChoices=computed(()=>{
   }
   return [...taxChoices.value,...missing]
 })
+// Rules selectable as components; a stored rule beyond the loaded page stays visible and selected.
+const componentRuleChoices=lines=>{
+  const options=taxes.value.map(rule=>({value:rule.id,label:rule.label+' ('+percentDisplay(rule.rate_bps)+')'}))
+  const known=new Set(options.map(option=>Number(option.value)))
+  for(const line of lines||[]){
+    for(const id of line.taxRuleIds||[]){
+      if(!known.has(Number(id))){known.add(Number(id));options.push({value:id,label:t('librefinance', 'Tax')+' #'+id})}
+    }
+  }
+  return options
+}
+const editComponentRules=computed(()=>componentRuleChoices(editForm.value?.lines))
+const createComponentRules=computed(()=>componentRuleChoices(form.value.lines))
 const ruleKinds=[
   {value:'vat',label:t('librefinance', 'VAT')},{value:'sales',label:t('librefinance', 'Sales tax')},
   {value:'withholding',label:t('librefinance', 'Withholding')},{value:'other',label:t('librefinance', 'Other tax')},
@@ -302,7 +333,7 @@ async function perform(task,notice) {
 }
 function addLine() {
   if(form.value.lines.length>=20){error.value=t('librefinance', 'Maximum of 20 invoice lines');return}
-  form.value.lines.push({description:'',quantity:1,price:'',taxRuleId:0})
+  form.value.lines.push(newLine())
 }
 async function create() {
   if(form.value.lines.some(line=>!line.description.trim()
@@ -312,11 +343,7 @@ async function create() {
     return
   }
   const successResult=await perform(async()=>{
-    const lines=form.value.lines.map(line=>({
-      description:line.description.trim(),quantity:Number(line.quantity),
-      unitPriceMinor:w.parseMoney(line.price),
-      taxRuleId:Number(line.taxRuleId)||null,
-    }))
+    const lines=form.value.lines.map(line=>buildInvoiceLinePayload(line,linePayloadOptions))
     await financeApi(current,activeId.value,'/invoices','POST',{
       number:form.value.number.trim(),kind:creationKind.value,
       contactId:Number(form.value.contactId),issueOn:form.value.issueOn,
@@ -331,7 +358,7 @@ async function create() {
     if (invoiceFilter.value !== 'all' && invoiceFilter.value !== creationKind.value)
       invoiceFilter.value = creationKind.value
     form.value={number:'',kind:creationKind.value,contactId:0,country:'',region:'',
-      issueOn:today,dueOn:today,lines:[{description:'',quantity:1,price:'',taxRuleId:0}],customFields:{}}
+      issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   }
 }
 async function createRule() {
@@ -459,10 +486,14 @@ const removeTarget=ref(null)
 const removeError=ref('')
 const removeStale=ref(false)
 const editPurchase=computed(()=>editTarget.value?.kind==='bill')
-// Lines using several tax components cannot round-trip through this form.
+// Legacy single-rule and component lines both round-trip through this form.
 const linesEditable=lines=>lines.length>0
-  &&lines.every(line=>!(line.tax_snapshot&&Array.isArray(line.tax_snapshot.components)))
 const chosenEditable=computed(()=>linesEditable(chosenLines.value))
+// Persisted lines as read-only form lines, so the detail shows the stored server amounts.
+const chosenComponentLines=computed(()=>chosenLines.value.map(line=>normalizeInvoiceLine(line,{
+  amountInput:minor=>w.amountInput(minor,chosen.value),
+  discountInput:minor=>formatMinorUnits(minor,resolveMoneyContext(w.space.value)?.precision??2),
+})))
 // Incremented whenever an edit session starts or ends so late responses can be discarded.
 let editSession=0
 function fillEdit(invoice,lines) {
@@ -470,8 +501,10 @@ function fillEdit(invoice,lines) {
   editForm.value={
     contactId:Number(invoice.contact_id)||0,country:invoice.country||'',region:invoice.region||'',
     issueOn:invoice.issue_on,dueOn:invoice.due_on,
-    lines:lines.map(line=>({description:line.description,quantity:line.quantity,
-      price:w.amountInput(Number(line.unit_price_minor),invoice),taxRuleId:line.tax_rule_id||0})),
+    lines:lines.map(line=>normalizeInvoiceLine(line,{
+      amountInput:minor=>w.amountInput(minor,invoice),
+      discountInput:minor=>formatMinorUnits(minor,discountPrecision()),
+    })),
     customFields:invoice.custom_fields||{},
   }
 }
@@ -489,7 +522,7 @@ function closeEdit() {
 }
 function addEditLine() {
   if(editForm.value.lines.length>=20){editError.value=t('librefinance', 'Maximum of 20 invoice lines');return}
-  editForm.value.lines.push({description:'',quantity:1,price:'',taxRuleId:0})
+  editForm.value.lines.push(newLine())
 }
 async function reloadEdit() {
   if(!editTarget.value||busy.value)return
@@ -505,7 +538,7 @@ async function reloadEdit() {
       closeEdit();await load();if(inSpace())error.value=draftErrorMessages().invoice_not_draft;return
     }
     if(!linesEditable(response.lines)){
-      closeEdit();await load();if(inSpace())error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');return
+      closeEdit();await load();if(inSpace())error.value=financeError(new Error());return
     }
     fillEdit(response.invoice,response.lines)
     editIssueValid.value=true;editDueValid.value=true
@@ -531,11 +564,7 @@ async function saveEdit() {
   const inSpace=()=>String(requestSpace)===String(activeId.value)
   const release=acquireBusy();editError.value='';success.value='';error.value=''
   try{
-    const lines=form.lines.map(line=>({
-      description:line.description.trim(),quantity:Number(line.quantity),
-      unitPriceMinor:w.parseMoney(line.price),
-      taxRuleId:Number(line.taxRuleId)||null,
-    }))
+    const lines=form.lines.map(line=>buildInvoiceLinePayload(line,linePayloadOptions))
     const submitted={
       expectedVersion,contactId:Number(form.contactId),
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
@@ -722,7 +751,7 @@ function selectCreationKind(value) {
   if (!['invoice','bill'].includes(value)) return
   creationKind.value=value
   form.value={number:'',kind:value,contactId:0,country:'',region:'',
-    issueOn:today,dueOn:today,lines:[{description:'',quantity:1,price:'',taxRuleId:0}],customFields:{}}
+     issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   creationStep.value='details'
 }
 watch(() => flow?.newDetailed.value, requested => {
@@ -901,8 +930,14 @@ function openLinkedObligation() {
           <NcTextField v-model="line.quantity" :label="t('librefinance', 'Quantity')" type="number" required />
           <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal"
             :placeholder="amountPlaceholder" required />
-          <LfSelect :id="'lf-invoice-tax-'+index" v-model="line.taxRuleId"
+          <LfSelect v-if="!line.components" :id="'lf-invoice-tax-'+index" v-model="line.taxRuleId"
             :label="t('librefinance', 'Tax')" :options="taxChoices" />
+          <InvoiceTaxComponents v-model="form.lines[index]" :index="index"
+            :id-prefix="'lf-invoice-line-'+index" :rule-options="createComponentRules"
+            :disabled="busy||!writable" :format-amount="minor=>money(minor)" />
+          <NcButton v-if="taxNext" variant="tertiary" :disabled="busy" @click="more('tax')">
+            {{ t('librefinance', 'Load more rules') }}
+          </NcButton>
           <NcButton variant="tertiary" :disabled="form.lines.length===1"
             @click="form.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
         </div>
@@ -927,7 +962,7 @@ function openLinkedObligation() {
         <NcButton v-if="editStale" variant="secondary" :disabled="busy" @click="reloadEdit">
           {{ t('librefinance', 'Reload latest version') }}
         </NcButton>
-        <fieldset :disabled="busy" style="border:0;margin:0;padding:0;min-width:0">
+        <fieldset :disabled="busy||!writable" style="border:0;margin:0;padding:0;min-width:0">
         <h3>{{editTarget.number}}</h3>
         <div class="lf-form-grid">
           <LfSelect id="lf-edit-contact" v-model="editForm.contactId" :options="editContactChoices"
@@ -947,8 +982,11 @@ function openLinkedObligation() {
           <NcTextField v-model="line.quantity" :label="t('librefinance', 'Quantity')" type="number" required />
           <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal"
             :placeholder="amountPlaceholder" required />
-          <LfSelect :id="'lf-edit-tax-'+index" v-model="line.taxRuleId"
+          <LfSelect v-if="!line.components" :id="'lf-edit-tax-'+index" v-model="line.taxRuleId"
             :label="t('librefinance', 'Tax')" :options="editTaxChoices" />
+          <InvoiceTaxComponents v-model="editForm.lines[index]" :index="index"
+            :id-prefix="'lf-edit-line-'+index" :rule-options="editComponentRules"
+            :disabled="busy||!writable" :format-amount="minor=>money(minor,editTarget)" />
           <NcButton v-if="taxNext" variant="tertiary" :disabled="busy" @click="more('tax')">
             {{ t('librefinance', 'Load more rules') }}
           </NcButton>
@@ -963,7 +1001,7 @@ function openLinkedObligation() {
         </fieldset>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="closeEdit">{{ t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton variant="primary" type="submit" :disabled="busy||editStale">{{ t('librefinance', 'Save changes') }}</NcButton>
+          <NcButton variant="primary" type="submit" :disabled="busy||editStale||!writable">{{ t('librefinance', 'Save changes') }}</NcButton>
         </div>
       </form>
     </NcDialog>
@@ -1042,6 +1080,9 @@ function openLinkedObligation() {
         <ul v-if="chosenLines.length" class="lf-muted">
           <li v-for="(line,index) in chosenLines" :key="line.id||index">
             {{line.description}} — {{ t('librefinance', 'Quantity') }}: {{line.quantity}}
+            <InvoiceTaxComponents v-if="chosenComponentLines[index]?.persisted" readonly
+              :model-value="chosenComponentLines[index]" :index="index"
+              :format-amount="minor=>money(minor, chosen)" />
           </li>
         </ul>
         <div class="lf-kpis">
@@ -1057,10 +1098,7 @@ function openLinkedObligation() {
         <NcButton v-if="manager&&chosen.status==='draft'" variant="primary"
           :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
         <template v-if="writable&&chosen.status==='draft'">
-          <NcNoteCard v-if="!chosenEditable" type="info">
-            {{ t('librefinance', 'This draft uses several tax components and cannot be edited here.') }}
-          </NcNoteCard>
-          <NcButton v-else variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
+          <NcButton v-if="chosenEditable" variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
             {{ t('librefinance', 'Edit draft') }}
           </NcButton>
           <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">
