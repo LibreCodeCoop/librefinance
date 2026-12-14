@@ -946,6 +946,40 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('contacts/lbad/field_missing:name', self::codes($mapped, 'layout_unqualified'));
     }
 
+    public function testContactProfileIsMappedThroughContactProfileAndAbsentFieldsStayAbsent(): void {
+        $layout = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
+            'money' => [], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.contact.v1', 'name' => 'Vendor ' . $id,
+                'contact_kind' => 'vendor'] + $fields];
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [
+            $layout('full', ['contact_person' => 'Pessoa Sintética', 'phone' => '+55 21 0000-0000',
+                'website' => 'https://example.invalid', 'billing_line1' => 'Rua Exemplo',
+                'billing_postal_code' => '00123-000', 'billing_country' => 'BR',
+                'shipping_city' => 'Lisboa', 'shipping_country' => 'PT']),
+            $layout('plain', []),
+            self::contact('observed', ['phone' => '123', 'billing_city' => 'Rio']),
+            self::contact('bad-url', ['website' => 'ftp://example.invalid']),
+            self::contact('bad-country', ['shipping_country' => 'ZZ']),
+        ]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['full', 'observed', 'plain'], self::sourceIds($mapped, 'contacts'));
+        $rows = array_column(json_decode($mapped['batches'][0]['json'], true)['contacts'], null, 'sourceId');
+        self::assertSame('Pessoa Sintética', $rows['full']['contactPerson']);
+        self::assertSame(['line1' => 'Rua Exemplo', 'postalCode' => '00123-000', 'country' => 'BR'],
+            $rows['full']['billingAddress']);
+        self::assertSame(['city' => 'Lisboa', 'country' => 'PT'], $rows['full']['shippingAddress']);
+        self::assertSame('123', $rows['observed']['phone']);
+        self::assertNull($rows['observed']['shippingAddress']);
+        self::assertNull($rows['observed']['billingAddress']['country'] ?? null);
+        foreach (['contactPerson', 'phone', 'website', 'billingAddress', 'shippingAddress'] as $key) {
+            self::assertArrayNotHasKey($key, $rows['plain']);
+        }
+        $fields = self::codes($mapped, 'unqualified_field');
+        self::assertContains('contacts/bad-url/website', $fields);
+        self::assertContains('contacts/bad-country/shipping_country', $fields);
+    }
+
     public function testDiscardedObservedFieldsOfLayoutRecordsStayVisibleByNameOnly(): void {
         $layout = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1',
             'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,

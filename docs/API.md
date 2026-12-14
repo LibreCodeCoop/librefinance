@@ -1543,6 +1543,17 @@ snapshots. Apply requires the exact returned preview hash and explicit
 confirmation. Existing mapped records remain idempotent, source conflicts
 are rejected, and bank movements are not posted to the ledger automatically.
 
+A `contacts[]` row may also carry the optional contact profile keys
+`contactPerson`, `phone`, `website`, `billingAddress` and `shippingAddress`
+(address: line1, line2, city, region, postalCode, country), validated by the
+same rules as `POST /spaces/{spaceId}/contacts`. Absent keys stay absent and
+are never inferred or copied between addresses. The profile is written when
+the contact is created and is returned in the preview `records[].profile` and
+included in the replay fingerprint. An identical replay is skipped; a changed
+profile for an already mapped contact is a `source_record_changed` conflict and
+the existing contact is not modified. An invalid field returns
+`invalid_import_contact`. Batches without profile keys behave as before.
+
 Akaunting API client, remote connection setup, credentials, direct
 extraction and full migration are not part of this PR. Source mapping
 and historical reconciliation will be implemented separately.

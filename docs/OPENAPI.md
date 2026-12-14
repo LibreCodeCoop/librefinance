@@ -341,6 +341,11 @@ mesmas operações, sem rota nova: os tipos LibreFinanceImportCoverage,
 LibreFinanceImportMappingRecord (campo opcional `unmappedFields`) e
 LibreFinanceImportReport ganham o tipo `bill`, e os rótulos 409
 (`import_bill_total_mismatch`, `import_bill_status_review`) vêm do controller.
+O perfil de contato histórico (#434) reutiliza as mesmas operações, sem rota nova:
+`LibreFinanceImportRecord` ganha o campo opcional `profile`
+(`LibreFinanceImportContactProfile`, com `LibreFinanceImportContactAddress`)
+em lib/ResponseDefinitions.php. O corpo `batch` continua um objeto genérico; a
+regeneração do OpenAPI é feita somente pelo extrator oficial.
 Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
 
 ## Provedores de origem de importação

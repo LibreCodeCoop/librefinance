@@ -972,10 +972,28 @@ namespace OCA\LibreFinance;
  *     note: string,
  * }
  *
+ * @psalm-type LibreFinanceImportContactAddress = array{
+ *     line1?: string,
+ *     line2?: string,
+ *     city?: string,
+ *     region?: string,
+ *     postalCode?: string,
+ *     country?: string,
+ * }
+ *
+ * @psalm-type LibreFinanceImportContactProfile = array{
+ *     contactPerson?: string,
+ *     phone?: string,
+ *     website?: string,
+ *     billingAddress?: LibreFinanceImportContactAddress,
+ *     shippingAddress?: LibreFinanceImportContactAddress,
+ * }
+ *
  * @psalm-type LibreFinanceImportRecord = array{
  *     kind: string,
  *     sourceId: string,
  *     status: string,
+ *     profile?: LibreFinanceImportContactProfile,
  * }
  *
  * @psalm-type LibreFinanceImportIssue = array{
