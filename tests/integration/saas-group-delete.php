@@ -200,3 +200,6 @@ try {
     }
 }
 echo 'ALL CHECKS PASSED: ', $checks, PHP_EOL;
+// Attribution marker; reached only after every assertion above passed.
+echo 'RESULT|saas-group-delete|database=', $db->getDatabaseProvider(true),
+    '|status=passed', PHP_EOL;

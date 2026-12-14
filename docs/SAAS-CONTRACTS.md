@@ -422,14 +422,52 @@ means no log line was supplied, and is not a failure or a pass.
 | run `49103372905` | SQLite | not observed | not observed | not observed | not observed | not recorded here |
 | run `49103372905` | MariaDB | not observed | not observed | not observed | not observed | not recorded here |
 | run `49103372905` | PostgreSQL | not observed | not observed | not observed | not observed | not recorded here |
+| `5798e3eb16445ab05fd748eaba93abae440ee885`, run `49210182864` | SQLite | observed (0.18.38 -> 0.18.40, source `6c828473`) | observed, byte-equal | observed | not observed (literal RESULT line not supplied) | success, job `151387827159` |
+| `5798e3eb16445ab05fd748eaba93abae440ee885`, run `49210182864` | MariaDB | observed (0.18.38 -> 0.18.40, source `6c828473`) | observed, byte-equal | observed | not observed (literal RESULT line not supplied) | success, job `151387827288` |
+| `5798e3eb16445ab05fd748eaba93abae440ee885`, run `49210182864` | PostgreSQL | observed (0.18.38 -> 0.18.40, source `6c828473`) | observed, byte-equal | observed | not observed (literal RESULT line not supplied) | success, job `151387827265` |
+| `5798e3eb16445ab05fd748eaba93abae440ee885`, run `49210182864` | MySQL | observed (0.18.38 -> 0.18.40, source `6c828473`) | observed, byte-equal | observed | not observed (literal RESULT line not supplied) | success, job `151387827292` |
 
-Remaining gaps: the per-case log lines of run `49103372905` on SQLite, MariaDB
-and PostgreSQL (postseed, `post_saas` snapshot, postverify, the
-`RESULT|upgrade-saas-seed-postverify` marker, the `RESULT|upgrade-post-saas-summary`
-line with `intermediate_phase=yes`, and the
-`RESULT|saas-lifecycle-provisioning-concurrency` line) have not been supplied, so
-no PASS is written for them; no manual accessibility approval was performed and
-none is claimed; only synthetic data is used.
+For run `49210182864` the chained upgrade (`tests/ci/upgrade-import.sh`,
+scenario `saas_chained_upgrade`) and the legacy snapshot comparison
+(`tests/ci/upgrade-saas-snapshot.php`, scenario `saas_legacy_upgrade`, phases
+`before` and `after`, exact row comparison) were reported `observed_pass` by
+the coordinator receipt on all four engines. The literal
+`RESULT|upgrade-saas-seed-postverify` and `RESULT|upgrade-post-saas-summary`
+lines were not individually supplied; they remain "not observed" and are not
+inferred from the phase-level result.
+
+Observed suite assertion counts for run `49210182864` (revision `5798e3eb`),
+as reported by the coordinator receipt:
+
+| Job (engine, extensions) | `saas-policy` | `saas-lifecycle` | `saas-group-delete` | `saas-native-subadmin` | `saas-access` |
+| --- | --- | --- | --- | --- | --- |
+| PostgreSQL, with extensions (`151387827187`) | 18 | 24 | 18 | 146 (fiscal draft cases ran) | 422 |
+| SQLite, with extensions (`151387827261`) | 18 | 24 | 18 | 146 (ran) | 422 |
+| SQLite, without extensions (`151387827304`) | 18 | 24 | 18 | 133 (fiscal draft cases `not_run`) | 394 |
+| MariaDB, with extensions (`151387827739`) | 18 | 24 | 18 | 146 (ran) | 422 |
+| MySQL, with extensions (`151387827793`) | 18 | 24 | 18 | 146 (ran) | 422 |
+
+`saas-policy` provenance scenario: 19 assertions on every job above. The
+schema checks (`check-saas-schema`, `-policy-schema`, `-workspace-schema`,
+`-grant-revision-schema`, `-external-schema`) were `observed_pass` on SQLite
+(with and without extensions), PostgreSQL, MySQL and MariaDB.
+
+The suites that cover the acceptance areas are `saas-lifecycle.php`
+(suspension, recovery, provisioning concurrency), `saas-group-delete.php`
+(group deletion; its exact completion and assertion count are attributed above,
+and chained postverify verifies the deletion), `saas-native-subadmin.php` and
+`saas-access.php` (including invitation expiration). Individual per-case
+`RESULT|...` lines were not supplied and are not claimed.
+
+Remaining gaps on the integrated revision `5798e3eb`: no `tests/ci/smoke.sh`
+domain run, PHPUnit run or browser case was supplied for this revision; the
+fiscal draft cases were `not_run` in the SQLite job without extensions; the
+chained upgrade stays at the intermediate `6c828473` (0.18.38) because no later
+post-SaaS source revision exists; no historicalFinding inventory for PRs 426
+and 441 was supplied, so no finding-specific check was made; manual
+accessibility review has not been performed and no accessibility approval is
+claimed; only synthetic data is used. The CI run of the commit carrying this
+document has not happened yet and is not claimed.
 
 Open points (recorded, not resolved by this change; owned by the coordinator):
 independent review, REUSE/SPDX result, signed DCO on the new commit, and closure
@@ -636,12 +674,18 @@ the governance epic is not declared complete.
 
 Real gaps identified, stated separately from the pending evidence:
 
-1. The chained post-SaaS path uses the intermediate `6c828473` (0.18.38) and is
-   authored; its per-engine execution lines are not observed (see the matrix in
-   the post-SaaS qualification). Recorded upgrade and restore evidence for run
-   `72a05697` covers only the pre-SaaS source `192bfb0b`.
-2. Per-case server-side PHP lines (including fiscal draft cases 3f and 3g) are
-   unattributed for this revision (`72a05697`).
+1. The chained post-SaaS path uses the intermediate `6c828473` (0.18.38 ->
+   0.18.40). On the integrated revision `5798e3eb` (run `49210182864`) it was
+   `observed_pass` on SQLite, MariaDB, PostgreSQL and MySQL (postseed,
+   byte-equal `post_saas` snapshot, postverify). The literal per-engine
+   `RESULT|upgrade-...` lines were not supplied. No later post-SaaS source
+   revision exists, so the chain cannot go beyond the intermediate.
+2. Per-case `RESULT|...` lines are unattributed for the integrated revision
+   `5798e3eb`; suite-level assertion counts are recorded above. No
+   `tests/ci/smoke.sh` domain run, PHPUnit run or browser case was supplied for
+   it, and the fiscal draft cases (3f and 3g) were `not_run` in the SQLite job
+   without extensions. No historicalFinding inventory for PRs 426 and 441 was
+   supplied. No accessibility approval is claimed.
 3. Manual accessibility and usability review has not been performed.
 
 Integrated pull requests of the governance work (source review marked pending

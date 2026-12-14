@@ -301,6 +301,10 @@ try {
                 && ($g['environmentId'] ?? '') === $id)) === 1);
     $t->check('suspended tenant cannot be activated', $b,
         'POST', '/saas/v1/environments/' . $id . '/provision', null, 423);
+    // Attribution marker; reached only after the suspension assertions above passed.
+    echo 'RESULT|saas-lifecycle-suspension|database=',
+        \OC::$server->get(\OCP\IDBConnection::class)->getDatabaseProvider(true),
+        '|status=passed', PHP_EOL;
     $t->check('delegated group administrator cannot recover suspended group', $b,
         'POST', '/saas/v1/admin/groups/' . $gid . '/recover',
         ['reasonCode' => 'group_admin_restored'], 403);
@@ -336,6 +340,9 @@ try {
         && ($recoveryEvent['actor_uid'] ?? null) === 'synthetictestadmin'
         && ($recoveryEvent['subject_type'] ?? null) === 'recovery_reason'
         && ($recoveryEvent['subject_id'] ?? null) === 'group_admin_restored');
+    // Attribution marker; reached only after the recovery assertions above passed.
+    echo 'RESULT|saas-lifecycle-recovery|database=', $db->getDatabaseProvider(true),
+        '|status=passed', PHP_EOL;
     $t->check('qualified delegated group admin reactivates recovered tenant', $b,
         'POST', '/saas/v1/environments/' . $id . '/provision', null, 200,
         static fn(array $r): bool => ($r['environment']['state'] ?? '') === 'active'

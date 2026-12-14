@@ -992,6 +992,10 @@ try {
             ($r['status'] ?? null) === 'revoked' && ($r['revision'] ?? null) === 10);
     instanceCheck('revoked expired invitation still grants no journal access',
         'GET', '/spaces/' . $spaceA . '/journals', null, 404);
+    // Attribution marker; reached only after EXPIRY-01..06 passed.
+    echo 'RESULT|saas-access-invitation-expiry|database=',
+        \OC::$server->get(\OCP\IDBConnection::class)->getDatabaseProvider(true),
+        '|status=passed', PHP_EOL;
     instanceCheck('restore default-deny after pending-expiry fixture',
         'DELETE', '/saas/v1/admin/policies/externalSharing.enabled?expectedRevision=9',
         null, 200, static fn(array $r): bool =>
