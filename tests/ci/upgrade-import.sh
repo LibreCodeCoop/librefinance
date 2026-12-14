@@ -330,7 +330,7 @@ if [ "$saas_flow" = yes ]; then
   fi
   post_action postverify
   printf '%s\n' "$post_out" | grep -Fxq 'RESULT|upgrade-saas-seed-postverify|status=passed'
-  echo "RESULT|upgrade-post-saas-summary|engine=${LF_TEST_DATABASE:-unknown}|phases=postseed,byte-equal-post_saas-snapshot,postverify|marker=RESULT|upgrade-saas-seed-postverify|status=passed"
+  echo "RESULT|upgrade-post-saas-summary|engine=${LF_TEST_DATABASE:-unknown}|intermediate_phase=${chained}|phases=postseed,byte-equal-post_saas-snapshot,postverify|marker=RESULT|upgrade-saas-seed-postverify|status=passed"
   if [ "$chained" = yes ]; then
     echo "RESULT|upgrade-chain-summary|engine=$LF_TEST_DATABASE|from=$intermediate_version|to=$target_version|commit=$intermediate_commit|status=passed"
     echo 'ALL CHECKS PASSED: chained post-SaaS upgrade, suspension, recovery, group deletion and invitation expiry'

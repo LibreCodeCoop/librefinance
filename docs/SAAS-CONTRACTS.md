@@ -169,23 +169,46 @@ a pass.
 | 3e | Stale selected context | Server side, `saas-access.php`: N05 context cases ("N05 dual-grant actor cannot read B in A context", "N05 dual-grant actor cannot write B in A context", "dual-grant actor can read B in B context") cover a mismatched selection for an authorized workspace; "stale A context: ..." cases (added by #154, after "A2 revocation preserves B viewer access in A1") cover a revoked grant under the selected context A: revoked A2 read and write 404, still authorized A1 200, A2 journal unchanged for its owner. N07/N08 cover revocation without a selected context. Server-side enforcement is verified in source by the named N05 and "stale A context" cases above. The `integrated` job sets `LF_RUN_PLAYWRIGHT=0`. Client-side: the frontend cases in `tests/frontend/finance-request-context.test.mjs` are authored and run by the `Core API and frontend contracts` job (`143929157175`), which succeeded in CI run 47011184385; no per-test frontend result was observed beyond that job-level success. Browser: the `Chromium browser / 2/3` job (`143929157313`) of CI run 47011184385 executed 19 governance browser cases, recorded in the checkpoint below, including `tests/e2e/saas-finance-request-context.spec.mjs:7`, "native environment selection binds finance requests during a delayed workspace load". Only the cases listed in the checkpoint are claimed as passed; a skip, if reported anywhere, is not a pass. The local Chromium run in the checkpoint is not CI evidence | server side verified in source; frontend job-level success only; browser case **verified, with browser attribution from CI job `143929157313` of run 47011184385** |
 | 3f | Optional fiscal draft: ownership, policy | `saas-access.php` (when `LF_WITH_EXTENSIONS=1`), authored cases: "SaaS financial owner stages a non-fiscal draft linked to A1", "environment administrator has no implicit fiscal draft read", "environment administrator has no implicit fiscal draft write", "instance administrator has no implicit fiscal draft read", "workspace restriction denies even own fiscal draft read", "workspace cannot override environment fiscal restriction", "viewer cannot stage a new fiscal draft", "N05 optional fiscal draft API denies B in A context", "optional fiscal draft API accepts B in B context", "revoked A1 viewer denied direct fiscal route" | wired; job-level success only: the installed-Nextcloud + NFS-e draft app jobs (sqlite, mariadb, pgsql) of CI run 47011184385 on `f079dd7f253a963283611c568c34cf8970a89b41` succeeded, but no per-case fiscal draft line was observed and no fiscal case is claimed as a named pass. `.github/workflows/finance-integration.yml` sets `LF_NFSE_SOURCE`; `tests/ci/smoke.sh:82-88` defaults `LF_WITH_EXTENSIONS` to 0 and sets it to 1 when `LF_NFSE_SOURCE` is set. A skip is never a pass |
 | 3g | Optional fiscal draft under suspension and group removal | `saas-native-subadmin.php`, gated on `LF_WITH_EXTENSIONS=1`: list and create 404 for suspended A and removed owner, B drafts functional, recovery restores the same draft list | wired; job-level success only: the sqlite, mariadb and pgsql installed jobs of CI run 47011184385 on `f079dd7f253a963283611c568c34cf8970a89b41` succeeded through the `LF_NFSE_SOURCE` / `LF_WITH_EXTENSIONS=1` path as 3f; no per-case fiscal draft line was observed and none is claimed as a named pass. A skip is never a pass |
-| 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | Historical (pinned pre-SaaS source `192bfb0b`): `tests/ci/upgrade-saas-seed.php` seeds balances and `tests/ci/upgrade-saas-snapshot.php` compares every historical row of the core tables (`$coreTables`: IDs, grants in `lf_members`/`lf_group_grants`, accounts, journals, postings, companies), requires populated expected counts (`$expectedCounts`, lines 17-34), asserts the legacy viewer member and group grant IDs (`legacy_grant_ids`, lines 84-100) and, in the `after` phase, requires empty tables: SaaS ownership tables (`lf_environment_spaces`, `lf_saas_company_workspaces`, `lf_environments`, lines 101-106), origin identities (`lfi_origin_identities`, lines 107-111) and fiscal periods (`lf_fiscal_years`, `lf_fiscal_periods`, lines 112-117). Fresh: `check-saas-*-schema.php` | verified in source for the supported historical path, pre-SaaS source `192bfb0b`, which the upgrade-import job runs for pgsql, sqlite and mariadb with `LF_UPGRADE_SCENARIO=saas`. The pre-SaaS source has no SaaS tables, so no populated SaaS rows are required. Wired in the three Preserve historic Import app data jobs (pgsql `143929156886`, sqlite `143929157373`, mariadb `143929157399`) of CI run 47011184385 on `f079dd7f253a963283611c568c34cf8970a89b41` (job-level success; per-case lines not observed). No SaaS rows exist before the SaaS tables; legacy IDs, grants, balances and `pending_review` flags are preserved and the SaaS tables stay empty after the upgrade. No post-SaaS source revision or migration is identified or allocated |
+| 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | Historical (pinned pre-SaaS source `192bfb0b`): `tests/ci/upgrade-saas-seed.php` seeds balances and `tests/ci/upgrade-saas-snapshot.php` compares every historical row of the core tables (`$coreTables`: IDs, grants in `lf_members`/`lf_group_grants`, accounts, journals, postings, companies), requires populated expected counts (`$expectedCounts`, lines 17-34), asserts the legacy viewer member and group grant IDs (`legacy_grant_ids`, lines 84-100) and, in the `after` phase, requires empty tables: SaaS ownership tables (`lf_environment_spaces`, `lf_saas_company_workspaces`, `lf_environments`, lines 101-106), origin identities (`lfi_origin_identities`, lines 107-111) and fiscal periods (`lf_fiscal_years`, `lf_fiscal_periods`, lines 112-117). Fresh: `check-saas-*-schema.php` | verified in source for the supported historical path, pre-SaaS source `192bfb0b`, which the upgrade-import job runs for pgsql, sqlite and mariadb with `LF_UPGRADE_SCENARIO=saas`. The pre-SaaS source has no SaaS tables, so no populated SaaS rows are required. Wired in the three Preserve historic Import app data jobs (pgsql `143929156886`, sqlite `143929157373`, mariadb `143929157399`) of CI run 47011184385 on `f079dd7f253a963283611c568c34cf8970a89b41` (job-level success; per-case lines not observed). No SaaS rows exist before the SaaS tables; legacy IDs, grants, balances and `pending_review` flags are preserved and the SaaS tables stay empty after the upgrade. Chained path (distinct from the historical one): the same job supplies `LF_UPGRADE_INTERMEDIATE_SOURCE` (`.github/workflows/finance-integration.yml:256`, checkout of `6c828473b763f92f62229097a13bb019d00fe0a6`, version 0.18.38), so `tests/ci/upgrade-import.sh:211-229` pins that SaaS-capable intermediate, requires a strictly earlier version than the target and checks `installed_version` (line 246); `postseed`, the byte-equal `post_saas:` snapshot and `postverify` run at lines 269-333. Execution of the chained path in CI is not observed: see the matrix below |
 | 5 | Versioned handoff; close conditions | This section | published; open points are listed in the evidence checkpoint below |
 
-Upgrade criterion. The pinned pre-SaaS source `192bfb0b` has no SaaS tables, so
-populating SaaS rows before upgrade is impossible and not required.
-`upgrade-saas-seed.php` and `upgrade-saas-snapshot.php` already assert that IDs,
-balances, journals, grants (member and group viewer), companies including the
-inactive one, and the logo are preserved; the ambiguous book stays
-`pending_review`; and the post-upgrade SaaS tables stay empty, so no ownership
-is inferred and nothing is split or reassigned. A post-SaaS historical upgrade
-would need a concrete supported source revision and a later migration; none is
-identified or allocated. The post-SaaS phase of `tests/ci/upgrade-import.sh`
-(`postseed`, byte-equal `post_saas:` snapshot, `postverify` with the
-`RESULT|upgrade-saas-seed-postverify|status=passed` marker) runs a second
-`occ upgrade` on the same source: a restart/idempotency rehearsal, not a version
-upgrade. Because no post-SaaS migration exists, a chained post-SaaS version
-upgrade remains an open gap.
+Upgrade criterion. Two distinct paths are covered by `tests/ci/upgrade-import.sh`.
+
+1. Historical pre-SaaS path (source `192bfb0b`). That source has no SaaS tables,
+   so populating SaaS rows before upgrade is impossible and not required.
+   `upgrade-saas-seed.php` and `upgrade-saas-snapshot.php` assert that IDs,
+   balances, journals, grants (member and group viewer), companies including the
+   inactive one, and the logo are preserved; the ambiguous book stays
+   `pending_review`; and the SaaS tables stay empty and byte-equal after the
+   upgrade, so no ownership is inferred and nothing is split or reassigned.
+2. Chained post-SaaS path through the real SaaS-capable intermediate 0.18.38 at
+   `6c828473b763f92f62229097a13bb019d00fe0a6` (`upgrade-import.sh:211-229`, which
+   requires a strictly earlier version than the target, and line 246, which checks
+   `installed_version` when `LF_UPGRADE_INTERMEDIATE_SOURCE` is set). On that
+   schema, `postseed` seeds suspended, recovered, group-deleted and
+   pending-expired-invitation governance data; the byte-equal `post_saas:`
+   snapshot is taken before and after the upgrade to the target; `postverify`
+   then runs (lines 269-333) and the `RESULT|upgrade-saas-seed-postverify|status=passed`
+   marker is required. The existing workflow supplies
+   `LF_UPGRADE_INTERMEDIATE_SOURCE` in the `Verify legacy accounting rows and
+   grants survive SaaS upgrade` step (`.github/workflows/finance-integration.yml:243-258`).
+   Whether that step ran with a passing result for a given revision is a matter for
+   the matrix below, not for this source reading.
+
+Without the intermediate checkout the post-SaaS phase is explicitly a same-source
+restart/idempotency rehearsal (`upgrade-import.sh:329`) and must not be reported as
+a version transition. The summary line is
+`RESULT|upgrade-post-saas-summary|engine=<engine>|intermediate_phase=<yes|no>|...`,
+so a chained run (`yes`) can be told apart from a rehearsal (`no`).
+
+Attribution of the cases (authored assertions, not execution records):
+provisioning concurrency is `tests/integration/saas-lifecycle.php:231`,
+"parallel provisioning leaves exactly one active environment, one
+environment.activated audit entry and no implicit environment-spaces row"; after it
+the suite prints `RESULT|saas-lifecycle-provisioning-concurrency|database=<engine>|status=passed`.
+Invitation expiry is `tests/integration/saas-access.php:972-992` (`EXPIRY-01` 409
+`invitation_expired`, `EXPIRY-02` no journal access, `EXPIRY-03` omitted from the
+recipient list, `EXPIRY-05`/`EXPIRY-06` still listed to and revocable by the owner).
 
 Multi-workspace evidence reviewers should read (not repeated elsewhere):
 `saas-access.php` "A grants B operator in A2 while B remains viewer in A1",
@@ -378,7 +401,7 @@ Post-SaaS qualification (issue #420, authored; not an execution record):
   environment, one `environment.activated` audit entry and no implicit environment-spaces row,
   since those rows exist only after workspace creation), suspension/recovery
   (`saas-lifecycle.php`) and group deletion (`saas-group-delete.php`) are not duplicated.
-- Chained post-SaaS version upgrade: the existing upgrade CI now pins the
+- Chained post-SaaS version upgrade (the existing workflow supplies `LF_UPGRADE_INTERMEDIATE_SOURCE`, see the upgrade criterion above): the existing upgrade CI pins the
   SaaS-capable 0.18.38 revision `6c828473b763f92f62229097a13bb019d00fe0a6`,
   seeds populated governance data, then upgrades to the current app version
   (including migration 004400). The runner verifies installed versions,
@@ -388,16 +411,25 @@ Post-SaaS qualification (issue #420, authored; not an execution record):
   must pass the existing full schema checks. These are authored checks, not
   execution evidence. No manual accessibility approval is claimed.
 
-| Revision (SHA) | Engine | PASS | FAIL |
-| --- | --- | --- | --- |
-| not executed | SQLite | not executed | not executed |
-| not executed | MariaDB | not executed | not executed |
-| not executed | PostgreSQL | not executed | not executed |
+Revision/engine matrix. Only evidence that exists is entered; "not observed"
+means no log line was supplied, and is not a failure or a pass.
 
-Remaining gaps: the authored real chained upgrade has not yet been qualified
-on SQLite, MariaDB or PostgreSQL; no run of the new phase or case is recorded here
-(the coordinator must fill the matrix from real CI runs); no manual accessibility approval was
-performed and none is claimed; only synthetic data is used.
+| Revision (SHA) / run | Engine | postseed | `post_saas` snapshot | postverify | `RESULT\|upgrade-saas-seed-postverify\|status=passed` | Job-level result |
+| --- | --- | --- | --- | --- | --- | --- |
+| `f079dd7f253a963283611c568c34cf8970a89b41`, run `47011184385` | SQLite | not observed | not observed | not observed | not observed | success (job-level only) |
+| `f079dd7f253a963283611c568c34cf8970a89b41`, run `47011184385` | MariaDB | not observed | not observed | not observed | not observed | success (job-level only) |
+| `f079dd7f253a963283611c568c34cf8970a89b41`, run `47011184385` | PostgreSQL | not observed | not observed | not observed | not observed | success (job-level only) |
+| run `49103372905` | SQLite | not observed | not observed | not observed | not observed | not recorded here |
+| run `49103372905` | MariaDB | not observed | not observed | not observed | not observed | not recorded here |
+| run `49103372905` | PostgreSQL | not observed | not observed | not observed | not observed | not recorded here |
+
+Remaining gaps: the per-case log lines of run `49103372905` on SQLite, MariaDB
+and PostgreSQL (postseed, `post_saas` snapshot, postverify, the
+`RESULT|upgrade-saas-seed-postverify` marker, the `RESULT|upgrade-post-saas-summary`
+line with `intermediate_phase=yes`, and the
+`RESULT|saas-lifecycle-provisioning-concurrency` line) have not been supplied, so
+no PASS is written for them; no manual accessibility approval was performed and
+none is claimed; only synthetic data is used.
 
 Open points (recorded, not resolved by this change; owned by the coordinator):
 independent review, REUSE/SPDX result, signed DCO on the new commit, and closure
@@ -604,8 +636,10 @@ the governance epic is not declared complete.
 
 Real gaps identified, stated separately from the pending evidence:
 
-1. No post-SaaS historical upgrade source revision or migration is identified;
-   upgrade and restore evidence covers only the pre-SaaS source `192bfb0b`.
+1. The chained post-SaaS path uses the intermediate `6c828473` (0.18.38) and is
+   authored; its per-engine execution lines are not observed (see the matrix in
+   the post-SaaS qualification). Recorded upgrade and restore evidence for run
+   `72a05697` covers only the pre-SaaS source `192bfb0b`.
 2. Per-case server-side PHP lines (including fiscal draft cases 3f and 3g) are
    unattributed for this revision (`72a05697`).
 3. Manual accessibility and usability review has not been performed.

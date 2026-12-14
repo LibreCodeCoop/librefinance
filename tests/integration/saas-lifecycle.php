@@ -232,6 +232,11 @@ try {
         $activeEnvironments === 1
         && $countRows('lf_environment_audit') === 1
         && $countRows('lf_environment_spaces') === 0);
+    // Engine-tagged attribution marker; only reached when the assertion above passed
+    // (syntheticCheck throws otherwise). Same RESULT|<case>|database=...|status=passed
+    // shape as the other integration suites.
+    echo 'RESULT|saas-lifecycle-provisioning-concurrency|database=', $pdb->getDatabaseProvider(true),
+        '|status=passed', PHP_EOL;
 
     $t->check('delegated administrator can discover own active environment', $b,
         'GET', '/saas/v1/environments', null, 200,
