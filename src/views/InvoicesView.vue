@@ -935,6 +935,9 @@ function openLinkedObligation() {
           <InvoiceTaxComponents v-model="form.lines[index]" :index="index"
             :id-prefix="'lf-invoice-line-'+index" :rule-options="createComponentRules"
             :disabled="busy||!writable" :format-amount="minor=>money(minor)" />
+          <NcButton v-if="taxNext" variant="tertiary" :disabled="busy" @click="more('tax')">
+            {{ t('librefinance', 'Load more rules') }}
+          </NcButton>
           <NcButton variant="tertiary" :disabled="form.lines.length===1"
             @click="form.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
         </div>
