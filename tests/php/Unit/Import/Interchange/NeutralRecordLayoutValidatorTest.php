@@ -157,6 +157,28 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         self::assertStringNotContainsString('artifacts', self::wire($result['records']['items']));
     }
 
+    public function testContactProfileFieldsQualifyOnlyWhenWellFormedAndStayOptional(): void {
+        $contact = static fn(string $id, array $extra): array => self::rec($id, 'master_data',
+            'librefinance.neutral.contact.v1', ['name' => 'Synthetic ' . $id, 'contact_kind' => 'customer'] + $extra);
+        $result = self::go(['A' => ['contacts' => [
+            $contact('full', ['contact_person' => 'Pessoa Sintética', 'phone' => '+55 21 0000-0000',
+                'website' => 'https://example.invalid', 'billing_line1' => 'Rua Exemplo', 'billing_postal_code' => '00123-000',
+                'billing_country' => 'BR', 'shipping_city' => 'Lisboa', 'shipping_country' => 'PT']),
+            $contact('legacy', []),
+            $contact('lower-country', ['billing_country' => 'br']),
+            $contact('long-phone', ['phone' => str_repeat('1', 61)]),
+            $contact('padded', ['contact_person' => ' padded ']),
+            $contact('control', ['shipping_line1' => "a\nb"]),
+            $contact('typed', ['billing_city' => 12]),
+        ]]]);
+        self::assertTrue(self::item($result, 'A/contacts/full')['qualified']);
+        self::assertSame('PT', self::item($result, 'A/contacts/full')['values']['shipping_country']);
+        self::assertTrue(self::item($result, 'A/contacts/legacy')['qualified']);
+        foreach (['lower-country', 'long-phone', 'padded', 'control', 'typed'] as $id) {
+            self::assertFalse(self::item($result, 'A/contacts/' . $id)['qualified'], $id);
+        }
+    }
+
     public function testDefaultInspectIsUnchangedByTheOption(): void {
         [$manifest, $chunks] = self::bundle(self::resources());
         $validator = new BundleValidator();

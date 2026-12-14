@@ -76,6 +76,40 @@ final class ContactProfile {
         return $columns;
     }
 
+    /**
+     * Validate with patch() and return the canonical input shape for create-only
+     * callers (import): only present, non-null values, in a fixed key order.
+     * Nothing is inferred or copied between billing and shipping.
+     *
+     * @return array<string,mixed>
+     */
+    public static function normalize(array $profile): array {
+        $columns = array_filter(self::patch($profile), static fn($v): bool => $v !== null);
+        $out = [];
+        foreach (self::FIELDS as $key => [$column]) {
+            if (isset($columns[$column])) {
+                $out[$key] = $columns[$column];
+            }
+        }
+        foreach (self::ADDRESSES as $key => $prefix) {
+            $address = [];
+            foreach (self::ADDRESS_FIELDS as $field => [$column]) {
+                if (isset($columns[$prefix . $column])) {
+                    $address[$field] = $columns[$prefix . $column];
+                }
+            }
+            if ($address !== []) {
+                $out[$key] = $address;
+            }
+        }
+        return $out;
+    }
+
+    /** @return list<string> */
+    public static function keys(): array {
+        return [...array_keys(self::FIELDS), ...array_keys(self::ADDRESSES)];
+    }
+
     /** Return the same shape for a legacy contact and a populated contact. */
     public static function fromRow(array $row): array {
         $profile = [];

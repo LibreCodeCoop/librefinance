@@ -164,9 +164,9 @@ class FinanceApi {
     }
 
     public function importContact(int $spaceId, string $moduleId, string $name,
-        string $kind, ?string $email, ?string $taxId): array {
+        string $kind, ?string $email, ?string $taxId, array $profile = []): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
-        return $this->catalog->createContact($spaceId, $name, $kind, $email, $taxId);
+        return $this->catalog->createContact($spaceId, $name, $kind, $email, $taxId, [], $profile);
     }
 
     /**
