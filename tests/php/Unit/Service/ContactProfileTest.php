@@ -42,6 +42,23 @@ final class ContactProfileTest extends TestCase {
         self::assertSame('00123-000', $row['billing_postal_code']);
     }
 
+    public function testNormalizeKeepsOnlyPresentValuesWithoutInference(): void {
+        self::assertSame([], ContactProfile::normalize([]));
+        self::assertSame([], ContactProfile::normalize(['phone' => null, 'billingAddress' => null]));
+        self::assertSame(
+            ['phone' => '0', 'billingAddress' => ['city' => 'Rio', 'postalCode' => '00123-000']],
+            ContactProfile::normalize(['billingAddress' => ['postalCode' => '00123-000', 'city' => 'Rio'],
+                'shippingAddress' => [], 'phone' => '0']),
+        );
+        self::assertContains('shippingAddress', ContactProfile::keys());
+    }
+
+    public function testNormalizeRejectsInvalidThroughPatch(): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('invalid_contact_profile');
+        ContactProfile::normalize(['billingAddress' => ['country' => 'br']]);
+    }
+
     public static function invalidProfiles(): array {
         return [
             'unknown field' => [['taxId' => 'not identity']],

@@ -5560,4 +5560,90 @@ $t->checkModule('no source was activated by the preview', $a, $app, 'GET',
     static fn(array $v): bool => array_sum(array_column($v['kinds'], 'mapped')) === 0
         && ($v['sourceInventoryVerified'] ?? null) === false);
 
+// Historical contact profile (#434): complete profile, invalid fields, workspace access, replays.
+$cpWorkspace = $t->check('create isolated contact profile import workspace', $a, 'POST', '/spaces', [
+    'name' => 'Synthetic contact profile import', 'kind' => 'organization', 'currency' => 'BRL',
+], 201);
+$cpBase = '/spaces/' . (int)$cpWorkspace['id'];
+$cpProfile = ['contactPerson' => 'Pessoa Sintética', 'phone' => '+55 (21) 0000-0000',
+    'website' => 'https://example.invalid/contact',
+    'billingAddress' => ['line1' => 'Rua Exemplo, 12', 'line2' => null, 'city' => 'São José',
+        'region' => 'RJ', 'postalCode' => '00123-000', 'country' => 'BR'],
+    'shippingAddress' => ['line1' => 'Synthetic street', 'city' => 'Lisboa',
+        'postalCode' => '0000-000', 'country' => 'PT']];
+$cpBatch = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => 'profile-' . $tag],
+    'contacts' => [
+        ['sourceId' => 'cp-1', 'name' => 'Synthetic profile customer', 'kind' => 'customer',
+            'email' => null, 'taxId' => null] + $cpProfile,
+        ['sourceId' => 'cp-2', 'name' => 'Synthetic legacy customer', 'kind' => 'vendor',
+            'email' => null, 'taxId' => null],
+    ],
+    'categories' => [],
+];
+$cpRequest = ['exportJson' => json_encode($cpBatch, JSON_THROW_ON_ERROR)];
+$t->checkModule('another user cannot preview a contact profile import', $b, $app, 'POST',
+    $cpBase . '/preview', $cpRequest, 404);
+foreach ([
+    'invalid website scheme' => ['website' => 'javascript:alert(1)'],
+    'invalid country' => ['billingAddress' => ['country' => 'br']],
+    'unknown address field' => ['shippingAddress' => ['regionCode' => 'R']],
+    'oversized phone' => ['phone' => str_repeat('1', 61)],
+] as $cpLabel => $cpBad) {
+    $cpInvalid = $cpBatch;
+    $cpInvalid['contacts'][0] = array_replace($cpInvalid['contacts'][0], $cpBad);
+    $t->checkModule('invalid contact profile is rejected: ' . $cpLabel, $a, $app, 'POST',
+        $cpBase . '/preview', ['exportJson' => json_encode($cpInvalid, JSON_THROW_ON_ERROR)], 422);
+}
+$cpPreview = $t->checkModule('preview shows the contact profile without writing', $a, $app, 'POST',
+    $cpBase . '/preview', $cpRequest, 200, static function (array $v) use ($cpProfile): bool {
+        $rows = array_values(array_filter($v['records'] ?? [], static fn(array $r): bool => $r['kind'] === 'contact'));
+        $profiles = array_column($rows, 'profile', 'sourceId');
+        return ($v['ready'] ?? false) === true && count($rows) === 2
+            && ($profiles['cp-1']['billingAddress']['country'] ?? null) === 'BR'
+            && ($profiles['cp-1']['shippingAddress']['country'] ?? null) === 'PT'
+            && !array_key_exists('line2', $profiles['cp-1']['billingAddress'])
+            && !array_key_exists('cp-2', $profiles)
+            && $profiles['cp-1']['contactPerson'] === $cpProfile['contactPerson'];
+    });
+$t->check('contact profile preview left contacts unmodified', $a, 'GET', $cpBase . '/contacts',
+    null, 200, static fn(array $v): bool => $v['contacts'] === []);
+$t->checkModule('contact profile import writes the complete profile', $a, $app, 'POST',
+    $cpBase . '/import', $cpRequest + ['previewHash' => $cpPreview['previewHash'], 'confirmed' => true],
+    200, static fn(array $v): bool => ($v['created'] ?? null) === 2 && ($v['skipped'] ?? null) === 0);
+$t->check('imported contacts carry the profile; absent fields stay absent', $a, 'GET', $cpBase . '/contacts',
+    null, 200, static function (array $v) use ($cpProfile): bool {
+        $byName = array_column($v['contacts'] ?? [], null, 'name');
+        $p = $byName['Synthetic profile customer']['profile'] ?? null;
+        $legacy = $byName['Synthetic legacy customer']['profile'] ?? null;
+        return is_array($p) && is_array($legacy)
+            && $p['contactPerson'] === $cpProfile['contactPerson']
+            && $p['phone'] === $cpProfile['phone'] && $p['website'] === $cpProfile['website']
+            && $p['billingAddress']['postalCode'] === '00123-000'
+            && $p['billingAddress']['line2'] === null
+            && $p['shippingAddress']['line1'] === 'Synthetic street'
+            && $p['shippingAddress']['region'] === null
+            && $legacy['phone'] === null && $legacy['billingAddress']['country'] === null
+            && $legacy['shippingAddress']['city'] === null;
+    });
+$t->checkModule('identical contact profile replay is idempotent', $a, $app, 'POST',
+    $cpBase . '/import', $cpRequest + ['previewHash' => $cpPreview['previewHash'], 'confirmed' => true],
+    200, static fn(array $v): bool => ($v['created'] ?? null) === 0 && ($v['skipped'] ?? null) === 2);
+$cpConflict = $cpBatch;
+$cpConflict['contacts'][0]['phone'] = '+55 (21) 9999-9999';
+$cpConflictRequest = ['exportJson' => json_encode($cpConflict, JSON_THROW_ON_ERROR)];
+$cpConflictPreview = $t->checkModule('conflicting contact profile replay is a visible conflict', $a, $app,
+    'POST', $cpBase . '/preview', $cpConflictRequest, 200, static fn(array $v): bool =>
+        ($v['ready'] ?? true) === false && ($v['counts']['conflict'] ?? null) === 1
+        && count(array_filter($v['issues'] ?? [], static fn(array $i): bool =>
+            $i['sourceId'] === 'cp-1' && $i['reason'] === 'source_record_changed')) === 1);
+$t->checkModule('conflicting contact profile replay cannot be applied', $a, $app, 'POST',
+    $cpBase . '/import', $cpConflictRequest + ['previewHash' => $cpConflictPreview['previewHash'],
+        'confirmed' => true], 409);
+$t->check('conflicting replay left the existing contact unchanged', $a, 'GET', $cpBase . '/contacts',
+    null, 200, static fn(array $v): bool =>
+        (array_column($v['contacts'] ?? [], null, 'name')['Synthetic profile customer']['profile']['phone'] ?? null)
+            === '+55 (21) 0000-0000' && count($v['contacts']) === 2);
+
 $t->finish();

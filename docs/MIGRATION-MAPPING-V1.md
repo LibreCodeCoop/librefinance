@@ -681,7 +681,7 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | Neutral resource | Layout ID | Destination row | Required facts |
 | --- | --- | --- | --- |
 | accounts | `librefinance.neutral.account.v1` | `accounts[]` | `code`, `name`, `account_kind` bank/cash, `enabled` (required boolean), `balance_as_of` date; money `opening_balance`, `current_balance` (signed); optional `bank_name`, `number` |
-| contacts | `librefinance.neutral.contact.v1` | `contacts[]` | `name`, `contact_kind` customer/vendor/both; optional `email`, `tax_id` |
+| contacts | `librefinance.neutral.contact.v1` | `contacts[]` | `name`, `contact_kind` customer/vendor/both; optional `email`, `tax_id`, `contact_person`, `phone`, `website`, `billing_*`, `shipping_*` (line1, line2, city, region, postal_code, country) |
 | categories | `librefinance.neutral.category.v1` | `categories[]` | `code`, `name`, `category_kind` income/expense; optional `account_code`, one `parent_category` reference |
 | items | `librefinance.neutral.item.v1` | `items[]` | `sku`, `name`, `item_kind` product/service, `enabled` (required boolean); money `unit_price`; optional `sale_price`, `purchase_price`, `description`, `unit_code`, `unit_label` |
 | tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
@@ -828,7 +828,7 @@ record and is returned as its own diagnostic. Absent money is never zero.
 
 | Resource | Required `fields.observed` | Money roles | References |
 | --- | --- | --- | --- |
-| contacts | `name`, `kind` (customer, vendor, both); optional `email`, `tax_id` | none | none |
+| contacts | `name`, `kind` (customer, vendor, both); optional `email`, `tax_id`, `contact_person`, `phone`, `website`, `billing_*`, `shipping_*` | none | none |
 | categories | `code`, `name`, `kind` (income, expense); optional `account_code` | none | optional `reference` role `parent_category` (resource categories) |
 | accounts (layout records carry `enabled` as a required explicit boolean `fields.enabled`; an explicit `false` is valid and preserved, and an absent value is withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
 | items (layout records carry `enabled` the same way: required explicit boolean `fields.enabled`, `false` valid and preserved, absence withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
@@ -928,6 +928,28 @@ ContactProfileTest and contact-profile integration fixture exercise a distinct
 billing/shipping pair, missing values, similar names, partial changes,
 archive and preserved issued evidence. A source-specific adapter remains
 out of scope.
+
+Import of the profile (normalized and staged): a normalized `contacts[]` row
+accepts the optional keys contactPerson, phone, website, billingAddress and
+shippingAddress, validated only by `ContactProfile::patch`. A neutral
+`librefinance.neutral.contact.v1` record carries them as optional flat text
+fields `contact_person`, `phone`, `website`, `billing_line1`, `billing_line2`,
+`billing_city`, `billing_region`, `billing_postal_code`, `billing_country`
+and the same `shipping_*` fields (country is ISO alpha-2 upper case). Absent
+fields stay absent; nothing is inferred and billing is never copied to
+shipping. The profile is written only when the contact is created. Only the
+normalized dry-run and preview show it, as `records[].profile`. The neutral
+review and plan do not display the profile; they bind it through the content
+hashes. The profile is part of the replay fingerprint: an identical replay is
+idempotent (skipped) and a conflicting replay is rejected as
+`source_record_changed` and never overwrites the existing contact. Batches
+without profile fields keep their previous fingerprint. A neutral batch that
+was already committed without a profile conflicts on replay with a source that
+now carries one, and the existing contact is never overwritten. An invalid
+profile field is `invalid_import_contact` (normalized) or an
+`unqualified_field`/`layout_unqualified` diagnostic (neutral). In the neutral
+flow an invalid optional profile field withholds that contact, and any
+documents that depend on it, until the source bundle is corrected.
 
 ### Posting dimension allocation mapping and conformance fixtures (v1)
 

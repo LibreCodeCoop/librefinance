@@ -55,7 +55,10 @@ final class NeutralBundleImportService {
     private const MAX_TAX_RULES_PER_LINE = 10;
     private const KNOWN = [
         'accounts' => ['code', 'name', 'kind', 'enabled', 'bank_name', 'number', 'balance_as_of'],
-        'contacts' => ['name', 'kind', 'email', 'tax_id'],
+        'contacts' => ['name', 'kind', 'email', 'tax_id', 'contact_person', 'phone', 'website',
+            'billing_line1', 'billing_line2', 'billing_city', 'billing_region', 'billing_postal_code',
+            'billing_country', 'shipping_line1', 'shipping_line2', 'shipping_city', 'shipping_region',
+            'shipping_postal_code', 'shipping_country'],
         'categories' => ['code', 'name', 'kind', 'account_code'],
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
@@ -2143,11 +2146,44 @@ final class NeutralBundleImportService {
                 $bad('tax_id');
             }
         }
+        // Optional profile: only present fields, through the one ContactProfile validator.
+        $profileInput = [];
+        foreach (['contact_person' => 'contactPerson', 'phone' => 'phone', 'website' => 'website'] as $field => $key) {
+            if (array_key_exists($field, $o) && $o[$field] !== null) {
+                $profileInput[$key] = $o[$field];
+            }
+        }
+        foreach (['billing' => 'billingAddress', 'shipping' => 'shippingAddress'] as $prefix => $key) {
+            foreach (['line1' => 'line1', 'line2' => 'line2', 'city' => 'city', 'region' => 'region',
+                'postal_code' => 'postalCode', 'country' => 'country'] as $field => $part) {
+                if (array_key_exists($prefix . '_' . $field, $o) && $o[$prefix . '_' . $field] !== null) {
+                    $profileInput[$key][$part] = $o[$prefix . '_' . $field];
+                }
+            }
+        }
+        $profile = [];
+        try {
+            $profile = ContactProfile::normalize($profileInput);
+        } catch (\DomainException) {
+            foreach (array_keys($o) as $field) {
+                if (preg_match('/^(contact_person|phone|website|billing_.+|shipping_.+)$/D', (string)$field) === 1) {
+                    $bad((string)$field);
+                }
+            }
+            $ok = false;
+        }
         if (!$ok) {
             return null;
         }
         return ['sourceId' => (string)$r['id'], 'name' => $name, 'kind' => $kind,
-            'email' => $email, 'taxId' => $taxId];
+            'email' => $email, 'taxId' => $taxId,
+            ...($profile === [] ? [] : [
+                'contactPerson' => $profile['contactPerson'] ?? null,
+                'phone' => $profile['phone'] ?? null,
+                'website' => $profile['website'] ?? null,
+                'billingAddress' => $profile['billingAddress'] ?? null,
+                'shippingAddress' => $profile['shippingAddress'] ?? null,
+            ])];
     }
 
     /**

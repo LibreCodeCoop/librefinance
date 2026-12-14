@@ -640,7 +640,8 @@ final class ImportService {
                     continue;
                 }
                 $target = $this->finance->importContact($spaceId, self::MODULE,
-                    $row['name'], $row['kind'], $row['email'], $row['taxId']);
+                    $row['name'], $row['kind'], $row['email'], $row['taxId'],
+                    $row['profile'] ?? []);
                 $this->record($spaceId, $batch, 'contact', $row, (int)$target['id']);
                 ++$created;
             }
@@ -854,7 +855,8 @@ final class ImportService {
                     $id = $this->createAccountRow($spaceId, $row);
                 } elseif ($kind === 'contact') {
                     $target = $this->finance->importContact($spaceId, self::MODULE,
-                        $row['name'], $row['kind'], $row['email'], $row['taxId']);
+                        $row['name'], $row['kind'], $row['email'], $row['taxId'],
+                        $row['profile'] ?? []);
                     $id = (int)$target['id'];
                 } elseif ($kind === 'item') {
                     $id = $this->createItemRow($spaceId, $row);
@@ -1548,7 +1550,8 @@ final class ImportService {
         $codes = [];
         foreach ($contacts as $row) {
             if (!is_array($row) || array_is_list($row)
-                || !self::onlyKeys($row, ['sourceId', 'name', 'kind', 'email', 'taxId'])
+                || !self::onlyKeys($row, ['sourceId', 'name', 'kind', 'email', 'taxId',
+                    ...ContactProfile::keys()])
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !is_string($row['name'] ?? null)
                 || trim($row['name']) === '' || mb_strlen(trim($row['name'])) > 150
@@ -1566,9 +1569,17 @@ final class ImportService {
                 || ($taxId !== null && !preg_match('~^[A-Za-z0-9./-]+$~', $taxId))) {
                 throw new DomainException('invalid_import_contact');
             }
+            try {
+                $profile = ContactProfile::normalize(
+                    array_intersect_key($row, array_flip(ContactProfile::keys())));
+            } catch (DomainException) {
+                throw new DomainException('invalid_import_contact');
+            }
             $normalizedContacts[] = [
                 'sourceId' => $id, 'name' => trim($row['name']),
                 'kind' => $row['kind'], 'email' => $email, 'taxId' => $taxId,
+                // Present only with data, so legacy batches keep their replay hash.
+                ...($profile === [] ? [] : ['profile' => $profile]),
             ];
         }
         foreach ($categories as $row) {
@@ -2477,7 +2488,8 @@ final class ImportService {
                     }
                 }
                 ++$counts[$status];
-                $records[] = ['kind' => $kind, 'sourceId' => $sourceId, 'status' => $status];
+                $records[] = ['kind' => $kind, 'sourceId' => $sourceId, 'status' => $status,
+                    ...($kind === 'contact' && isset($row['profile']) ? ['profile' => $row['profile']] : [])];
             }
         }
 
