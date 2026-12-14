@@ -195,9 +195,14 @@ final class StagedImportService {
                 $taxIds = [];
                 $after = 0;
                 $inactive = 0;
+                $examined = 0;
                 do {
-                    $page = $this->staging->children($space, $capture, $lineRes, $resource, $id, $after);
+                    // Inactive history also consumes the dependency scan budget.
+                    // Never offer an active subset until all children are examined.
+                    $page = $this->staging->children($space, $capture, $lineRes, $resource, $id, $after,
+                        min(50, self::GROUP_ROWS - $examined));
                     foreach ($page['records'] as $line) {
+                        ++$examined;
                         if ($line['record']->state !== 'active') {
                             ++$inactive;
                             continue;
@@ -221,6 +226,9 @@ final class StagedImportService {
                         }
                     }
                     $after = $page['nextAfter'];
+                    if ($after !== null && $examined >= self::GROUP_ROWS) {
+                        throw new DomainException('capture_mapping_group_limit');
+                    }
                 } while ($after !== null);
                 if ($inactive > 0) {
                     $diagnostics[] = ['code' => 'capture_inactive_children', 'resource' => $resource,

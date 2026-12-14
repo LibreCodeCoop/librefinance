@@ -128,6 +128,8 @@ $recordedComponents = [
         'rate_bps' => 500, 'amount_minor' => 51],
 ];
 $records['invoices'] = [
+    $record('invoices', 'invoice-inactive-heavy', ['number' => 'STAGED INACTIVE HEAVY'] + $docFields,
+        [$ref('contacts', 'customer', 'customer')], $docMoney),
     $record('invoices', 'invoice-oversized', ['number' => 'STAGED OVERSIZED'] + $docFields,
         [$ref('contacts', 'customer', 'customer')], [$money('total', '19800'), $money('subtotal', '20000'),
             $money('tax', '0'), $money('paid', '0'), $money('withheld', '200')]),
@@ -175,6 +177,13 @@ for ($i = 0; $i < 20; ++$i) {
         ['description' => 'Large atomic document', 'quantity' => '1', 'tax_evidence' => 'recorded_withholding',
             'recorded_withholdings' => $parts], [$ref('invoices', 'invoice-oversized', 'invoice', 'parent')],
         [$money('unit_price', '1000'), $money('discount', '0')]);
+}
+$records['invoice_lines'][] = $record('invoice_lines', 'inactive-heavy-active', $lineFields,
+    [$ref('invoices', 'invoice-inactive-heavy', 'invoice', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney);
+// One active line plus 250 inactive children must never authorize a truncated group.
+for ($i = 0; $i < 250; ++$i) {
+    $records['invoice_lines'][] = $record('invoice_lines', 'inactive-heavy-' . $i, $lineFields,
+        [$ref('invoices', 'invoice-inactive-heavy', 'invoice', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney, 'deleted');
 }
 foreach (['invoice-retained', 'invoice-retained-bad', 'invoice-retained-duplicate'] as $parent) {
     $fields = ['description' => 'Synthetic recorded withholding', 'quantity' => '1',
@@ -230,8 +239,22 @@ try {
         && $wideReview['nextAfter'] !== null && $wideReview['nextAfter'] > 0
         && $wideReplay['mappingHash'] === $wideReview['mappingHash'] && $wideReplay['nextAfter'] === $wideReview['nextAfter'],
         'byte-safe staged page');
-    $large = $apply->review($space, $id, 'invoices', 0);
-    $largeAgain = $apply->review($space, $id, 'invoices', 0);
+    $heavy = $apply->review($space, $id, 'invoices', 0);
+    $heavyAgain = $apply->review($space, $id, 'invoices', 0);
+    $t->record('inactive child scan is bounded and never offers partial document',
+        $heavy['verified'] === 1 && $heavy['mapped'] === 0 && $heavy['withheld'] === 1
+        && $heavy['batchSha256'] === null && $heavy['nextAfter'] !== null && $heavy['nextAfter'] > 0
+        && in_array('capture_mapping_group_limit', array_column($heavy['diagnostics'], 'detail'), true)
+        && $heavyAgain['mappingHash'] === $heavy['mappingHash'], 'inactive child limit');
+    if ($heavy['mapped'] !== 0) throw new RuntimeException('inactive child group improperly offered');
+    try {
+        $apply->plan($space, $id, 'invoices', 0, $heavy['mappingHash']);
+        $t->record('inactive-heavy group cannot be planned', false, 'unexpected plan');
+    } catch (DomainException $e) {
+        $t->record('inactive-heavy group cannot be planned', $e->getMessage() === 'capture_page_no_mapping', $e->getMessage());
+    }
+    $large = $apply->review($space, $id, 'invoices', $heavy['nextAfter']);
+    $largeAgain = $apply->review($space, $id, 'invoices', $heavy['nextAfter']);
     $t->record('oversized first document is withheld with an advancing repeatable cursor',
         $large['verified'] === 1 && $large['mapped'] === 0 && $large['withheld'] === 1
         && $large['batchSha256'] === null && $large['nextAfter'] !== null && $large['nextAfter'] > 0
@@ -239,7 +262,7 @@ try {
         && $largeAgain['mappingHash'] === $large['mappingHash'] && $largeAgain['nextAfter'] === $large['nextAfter'],
         'oversized group withheld');
     try {
-        $apply->plan($space, $id, 'invoices', 0, $large['mappingHash']);
+        $apply->plan($space, $id, 'invoices', $heavy['nextAfter'], $large['mappingHash']);
         $t->record('oversized group cannot be planned', false, 'unexpected plan');
     } catch (DomainException $e) {
         $t->record('oversized group cannot be planned', $e->getMessage() === 'capture_page_no_mapping', $e->getMessage());
@@ -271,7 +294,7 @@ try {
         } while ($after !== null);
     }
     $expected = ['accounts' => [3, 1], 'contacts' => [52, 52], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [5, 2]];
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [6, 2]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
