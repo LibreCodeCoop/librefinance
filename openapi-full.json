@@ -5434,6 +5434,49 @@
                     }
                 }
             },
+            "ImportContactAddress": {
+                "type": "object",
+                "properties": {
+                    "line1": {
+                        "type": "string"
+                    },
+                    "line2": {
+                        "type": "string"
+                    },
+                    "city": {
+                        "type": "string"
+                    },
+                    "region": {
+                        "type": "string"
+                    },
+                    "postalCode": {
+                        "type": "string"
+                    },
+                    "country": {
+                        "type": "string"
+                    }
+                }
+            },
+            "ImportContactProfile": {
+                "type": "object",
+                "properties": {
+                    "contactPerson": {
+                        "type": "string"
+                    },
+                    "phone": {
+                        "type": "string"
+                    },
+                    "website": {
+                        "type": "string"
+                    },
+                    "billingAddress": {
+                        "$ref": "#/components/schemas/ImportContactAddress"
+                    },
+                    "shippingAddress": {
+                        "$ref": "#/components/schemas/ImportContactAddress"
+                    }
+                }
+            },
             "ImportCoverage": {
                 "type": "object",
                 "required": [
@@ -5934,6 +5977,9 @@
                     },
                     "status": {
                         "type": "string"
+                    },
+                    "profile": {
+                        "$ref": "#/components/schemas/ImportContactProfile"
                     }
                 }
             },

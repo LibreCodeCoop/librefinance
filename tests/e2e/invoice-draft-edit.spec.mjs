@@ -227,3 +227,40 @@ test('draft editor round-trips line discounts and several tax components with se
   await expect(detail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
   await expect(detail.getByRole('button', { name: 'Remover rascunho' })).toHaveCount(0)
 })
+
+test('draft editor saves a component draft with a zero-priced line unchanged', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const contact = await request('POST', '/contacts', 201, { name: 'Synthetic customer', kind: 'both' })
+  const created = await request('POST', '/invoices', 201, { number: 'CMP-ZERO', kind: 'invoice',
+    contactId: contact.id, issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'GB',
+    lines: [
+      { description: 'Synthetic free item', quantity: 1, unitPriceMinor: 0, discountMinor: 0, taxRuleIds: [] },
+      { description: 'Synthetic paid item', quantity: 1, unitPriceMinor: 10000, discountMinor: 0, taxRuleIds: [] },
+    ] })
+
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await page.getByRole('row').filter({ hasText: 'CMP-ZERO' }).getByRole('button', { name: 'Detalhes' }).click()
+  const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await detail.getByRole('button', { name: 'Editar rascunho' }).click()
+  const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
+  const put = page.waitForRequest(item => item.method() === 'PUT' && item.url().endsWith('/invoices/' + created.id))
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  const body = (await put).postDataJSON()
+  expect(body.lines.map(item => item.unitPriceMinor)).toEqual([0, 10000])
+  await expect(page.getByRole('status').filter({ hasText: 'Rascunho atualizado.' })).toBeVisible()
+  const saved = await request('GET', '/invoices/' + created.id, 200)
+  expect(saved.lines.map(item => item.unit_price_minor)).toEqual([0, 10000])
+  expect(saved.invoice.total_minor).toBe(10000)
+})

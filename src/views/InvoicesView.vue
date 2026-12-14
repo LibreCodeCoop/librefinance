@@ -24,7 +24,7 @@ import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, normalizeInvoiceLine } from '../services/api.js'
-import { formatMinorUnits, ledgerLocale, parseMinorUnits, resolveMoneyContext } from '../money.js'
+import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
   components: false, discount: '', taxRuleIds: [], persisted: null })
 // Exact minor-unit discount at the workspace scale; empty and zero are zero.
@@ -34,7 +34,8 @@ function discountPrecision() {
   return context.precision
 }
 const linePayloadOptions = {
-  parsePrice: price => w.parseMoney(price),
+  // A zero unit price is valid for the server; postings stay positive-only.
+  parsePrice: price => parseContextMoney(price, w.space.value, [], { allowZero: true }),
   parseDiscount: value => {
     try { return parseMinorUnits(value, discountPrecision()) } catch (cause) {
       throw Object.assign(cause instanceof Error ? cause : new Error(), { code: 'invalid_amount' })

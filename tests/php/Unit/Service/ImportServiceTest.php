@@ -306,6 +306,41 @@ final class ImportServiceTest extends TestCase {
         }
     }
 
+    /** @return array<string,mixed> */
+    private function parseContacts(array $contacts): array {
+        return $this->call('parse', json_encode(['format' => 'librefinance.normalized.v1',
+            'source' => ['system' => 'generic', 'companyId' => 'synthetic'],
+            'contacts' => $contacts, 'categories' => []], JSON_THROW_ON_ERROR));
+    }
+
+    private static function contactRow(array $over = []): array {
+        return [...['sourceId' => 'c-1', 'name' => 'Synthetic contact', 'kind' => 'customer'], ...$over];
+    }
+
+    public function testContactProfileIsNormalizedAndLegacyRowsKeepTheirShape(): void {
+        $legacy = $this->parseContacts([self::contactRow()])['contacts'][0];
+        self::assertArrayNotHasKey('profile', $legacy);
+        self::assertSame(['sourceId', 'name', 'kind', 'email', 'taxId'], array_keys($legacy));
+        $row = $this->parseContacts([self::contactRow([
+            'contactPerson' => 'Pessoa Sintética', 'billingAddress' => ['postalCode' => '00123-000', 'country' => 'BR'],
+            'shippingAddress' => null, 'phone' => null])])['contacts'][0];
+        self::assertSame(['contactPerson' => 'Pessoa Sintética',
+            'billingAddress' => ['postalCode' => '00123-000', 'country' => 'BR']], $row['profile']);
+        self::assertArrayNotHasKey('shippingAddress', $row['profile']);
+    }
+
+    public function testInvalidContactProfileIsRejectedWithStableError(): void {
+        foreach ([['website' => 'ftp://example.invalid'], ['billingAddress' => ['country' => 'br']],
+            ['phone' => 12], ['shippingAddress' => ['bogus' => 'x']], ['billingAddress' => 'Rua']] as $bad) {
+            try {
+                $this->parseContacts([self::contactRow($bad)]);
+                self::fail('Expected rejection');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_contact', $e->getMessage());
+            }
+        }
+    }
+
     public function testBindingIsAnOptionalTrailingHookOfPlanAndApplyOnly(): void {
         // Existing callers (no binding) keep their exact plan hash and behavior.
         foreach (['mappingPlan', 'apply'] as $name) {

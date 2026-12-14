@@ -675,8 +675,10 @@ export function financeError(error) {
   if (status === 422 && code === 'invalid_discount') {
     return t('librefinance', 'The discount must be zero or more and cannot exceed the line total.')
   }
-  if (status === 422 && ['invalid_tax_rule', 'unsupported_tax_combination', 'tax_rule_not_found',
-    'tax_jurisdiction_mismatch', 'tax_rule_not_effective'].includes(code)) {
+  // The server answers 404 for a missing rule id and 422 for the other rule codes.
+  if ((status === 422 && ['invalid_tax_rule', 'unsupported_tax_combination',
+    'tax_jurisdiction_mismatch', 'tax_rule_not_effective'].includes(code))
+    || (status === 404 && code === 'tax_rule_not_found')) {
     return t('librefinance', 'Review the selected tax and withholding rules for the document date and jurisdiction.')
   }
   if ([401, 403, 404].includes(status)) {
