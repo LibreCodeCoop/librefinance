@@ -78,6 +78,12 @@ Os três arquivos oficiais são regenerados apenas pelo nextcloud/openapi-extrac
 `tests/openapi/native-pilot.mjs` valida o contrato e falha com uma mensagem explícita
 de especificação desatualizada quando a operação não existe.
 
+O editor nativo de rascunhos com desconto exato e vários componentes de imposto (#444)
+não adiciona rotas nem tipos: usa `InvoiceController` (`POST`/`PUT` de faturas) e os tipos
+existentes `LibreFinanceInvoiceLineInput` (`taxRuleId?`, `taxRuleIds?`, `discountMinor?`),
+`LibreFinanceTaxSnapshot` e `LibreFinanceTaxComponent` em `lib/ResponseDefinitions.php`.
+Nenhum arquivo gerado é editado; o nextcloud/openapi-extractor segue como único gerador.
+
 A confirmação em lote de conciliação (#375) é a operação tipada
 `ReconciliationController::confirmBatch` (`POST .../reconciliation-matches/batch`),
 com os tipos `LibreFinanceReconciliationBatch*` em `lib/ResponseDefinitions.php`;

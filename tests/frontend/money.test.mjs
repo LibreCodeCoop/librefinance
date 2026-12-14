@@ -210,3 +210,88 @@ test('journal display uses all balanced functional legs regardless of order', ()
     assert.equal(journalDebitTotal(sample), null)
   }
 })
+
+test('line discounts parse as exact non-negative minor units', async () => {
+  const { parseMinorUnits } = await import('../../src/money.js')
+  assert.equal(parseMinorUnits('', 2), 0)
+  assert.equal(parseMinorUnits('  ', 2), 0)
+  assert.equal(parseMinorUnits('0', 2), 0)
+  assert.equal(parseMinorUnits('0,00', 2), 0)
+  assert.equal(parseMinorUnits('10,00', 2), 1000)
+  assert.equal(parseMinorUnits('0,01', 2), 1)
+  assert.equal(parseMinorUnits('1234', 0), 1234)
+  assert.equal(parseMinorUnits('0,001', 3), 1)
+  for (const [sample, precision] of [['-1', 2], ['-0,01', 2], ['1,999', 2], ['0,001', 2], ['1e3', 2],
+    ['abc', 2], ['1,5', 0], ['90000000000,01', 2]]) {
+    assert.throws(() => parseMinorUnits(sample, precision), Error, sample)
+  }
+  assert.throws(() => parseMinorUnits('1', 4), Error)
+})
+
+test('stored minor units format back to exact editable text', async () => {
+  const { formatMinorUnits, parseMinorUnits } = await import('../../src/money.js')
+  assert.equal(formatMinorUnits(1000, 2, 'en_US'), '10.00')
+  assert.equal(formatMinorUnits(1000, 2, 'pt_BR'), '10,00')
+  assert.equal(formatMinorUnits(0, 2, 'pt_BR'), '0,00')
+  assert.equal(formatMinorUnits(1, 3, 'en_US'), '0.001')
+  assert.equal(formatMinorUnits(1234, 0, 'en_US'), '1234')
+  assert.equal(formatMinorUnits(9000000000000, 2, 'pt_BR'), '90000000000,00')
+  for (const bad of [-1, 1.5, 9000000000001, '1.5', null, undefined, Number.MAX_SAFE_INTEGER + 2]) {
+    assert.equal(formatMinorUnits(bad, 2, 'pt_BR'), '')
+  }
+  for (const minor of [0, 1, 99, 100, 12345, 9000000000000]) {
+    assert.equal(parseMinorUnits(formatMinorUnits(minor, 2, 'pt_BR'), 2), minor)
+  }
+})
+
+test('invoice line payload and normalize helpers keep legacy and component shapes exact', async () => {
+  const { register } = await import('node:module')
+  const stubs = {
+    '@nextcloud/axios': 'export default () => Promise.reject(new Error("unused"))',
+    '@nextcloud/router': 'export const generateUrl = path => path',
+    '@nextcloud/l10n': 'export const t = (_, message) => message; export const getLocale = () => "en_US"',
+  }
+  register('data:text/javascript,' + encodeURIComponent(`
+    const stubs = ${JSON.stringify(stubs)}
+    export function resolve(specifier, context, nextResolve) {
+      if (Object.hasOwn(stubs, specifier)) {
+        return { url: 'data:text/javascript,' + encodeURIComponent(stubs[specifier]), shortCircuit: true }
+      }
+      return nextResolve(specifier, context)
+    }
+  `))
+  const { buildInvoiceLinePayload, normalizeInvoiceLine } = await import('../../src/services/api.js')
+  const options = { parsePrice: value => Number(value) * 100, parseDiscount: value => Number(value || 0) * 100 }
+  const legacy = { description: ' Service ', quantity: '2', price: '50', taxRuleId: '7',
+    components: false, discount: '', taxRuleIds: [], persisted: null }
+  assert.deepEqual(buildInvoiceLinePayload(legacy, options),
+    { description: 'Service', quantity: 2, unitPriceMinor: 5000, taxRuleId: 7 })
+  assert.deepEqual(buildInvoiceLinePayload({ ...legacy, taxRuleId: 0 }, options),
+    { description: 'Service', quantity: 2, unitPriceMinor: 5000, taxRuleId: null })
+  const component = { ...legacy, taxRuleId: 0, components: true, discount: '10', taxRuleIds: ['3', 4] }
+  assert.deepEqual(buildInvoiceLinePayload(component, options),
+    { description: 'Service', quantity: 2, unitPriceMinor: 5000, discountMinor: 1000, taxRuleIds: [3, 4] })
+  assert.equal('taxRuleId' in buildInvoiceLinePayload(component, options), false)
+  assert.deepEqual(buildInvoiceLinePayload({ ...component, discount: '', taxRuleIds: [] }, options).taxRuleIds, [])
+
+  const helpers = { amountInput: minor => String(minor), discountInput: minor => 'd' + minor }
+  const stored = normalizeInvoiceLine({ description: 'A', quantity: 1, unit_price_minor: 10000,
+    tax_rule_id: 9, tax_snapshot: { id: 9, code: 'VAT' }, base_minor: 10000 }, helpers)
+  assert.equal(stored.components, false)
+  assert.equal(stored.taxRuleId, 9)
+  assert.equal(stored.persisted, null)
+  const snapshot = { grossMinor: 10000, discountMinor: 1000, rules: [{ id: 3 }, { id: 4 }],
+    components: [{ ruleId: 3, amountMinor: 1800 }, { ruleId: 4, amountMinor: 450 }] }
+  const rich = normalizeInvoiceLine({ description: 'B', quantity: 1, unit_price_minor: 10000,
+    tax_rule_id: null, tax_snapshot: snapshot, base_minor: 9000 }, helpers)
+  assert.equal(rich.components, true)
+  assert.deepEqual(rich.taxRuleIds, [3, 4])
+  assert.equal(rich.discount, 'd1000')
+  assert.equal(rich.taxRuleId, 0)
+  assert.equal(rich.persisted.baseMinor, 9000)
+  assert.equal(rich.persisted.components.length, 2)
+  const empty = normalizeInvoiceLine({ description: 'C', quantity: 1, unit_price_minor: 1,
+    tax_snapshot: { grossMinor: 1, discountMinor: 0, rules: [], components: [] }, base_minor: 1 }, helpers)
+  assert.equal(empty.components, true)
+  assert.deepEqual(empty.taxRuleIds, [])
+})

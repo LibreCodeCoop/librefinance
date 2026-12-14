@@ -671,6 +671,14 @@ export function financeError(error) {
   if (syncMessage && [422, 429, 503].includes(status)) {
     return syncMessage
   }
+  // Closed invoice-line validation codes of the exact commercial calculation contract.
+  if (status === 422 && code === 'invalid_discount') {
+    return t('librefinance', 'The discount must be zero or more and cannot exceed the line total.')
+  }
+  if (status === 422 && ['invalid_tax_rule', 'unsupported_tax_combination', 'tax_rule_not_found',
+    'tax_jurisdiction_mismatch', 'tax_rule_not_effective'].includes(code)) {
+    return t('librefinance', 'Review the selected tax and withholding rules for the document date and jurisdiction.')
+  }
   if ([401, 403, 404].includes(status)) {
     return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')
   }
@@ -699,6 +707,50 @@ export function financeError(error) {
     return error.message
   }
   return t('librefinance', 'Financial operation failed')
+}
+
+/**
+ * Request body of one draft line. A line without components keeps the legacy
+ * single-rule payload unchanged; a component line sends exact minor-unit
+ * discountMinor and ordered taxRuleIds and never taxRuleId. No arithmetic.
+ */
+export function buildInvoiceLinePayload(line, { parsePrice, parseDiscount }) {
+  const base = {
+    description: line.description.trim(), quantity: Number(line.quantity),
+    unitPriceMinor: parsePrice(line.price),
+  }
+  if (!line.components) return { ...base, taxRuleId: Number(line.taxRuleId) || null }
+  return {
+    ...base, discountMinor: parseDiscount(line.discount),
+    taxRuleIds: (line.taxRuleIds || []).map(Number),
+  }
+}
+
+/**
+ * Editable form line from a persisted line. Component drafts keep every rule
+ * (in stored order) and the discount; persisted server amounts are carried
+ * read-only for display.
+ */
+export function normalizeInvoiceLine(line, { amountInput, discountInput }) {
+  const form = {
+    description: line.description, quantity: line.quantity,
+    price: amountInput(Number(line.unit_price_minor)), taxRuleId: line.tax_rule_id || 0,
+    components: false, discount: '', taxRuleIds: [], persisted: null,
+  }
+  const snapshot = line.tax_snapshot
+  if (!snapshot || !Array.isArray(snapshot.components)) return form
+  const fromComponents = snapshot.components.map(item => Number(item.ruleId))
+  const fromRules = Array.isArray(snapshot.rules) ? snapshot.rules.map(item => Number(item.id)) : []
+  const ids = (fromComponents.some(id => id > 0) ? fromComponents : fromRules)
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+  return {
+    ...form, taxRuleId: 0, components: true, taxRuleIds: ids,
+    discount: discountInput(Number(snapshot.discountMinor) || 0),
+    persisted: {
+      grossMinor: snapshot.grossMinor, discountMinor: snapshot.discountMinor,
+      baseMinor: line.base_minor, components: snapshot.components,
+    },
+  }
 }
 
 /**

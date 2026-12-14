@@ -37,6 +37,33 @@ export function toMinorUnits(value, precision = 2) {
 }
 
 
+/**
+ * Parse a non-negative exact minor-unit amount such as a line discount.
+ * Empty input and zero are an exact zero; negatives, malformed text and
+ * excess fraction digits are rejected, never rounded.
+ */
+export function parseMinorUnits(value, precision = 2) {
+  validatePrecision(precision)
+  const input = String(value ?? '').trim()
+  if (input === '') return 0
+  const zero = /^0(?:[.,](0{1,3}))?$/.exec(input)
+  if (zero && (zero[1]?.length ?? 0) <= precision) return 0
+  return toMinorUnits(input, precision)
+}
+
+/** Exact editable decimal text of non-negative stored minor units; '' when not representable. */
+export function formatMinorUnits(minor, precision = 2, locale = getLocale()) {
+  validatePrecision(precision)
+  const value = exactInteger(minor)
+  if (value === null || value < 0 || value > MAX_MINOR) return ''
+  const scale = 10 ** precision
+  const whole = String(Math.floor(value / scale))
+  if (precision === 0) return whole
+  const decimal = new Intl.NumberFormat(ledgerLocale(locale), { useGrouping: false }).formatToParts(1.1)
+    .find(part => part.type === 'decimal')?.value
+  return whole + (decimal === ',' ? ',' : '.') + String(value % scale).padStart(precision, '0')
+}
+
 /** Nextcloud locale, independent of the selected language and stored currency. */
 export function ledgerLocale(locale = getLocale()) {
   try {
