@@ -451,7 +451,9 @@ proprietário ainda pode revogá-lo e nenhum papel é concedido. O caso anterior
 
 Teste executor por critério (issue #420): suspensão, recuperação e exclusão de
 grupo: `tests/integration/saas-lifecycle.php` e
-`tests/integration/saas-group-delete.php`; concorrência de provisionamento:
+`tests/integration/saas-group-delete.php` (que imprime
+`RESULT|saas-group-delete|database=<motor>|status=passed` somente após todas as
+asserções); concorrência de provisionamento:
 `saas-lifecycle.php` (asserção de um ambiente ativo, uma entrada de auditoria
 `environment.activated` e nenhuma linha implícita de espaços, pois essas linhas só
 existem após a criação de um workspace); fase `postseed`/`postverify` e expiração de convite
@@ -476,6 +478,22 @@ observado" significa que nenhuma linha de log foi fornecida (não é PASS nem FA
 | run `49103372905` | SQLite | não observado | não observado | não observado | não observado | não registrado aqui |
 | run `49103372905` | MariaDB | não observado | não observado | não observado | não observado | não registrado aqui |
 | run `49103372905` | PostgreSQL | não observado | não observado | não observado | não observado | não registrado aqui |
+
+A matriz por revisão e motor da execução `49210182864` (revisão
+`5798e3eb16445ab05fd748eaba93abae440ee885`) está em `docs/SAAS-CONTRACTS.md`
+(seção "Revision/engine matrix"). Nessa execução a atualização encadeada
+0.18.38 -> 0.18.40 (origem `6c828473`; `tests/ci/upgrade-import.sh`, fases
+postseed, snapshot `post_saas` byte a byte e postverify) e a comparação
+`before`/`after` de `tests/ci/upgrade-saas-snapshot.php` foram observadas como
+aprovadas em SQLite, MariaDB, PostgreSQL e MySQL. As contagens de asserções por
+suíte (`saas-lifecycle` 24, `saas-group-delete` 18, `saas-native-subadmin`
+146 ou 133 sem extensões, `saas-access` 422 ou 394 sem extensões) estão
+registradas lá e mapeiam: suspensão, recuperação e concorrência de
+provisionamento para `saas-lifecycle.php`; exclusão de grupo para
+`saas-group-delete.php`; expiração de convite para `saas-access.php`. As linhas
+literais `RESULT|...` por caso não foram fornecidas e não são afirmadas. A
+aprovação manual de acessibilidade não foi realizada. O CI do commit que traz
+esta documentação ainda não foi executado.
 
 Lacunas remanescentes, declaradas: as linhas de log por caso da run
 `49103372905` em SQLite, MariaDB e PostgreSQL não foram fornecidas, logo nenhum
