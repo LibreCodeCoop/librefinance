@@ -673,10 +673,10 @@ compose exec -T -e LF_UPGRADE_SPACE_ID="$space_id" nextcloud \
   php /tmp/legacy-import-schema.php
 
 snapshot() {
-  compose exec -T -e LF_UPGRADE_SPACE_ID="$space_id" nextcloud \
+  compose exec -T -e LF_UPGRADE_SPACE_ID="$space_id" -e LF_UPGRADE_PHASE="$1" nextcloud \
     php /tmp/upgrade-import-snapshot.php
 }
-if ! before="$(snapshot)"; then
+if ! before="$(snapshot before)"; then
   echo 'FAIL: unable to capture before-upgrade snapshot' >&2
   exit 1
 fi
@@ -701,7 +701,7 @@ compose exec -T --user www-data nextcloud php occ upgrade
 compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
   /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
 
-if ! after="$(snapshot)"; then
+if ! after="$(snapshot after)"; then
   echo 'FAIL: unable to capture after-upgrade snapshot' >&2
   exit 1
 fi

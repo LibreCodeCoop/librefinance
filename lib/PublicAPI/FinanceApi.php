@@ -403,8 +403,8 @@ class FinanceApi {
         } catch (\Throwable) {
             return 'bill_capability_unavailable';
         }
-        $number = strtoupper(trim($number));
-        if (!preg_match('~^[A-Z0-9_./:-]{2,80}$~', $number)) {
+        $number = strtoupper(trim($number, ' '));
+        if (!preg_match('~^[A-Z0-9_./: -]{2,80}$~D', $number)) {
             return 'bill_number_invalid';
         }
         $q = $this->db->getQueryBuilder();
@@ -437,7 +437,7 @@ class FinanceApi {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
         try {
             return ['totals' => \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
-                ->previewTotals($spaceId, $issueOn, $lines, $country, $region), 'reason' => null];
+                ->previewTotals($spaceId, $issueOn, $lines, $country, $region, true), 'reason' => null];
         } catch (DomainException $e) {
             return ['totals' => null, 'reason' => 'bill_calculation_rejected'];
         }

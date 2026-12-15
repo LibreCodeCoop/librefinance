@@ -3155,14 +3155,14 @@ $bwReview = [
     $bwBill('contradict', ['paidMinor' => 100]),
 ];
 $bwReviewJson = json_encode($bwFixture(['bills' => $bwReview]), JSON_THROW_ON_ERROR);
-$t->checkModule('paid, unknown and contradictory bills need review, never inferred settlement',
+$t->checkModule('paid evidence is eligible, unknown and contradictory bills need review',
     $a, $app, 'POST', $bwBase . '/mapping-plan', ['exportJson' => $bwReviewJson], 200,
     static function (array $v): bool {
         $by = [];
         foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
         return ($v['ready'] ?? null) === false
-            && $by['paid']['state'] === 'unavailable'
-            && $by['paid']['reasons'] === ['bill_paid_requires_review']
+            && $by['paid']['state'] === 'create_candidate'
+            && $by['paid']['reasons'] === []
             && $by['unknown']['reasons'] === ['bill_status_unknown']
             && $by['noevidence']['reasons'] === ['bill_payment_evidence_missing']
             && $by['contradict']['reasons'] === ['bill_payment_inconsistent']

@@ -147,7 +147,7 @@ final class NeutralRecordLayout {
                 'id' => 'librefinance.neutral.bill.v1', 'kind' => 'commercial_document',
                 'destination' => 'normalized bills[]', 'states' => ['active'],
                 'fields' => [
-                    'number' => $text(true, 80, '~^[A-Z0-9_./:-]{2,80}$~D'),
+                    'number' => $text(true, 80, '~^[A-Z0-9_./: -]{2,80}$~D'),
                     'issue_on' => $date(true),
                     'due_on' => $date(true),
                     'status' => $text(true, 32, '/^[a-z0-9_ -]{1,32}$/D'),
@@ -156,7 +156,7 @@ final class NeutralRecordLayout {
                     'reference' => $text(false, 80),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
-                    'tax' => $amount(true), 'paid' => $amount(true)],
+                    'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
                 'references' => ['supplier' => $ref('contacts', 'reference', 1, 1)],
             ],
             'bill_lines' => [
@@ -165,7 +165,8 @@ final class NeutralRecordLayout {
                 'fields' => [
                     'description' => $text(true, 255),
                     'quantity' => ['type' => 'decimal', 'required' => true],
-                    'tax_evidence' => $enum(['none', 'rules']),
+                    'tax_evidence' => $enum(['none', 'rules', 'recorded_withholding']),
+                    'recorded_withholdings' => ['type' => 'recorded_withholdings', 'required' => false],
                 ],
                 'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
                 'references' => [
@@ -179,7 +180,7 @@ final class NeutralRecordLayout {
                 'id' => 'librefinance.neutral.invoice.v1', 'kind' => 'commercial_document',
                 'destination' => 'normalized salesInvoices[]', 'states' => ['active'],
                 'fields' => [
-                    'number' => $text(true, 80, '~^[A-Z0-9_./:-]{2,80}$~D'),
+                    'number' => $text(true, 80, '~^[A-Z0-9_./: -]{2,80}$~D'),
                     'issue_on' => $date(true),
                     'due_on' => $date(true),
                     'status' => $text(true, 32, '/^[a-z0-9_ -]{1,32}$/D'),
@@ -188,7 +189,7 @@ final class NeutralRecordLayout {
                     'reference' => $text(false, 80),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
-                    'tax' => $amount(true), 'paid' => $amount(true)],
+                    'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
                 'references' => ['customer' => $ref('contacts', 'reference', 1, 1)],
             ],
             'invoice_lines' => [
@@ -197,7 +198,8 @@ final class NeutralRecordLayout {
                 'fields' => [
                     'description' => $text(true, 255),
                     'quantity' => ['type' => 'decimal', 'required' => true],
-                    'tax_evidence' => $enum(['none', 'rules']),
+                    'tax_evidence' => $enum(['none', 'rules', 'recorded_withholding']),
+                    'recorded_withholdings' => ['type' => 'recorded_withholdings', 'required' => false],
                 ],
                 'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
                 'references' => [

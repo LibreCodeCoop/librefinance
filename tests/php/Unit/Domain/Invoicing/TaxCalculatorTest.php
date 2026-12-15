@@ -369,6 +369,48 @@ final class TaxCalculatorTest extends TestCase {
         ], $override);
     }
 
+    public function testHistoricalWithholdingUsesRecordedAmountsAndReconciles(): void {
+        // Two exact recorded components need not equal today's percentage
+        // calculation: the original allocation and rounding are historical.
+        $components = [
+            ['source_id' => '17', 'tax_id' => '3', 'label' => 'Synthetic retention A', 'rate_bps' => 150, 'amount_minor' => 149],
+            ['source_id' => '18', 'tax_id' => '4', 'label' => 'Synthetic retention B', 'rate_bps' => 300, 'amount_minor' => 301],
+        ];
+        $snapshot = ['contractVersion' => 'librefinance.historical-withholding.v1',
+            'isFiscalDocument' => false, 'grossMinor' => 10000, 'discountMinor' => 0,
+            'recordedWithholdings' => $components];
+        $line = ['quantity' => 2, 'unit_price_minor' => 5000, 'base_minor' => 10000,
+            'tax_minor' => 0, 'withheld_minor' => 450, 'total_minor' => 9550, 'tax_snapshot' => $snapshot];
+        $result = TaxCalculator::reconcileLine($line);
+        self::assertNotNull($result);
+        self::assertSame([149, 301], array_column($result['components'], 'amountMinor'));
+        self::assertSame(['withholding', 'withholding'], array_column($result['components'], 'kind'));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['withheld_minor' => 449, 'total_minor' => 9551])));
+        foreach ([
+            array_replace($components[0], ['amount_minor' => -1]),
+            array_replace($components[0], ['amount_minor' => 10001]),
+            array_replace($components[0], ['rate_bps' => '150']),
+            array_replace($components[0], ['source_id' => '18']),
+            array_replace($components[0], ['unexpected' => true]),
+        ] as $invalid) {
+            $bad = $snapshot;
+            $bad['recordedWithholdings'][0] = $invalid;
+            self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['tax_snapshot' => $bad])));
+        }
+    }
+
+    public function testHistoricalAdjustmentReconciliationPreservesSignedAmounts(): void {
+        $line = ['quantity' => -2, 'unit_price_minor' => 500, 'base_minor' => -1000,
+            'tax_minor' => 0, 'withheld_minor' => 0, 'total_minor' => -1000,
+            'tax_snapshot' => ['contractVersion' => 'librefinance.historical-adjustment.v1',
+                'isFiscalDocument' => false, 'grossMinor' => -1000,
+                'discountMinor' => 0, 'components' => []]];
+        self::assertSame(['discountMinor' => 0, 'components' => []], TaxCalculator::reconcileLine($line));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['tax_snapshot' => null])));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['base_minor' => -900, 'total_minor' => -900])));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['tax_minor' => 10, 'total_minor' => -990])));
+    }
+
     public function testReconcileLineNormalizesTheStoredVersionedSnapshot(): void {
         $result = TaxCalculator::reconcileLine(self::storedLine());
         $this->assertSame(1000, $result['discountMinor']);

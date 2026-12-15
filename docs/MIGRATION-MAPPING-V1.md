@@ -119,9 +119,11 @@ Status rules (never inferred): `open` with `paidMinor = 0` becomes an issued
 keeps the document total as `amount_minor` and records `paid_minor = paidMinor`
 as historical evidence with no settlement row (status `partial`, remaining
 payable `total - paidMinor`); payable ageing therefore reports it as
-`evidence_unavailable` instead of a verified historical balance. `paid`, any unknown status, missing
-`paidMinor` and contradictory evidence are `unavailable` with
-`bill_paid_requires_review`, `bill_status_unknown`,
+ `evidence_unavailable` instead of a verified historical balance. A `paid` bill with
+explicit `paidMinor = total > 0` becomes a paid document and a settled payable
+by evidence only, with no outstanding balance and no settlement row. Unknown
+status, missing `paidMinor` and contradictory evidence are `unavailable` with
+`bill_status_unknown`,
 `bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
 plan until the operator corrects the export. No payment, allocation,
 settlement, journal entry or fiscal document is ever created. A non-integer
@@ -191,7 +193,7 @@ recorded by evidence only: invoice status `paid` with `paid_minor = 0`, a
 receivable `settled` with `paid_minor = total` and no settlement row (ageing
 reports `evidence_unavailable`), `remaining_minor = 0`, no allocation, payment
 or journal; it cannot be allocated again. `paid` with any other `paidMinor` is
-`invoice_payment_inconsistent`. Purchase bills keep `paid` in review.
+`invoice_payment_inconsistent`. Purchase bills use the same paid-evidence rule.
 
 Unresolved evidence: fractional quantities, attachments, custom
 fields, recurrence, notes, history, payment transactions, fiscal documents and
@@ -1010,3 +1012,94 @@ report or budget consumer must reproduce:
 | Reverse the journal (even after archiving) | One negated allocation per original with `reversalOfId`; replay adds none |
 | Posting date in a closed period | 409 `fiscal_period_closed`, nothing stored |
 | Another workspace or non-member reads the IDs | Empty page or 404; no cross-workspace data |
+
+### Direct staged application (internal service)
+
+A sealed capture supplies the exact source instance evidence to the existing
+binding service. Confirmation of its digest is scoped to the destination
+workspace and source company; it does not attest source completeness. The
+staged import service reads a bounded page from the sealed capture, uses the
+same neutral layout validator and native normalized mapper, and delegates
+review, plan and explicit confirmed application to the existing import service.
+The plan binds the capture, page, mapping and destination. Replaying the plan
+does not create another destination record. Discarding the source capture is
+not a rollback of already applied native records.
+
+Staged application supports the qualified layouts for accounts, contacts,
+categories, items, tax rules, purchase bills and sales invoices with their
+live child lines. Capture-wide key indexes reject ambiguous destination keys
+and overlapping tax periods before application; indexed related reads keep
+all active children visible, including unqualified ones. Categories include
+their ordered ancestor chain; documents require already mapped contacts and
+tax rules. Apply pages in dependency order (accounts, contacts, categories,
+items, tax rules, bills, invoices). Each page is independently confirmed and
+replayable. A page's primary coverage count is distinct from its native
+batch count when a category ancestor must also be applied.
+
+Captures made before the current native key index version must be captured
+again for keyed resources. Earlier captures remain readable and retain their
+original evidence; their older indexes cannot authorize keyed application.
+The current index includes malformed active declarations of the same layout
+and canonical key in collision detection, even when their kind is invalid. The current native document/group limits remain explicit review
+blocks; no record is silently truncated. Source-only resources, deleted or
+archived records, unsupported layouts and withheld relationships remain in
+the capture, not financial postings. This internal service does not yet
+provide an operator UI, complete historical settlement application or
+cutover attestation.
+
+Historical commercial document numbers retain internal ASCII spaces within the
+native uppercase key grammar (2–80 characters). The normalized importer trims
+outer ASCII spaces; sealed staged layouts require already trimmed numbers and
+withhold records containing outer whitespace. Control characters and ambiguous
+destination keys are rejected. The original
+source identifier remains in the capture evidence.
+
+A historical commercial line may have an exact negative whole quantity and
+positive unit price only when its tax and discount evidence is explicitly zero.
+The stored signed line retains a distinct historical adjustment snapshot;
+ordinary new drafts do not accept this form. The document must still have a
+positive, independently matched net total. Taxed or discounted negative lines
+remain withheld until their source semantics are supported.
+
+Recorded historical withholdings are a distinct immutable evidence contract, not
+current tax rules. The recorded_withholding lines carry the source component ID,
+source tax ID, label, rate in basis points and exact minor-unit amount. The
+import requires independently stated subtotal, tax, withholding and net total;
+checks component uniqueness and arithmetic; and stores the original components
+in the line snapshot without creating tax rules or fiscal documents. Ordinary
+invoice drafts cannot supply recorded historical tax evidence.
+
+## Retained original migration history
+
+Before staged native application, explicitly retain the fully verified capture
+using its exact chain SHA-256. Retention changes its lifecycle state in place;
+all captured records, including deleted, archived and unmapped rows, remain in
+the same core-owned immutable evidence store with original identities, source
+fields, monetary evidence, relationships, body hashes and timestamps.
+Ordinary stage discard cannot remove retained evidence. Retention does not
+reactivate a deleted record, settle or post anything, or attest that uncaptured
+source resources were migrated. The migration owner alone can retain its own
+verified run; workspace users with audit.read may discover and page through
+retained data independently of the original actor and source connector.
+
+The read-only native OCC command librefinance:migration:history accepts list
+or read, an enabled Nextcloud actor ID, workspace ID and pagination parameters.
+The stored source scope, counts, cut-off and unavailable collections remain
+visible in the audit receipt. Backups, statutory retention and authorized
+purging policies still need to be managed as part of the deployment. Raw
+history is private, and this facility does not recover records physically
+removed from the source before capture.
+
+### Capture index and origin provenance
+
+Native mapping requires the current capture index (version 3). Older captures
+remain verifiable and readable as historical evidence, but must be recaptured
+before mapping. Verification of a version 3 capture includes a resumable
+bounded sweep of tax-rule periods before the run can be sealed.
+
+Existing native origins with no recorded source instance are not automatically
+associated with a newly verified capture. Staged application requires an exact
+source-instance match before reusing a native origin. A missing or different
+instance is an explicit conflict, not permission to recreate or relabel the
+existing financial record. The existing data and historical evidence remain
+intact; unresolved origins require reconciliation.

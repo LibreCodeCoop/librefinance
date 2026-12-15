@@ -300,4 +300,12 @@ test('invoice line payload and normalize helpers keep legacy and component shape
     tax_snapshot: { grossMinor: 1, discountMinor: 0, rules: [], components: [] }, base_minor: 1 }, helpers)
   assert.equal(empty.components, true)
   assert.deepEqual(empty.taxRuleIds, [])
+  const recorded = [{ source_id: 'source-1', tax_id: 'tax-historical', label: 'Historical tax', rate_bps: 500, amount_minor: 50 }]
+  const historical = normalizeInvoiceLine({ description: 'Recorded', quantity: 1, unit_price_minor: 1000,
+    tax_rule_id: null, base_minor: 900, tax_snapshot: { contractVersion: 'librefinance.historical-withholding.v1',
+      grossMinor: 1000, discountMinor: 100, recordedWithholdings: recorded } }, helpers)
+  assert.equal(historical.components, false)
+  assert.deepEqual(historical.taxRuleIds, [])
+  assert.deepEqual(historical.persisted, { grossMinor: 1000, discountMinor: 100, baseMinor: 900,
+    components: [], recordedWithholdings: recorded })
 })

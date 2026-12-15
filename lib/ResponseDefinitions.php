@@ -2537,6 +2537,30 @@ namespace OCA\LibreFinance;
  *     components: list<LibreFinanceTaxComponent>,
  * }
  *
+ * @psalm-type LibreFinanceHistoricalWithholdingComponent = array{
+ *     source_id: string,
+ *     tax_id: string,
+ *     label: string,
+ *     rate_bps: int,
+ *     amount_minor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceHistoricalWithholdingSnapshot = array{
+ *     contractVersion: string,
+ *     isFiscalDocument: bool,
+ *     grossMinor: int,
+ *     discountMinor: int,
+ *     recordedWithholdings: list<LibreFinanceHistoricalWithholdingComponent>,
+ * }
+ *
+ * @psalm-type LibreFinanceHistoricalAdjustmentSnapshot = array{
+ *     contractVersion: string,
+ *     isFiscalDocument: bool,
+ *     grossMinor: int,
+ *     discountMinor: int,
+ *     components: list<LibreFinanceTaxComponent>,
+ * }
+ *
  * @psalm-type LibreFinanceInvoiceLineInput = array{
  *     description: string,
  *     quantity: int,
@@ -2661,7 +2685,7 @@ namespace OCA\LibreFinance;
  *     quantity: int,
  *     unit_price_minor: int,
  *     tax_rule_id: ?int,
- *     tax_snapshot: LibreFinanceNullableTaxRule|LibreFinanceTaxSnapshot,
+ *     tax_snapshot: LibreFinanceNullableTaxRule|LibreFinanceTaxSnapshot|LibreFinanceHistoricalWithholdingSnapshot|LibreFinanceHistoricalAdjustmentSnapshot,
  *     base_minor: int,
  *     tax_minor: int,
  *     withheld_minor: int,

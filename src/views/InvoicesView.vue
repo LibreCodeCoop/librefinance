@@ -487,7 +487,8 @@ const removeError=ref('')
 const removeStale=ref(false)
 const editPurchase=computed(()=>editTarget.value?.kind==='bill')
 // Legacy single-rule and component lines both round-trip through this form.
-const linesEditable=lines=>lines.length>0
+const linesEditable=lines=>lines.length>0 && lines.every(line=>!['librefinance.historical-withholding.v1',
+  'librefinance.historical-adjustment.v1'].includes(line.tax_snapshot?.contractVersion))
 const chosenEditable=computed(()=>linesEditable(chosenLines.value))
 // Persisted lines as read-only form lines, so the detail shows the stored server amounts.
 const chosenComponentLines=computed(()=>chosenLines.value.map(line=>normalizeInvoiceLine(line,{

@@ -4918,6 +4918,38 @@
                     }
                 }
             },
+            "HistoricalAdjustmentSnapshot": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "isFiscalDocument",
+                    "grossMinor",
+                    "discountMinor",
+                    "components"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "string"
+                    },
+                    "isFiscalDocument": {
+                        "type": "boolean"
+                    },
+                    "grossMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "discountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "components": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/TaxComponent"
+                        }
+                    }
+                }
+            },
             "HistoricalCollection": {
                 "type": "object",
                 "required": [
@@ -5346,6 +5378,67 @@
                     },
                     "sourceActivated": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "HistoricalWithholdingComponent": {
+                "type": "object",
+                "required": [
+                    "source_id",
+                    "tax_id",
+                    "label",
+                    "rate_bps",
+                    "amount_minor"
+                ],
+                "properties": {
+                    "source_id": {
+                        "type": "string"
+                    },
+                    "tax_id": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "rate_bps": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amount_minor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "HistoricalWithholdingSnapshot": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "isFiscalDocument",
+                    "grossMinor",
+                    "discountMinor",
+                    "recordedWithholdings"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "string"
+                    },
+                    "isFiscalDocument": {
+                        "type": "boolean"
+                    },
+                    "grossMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "discountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "recordedWithholdings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/HistoricalWithholdingComponent"
+                        }
                     }
                 }
             },
@@ -7618,6 +7711,12 @@
                             },
                             {
                                 "$ref": "#/components/schemas/TaxSnapshot"
+                            },
+                            {
+                                "$ref": "#/components/schemas/HistoricalWithholdingSnapshot"
+                            },
+                            {
+                                "$ref": "#/components/schemas/HistoricalAdjustmentSnapshot"
                             }
                         ]
                     },

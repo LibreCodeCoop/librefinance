@@ -68,7 +68,7 @@ const active = computed(() => Number(w.activeId.value) > 0
   && Number(w.activeId.value) === Number(w.space.value?.id))
 const valid = computed(() => active.value && (props.invoiceId > 0
   || (props.dateValid && amountMinor.value !== null && originKeyValid.value
-    && (!query.value.reference || new RegExp('^[A-Z0-9_./:-]{2,80}$').test(query.value.reference)))))
+    && (!query.value.reference || new RegExp('^[A-Z0-9_./: -]{2,80}$').test(query.value.reference)))))
 function reset() {
   ++generation
   rows.value = []
