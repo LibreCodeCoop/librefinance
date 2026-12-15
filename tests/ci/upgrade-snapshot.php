@@ -33,6 +33,10 @@ $prefix = (string)($CONFIG['dbtableprefix'] ?? 'oc_');
 if (!preg_match('/^[a-zA-Z0-9_]+$/D', $prefix)) {
     throw new RuntimeException('Invalid synthetic table prefix');
 }
+$phase = getenv('LF_UPGRADE_PHASE');
+if (!in_array($phase, ['before', 'after'], true)) {
+    throw new RuntimeException('Missing synthetic import upgrade phase');
+}
 $tables = [
     ['mapping', 'lfm_records', '*', false],
     ['audit', 'lfm_audit', '*', false],
@@ -58,6 +62,19 @@ foreach ($tables as [$label, $table, $columns, $scoped]) {
     $stmt = $db->prepare($sql . ' ORDER BY id ASC');
     $stmt->execute($params);
     while (($row = $stmt->fetch(PDO::FETCH_ASSOC)) !== false) {
+        if ($label === 'mapping') {
+            // The sole allowed schema addition is explicit unknown provenance.
+            // Assert its absence before and its NULL value after the upgrade;
+            // then compare every original field exactly, as before.
+            $hasInstance = array_key_exists('source_instance_id', $row);
+            if (($phase === 'before' && $hasInstance)
+                || ($phase === 'after' && (!$hasInstance || $row['source_instance_id'] !== null))) {
+                throw new RuntimeException('Unexpected legacy mapping source-instance provenance');
+            }
+            if ($phase === 'after') {
+                unset($row['source_instance_id']);
+            }
+        }
         ksort($row, SORT_STRING);
         echo $label, '|', json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
     }
