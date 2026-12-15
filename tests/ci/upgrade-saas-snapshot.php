@@ -775,15 +775,15 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $kinds = $qb->selectDistinct('record_kind')->from('lfm_records')->executeQuery()->fetchFirstColumn();
     foreach ($kinds as $kind) {
-        // Custom-field definition and value identities (#442) reuse the same durable mapping table.
-        if (!in_array($kind, ['company', 'contact', 'category', 'account', 'item', 'taxRule', 'transaction', 'transfer',
-            'customField', 'customValue'], true)) {
+        // The historical fixture contains no custom-field mappings; those kinds are only
+        // exercised by the insert probe below. Reject invented mappings before the probe.
+        if (!in_array($kind, ['company', 'contact', 'category', 'account', 'item', 'taxRule', 'transaction', 'transfer'], true)) {
             throw new RuntimeException('Upgrade invented an origin mapping kind: ' . (string)$kind);
         }
     }
     $probe = 'upgrade-synth-' . bin2hex(random_bytes(4));
     try {
-        // The upgraded kind column holds the custom-field kinds too (Version004500 only widens a short
+        // The upgraded kind column holds the custom-field kinds too (Version005100 only widens a short
         // historical column, idempotently), and no custom-field mapping is ever backfilled for a historical row.
         foreach (['item', 'taxRule', 'customField', 'customValue'] as $kind) {
             $qb = $db->getQueryBuilder();

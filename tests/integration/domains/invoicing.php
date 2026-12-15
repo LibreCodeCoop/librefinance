@@ -1210,6 +1210,33 @@ $t->record('issue versus delete has exactly one winner and no orphaned obligatio
             && $linkedFor($rd) === 1 && count($newObligations($obligationsBeforeDeleteRace)) === 1
             && $newLinkedAmounts($obligationsBeforeDeleteRace, $rd) === [12000]),
     'delete ' . $deleteResult['code'] . ' issue ' . $issueResult2['code'], $finalDelete);
+// Two concurrent issuers of the same reviewed draft must produce exactly one immutable snapshot (#445).
+$raceParty = $t->checkModule('create draft for concurrent party snapshot issuance', $a, $app, 'POST',
+    $base . '/invoices', array_replace($invoicePayload, ['number' => 'RACE-P-' . $tag]), 201);
+$rp = (int)$raceParty['id'];
+$partyObligationsBefore = $obligationIds();
+$partyRequest = ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $rp . '/issue',
+    'data' => ['expectedVersion' => 0], 'module' => $app];
+[$partyFirst, $partySecond] = $t->parallel($partyRequest, $partyRequest);
+$partyCodes = [$partyFirst['code'], $partySecond['code']];
+sort($partyCodes);
+$partyLoser = $partyFirst['code'] === 200 ? $partySecond : $partyFirst;
+$t->record('concurrent issuance admits exactly one issuer and one conflict',
+    $partyCodes === [200, 409]
+        && in_array($partyLoser['body']['error'] ?? null, ['invoice_concurrent_change', 'invoice_not_draft'], true)
+        && $linkedFor($rp) === 1 && count($newObligations($partyObligationsBefore)) === 1,
+    'codes ' . implode(',', $partyCodes));
+$partyRows = $db->getQueryBuilder();
+$partySnapshotRows = $partyRows->select('id')->from('lfi_party_snapshots')
+    ->where($partyRows->expr()->eq('space_id', $partyRows->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($partyRows->expr()->eq('invoice_id', $partyRows->createNamedParameter($rp, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeQuery()->fetchFirstColumn();
+$t->record('concurrent issuance persists exactly one party snapshot', count($partySnapshotRows) === 1,
+    'snapshot count ' . count($partySnapshotRows));
+$t->checkModule('winning issuance exposes its verified party identity', $a, $app, 'GET',
+    $base . '/invoices/' . $rp . '/party-snapshot', null, 200, static fn(array $v): bool =>
+        ($v['status'] ?? null) === 'verified' && (int)($v['snapshot']['contactId'] ?? 0) === $cId);
+
 // Confirmation bound to the reviewed revision: a correction committed after review blocks issuance.
 $bound = $t->checkModule('create draft for revision-bound issue', $a, $app, 'POST', $base . '/invoices',
     array_replace($invoicePayload, ['number' => 'BOUND-' . $tag]), 201);

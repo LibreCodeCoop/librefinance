@@ -490,8 +490,9 @@ final class EvidenceService {
             } catch (\Throwable $e) {
                 // An overlapping confirmation may have committed this exact pair meanwhile: a fresh
                 // committed read (outside any transaction) reports it as linked, never as refused.
-                // A pre-write stale refusal is never recovered: the file changed after approval.
-                $stale = $e instanceof DomainException && $e->getMessage() === 'evidence_stale_revision';
+                // A stale refusal is never recovered: the file or approved workspace changed.
+                $stale = $e instanceof DomainException && in_array($e->getMessage(),
+                    ['evidence_stale_revision', 'evidence_stale_workspace'], true);
                 $conflict = $e instanceof DomainException && $e->getMessage() === 'evidence_origin_conflict';
                 $committed = ($stale || $conflict) ? null
                     : $this->committedOriginal($spaceId, $item, $uid, $sourceOrigins[$item['fileId']] ?? null);
@@ -539,6 +540,15 @@ final class EvidenceService {
                 }
             }
             $files[$fileId] = $out;
+        }
+        // Earlier observations may have lost their native grant while later files were read.
+        // Re-resolve only the explicitly requested non-missing files; never return their old
+        // metadata if native access has gone away. No additional content reads are needed.
+        foreach ($files as $fileId => $out) {
+            if ($out['status'] !== 'missing' && !$this->disclosable($uid, (int)$fileId)) {
+                $files[$fileId] = ['status' => 'missing', 'size' => null, 'sha256' => null,
+                    'expectedRevision' => null];
+            }
         }
         // The workspace grant is checked again after the storage work; the revision binds the role.
         $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');

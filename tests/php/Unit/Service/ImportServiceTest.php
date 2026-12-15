@@ -448,6 +448,124 @@ final class ImportServiceTest extends TestCase {
         self::assertFalse($this->call('sameDefinition', ['active' => false] + $destination, self::definition()));
     }
 
+    public function testExplicitEmptyOptionsQualifyLikeOmittedOnNonSelectAndSelectStaysRejected(): void {
+        foreach (['text', 'number', 'boolean'] as $type) {
+            $rows = $this->call('normalizeCustomDefinitions', [self::definition(
+                ['type' => $type, 'options' => []])]);
+            self::assertSame([], $rows[0]['options']);
+        }
+        $this->expectExceptionMessage('invalid_import_custom_field');
+        $this->call('normalizeCustomDefinitions', [self::definition(['options' => []])]);
+    }
+
+    /**
+     * @param array<string,mixed> $batch
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     * @param list<array<string,mixed>> $live Destination definitions of the kind
+     * @param array<int,array<string,mixed>> $stored [entityId][fieldId] => value
+     * @param array<int,bool> $entities Entity IDs that exist (0 => any entity of the kind)
+     * @return array{0:list<array<string,mixed>>,1:list<array<string,mixed>>,2:array<string,int>}
+     */
+    private function inspectCustom(array $batch, array $existing, array $live, array $stored = [],
+        array $entities = []): array {
+        $finance = $this->createStub(\OCA\LibreFinance\PublicAPI\FinanceApi::class);
+        $finance->method('importCustomFieldDefinitions')->willReturn($live);
+        $finance->method('importCustomFieldValues')->willReturn($stored);
+        $finance->method('importCustomFieldEntities')->willReturnCallback(
+            static fn(int $s, string $m, string $k, array $ids = []): array => $ids === []
+                ? ($entities[0] ?? false ? [0 => true] : [])
+                : array_intersect_key($entities, array_flip($ids)));
+        $service = (new ReflectionClass(ImportService::class))->newInstanceWithoutConstructor();
+        $property = new \ReflectionProperty(ImportService::class, 'finance');
+        $property->setValue($service, $finance);
+        $existing += ['contact' => [], 'item' => [], 'bill' => [], 'salesInvoice' => [],
+            'customField' => [], 'customValue' => []];
+        $issues = [];
+        $records = [];
+        $counts = ['new' => 0, 'unchanged' => 0, 'conflict' => 0];
+        $method = new \ReflectionMethod(ImportService::class, 'inspectCustomFields');
+        $method->invokeArgs($service, [1, $batch, $existing, &$issues, &$records, &$counts]);
+        return [$issues, $records, $counts];
+    }
+
+    /** @return array<string,mixed> */
+    private static function liveDefinition(array $over = []): array {
+        return [...['id' => 7, 'key' => 'region', 'type' => 'select', 'required' => false,
+            'active' => true, 'options' => ['north', 'south']], ...$over];
+    }
+
+    public function testMappedDefinitionIsUnchangedOnlyWhileTheExactLiveDefinitionMatches(): void {
+        $row = self::definition();
+        $existing = ['customField' => ['def-1' => ['target_id' => 7,
+            'payload_hash' => $this->call('rowHash', $row)]]];
+        $batch = ['customFieldDefinitions' => [$row], 'customFieldValues' => []];
+        [$issues, , $counts] = $this->inspectCustom($batch, $existing, [self::liveDefinition()]);
+        self::assertSame([], $issues);
+        self::assertSame(1, $counts['unchanged']);
+        foreach ([['active' => false], ['type' => 'text', 'options' => []], ['required' => true],
+            ['options' => ['north']], ['key' => 'other']] as $drift) {
+            [$issues, , $counts] = $this->inspectCustom($batch, $existing,
+                [self::liveDefinition($drift)]);
+            self::assertSame([['kind' => 'customField', 'sourceId' => 'def-1',
+                'reason' => 'custom_field_definition_drifted']], $issues, json_encode($drift));
+            self::assertSame(1, $counts['conflict']);
+        }
+        // The mapped target is gone and only a different definition with the key remains.
+        [$issues] = $this->inspectCustom($batch, $existing, [self::liveDefinition(['id' => 8])]);
+        self::assertSame('custom_field_definition_drifted', $issues[0]['reason']);
+    }
+
+    public function testMappedValueIsUnchangedOnlyWhileTheLiveTypedValueIsIdentical(): void {
+        $definition = self::definition();
+        $value = self::customValue();
+        $existing = [
+            'contact' => ['c1' => ['target_id' => 5]],
+            'customField' => ['def-1' => ['target_id' => 7, 'payload_hash' => $this->call('rowHash', $definition)]],
+            'customValue' => ['val-1' => ['target_id' => 9, 'payload_hash' => $this->call('rowHash', $value)]],
+        ];
+        $batch = ['customFieldDefinitions' => [$definition], 'customFieldValues' => [$value]];
+        $run = fn(array $stored, array $live): array => $this->inspectCustom($batch, $existing,
+            [$live], $stored, [5 => true]);
+        [$issues, , $counts] = $run([5 => ['7' => 'north']], self::liveDefinition());
+        self::assertSame([], $issues);
+        self::assertSame(2, $counts['unchanged']);
+        foreach (['changed' => [5 => ['7' => 'south']], 'cleared' => [], 'null' => [5 => ['7' => null]]] as $name => $stored) {
+            [$issues, , $counts] = $run($stored, self::liveDefinition());
+            self::assertSame([['kind' => 'customValue', 'sourceId' => 'val-1',
+                'reason' => 'custom_field_value_drifted']], $issues, $name);
+            self::assertSame(1, $counts['conflict']);
+        }
+        // A deactivated definition reports on both the definition and its value.
+        [$issues] = $run([5 => ['7' => 'north']], self::liveDefinition(['active' => false]));
+        self::assertSame(['custom_field_definition_drifted', 'custom_field_definition_inactive'],
+            array_column($issues, 'reason'));
+    }
+
+    public function testRequiredDefinitionIsRefusedWithSameKindNewEntityEvenInEmptyWorkspace(): void {
+        $required = self::definition(['sourceId' => 'def-r', 'key' => 'must', 'type' => 'text',
+            'required' => true, 'options' => []]);
+        $contact = ['sourceId' => 'c1'];
+        // Same-kind new entity in the same batch: refused although nothing exists yet.
+        [$issues, , $counts] = $this->inspectCustom(
+            ['customFieldDefinitions' => [$required], 'customFieldValues' => [], 'contacts' => [$contact]],
+            [], []);
+        self::assertSame([['kind' => 'customField', 'sourceId' => 'def-r',
+            'reason' => 'required_custom_field_existing_entities']], $issues);
+        self::assertSame(1, $counts['conflict']);
+        // Controls: definition-only in an empty workspace and other-kind entities succeed.
+        [$issues, , $counts] = $this->inspectCustom(
+            ['customFieldDefinitions' => [$required], 'customFieldValues' => []], [], []);
+        self::assertSame([], $issues);
+        self::assertSame(1, $counts['new']);
+        [$issues] = $this->inspectCustom(['customFieldDefinitions' => [$required],
+            'customFieldValues' => [], 'items' => [['sourceId' => 'i1']]], [], []);
+        self::assertSame([], $issues);
+        // An already-populated workspace is still refused.
+        [$issues] = $this->inspectCustom(['customFieldDefinitions' => [$required],
+            'customFieldValues' => []], [], [], [], [0 => true]);
+        self::assertSame('required_custom_field_existing_entities', $issues[0]['reason']);
+    }
+
     /** @return string Wire JSON of a one-contact synthetic neutral bundle. */
     private static function neutralBundle(bool $withLayout): string {
         $wire = static fn(mixed $v): string => json_encode($v, JSON_THROW_ON_ERROR

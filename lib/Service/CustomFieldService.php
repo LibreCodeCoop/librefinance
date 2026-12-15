@@ -34,12 +34,17 @@ final class CustomFieldService {
     }
 
     /** @return list<array<string,mixed>> */
-    private function definitions(int $spaceId, string $entityKind): array {
+    private function definitions(int $spaceId, string $entityKind, bool $lock = false): array {
         $q = $this->db->getQueryBuilder();
         $q->select('*')->from('lf_custom_fields')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter($entityKind)))
             ->orderBy('sort_order', 'ASC')->addOrderBy('id', 'ASC')->setMaxResults(31);
+        // A locking read is a current read (MySQL REPEATABLE READ would otherwise count a
+        // stale snapshot). SQLite has no FOR UPDATE; its write lock was taken by lockWorkspace().
+        if ($lock && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
         $rows = $q->executeQuery()->fetchAllAssociative();
         if (count($rows) > 30) { throw new DomainException('custom_field_limit'); }
         return array_map(static fn(array $r): array => [
@@ -68,12 +73,19 @@ final class CustomFieldService {
         self::metadata($key, $label, $type, $required, $visible, $help, $sortOrder, $columnSpan);
         if ($required && !$apiVisible) { throw new DomainException('invalid_custom_field'); }
         $options = self::validOptions($type, $options);
-        if (count($this->definitions($spaceId, $entityKind)) >= 30) {
-            throw new DomainException('custom_field_limit');
-        }
         $now = time();
+        $this->db->beginTransaction();
         try {
-            $this->db->beginTransaction();
+            // Serialize every definition creation (native and import) of the workspace BEFORE
+            // the 30-definition count: the same-value UPDATE on the workspace row is the first
+            // statement, so a concurrent creator either committed first (and the locking count
+            // below, a current read, sees it) or waits for this transaction. On PostgreSQL
+            // REPEATABLE READ a creator committed after an outer snapshot fails closed (40001).
+            $this->lockWorkspace($spaceId);
+            $this->access->requireFinancialCapability($spaceId, 'custom_fields.manage');
+            if (count($this->definitions($spaceId, $entityKind, true)) >= 30) {
+                throw new DomainException('custom_field_limit');
+            }
             $this->write->insert('lf_custom_fields', [
                 'space_id' => $spaceId, 'entity_kind' => $entityKind,
                 'field_key' => $key, 'label' => $label, 'field_type' => $type,
@@ -318,26 +330,82 @@ final class CustomFieldService {
         if (!self::acceptsExactly($definition['type'], $definition['options'], $value)) {
             throw new DomainException('invalid_custom_field_value');
         }
-        $stored = $this->valuesForEntities($spaceId, $entityKind, [$entityId], true)[$entityId] ?? [];
-        $current = $stored[(string)$fieldId] ?? null;
-        if ($current !== null && $current !== $value) {
-            throw new DomainException('custom_field_value_conflict');
+        $json = json_encode($value, JSON_THROW_ON_ERROR);
+        $this->db->beginTransaction();
+        try {
+            // SQLite: become the writer first (no FOR UPDATE there; no deferred upgrade).
+            if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
+                $this->lockWorkspace($spaceId);
+            }
+            // Locking read = current read of the value row (MySQL REPEATABLE READ would
+            // otherwise decide on the outer snapshot). PostgreSQL REPEATABLE READ fails closed
+            // (40001) on a row changed after the snapshot.
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'value_json')->from('lf_custom_values')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter($entityKind)))
+                ->andWhere($q->expr()->eq('entity_id', $q->createNamedParameter($entityId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('field_id', $q->createNamedParameter($fieldId, IQueryBuilder::PARAM_INT)));
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $q->forUpdate();
+            }
+            $row = $q->executeQuery()->fetchAssociative();
+            if ($row === false) {
+                $this->write->insert('lf_custom_values', [
+                    'space_id' => $spaceId, 'entity_kind' => $entityKind,
+                    'entity_id' => $entityId, 'field_id' => $fieldId,
+                    'value_json' => $json, 'updated_at' => time()]);
+                $id = (int)$this->db->lastInsertId('*PREFIX*lf_custom_values');
+                if ($id < 1) {
+                    throw new DomainException('custom_field_not_found');
+                }
+                $this->audit($spaceId, $entityId, 'custom_field.value_saved');
+            } else {
+                $id = (int)$row['id'];
+                $currentJson = (string)($row['value_json'] ?? 'null');
+                try {
+                    $current = json_decode($currentJson, true, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $e) {
+                    throw new DomainException('custom_field_value_conflict', previous: $e);
+                }
+                if ($current === $value) {
+                    // An exact typed value is an adoption, never a write or a second audit.
+                } elseif ($current !== null) {
+                    throw new DomainException('custom_field_value_conflict');
+                } else {
+                    // A cleared value is adopted by compare-and-write on the exact stored text.
+                    $u = $this->db->getQueryBuilder();
+                    $u->update('lf_custom_values')
+                        ->set('value_json', $u->createNamedParameter($json))
+                        ->set('updated_at', $u->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                        ->where($u->expr()->eq('id', $u->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($u->expr()->eq('space_id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($u->expr()->eq('value_json', $u->createNamedParameter($currentJson)));
+                    if ($u->executeStatement() !== 1) {
+                        throw new DomainException('custom_field_value_conflict');
+                    }
+                    $this->audit($spaceId, $entityId, 'custom_field.value_saved');
+                }
+            }
+            $this->db->commit();
+            return $id;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            if ($e instanceof \OCP\DB\Exception &&
+                $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                // A value row committed concurrently: fail closed, never overwrite or guess.
+                throw new DomainException('custom_field_value_conflict', previous: $e);
+            }
+            throw $e;
         }
-        if ($current === null) {
-            $this->saveValues($spaceId, $entityId,
-                [$fieldId => json_encode($value, JSON_THROW_ON_ERROR)], $entityKind);
-        }
-        $q = $this->db->getQueryBuilder();
-        $q->select('id')->from('lf_custom_values')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter($entityKind)))
-            ->andWhere($q->expr()->eq('entity_id', $q->createNamedParameter($entityId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('field_id', $q->createNamedParameter($fieldId, IQueryBuilder::PARAM_INT)));
-        $id = $q->executeQuery()->fetchOne();
-        if ($id === false) {
-            throw new DomainException('custom_field_not_found');
-        }
-        return (int)$id;
+    }
+
+    /** Same-value UPDATE of the workspace row: an exclusive row lock without a schema change. */
+    private function lockWorkspace(int $spaceId): void {
+        $u = $this->db->getQueryBuilder();
+        $u->update('lf_spaces')->set('id', 'id')
+            ->where($u->expr()->eq('id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $u->executeStatement();
     }
 
     private function byId(int $spaceId, string $entityKind, int $fieldId): ?array {

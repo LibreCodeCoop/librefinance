@@ -1218,6 +1218,11 @@ final class ImportService {
             }
             return (int)$definition['id'];
         }
+        if ($row['required']
+            && $this->finance->importCustomFieldEntities($spaceId, self::MODULE, $row['entityKind']) !== []) {
+            // Re-checked at write time: a required field would invalidate existing entities.
+            throw new DomainException('import_conflict');
+        }
         $target = $this->finance->importCustomField($spaceId, self::MODULE, $row['key'],
             $row['label'], $row['type'], $row['required'], $row['options'], $row['entityKind']);
         return (int)$target['id'];
@@ -2597,10 +2602,28 @@ final class ImportService {
                         // exists without a value for it.
                         $populated[$entityKind] ??= $this->finance->importCustomFieldEntities(
                             $spaceId, self::MODULE, $entityKind) !== [];
-                        if ($populated[$entityKind]) {
+                        $section = ['contact' => 'contacts', 'item' => 'items', 'bill' => 'bills',
+                            'invoice' => 'salesInvoices'][$entityKind] ?? null;
+                        $incoming = false;
+                        foreach ($section === null ? [] : ($batch[$section] ?? []) as $entityRow) {
+                            if (!isset($existing[self::CUSTOM_ENTITIES[$entityKind]][$entityRow['sourceId']])) {
+                                $incoming = true;
+                                break;
+                            }
+                        }
+                        if ($populated[$entityKind] || $incoming) {
                             $reasons[] = 'required_custom_field_existing_entities';
                         }
                     }
+                }
+            }
+            if ($prior !== null && $status === 'unchanged' && $reasons === []) {
+                // A mapping is only unchanged while the exact live definition it points at is
+                // still active and identical (same key, type, required flag and options).
+                $live = $byId[$entityKind][(int)$prior['target_id']] ?? null;
+                if ($live === null || $live['key'] !== $row['key']
+                    || !self::sameDefinition($live, $row)) {
+                    $reasons[] = 'custom_field_definition_drifted';
                 }
             }
             foreach (array_unique($reasons) as $reason) {
@@ -2611,6 +2634,10 @@ final class ImportService {
             }
             ++$counts[$status];
             $records[] = ['kind' => 'customField', 'sourceId' => $sourceId, 'status' => $status];
+        }
+        $definitionRows = [];
+        foreach ($definitions as $row) {
+            $definitionRows[$row['sourceId']] = $row;
         }
         $entityIds = [];
         foreach ($values as $row) {
@@ -2663,6 +2690,16 @@ final class ImportService {
                     $current = $stored[$entityKind][(int)$entity['target_id']][(string)$definition['id']] ?? null;
                     if ($current !== null && $current !== $row['value']) {
                         $reasons[] = 'custom_field_value_conflict';
+                    }
+                } elseif ($prior !== null && $status === 'unchanged' && $entity !== null
+                    && isset($present[$entityKind][(int)$entity['target_id']])) {
+                    // Mapped and unchanged only while the live typed value on the mapped
+                    // target is still exactly the mapped one (cleared or changed = drift).
+                    $current = $stored[$entityKind][(int)$entity['target_id']][(string)$definition['id']] ?? null;
+                    $sourceDefinition = $definitionRows[$row['definitionSourceId']] ?? null;
+                    if ($current === null || $current !== $row['value']
+                        || ($sourceDefinition !== null && $definition['key'] !== $sourceDefinition['key'])) {
+                        $reasons[] = 'custom_field_value_drifted';
                     }
                 }
             }

@@ -30824,7 +30824,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Per-record linked or refused result; an exact replay reports linked without a second row",
+                        "description": "Per-record linked or refused result. After the first item commits each item commits on its own, so a later failure is reported per item as refused with its error code, earlier links remain and nothing is compensated; inspect each result before retrying. An active exact replay (same pair, version, hash and origin) reports linked without a second row",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -30859,7 +30859,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability imports.apply or evidence.link denied or module disabled",
+                        "description": "Capability imports.apply, imports.read or evidence.link denied or module disabled",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -30879,7 +30879,7 @@
                         }
                     },
                     "409": {
-                        "description": "Stale preview digest, workspace revision or file version; nothing was linked",
+                        "description": "Stale preview digest, workspace revision or file version detected in preflight, or a durable source origin conflict (origin held by another pair, including a revoked binding, or pair bound to another origin) before anything was written; nothing was linked. Refreshing a preview does not resolve a durable origin conflict",
                         "content": {
                             "application/json": {
                                 "schema": {

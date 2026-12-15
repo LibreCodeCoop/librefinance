@@ -545,11 +545,11 @@ final class ImportController extends Controller {
      * @param bool $confirmed Deliberate confirmation, must be true
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralAttachmentsLinked, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Per-record linked or refused result; an exact replay reports linked without a second row
+     * 200: Per-record linked or refused result. After the first item commits each item commits on its own, so a later failure is reported per item as refused with its error code, earlier links remain and nothing is compensated; inspect each result before retrying. An active exact replay (same pair, version, hash and origin) reports linked without a second row
      * 401: Authentication required
-     * 403: Capability imports.apply or evidence.link denied or module disabled
+     * 403: Capability imports.apply, imports.read or evidence.link denied or module disabled
      * 404: Workspace, module or file not found
-     * 409: Stale preview digest, workspace revision or file version; nothing was linked
+     * 409: Stale preview digest, workspace revision or file version detected in preflight, or a durable source origin conflict (origin held by another pair, including a revoked binding, or pair bound to another origin) before anything was written; nothing was linked. Refreshing a preview does not resolve a durable origin conflict
      * 422: Missing confirmation, invalid bundle, mapping or binding, or no verified attachment
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]

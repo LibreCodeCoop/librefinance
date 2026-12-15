@@ -194,7 +194,7 @@ entity and its definition only through already applied durable mappings).
 | --- | --- |
 | definition `key`, `label`, `field_type`, `entity_kind`, `required`, `options` | `customFieldDefinitions[]` (`sourceId` = record id) -> `lf_custom_fields` through `CustomFieldService::create` (native key, type, options and the 30-per-entity limit) |
 | value `entity_kind`, `entity_id`, `definition_key`, `value` | `customFieldValues[]` (`entitySourceId`, `definitionSourceId`, `type`, `value`) -> `lf_custom_values` |
-| source identity | `lfm_records` kinds `customField` / `customValue` (the existing table and unique key; no migration, no new column) |
+| source identity | `lfm_records` kinds `customField` / `customValue` (the existing table and unique key; no new table and no new column; the additive migration `Version005100Date20261214025251` only widens an existing `record_kind` shorter than 16 characters, never narrows it and does no backfill, rewrite or delete) |
 
 Exactness: a value is an exact string (a `number`/`integer` keeps its decimal
 text, e.g. `10.50`; a `boolean` is exactly `true` or `false` and becomes a
@@ -219,10 +219,12 @@ different type, options or required flag, or an inactive definition),
 (`missing_relation`), `custom_field_value_type_mismatch`,
 `invalid_custom_field_value`. Conflicts are reported and NEVER overwritten: an
 identical existing definition or value is adopted (mapped, not changed), a
-different one blocks the plan (`import_conflict`, 409). Replay is idempotent and
+different one blocks the plan (`import_conflict`, 409). An already mapped definition or
+value that no longer matches its live target is also a conflict (`custom_field_definition_drifted`,
+`custom_field_value_drifted`); only exact unchanged replays are no-ops. Replay is idempotent and
 an interrupted run resumes at `nextOffset`. Permissions: preview needs
-`imports.read` plus `custom_fields.manage`, apply needs `imports.apply` plus
-`custom_fields.manage`. No new native field type and no financial posting.
+`imports.read` plus `custom_fields.manage`, apply needs `imports.apply` plus `imports.read` (the apply
+re-runs the read-side plan) plus `custom_fields.manage`. No new native field type and no financial posting.
 
 ### Historical sales invoices (`salesInvoices`, record kind `salesInvoice`)
 
@@ -816,9 +818,9 @@ and one evidence row per record, classified against `CurrencyMetadata`: `support
 `inconsistent` (several currencies or scales in one record, or one currency with different
 scales in one resource) and `unresolved` (missing or malformed currency or scale). Rows are
 sorted and paged by `offset` (at most 500 per page) with `total`, `returned`, `nextOffset` and
-`truncated`; `inventoryHash` is stable across repeated reviews. Limitation: staged captures are
-inventoried only through the batches of the verified neutral bundle mapping; no standalone
-staged-capture source is read. No conversion, revaluation or foreign-currency posting occurs.
+`truncated`; `inventoryHash` is stable across repeated reviews. The neutral endpoint does not read staged captures directly; use the separate read-only
+staged-capture currency inventory described in API.md, aggregating its bounded pages and
+reconciling their returned counts with the verified resource count. No conversion, revaluation or foreign-currency posting occurs.
 
 ### Attachment relationships (`attachments`, #443)
 
@@ -837,9 +839,19 @@ reports each record as `verified` (size and SHA-256 equal the live `EvidenceServ
 beyond the limit). `attachments-link` requires `confirmed`, the plan `digest` and the
 `workspaceRevision`, recomputes the plan, and links only `verified` entries through
 `EvidenceService::confirm` (expected revision, approved workspace, idempotent duplicates). A stale
-digest, workspace revision or file version answers 409 and writes nothing; a replay reports
-`linked` without a second `lf_evidence` row. The confirmed source origin is bound atomically to the reference. Reusing it for a different destination pair, or replacing a pair's established origin, is refused with `evidence_origin_conflict` (409 before any item commits). No byte is extracted, no file is uploaded and no
-financial effect is created.
+digest, workspace revision or file version answers 409 and writes nothing. Preflight staleness
+(the whole batch is revalidated before the first write: workspace revision, native access, expected
+version and hash) refuses the entire batch with nothing written. After the first item commits, each
+remaining item commits on its own: a later failure is reported per item as `refused` with its error
+code, earlier links stay and nothing is compensated, so the HTTP status is 200 with a mixed result. Inspect every result before retrying.
+The confirmed source origin is bound atomically to the reference. A durable origin conflict
+(`evidence_origin_conflict`) arises when the origin is already held in this workspace by a different
+pair, including a revoked binding (the unique origin key spans revoked rows), or when the pair already
+carries a different origin; the origin is never reassigned. It is 409 for the whole batch when nothing
+was written yet and a per-item `refused` after the first commit; refreshing the preview does not
+resolve this durable conflict. An active exact replay (same pair,
+version, hash and origin) reports `linked` without a second `lf_evidence` row. No byte is extracted, no
+file is uploaded and no financial effect is created.
 
 Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of
 bank-flagged accounts up to the inclusive cutoff day, in the functional currency only (mixed

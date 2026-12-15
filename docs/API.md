@@ -435,8 +435,8 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   com o motivo `not_declared`. Um recurso verificado e vazio permanece distinguível
   (`state` diferente de `unavailable`). A cobertura entra no
   `inventoryHash`.
-  Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
-  mapeamento do pacote neutro verificado (não há fonte independente de captura);
+  Limitações deste endpoint neutro: ele não lê diretamente capturas em estágio;
+  para isso, use o endpoint de inventário de captura descrito abaixo;
   não converte, reavalia nem lança moeda estrangeira; `counts` não é paginado.
 - `GET /spaces/{spaceId}/staged-captures/{captureId}/currency-inventory`
   (`imports.read` do ator que capturou, ou `audit.read` com `retained=true`):
@@ -478,8 +478,8 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `custom_field_definitions` e `custom_field_values` viram os lotes
   `customFieldDefinitions` e `customFieldValues` (definições antes dos valores,
   depois das entidades), sem novas rotas. Revisão e plano exigem
-  `imports.read` e `custom_fields.manage`; a aplicação exige `imports.apply` e
-  `custom_fields.manage` (sem a capacidade: 403). Uma definição com a mesma
+  `imports.read` e `custom_fields.manage`; a aplicação exige `imports.apply`,
+  `imports.read` e `custom_fields.manage` (sem a capacidade: 403). Uma definição com a mesma
   chave e tipo, opções ou obrigatoriedade diferentes
   (`custom_field_definition_conflict`) ou um valor diferente já existente
   (`custom_field_value_conflict`) bloqueia o plano (409 na aplicação) e nunca
@@ -513,11 +513,23 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   (registro não qualificado, papel `derivative` ou arquivo acima de 16 MiB). Um
   `verified` nunca existe sem hash ao vivo. A resposta traz `digest` e
   `workspaceRevision`; nenhum nome, caminho ou byte é devolvido.
-- `POST /spaces/{spaceId}/neutral-import/attachments-link` (`imports.apply` e
+- `POST /spaces/{spaceId}/neutral-import/attachments-link` (`imports.apply`, `imports.read` e
   `evidence.link`): exige `confirmed`, `digest` e `workspaceRevision` da prévia e
   os mesmos `mappings`. A prévia é recalculada; digest, revisão do workspace ou
   versão do arquivo desatualizados resultam em 409 (`import_preview_changed`,
-  `evidence_stale_workspace`, `evidence_stale_revision`) sem escrita. Apenas as
+  `evidence_stale_workspace`, `evidence_stale_revision`) sem escrita; o mesmo
+  vale para qualquer obsolescência detectada na pré-validação, antes da primeira
+  escrita. Depois que o primeiro item é gravado, cada item seguinte é gravado
+  por conta própria: uma falha posterior volta por item como `refused` com o
+  código do erro (resposta 200 com resultado misto), os vínculos anteriores
+  permanecem e nada é compensado. Inspecione cada resultado antes de repetir a operação.
+  Um conflito durável de origem
+  (`evidence_origin_conflict`: origem já mantida por outro par no workspace,
+  inclusive um vínculo revogado, ou par já ligado a outra origem) é 409 quando
+  nada foi gravado e `refused` por item depois da primeira gravação; atualizar a prévia
+  não resolve esse conflito durável. Uma
+  repetição ativa exata (mesmo par, versão, hash e origem) volta `linked` sem
+  segunda linha. Apenas as
   entradas `verified` são vinculadas, por `EvidenceService::confirm` (reuso do
   vínculo existente com `expectedRevision` e `approvedWorkspace`); o acesso ao
   arquivo exige o acesso nativo do usuário (IRootFolder) além da capacidade no

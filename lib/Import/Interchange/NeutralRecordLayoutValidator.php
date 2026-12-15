@@ -520,7 +520,9 @@ final class NeutralRecordLayoutValidator {
                 return is_bool($v);
             case 'list':
                 // Exact option strings: no trimming, no empty or duplicate entry.
-                if (!is_array($v) || !array_is_list($v) || $v === [] || count($v) > $spec['max']
+                // An empty list equals an omitted one; native definition rules still reject
+                // a select without options.
+                if (!is_array($v) || !array_is_list($v) || count($v) > $spec['max']
                     || count(array_unique($v)) !== count($v)) return false;
                 foreach ($v as $item) {
                     if (!is_string($item) || $item === '' || $item !== trim($item)

@@ -5883,6 +5883,42 @@ if (($ncFieldsA['ncregion']['type'] ?? null) !== 'select' || ($ncFieldsA['ncregi
     throw new \RuntimeException('An imported custom-field definition lost its type, options or required flag.');
 }
 
+// Drift after a completed import: a mapped value changed or cleared natively is a conflict, never replayed as unchanged.
+$ncAContactId = 0;
+$t->check('custom fields A: the mapped contact is found for the drift check', $a, 'GET',
+    $nbBase . '/contacts?search=' . rawurlencode('Synthetic custom-field customer A'), null, 200,
+    static function (array $v) use (&$ncAContactId): bool {
+        $ncAContactId = (int)($v['contacts'][0]['id'] ?? 0);
+        return $ncAContactId > 0;
+    });
+$ncAAll = [(string)$ncFieldsA['ncregion']['id'] => 'north', (string)$ncFieldsA['ncscore']['id'] => '10.50',
+    (string)$ncFieldsA['ncvip']['id'] => true];
+foreach (['changed' => [(string)$ncFieldsA['ncregion']['id'] => 'south'] + $ncAAll,
+    'cleared' => [(string)$ncFieldsA['ncregion']['id'] => null] + $ncAAll] as $ncDriftName => $ncDriftFields) {
+    $t->check('custom fields A: a native edit ' . $ncDriftName . ' the mapped value', $a, 'PUT',
+        $nbBase . '/contacts/' . $ncAContactId, ['name' => 'Synthetic custom-field customer A', 'kind' => 'customer',
+            'customFields' => $ncDriftFields], 200);
+    $ncADrift = $ncPlan('custom fields A: the drifted (' . $ncDriftName . ') value batch plans', $ncABundle, $ncA, $ncAReview, 2);
+    $ncADriftReasons = [];
+    foreach ($ncADrift['plan']['records'] as $ncADriftRecord) {
+        foreach ($ncADriftRecord['reasons'] ?? [] as $ncADriftReason) {
+            $ncADriftReasons[] = $ncADriftReason;
+        }
+    }
+    if ($ncADrift['plan']['ready'] !== false || $ncADrift['plan']['counts']['conflict'] < 1
+        || !in_array('custom_field_value_drifted', $ncADriftReasons, true)) {
+        throw new \RuntimeException('A drifted mapped value (' . $ncDriftName . ') was not reported as a conflict.');
+    }
+    $ncApply('custom fields A: a drifted (' . $ncDriftName . ') mapped value is refused, not replayed', $ncABundle, $ncA,
+        $ncAReview, $ncADrift, 2, 409);
+}
+$t->check('custom fields A: the native value is restored after the drift check', $a, 'PUT',
+    $nbBase . '/contacts/' . $ncAContactId, ['name' => 'Synthetic custom-field customer A', 'kind' => 'customer',
+        'customFields' => $ncAAll], 200);
+$ncApply('custom fields A: the restored value batch replays again', $ncABundle, $ncA, $ncAReview,
+    $ncPlan('custom fields A: the restored value batch plans', $ncABundle, $ncA, $ncAReview, 2), 2, 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 3 && $v['complete'] === true);
+
 // Source B: an identical definition is adopted; an existing different value is a conflict, never overwritten.
 $ncB = 'ncb-' . $tag;
 $ncBBundle = $ncBuild($ncB, 'cust-b', 'Synthetic custom-field customer B', [

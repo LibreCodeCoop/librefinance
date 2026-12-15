@@ -463,6 +463,26 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
             self::item($run($missing, $goodValue), 'A/custom_field_definitions/cf-1')['reasons']);
     }
 
+    public function testCustomFieldDefinitionExplicitEmptyOptionsQualifyLikeOmittedOptions(): void {
+        $definition = static fn(array $fields): array => self::rec('cf-1', 'master_data',
+            'librefinance.neutral.custom_field_definition.v1', $fields);
+        $text = ['key' => 'note_code', 'label' => 'Note', 'field_type' => 'text',
+            'entity_kind' => 'contact', 'required' => false];
+        $run = function (array $fields) use ($definition): array {
+            $base = self::resources();
+            $base['A']['custom_field_definitions'] = [$definition($fields)];
+            return self::go($base);
+        };
+        $omitted = self::item($run($text), 'A/custom_field_definitions/cf-1');
+        $explicit = self::item($run($text + ['options' => []]), 'A/custom_field_definitions/cf-1');
+        self::assertTrue($omitted['qualified']);
+        self::assertTrue($explicit['qualified']);
+        self::assertSame($omitted['reasons'], $explicit['reasons']);
+        // Control: duplicated options are still rejected.
+        self::assertSame(['field_invalid:options'], self::item(
+            $run($text + ['options' => ['a', 'a']]), 'A/custom_field_definitions/cf-1')['reasons']);
+    }
+
     public function testInvoiceAndInvoiceLineLayoutsQualifyAndRejectInconsistentRecords(): void {
         $rec = static fn(string $id, array $fields, array $money, array $refs): array => [
             'id' => $id, 'version' => 1, 'kind' => 'commercial_document', 'state' => 'active',

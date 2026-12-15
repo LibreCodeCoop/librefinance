@@ -488,10 +488,9 @@ test('neutral attachments: live-hash preview, digest-bound link of verified file
   const badBytes = 'synthetic attachment live ' + tag
   const created = []
   try {
+    created.push(okName, badName)
     const okId = await putSyntheticFile(page, okName, okBytes)
-    created.push(okName)
     const badId = await putSyntheticFile(page, badName, badBytes)
-    created.push(badName)
 
     const ref = (resource, id, role) => ({ workspaceId: ws, resource, id, role, type: 'reference' })
     const record = (id, fields, refs = [], kind = 'source_only') => ({

@@ -82,6 +82,28 @@ $t->check('inactive field refuses new value', $a, 'PUT', $company . '/' . $compa
     [...$minimal, 'customFields' => [(string)$choiceId => 'B']], 404);
 $t->check('inactive field retains historical values on read', $a, 'GET', $company, null, 200,
     static fn(array $v): bool => ($v['companies'][0]['custom_fields'][(string)$choiceId] ?? null) === 'A');
+// Concurrent definition creation must serialize before the 30-definition count: with 29
+// definitions, two parallel creators can only produce exactly one more (never 31).
+$raceSpace = $t->check('create isolated definition limit race workspace', $a, 'POST', '/spaces',
+    ['name' => 'Field limit race ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$raceDefs = '/spaces/' . (int)$raceSpace['id'] . '/custom-fields/contact';
+for ($i = 1; $i <= 29; ++$i) {
+    $t->check('limit race: seed contact definition #' . $i, $a, 'POST', $raceDefs,
+        ['key' => 'seed_' . $i, 'label' => 'Seed ' . $i, 'type' => 'text'], 201);
+}
+[$first, $second] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $raceDefs,
+        'data' => ['key' => 'race_one', 'label' => 'Race one', 'type' => 'text']],
+    ['user' => $a, 'method' => 'POST', 'path' => $raceDefs,
+        'data' => ['key' => 'race_two', 'label' => 'Race two', 'type' => 'text']]);
+$codes = [$first['code'], $second['code']];
+sort($codes);
+$t->record('limit race: exactly one concurrent creator wins the last slot',
+    ($codes === [201, 422] || $codes === [201, 409])
+        && (($first['code'] === 201 ? $second['body']['error'] : $first['body']['error']) ?? null) === 'custom_field_limit',
+    'codes=' . implode(',', $codes), ['first' => $first, 'second' => $second]);
+$t->check('limit race: never more than 30 definitions persisted', $a, 'GET', $raceDefs, null, 200,
+    static fn(array $v): bool => count($v['fields'] ?? []) === 30);
 $t->check('grant readonly access', $a, 'POST', $base . '/members',
     ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('viewer can inspect field metadata', $b, 'GET', $defs, null, 200);
