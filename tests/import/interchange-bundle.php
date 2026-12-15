@@ -325,5 +325,65 @@ check('default and paged inspections never carry the full verified index',
     !array_key_exists('verifiedRecords', $full) && !array_key_exists('verifiedRecords', $incomplete)
     && !array_key_exists('verifiedRecords', $validator->inspect($lm1, $lc1, [], null, null, ['limit' => 1]))
     && count($validator->inspect($lm1, $lc1, [], null, null, ['limit' => 1])['records']['items']) === 1);
+// Staged capture: page verification has no total-record or total-byte budget.
+// Global identity and relationship verification still belongs to the sealed snapshot.
+$streamCount = 0;
+$streamBytes = 0;
+$streamDigest = hash_init('sha256');
+$expectedDigest = hash_init('sha256');
+$streamWorkspace = 'stream-company';
+for ($start = 1; $start <= 11200; $start += 100) {
+    $streamRecords = [];
+    for ($n = $start; $n < $start + 100; ++$n) {
+        $id = 'contact-' . $n;
+        hash_update($expectedDigest, $id . "\n");
+        $streamRecords[] = [
+            'id' => $id, 'version' => 'v1', 'kind' => 'master_data', 'state' => 'active',
+            'createdAt' => null, 'updatedAt' => null, 'money' => [], 'references' => [], 'artifacts' => [],
+            'fields' => ['name' => 'Synthetic ' . $n, 'note' => str_repeat('x', 900)],
+        ];
+    }
+    $pageId = 'page-' . $start;
+    $page = encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $pageId,
+        'workspaceId' => $streamWorkspace, 'resource' => 'contacts', 'records' => $streamRecords]);
+    $descriptor = ['id' => $pageId, 'workspaceId' => $streamWorkspace, 'resource' => 'contacts',
+        'count' => 100, 'bytes' => strlen($page), 'sha256' => hash('sha256', $page)];
+    $verified = $validator->verifyChunk($page, $descriptor, $manifest->cutoff);
+    foreach ($verified as $record) {
+        hash_update($streamDigest, $record->id . "\n");
+        ++$streamCount;
+    }
+    $streamBytes += strlen($page);
+}
+check('bounded chunk verification traverses >10000 records and >8 MiB without whole-bundle buffering',
+    $streamCount === 11200 && $streamBytes > 8388608
+    && hash_final($streamDigest) === hash_final($expectedDigest));
+reject('staged page refuses changed bytes', 'interchange_content_integrity',
+    fn() => $validator->verifyChunk(str_replace('Synthetic', 'Corrupted', $page), $descriptor, $manifest->cutoff));
+reject('staged page refuses forged descriptor scope', 'interchange_chunk_scope_mismatch',
+    fn() => $validator->verifyChunk($page, array_replace($descriptor, ['workspaceId' => 'wrong-company']), $manifest->cutoff));
+reject('staged page refuses a forged cutoff', 'invalid_interchange_source',
+    fn() => $validator->verifyChunk($page, $descriptor, 'not-a-cutoff'));
+$badPage = json_decode($page, false, 32, JSON_THROW_ON_ERROR);
+$badPage->records[1]->id = $badPage->records[0]->id;
+$badText = encode($badPage);
+reject('staged page refuses duplicate identity within a page', 'interchange_duplicate_identity',
+    fn() => $validator->verifyChunk($badText, array_replace($descriptor,
+        ['bytes' => strlen($badText), 'sha256' => hash('sha256', $badText)]), $manifest->cutoff));
+$badPage = json_decode($page, false, 32, JSON_THROW_ON_ERROR);
+$badPage->records[0]->references = [(object)['workspaceId' => 'wrong-company', 'resource' => 'contacts',
+    'id' => 'other', 'role' => 'contact', 'type' => 'reference']];
+$badText = encode($badPage);
+reject('staged page rejects cross-workspace reference', 'interchange_reference_scope_mismatch',
+    fn() => $validator->verifyChunk($badText, array_replace($descriptor,
+        ['bytes' => strlen($badText), 'sha256' => hash('sha256', $badText)]), $manifest->cutoff));
+$badPage = json_decode($page, false, 32, JSON_THROW_ON_ERROR);
+$badPage->records[0]->references = [(object)['workspaceId' => $streamWorkspace, 'resource' => 'contacts',
+    'id' => $badPage->records[0]->id, 'role' => 'parent', 'type' => 'parent']];
+$badText = encode($badPage);
+reject('staged page refuses self-parent', 'interchange_parent_order',
+    fn() => $validator->verifyChunk($badText, array_replace($descriptor,
+        ['bytes' => strlen($badText), 'sha256' => hash('sha256', $badText)]), $manifest->cutoff));
+
 // Vendor-specific conversion coverage lives in the optional adapter app's own tests.
 echo "ALL CHECKS PASSED: $checks\n";

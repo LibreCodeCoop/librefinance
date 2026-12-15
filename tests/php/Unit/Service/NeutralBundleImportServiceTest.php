@@ -1610,7 +1610,9 @@ final class NeutralBundleImportServiceTest extends TestCase {
         [$manifest, $chunks] = self::bundle(['co-a' => ['accounts' => [self::rec('cash', 'master_data',
             ['code' => 'cx', 'name' => 'Cash', 'kind' => 'cash', 'enabled' => true, 'balance_as_of' => '2026-01-31'],
             [self::brl('opening_balance', '10000'), self::brl('current_balance', '-250')])],
-            'contacts' => [self::contact('s1')], 'bills' => [self::moneyBill('b1', [['total', 'USD', 2]])]]]);
+            'contacts' => [self::contact('s1')],
+            'bills' => [self::bill('co-a', 'b1', 'nb-1', '10000', 's1')],
+            'bill_lines' => [self::line('co-a', 'l1', 'b1', '10000')]]]);
         $inventory = (new ReflectionMethod(NeutralBundleImportService::class, 'inventory'))
             ->invoke(null, 7, $this->build($manifest, $chunks, 'co-a'), 0);
         $staged = array_values(array_filter($inventory['rows'],
@@ -1628,9 +1630,10 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertGreaterThan(0, $inventory['classes']['unresolved']);
         self::assertSame($inventory['classes']['unresolved'] + array_sum(array_diff_key($inventory['classes'],
             ['unresolved' => 0])), $inventory['totals']['entries']);
-        // Negative control: staged bills keep their previous classification.
+        // Control: the bill maps (it has lines), so staged bill rows exist and stay resolved.
         $bills = array_values(array_filter($inventory['rows'],
             static fn(array $r): bool => $r['source'] === 'staged' && $r['resource'] === 'bills'));
+        self::assertNotEmpty($bills, 'the mapped bill must be staged');
         foreach ($bills as $b) {
             self::assertNotSame('unresolved', $b['classification']);
         }
