@@ -826,7 +826,7 @@ final class NeutralBundleImportService {
             'module_disabled', 'permission_denied' => 403,
             'authentication_required' => 401,
             'evidence_stale_workspace', 'evidence_stale_revision', 'evidence_ambiguous_selection',
-                'import_conflict', 'import_preview_changed',
+                'import_conflict', 'import_preview_changed', 'evidence_origin_conflict',
                 'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
                 'company_tax_id_conflict', 'import_mapping_stale',
                 'import_bill_total_mismatch', 'import_bill_status_review',
@@ -953,16 +953,21 @@ final class NeutralBundleImportService {
         if ($items === []) {
             throw new DomainException('no_verified_attachments');
         }
-        $confirmedLinks = $this->evidence()->confirm($spaceId, $workspaceRevision, $items);
+        // The durable source identity is bound atomically with the link, inside the per-item write
+        // transaction (never rewritten): a source identity already bound to a different subject,
+        // file or version, or a pair bound to a different origin, is refused with
+        // evidence_origin_conflict and nothing is created or reassigned.
+        $origins = [];
+        foreach ($byFile as $fileId => $recordId) {
+            if (isset($plan['_origins'][$recordId])) {
+                $origins[$fileId] = $plan['_origins'][$recordId];
+            }
+        }
+        $confirmedLinks = $this->evidence()->confirm($spaceId, $workspaceRevision, $items, $origins);
         $results = [];
         $linked = 0;
         foreach ($confirmedLinks['results'] as $r) {
             $linked += $r['result'] === 'linked' ? 1 : 0;
-            // The durable source identity is attached to the reference (never rewritten).
-            $origin = $plan['_origins'][$byFile[$r['fileId']]] ?? null;
-            if ($r['result'] === 'linked' && $origin !== null && isset($r['evidence']['evidenceId'])) {
-                $this->evidence()->recordSourceOrigin($spaceId, (string)$r['evidence']['evidenceId'], $origin);
-            }
             $results[] = ['recordId' => $byFile[$r['fileId']]] + $r;
         }
         return ['format' => self::ATTACHMENTS_FORMAT, 'digest' => $digest, 'linked' => $linked,

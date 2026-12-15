@@ -817,7 +817,7 @@ beyond the limit). `attachments-link` requires `confirmed`, the plan `digest` an
 `workspaceRevision`, recomputes the plan, and links only `verified` entries through
 `EvidenceService::confirm` (expected revision, approved workspace, idempotent duplicates). A stale
 digest, workspace revision or file version answers 409 and writes nothing; a replay reports
-`linked` without a second `lf_evidence` row. No byte is extracted, no file is uploaded and no
+`linked` without a second `lf_evidence` row. The confirmed source origin is bound atomically to the reference. Reusing it for a different destination pair, or replacing a pair's established origin, is refused with `evidence_origin_conflict` (409 before any item commits). No byte is extracted, no file is uploaded and no
 financial effect is created.
 
 Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of

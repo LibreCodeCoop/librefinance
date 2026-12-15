@@ -121,5 +121,26 @@ $t->record('one reference is persisted', $count() === 1, 'count ' . $count());
 $t->checkModule('a replay reports linked without a second row', $a, $app, 'POST', $link, $body, 200,
     static fn(array $v): bool => $v['linked'] === 1 && $v['results'][0]['result'] === 'linked');
 $t->record('the replay persisted no duplicate', $count() === 1, 'count ' . $count());
+
+// The same source identity with a different destination subject is refused atomically: no second
+// evidence row, no reassignment of the bound origin (evidence_origin_conflict, 409, nothing written).
+$countOf = static function (string $subject) use ($t, $a, $space): int {
+    $v = $t->check('count the evidence of ' . $subject, $a, 'GET', '/evidence/v1/spaces/' . (int)$space['id']
+        . '/evidence?subjectType=bill&subjectId=' . $subject, null, 200, static fn(array $r): bool => is_array($r['evidence'] ?? null));
+    return count($v['evidence']);
+};
+$mapsOther = [['recordId' => 'att-1', 'fileId' => $fileId, 'subjectId' => 'bill-dest-2']];
+$prevOther = $t->checkModule('the preview of the same source at another subject is verified', $a, $app, 'POST', $plan,
+    $req + ['mappings' => $mapsOther], 200, static fn(array $v): bool => $v['summary']['verified'] === 1);
+$bodyOther = $req + ['mappings' => $mapsOther, 'digest' => $prevOther['digest'],
+    'workspaceRevision' => $prevOther['workspaceRevision'], 'confirmed' => true];
+$t->checkModule('the same source identity at another subject is refused as a conflict', $a, $app, 'POST', $link,
+    $bodyOther, 409);
+$t->record('no second evidence row exists for the other subject', $countOf('bill-dest-2') === 0,
+    'count ' . $countOf('bill-dest-2'));
+$t->record('the bound reference is unchanged', $count() === 1, 'count ' . $count());
+$t->checkModule('the original pair still replays as linked', $a, $app, 'POST', $link, $body, 200,
+    static fn(array $v): bool => $v['linked'] === 1 && $v['results'][0]['result'] === 'linked');
+$t->record('the replay after the refusal persisted no duplicate', $count() === 1, 'count ' . $count());
 $cleanup();
 $t->finish();
