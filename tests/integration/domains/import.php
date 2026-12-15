@@ -3970,6 +3970,37 @@ $t->checkModule('the same bundle repartitioned into other chunks keeps batches a
     static fn(array $v): bool => $v['mappingHash'] === $nbReview['mappingHash']
         && array_column($v['batches'], 'sha256') === array_column($nbReview['batches'], 'sha256')
         && $v['manifestSha256'] !== $nbReview['manifestSha256']);
+// Read-only currency inventory (#436): same verified binding, imports.read only, never writes.
+$nbInventory = $t->checkModule('the neutral currency inventory reports verified evidence and writes nothing', $a, $app,
+    'POST', $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA), 200,
+    static fn(array $v): bool => $v['writes'] === false && $v['source']['bindingVerified'] === true
+        && $v['source']['instanceId'] === 'nb-inst' && $v['source']['workspaceId'] === $nbWs
+        && $v['destination'] === ['spaceId' => (int)$nbSpace['id']]
+        && $v['mappingHash'] === $nbReview['mappingHash'] && $v['manifestSha256'] === $nbReview['manifestSha256']
+        && $v['truncated'] === false && $v['nextOffset'] === null && $v['offset'] === 0
+        && $v['total'] === count($v['rows']) && $v['returned'] === $v['total'] && $v['total'] > 0
+        && $v['evidenceComplete'] === false && in_array('settlements', $v['unavailableResources'], true)
+        && count(array_filter($v['rows'], static fn(array $r): bool => $r['source'] === 'bundle'
+            && $r['resource'] === 'bills' && $r['recordId'] === 'bill-1' && $r['currency'] === 'BRL'
+            && $r['scale'] === 2)) === 1
+        && preg_match('/^[a-f0-9]{64}$/D', $v['inventoryHash']) === 1);
+$t->checkModule('the neutral currency inventory is deterministic across repeated calls', $a, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA), 200,
+    static fn(array $v): bool => $v === $nbInventory);
+$t->checkModule('an offset past the evidence is an empty, complete page', $a, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA, ['offset' => 100000]), 200,
+    static fn(array $v): bool => $v['returned'] === 0 && $v['truncated'] === false && $v['nextOffset'] === null
+        && $v['total'] === $nbInventory['total']);
+$t->checkModule('an outside user cannot inventory a foreign workspace', $b, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA), 404);
+$t->checkModule('a source workspace the manifest does not declare is refused by the inventory', $a, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', ['sourceWorkspaceId' => 'nb-unknown'] + $nbRequest($nbA), 422);
+$t->checkModule('a company bound in another workspace is unbound for the inventory (cross-workspace denial)', $a,
+    $app, 'POST', '/spaces/' . (int)$nbOther['id'] . '/neutral-import/currency-inventory', $nbRequest($nbA), 422);
+$nbInventoryJournals = $t->check('journals after the neutral currency inventory', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($nbInventoryJournals !== $nbJournalsBefore) {
+    throw new \RuntimeException('The neutral currency inventory changed the ledger.');
+}
 $nbBinding = static fn(int $index, array $over = []): array => $nbRequest($nbA, $over + ['batchIndex' => $index,
     'mappingHash' => $nbReview['mappingHash']]);
 $nbPlan0 = $t->checkModule('plan of the catalog batch is ready and writes nothing', $a, $app, 'POST',
