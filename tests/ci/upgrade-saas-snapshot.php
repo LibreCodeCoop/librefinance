@@ -399,6 +399,7 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         'created_at' => $legacy->createNamedParameter(1700000000, $legacyInt),
     ])->executeStatement();
     $output = new class implements \OCP\Migration\IOutput {
+        public function debug(string $message): void {}
         public function info($message): void {}
         public function warning($message): void {}
         public function startProgress($max = 0): void {}
