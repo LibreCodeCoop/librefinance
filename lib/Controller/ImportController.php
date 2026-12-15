@@ -14,6 +14,7 @@ use OCA\LibreFinance\Service\HistoricalRelationshipPreviewService;
 use OCA\LibreFinance\Service\ImportService;
 use OCA\LibreFinance\Service\NeutralBundleImportService;
 use OCA\LibreFinance\Service\SourceInstanceBindingService;
+use OCA\LibreFinance\Service\StagedSnapshotService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -38,6 +39,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceNeutralImportReview from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralImportPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralCurrencyInventory from ResponseDefinitions
+ * @psalm-import-type LibreFinanceStagedCurrencyInventory from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralEffectsPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralEffectsApplied from ResponseDefinitions
  */
@@ -46,7 +48,8 @@ final class ImportController extends Controller {
         private ImportService $service, private FinanceApi $finance,
         private HistoricalRelationshipPreviewService $relationships,
         private SourceInstanceBindingService $bindings,
-        private NeutralBundleImportService $neutral) {
+        private NeutralBundleImportService $neutral,
+        private StagedSnapshotService $captures) {
         parent::__construct($appName, $request);
     }
 
@@ -351,6 +354,44 @@ final class ImportController extends Controller {
         int $offset = 0): JSONResponse {
         return $this->respond(fn(): array =>
             $this->neutral->currencyInventory($spaceId, $bundleJson, $sourceWorkspaceId, $offset));
+    }
+
+    /**
+     * Inventory the currencies and declared scales of ONE bounded page of a verified staged capture resource (read-only, never an aggregate of the capture)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $captureId Opaque 32-character hexadecimal capture identifier
+     * @param string $resource Declared capture resource to inventory (one page of at most 100 records and 1 MiB of record bodies)
+     * @param int $after Cursor: only records with a greater capture ordinal (0 for the first page; then the previous nextAfter)
+     * @param string $chain Optional capture chain (SHA-256) to pin across pages; a different chain is refused
+     * @param bool $retained False for the owner path (imports.read on a sealed or retained capture); true for the retained audit path (audit.read)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStagedCurrencyInventory, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page coverage against the verified resource count, counts by resource, currency, scale and classification, and exact per-record evidence including records without money
+     * 401: Authentication required
+     * 403: Capability imports.read (owner path) or audit.read (retained path) denied or module disabled
+     * 404: Workspace, module or capture not found for this actor and workspace
+     * 409: Capture is not sealed, changed or does not match the pinned chain
+     * 422: Invalid capture identifier, resource, cursor or chain
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory')]
+    public function stagedCurrencyInventory(int $spaceId, string $captureId, string $resource,
+        int $after = 0, string $chain = '', bool $retained = false): JSONResponse {
+        try {
+            return new JSONResponse($this->captures->currencyInventory($spaceId, $captureId, $resource,
+                $after, $chain, $retained), 200);
+        } catch (DomainException $e) {
+            $name = $e->getMessage();
+            $status = match ($name) {
+                'capture_not_found' => 404,
+                'capture_state_conflict', 'capture_content_integrity',
+                    'capture_retention_evidence_mismatch' => 409,
+                default => NeutralBundleImportService::httpStatus($name),
+            };
+            return new JSONResponse(['error' => $name], $status);
+        }
     }
 
     /**

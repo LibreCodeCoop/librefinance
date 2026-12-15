@@ -50,6 +50,19 @@ final class ImportControllerTest extends TestCase {
         self::assertStringContainsString('"librefinance.import.currencyinventory"', $routes);
     }
 
+    public function testStagedCurrencyInventoryRouteIsAReadOnlyUserRouteAndNeutralRouteIsUnchanged(): void {
+        $source = (string)file_get_contents(dirname(__DIR__, 4) . '/lib/Controller/ImportController.php');
+        $found = preg_match('/(#\[OpenAPI[^\n]*\n\s*#\[NoAdminRequired\]\n\s*#\[FrontpageRoute\([^\n]*\)\]\n)'
+            . '\s*public function stagedCurrencyInventory\(int \$spaceId, string \$captureId, string \$resource,\s*'
+            . 'int \$after = 0, string \$chain = \'\', bool \$retained = false\): JSONResponse \{/', $source, $match);
+        self::assertSame(1, $found);
+        self::assertStringContainsString("verb: 'GET', url: '/api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory'", $match[1]);
+        self::assertStringNotContainsString('PublicPage', $match[1]);
+        self::assertStringContainsString('JSONResponse<Http::STATUS_OK, LibreFinanceStagedCurrencyInventory, array{}>', $source);
+        self::assertStringContainsString('$this->captures->currencyInventory($spaceId, $captureId, $resource,', $source);
+        self::assertStringContainsString("verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/currency-inventory'", $source);
+    }
+
     /** @return array<string,array{string,int}> */
     public static function inventoryDenials(): array {
         return [

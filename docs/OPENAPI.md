@@ -60,6 +60,13 @@ recursos indisponíveis, como um chunk ausente, aparecem em `coverage` e nunca c
 `tests/openapi/native-pilot.mjs` valida o contrato e rejeita deliberadamente uma
 especificação desatualizada. Os três JSON oficiais são regenerados apenas pelo extrator.
 
+O inventário de moedas por página de uma captura em estágio verificada (#436) é
+`ImportController::stagedCurrencyInventory`
+(`GET /api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory`), com o tipo
+`LibreFinanceStagedCurrencyInventory` em `lib/ResponseDefinitions.php`. Os artefatos
+OpenAPI gerados e `tests/ci/routes-expected.json` pertencem ao operador e devem ser
+regenerados apenas pelo extrator oficial; até lá o contrato gerado não inclui esta rota.
+
 A importação de pacote neutro (#369) são as operações tipadas
 `ImportController::neutralReview`, `neutralPlan` e `neutralApply`
 (`POST /api/spaces/{spaceId}/neutral-import/{review,plan,apply}`), com os tipos

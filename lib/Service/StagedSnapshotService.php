@@ -10,6 +10,7 @@ namespace OCA\LibreFinance\Service;
 use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Interchange\NativeMappingKey;
 use OCA\LibreFinance\Import\Source\SourceSystem;
@@ -400,6 +401,152 @@ final class StagedSnapshotService {
         $current = $this->loadRetained($spaceId, $id);
         if (!hash_equals($run['chain_sha'], $current['chain_sha'])) throw new DomainException('capture_content_integrity');
         return $page;
+    }
+
+    /**
+     * One bounded, read-only currency/scale inventory page over a verified capture.
+     *
+     * Owner path: imports.read of the capturing actor on a sealed or retained run (same
+     * authorization as read()). Retained path: audit.read on a retained run (same as
+     * readRetained()). Neither widens the other. The page is exactly one readPage()
+     * (at most PAGE records and PAGE_BYTES of bodies) of ONE declared resource; the
+     * response is never an aggregate of the capture. Clients reconcile the sum of
+     * `returned` over a cursor walk against the verified `resourceCount`. Optional
+     * `$chain` pins the immutable capture chain across pages. Nothing is written and
+     * nothing is converted, revalued or posted; cross-page scale conflicts of one
+     * resource are left to the client (per-page counts expose every pair).
+     */
+    public function currencyInventory(int $spaceId, string $id, string $resource, int $after = 0,
+        string $chain = '', bool $retained = false): array {
+        if ($chain !== '' && preg_match('/^[a-f0-9]{64}$/D', $chain) !== 1) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        if ($retained) {
+            $run = $this->loadRetained($spaceId, $id);
+        } else {
+            $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
+            if (!in_array($run['state'], self::VERIFIED_STATES, true)) throw new DomainException('capture_state_conflict');
+        }
+        if ($chain !== '' && !hash_equals($run['chain_sha'], $chain)) {
+            throw new DomainException('capture_retention_evidence_mismatch');
+        }
+        if ($run['counts_json'] === null || (int)$run['verified_through'] !== (int)$run['row_count']) {
+            throw new DomainException('capture_content_integrity');
+        }
+        $page = $this->readPage($run, $resource, $after, self::PAGE);
+        if ($retained) {
+            $current = $this->loadRetained($spaceId, $id);
+            if (!hash_equals($run['chain_sha'], $current['chain_sha'])) throw new DomainException('capture_content_integrity');
+        } else {
+            // A discard may have removed a page before the metadata query: never an ordinary end.
+            $this->assertStillSealed($run);
+        }
+        return $this->inventoryPage($run, $resource, $after, $page, $retained);
+    }
+
+    /** Pure classification of one page of already verified records. */
+    private function inventoryPage(array $run, string $resource, int $after, array $page, bool $retained): array {
+        $summary = $this->summary($run);
+        $valid = static fn(mixed $c, mixed $s): bool => is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1
+            && is_int($s) && $s >= 0 && $s <= 9;
+        $classes = array_fill_keys(['supported_creatable', 'supported_rate_only', 'unsupported_currency',
+            'scale_mismatch', 'inconsistent', 'unresolved', 'no_money'], 0);
+        $counts = [];
+        $rows = [];
+        $entries = 0;
+        foreach ($page['records'] as $entry) {
+            $record = $entry['record'];
+            $pairs = [];
+            foreach (is_array($record->money ?? null) ? $record->money : [] as $money) {
+                $pairs[] = is_object($money) ? [$money->currency ?? null, $money->scale ?? null] : [null, null];
+            }
+            $currencies = [];
+            $scales = [];
+            foreach ($pairs as [$c, $s]) {
+                $currencies[self::encode($c)] = true;
+                $scales[self::encode($s)] = true;
+            }
+            $detail = null;
+            $class = 'no_money';
+            if ($pairs !== []) {
+                [$c0, $s0] = $pairs[0];
+                $class = CurrencyMetadata::classify($c0, $s0);
+                if ($class === 'unresolved' && $valid($c0, $s0)) {
+                    // Verified transport scale above the registry bound: never "malformed".
+                    $class = CurrencyMetadata::classify($c0, 0) === 'unsupported_currency'
+                        ? 'unsupported_currency' : 'scale_mismatch';
+                }
+                if (count($currencies) > 1) {
+                    $class = 'inconsistent';
+                    $detail = 'multiple_currencies';
+                } elseif (count($scales) > 1) {
+                    $class = 'inconsistent';
+                    $detail = 'multiple_scales';
+                } elseif ($class === 'unresolved') {
+                    $detail = is_string($c0) && preg_match('/^[A-Z]{3}$/D', $c0) === 1
+                        ? 'scale_missing_or_malformed' : 'currency_missing_or_malformed';
+                }
+            }
+            $seen = [];
+            foreach ($pairs as [$c, $s]) {
+                $nc = is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1 ? $c : null;
+                $ns = is_int($s) && $s >= 0 && $s <= 9 ? $s : null;
+                $key = implode("\0", [$resource, (string)$nc, $ns === null ? '' : (string)$ns, $class]);
+                $counts[$key] ??= ['resource' => $resource, 'currency' => $nc, 'scale' => $ns,
+                    'classification' => $class, 'records' => 0, 'entries' => 0];
+                ++$counts[$key]['entries'];
+                if (!isset($seen[$key])) {
+                    $seen[$key] = true;
+                    ++$counts[$key]['records'];
+                }
+                ++$entries;
+            }
+            ++$classes[$class];
+            $single = $pairs !== [] && $class !== 'inconsistent';
+            $rows[] = ['ordinal' => $entry['ordinal'], 'recordId' => (string)$record->id,
+                'sha256' => $entry['sha256'], 'state' => (string)($record->state ?? ''),
+                'currency' => $single && is_string($pairs[0][0]) && preg_match('/^[A-Z]{3}$/D', $pairs[0][0]) === 1
+                    ? $pairs[0][0] : null,
+                'scale' => $single && $valid('AAA', $pairs[0][1]) ? $pairs[0][1] : null,
+                'classification' => $class, 'entries' => count($pairs), 'detail' => $detail];
+        }
+        ksort($counts, SORT_STRING);
+        $counts = array_values($counts);
+        $totals = ['records' => count($rows), 'entries' => $entries];
+        $first = $rows === [] ? null : $rows[0]['ordinal'];
+        $last = $rows === [] ? null : $rows[count($rows) - 1]['ordinal'];
+        $authority = $retained ? 'retained_audit_read' : 'owner_imports_read';
+        $hash = hash('sha256', self::encode(['librefinance.staged-currency-inventory.v1', CurrencyMetadata::VERSION,
+            $run['id'], $run['chain_sha'], $authority, $resource, $after, $page['nextAfter'], $totals, $classes,
+            $counts, $rows]));
+        return [
+            'format' => 'librefinance.staged-currency-inventory.v1',
+            'scope' => 'page',
+            'authority' => $authority,
+            'capture' => ['id' => $summary['id'], 'state' => $summary['state'],
+                'chainSha256' => $summary['chainSha256'], 'cutoff' => $summary['cutoff'],
+                'source' => $summary['source']],
+            'registryVersion' => CurrencyMetadata::VERSION,
+            'resource' => $resource,
+            'resourceCount' => (int)($summary['counts'][$resource] ?? 0),
+            'resourceCounts' => $summary['counts'],
+            'unavailableResources' => $summary['unavailable'],
+            'after' => $after,
+            'returned' => count($rows),
+            'firstOrdinal' => $first,
+            'lastOrdinal' => $last,
+            'nextAfter' => $page['nextAfter'],
+            'resourceExhausted' => $page['nextAfter'] === null,
+            'aggregateComplete' => false,
+            'totals' => $totals,
+            'classes' => $classes,
+            'counts' => $counts,
+            'rows' => $rows,
+            'inventoryHash' => $hash,
+            'sourceAttested' => false,
+            'applyAuthorized' => false,
+            'writes' => false,
+        ];
     }
 
     private function loadRetained(int $spaceId, string $id): array {
