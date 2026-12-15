@@ -76,6 +76,16 @@ final class StagedMigrationApi {
         return $this->bindings->confirmCapture($spaceId, $captureId, $evidenceDigest, $expectedRevision);
     }
 
+    /**
+     * Bounded page-level currency/scale inventory of one verified resource. Read-only:
+     * never an aggregate of the capture, never a posting or apply authority. The owner
+     * path needs imports.read; the retained audit path needs audit.read.
+     */
+    public function currencyInventory(int $spaceId, string $captureId, string $resource, int $after = 0,
+        string $chain = '', bool $retained = false): array {
+        return $this->snapshots->currencyInventory($spaceId, $captureId, $resource, $after, $chain, $retained);
+    }
+
     public function review(int $spaceId, string $captureId, string $resource, int $after = 0): array {
         return $this->imports->review($spaceId, $captureId, $resource, $after);
     }

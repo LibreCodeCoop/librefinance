@@ -26,6 +26,8 @@ final class ImportControllerTest extends TestCase {
             'concurrent allocation' => ['invoice_concurrent_change', 409],
             'idempotency conflict' => ['idempotency_conflict', 409],
             'stale mapping' => ['import_mapping_stale', 409],
+            'conflicting source evidence replay' => ['import_conflict', 409],
+            'invalid source evidence stays 422' => ['invalid_source_evidence', 422],
             'invalid input stays 422' => ['invalid_import_bundle', 422],
             'unconfirmed stays 422' => ['import_confirmation_required', 422],
             'permission' => ['permission_denied', 403],
@@ -64,6 +66,19 @@ final class ImportControllerTest extends TestCase {
         self::assertStringContainsString('$this->neutral->currencyInventory($spaceId, $bundleJson, $sourceWorkspaceId, $offset)', $source);
         $routes = (string)file_get_contents(dirname(__DIR__, 3) . '/ci/routes-expected.json');
         self::assertStringContainsString('"librefinance.import.currencyinventory"', $routes);
+    }
+
+    public function testStagedCurrencyInventoryRouteIsAReadOnlyUserRouteAndNeutralRouteIsUnchanged(): void {
+        $source = (string)file_get_contents(dirname(__DIR__, 4) . '/lib/Controller/ImportController.php');
+        $found = preg_match('/(#\[OpenAPI[^\n]*\n\s*#\[NoAdminRequired\]\n\s*#\[FrontpageRoute\([^\n]*\)\]\n)'
+            . '\s*public function stagedCurrencyInventory\(int \$spaceId, string \$captureId, string \$resource,\s*'
+            . 'int \$after = 0, string \$chain = \'\', bool \$retained = false\): JSONResponse \{/', $source, $match);
+        self::assertSame(1, $found);
+        self::assertStringContainsString("verb: 'GET', url: '/api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory'", $match[1]);
+        self::assertStringNotContainsString('PublicPage', $match[1]);
+        self::assertStringContainsString('JSONResponse<Http::STATUS_OK, LibreFinanceStagedCurrencyInventory, array{}>', $source);
+        self::assertStringContainsString('$this->captures->currencyInventory($spaceId, $captureId, $resource,', $source);
+        self::assertStringContainsString("verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/currency-inventory'", $source);
     }
 
     /** @return array<string,array{string,int}> */

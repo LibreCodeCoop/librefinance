@@ -168,7 +168,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 61) // includes neutral attachment plan and link (#443), currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 62) // includes neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -381,6 +381,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         'evidenceComplete', 'unavailableResources', 'totals', 'classes', 'counts', 'total', 'returned', 'offset', 'nextOffset', 'truncated', 'rows',
         'inventoryHash', 'writes'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['offset', false]]],
+    // Staged capture currency inventory (#436): one bounded, read-only page, never an aggregate.
+    'librefinance.import.stagedcurrencyinventory': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'scope', 'authority', 'capture', 'registryVersion', 'resource', 'resourceCount', 'resourceCounts',
+        'unavailableResources', 'after', 'returned', 'firstOrdinal', 'lastOrdinal', 'nextAfter', 'resourceExhausted',
+        'aggregateComplete', 'totals', 'classes', 'counts', 'rows', 'inventoryHash', 'sourceAttested',
+        'applyAuthorized', 'writes'],
+      [['spaceId', true], ['captureId', true], ['resource', true], ['after', false], ['chain', false],
+        ['retained', false]], null],
     'librefinance.import.neutralplan': ['200', ['401', '403', '404', '409', '422'],
       ['batchIndex', 'batchCount', 'batchSha256', 'mappingHash', 'binding', 'plan'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
@@ -607,6 +615,46 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleInventoryOp.responses['200'].content['application/json'].schema.properties.truncated
   staleInventoryTruncation.set('POST ' + base + 'neutral-import/currency-inventory', staleInventoryOp)
   assert.throws(() => assertCurrencyInventory(staleInventoryTruncation), /currency inventory response lacks truncated/)
+
+  // Staged capture inventory (#436): a bounded GET page with a cursor, optional chain pin and
+  // retained-audit switch; it is never an aggregate and never writes.
+  const stagedInventoryKey = 'GET ' + base + 'staged-captures/{captureId}/currency-inventory'
+  const assertStagedCurrencyInventory = specOperations => {
+    const staged = specOperations.get(stagedInventoryKey)
+    assert(staged, 'staged currency inventory route')
+    assert.equal(staged.requestBody, undefined, 'staged currency inventory is a bodiless GET')
+    const params = new Map(staged.parameters.filter(p => p.in !== 'header').map(p => [p.name, p]))
+    for (const [name, location, required] of [['spaceId', 'path', true], ['captureId', 'path', true],
+      ['resource', 'query', true], ['after', 'query', false], ['chain', 'query', false], ['retained', 'query', false]]) {
+      assert(params.get(name), 'staged currency inventory lacks parameter ' + name)
+      assert.equal(params.get(name).in, location, 'staged currency inventory ' + name + ' location')
+      assert.equal(Boolean(params.get(name).required), required, 'staged currency inventory ' + name + ' required')
+    }
+    assert.equal(params.size, 6, 'staged currency inventory has no undeclared parameter')
+    const body = staged.responses['200'].content['application/json'].schema
+    for (const field of ['format', 'scope', 'authority', 'capture', 'resource', 'resourceCount', 'after', 'returned',
+      'nextAfter', 'resourceExhausted', 'aggregateComplete', 'counts', 'rows', 'inventoryHash', 'writes']) {
+      assert(body.properties[field], 'staged currency inventory response lacks ' + field)
+      assert(body.required.includes(field), 'staged currency inventory response requires ' + field)
+    }
+    for (const status of ['403', '404', '409', '422']) {
+      assert(staged.responses[status], 'staged currency inventory lacks ' + status)
+    }
+  }
+  assertStagedCurrencyInventory(operations)
+  const staleStagedRoute = new Map(operations)
+  staleStagedRoute.delete(stagedInventoryKey)
+  assert.throws(() => assertStagedCurrencyInventory(staleStagedRoute), /staged currency inventory route/)
+  const staleStagedCursor = new Map(operations)
+  const staleStagedOp = structuredClone(operations.get(stagedInventoryKey))
+  staleStagedOp.parameters = staleStagedOp.parameters.filter(p => p.name !== 'after')
+  staleStagedCursor.set(stagedInventoryKey, staleStagedOp)
+  assert.throws(() => assertStagedCurrencyInventory(staleStagedCursor), /staged currency inventory lacks parameter after/)
+  const staleStagedBody = new Map(operations)
+  const staleStagedBodyOp = structuredClone(operations.get(stagedInventoryKey))
+  delete staleStagedBodyOp.responses['200'].content['application/json'].schema.properties.aggregateComplete
+  staleStagedBody.set(stagedInventoryKey, staleStagedBodyOp)
+  assert.throws(() => assertStagedCurrencyInventory(staleStagedBody), /staged currency inventory response lacks aggregateComplete/)
 
   // Neutral financial effects (#401): the apply is bound to the mapping and effects hashes.
   const assertNeutralEffects = specOperations => {
@@ -1966,7 +2014,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || recurringInvoicePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 36)
+  assert.equal(routes.length, 37)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -1990,13 +2038,15 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceCompany', false], ['resource', false], ['sourceRecordId', false]], null],
     'librefinance.invoice.originidentities': ['200', write, ['status', 'invoiceId', 'identity'],
       [['spaceId', true], ['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]], null],
+    'librefinance.invoice.partysnapshot': ['200', read, ['invoiceId', 'status', 'snapshot'],
+      [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.recordoriginidentity': ['201', write, ['replayed', 'identity'],
       [['spaceId', true], ['invoiceId', true]],
       [['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]]],
     'librefinance.invoice.cancel': ['200', write,
       ['id', 'number', 'kind', 'status', 'version', 'obligationId', 'obligationStatus', 'obligationVersion', 'reason', 'fiscalCancellation'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
-    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation'],
+    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation', 'sourceEvidence'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
@@ -2131,6 +2181,32 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
   }
 
+  // Party identity snapshot (#445): explicit unknown status, nullable identity, and a
+  // deliberate stale-spec negative check for a specification generated before the route.
+  {
+    const partyRoute = routes.find(route => route.route === 'librefinance.invoice.partysnapshot')
+    assert(partyRoute, 'party snapshot route is registered')
+    const partyOp = operations.get(keyOf(partyRoute))
+    const partyOk = partyOp.responses['200'].content['application/json'].schema
+    assert.deepEqual(partyOk.required.slice().sort(), ['invoiceId', 'snapshot', 'status'], 'party snapshot response fields')
+    assert.deepEqual(partyOk.properties.status.enum?.slice().sort(), ['unknown', 'verified'], 'party snapshot status enum')
+    const assertPartySnapshot = ops => {
+      const op = ops.get(keyOf(partyRoute))
+      if (!op) throw new Error('party snapshot route missing')
+      const schema = op.responses['200'].content['application/json'].schema
+      if (!schema.required.includes('snapshot')) throw new Error('party snapshot response lacks snapshot')
+    }
+    assertPartySnapshot(operations)
+    const stalePartyOperations = new Map(operations)
+    const stalePartyOp = structuredClone(partyOp)
+    stalePartyOp.responses['200'].content['application/json'].schema.required = ['invoiceId', 'status']
+    stalePartyOperations.set(keyOf(partyRoute), stalePartyOp)
+    assert.throws(() => assertPartySnapshot(stalePartyOperations), /lacks snapshot/)
+    const missingParty = new Map(operations)
+    missingParty.delete(keyOf(partyRoute))
+    assert.throws(() => assertPartySnapshot(missingParty), /route missing/)
+  }
+
   // The document is OpenAPI 3.0.3 (asserted above), where null acceptance is
   // `nullable: true` on a Schema Object that also declares a `type`. Evaluate
   // acceptance of concrete values instead of searching for a keyword.
@@ -2154,6 +2230,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const field of ['reason', 'cancelledBy', 'cancelledAt', 'fiscalCancellation']) {
       assert(cancellation.properties[field], 'invoice detail cancellation ' + field)
     }
+    // Deliberate stale-spec check: a spec generated before the typed sourceEvidence contract
+    // lacks this schema and fails here until the official extractor regenerates it.
+    const evidence = detail.properties.sourceEvidence
+    assert(evidence, 'invoice detail declares sourceEvidence (regenerate the OpenAPI artifacts)')
+    const sourceEvidence = resolve(evidence)
+    assert.equal(sourceEvidence.type, 'object', 'invoice detail sourceEvidence is a typed object')
+    assert.equal(sourceEvidence.nullable, true, 'invoice detail sourceEvidence accepts null for documents not imported')
+    assert(!sourceEvidence.allOf, 'invoice detail sourceEvidence is not a nullable allOf wrapper')
+    for (const field of ['number', 'notes', 'orderReference', 'status', 'reference']) {
+      assert(sourceEvidence.properties[field], 'invoice detail sourceEvidence ' + field)
+    }
+    for (const field of ['number', 'notes', 'orderReference', 'reference']) {
+      assert.equal(resolve(sourceEvidence.properties[field]).nullable, true, 'sourceEvidence.' + field + ' is nullable')
+    }
+    assert.equal(sourceEvidence.properties.status.nullable, undefined, 'sourceEvidence.status is never null')
+    assert(sourceEvidence.required.includes('status'), 'sourceEvidence.status is required')
   }
   const accepts = (raw, value) => {
     const schema = resolve(raw)

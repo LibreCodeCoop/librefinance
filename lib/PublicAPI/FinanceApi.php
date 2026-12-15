@@ -564,13 +564,15 @@ class FinanceApi {
     public function importBill(int $spaceId, string $moduleId, string $number, int $contactId,
         string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
         string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
-        string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor): array {
+        string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor,
+        array $sourceEvidence = []): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalBill($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
-                    $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor);
+                    $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
+                    $sourceEvidence);
         } catch (DomainException $e) {
             if (in_array($e->getMessage(), ['invoice_number_conflict',
                 'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
@@ -593,13 +595,15 @@ class FinanceApi {
     public function importSalesInvoice(int $spaceId, string $moduleId, string $number, int $contactId,
         string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
         string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
-        string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor): array {
+        string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor,
+        array $sourceEvidence = []): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalInvoice($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
-                    $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor);
+                    $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
+                    $sourceEvidence);
         } catch (DomainException $e) {
             if (in_array($e->getMessage(), ['invoice_number_conflict',
                 'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
@@ -809,6 +813,29 @@ class FinanceApi {
         if ($contact === false || !(bool)$contact['active']) {
             throw new DomainException('contact_not_found');
         }
+    }
+
+    /**
+     * Versioned identity projection of one contact for an immutable document
+     * snapshot. Reads the contact as it is now, archived or not, inside the
+     * caller's issue transaction; requires contacts.read.
+     *
+     * @return array<string,mixed>
+     */
+    public function contactIdentitySnapshot(int $spaceId, string $moduleId, int $contactId): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('contact_snapshot_requires_transaction');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            throw new DomainException('contact_not_found');
+        }
+        return \OCA\LibreFinance\Service\ContactProfile::snapshot($row);
     }
 
     /**

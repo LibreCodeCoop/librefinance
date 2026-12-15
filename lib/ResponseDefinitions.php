@@ -38,6 +38,42 @@ namespace OCA\LibreFinance;
  *     identity: LibreFinanceOriginIdentity,
  * }
  *
+ * @psalm-type LibreFinancePartyAddress = array{
+ *     line1: ?string,
+ *     line2: ?string,
+ *     city: ?string,
+ *     region: ?string,
+ *     postalCode: ?string,
+ *     country: ?string,
+ * }
+ *
+ * @psalm-type LibreFinancePartySnapshotProfile = array{
+ *     contactPerson: ?string,
+ *     phone: ?string,
+ *     website: ?string,
+ *     billingAddress: LibreFinancePartyAddress,
+ *     shippingAddress: LibreFinancePartyAddress,
+ * }
+ *
+ * @psalm-type LibreFinancePartySnapshotIdentity = array{
+ *     contactId: int,
+ *     version: int,
+ *     name: string,
+ *     kind: string,
+ *     taxId: ?string,
+ *     email: ?string,
+ *     profile: LibreFinancePartySnapshotProfile,
+ *     contentHash: string,
+ *     capturedBy: string,
+ *     capturedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoicePartySnapshot = array{
+ *     invoiceId: int,
+ *     status: 'verified'|'unknown',
+ *     snapshot: ?LibreFinancePartySnapshotIdentity,
+ * }
+ *
  * @psalm-type LibreFinanceRateSelection = array{
  *     sourceCurrency: string,
  *     targetCurrency: string,
@@ -1293,6 +1329,54 @@ namespace OCA\LibreFinance;
  *     truncated: bool,
  *     rows: list<LibreFinanceNeutralCurrencyInventoryRow>,
  *     inventoryHash: string,
+ *     writes: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceStagedCurrencyInventoryCount = array{
+ *     resource: string,
+ *     currency: string|null,
+ *     scale: int|null,
+ *     classification: string,
+ *     records: int,
+ *     entries: int,
+ * }
+ *
+ * @psalm-type LibreFinanceStagedCurrencyInventoryRow = array{
+ *     ordinal: int,
+ *     recordId: string,
+ *     sha256: string,
+ *     state: string,
+ *     currency: string|null,
+ *     scale: int|null,
+ *     classification: string,
+ *     entries: int,
+ *     detail: string|null,
+ * }
+ *
+ * @psalm-type LibreFinanceStagedCurrencyInventory = array{
+ *     format: string,
+ *     scope: string,
+ *     authority: string,
+ *     capture: array{id: string, state: string, chainSha256: string, cutoff: string, source: array{system: string, instanceId: string, workspaceId: string}},
+ *     registryVersion: int,
+ *     resource: string,
+ *     resourceCount: int,
+ *     resourceCounts: array<string, int>,
+ *     unavailableResources: list<string>,
+ *     after: int,
+ *     returned: int,
+ *     firstOrdinal: int|null,
+ *     lastOrdinal: int|null,
+ *     nextAfter: int|null,
+ *     resourceExhausted: bool,
+ *     aggregateComplete: bool,
+ *     totals: array{records: int, entries: int},
+ *     classes: array<string, int>,
+ *     counts: list<LibreFinanceStagedCurrencyInventoryCount>,
+ *     rows: list<LibreFinanceStagedCurrencyInventoryRow>,
+ *     inventoryHash: string,
+ *     sourceAttested: bool,
+ *     applyAuthorized: bool,
  *     writes: bool,
  * }
  *
@@ -2749,6 +2833,7 @@ namespace OCA\LibreFinance;
  *     allocations: list<LibreFinanceInvoiceAllocation>,
  *     obligationId: ?int,
  *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
+ *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string},
  * }
  *
  * @psalm-type LibreFinanceInvoiceCancelled = array{

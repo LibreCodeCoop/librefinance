@@ -61,6 +61,14 @@ final class Version004800Date20261215003200 extends SimpleMigrationStep {
                 $changed = true;
             }
         }
+        if ($schema->hasTable('lfm_stage_refs')) {
+            $refs = $schema->getTable('lfm_stage_refs');
+            if (!$refs->hasIndex('lfm_stage_ref_child')) {
+                // Ordered, type-agnostic child paging: no sort beyond the index order.
+                $refs->addIndex(['run_id', 'target_key', 'source_resource', 'from_ordinal'], 'lfm_stage_ref_child');
+                $changed = true;
+            }
+        }
         return $changed ? $schema : null;
     }
 }

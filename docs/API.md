@@ -438,6 +438,32 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
   mapeamento do pacote neutro verificado (não há fonte independente de captura);
   não converte, reavalia nem lança moeda estrangeira; `counts` não é paginado.
+- `GET /spaces/{spaceId}/staged-captures/{captureId}/currency-inventory`
+  (`imports.read` do ator que capturou, ou `audit.read` com `retained=true`):
+  inventário somente leitura (`writes=false`) de UMA página limitada de UM recurso
+  de uma captura em estágio selada ou retida; o endpoint neutro acima não muda.
+  Parâmetros: `resource`, `after` (cursor: ordinal da captura, 0 na primeira página),
+  `chain` (opcional: fixa a cadeia imutável da captura; outra cadeia resulta em 409
+  `capture_retention_evidence_mismatch`) e `retained`. O caminho do dono exige
+  `imports.read` e o ator que capturou (outro ator ou espaço resulta em 404
+  `capture_not_found`); o caminho retido exige `audit.read` e uma captura retida e
+  não amplia o caminho do dono (`audit.read` sozinho não lê pelo caminho do dono).
+  Uma captura não selada resulta em 409 `capture_state_conflict`. Cada página lê no
+  máximo 100 registros e 1 MiB de corpos (o orçamento de bytes pode devolver menos) e
+  nunca varre a captura inteira. A resposta traz `returned`, `after`, `nextAfter`
+  (cursor estável), `firstOrdinal`, `lastOrdinal`, `resourceExhausted`,
+  `resourceCount` (contagem verificada do recurso) e `resourceCounts`: o cliente
+  concilia a soma de `returned` de todas as páginas com `resourceCount`.
+  `aggregateComplete` é sempre falso e `scope` é `page`: nenhuma página prova
+  completude da captura, e `unavailableResources` lista as coleções declaradas
+  indisponíveis. `counts` (por recurso, moeda, escala declarada e classe),
+  `classes` (as classes do inventário neutro mais `no_money`) e `rows` (uma linha por
+  registro: `ordinal`, `recordId`, `sha256` do corpo, `state` original, moeda,
+  escala, classe, `detail`) cobrem todos os estados originais, inclusive
+  `archived`, `deleted` e registros sem valor monetário. `inventoryHash` é estável em
+  repetições. Limitações: conflitos de escala da mesma moeda entre páginas do mesmo
+  recurso não são detectados por página (o cliente os deriva de `counts`); não há
+  persistência, conversão, reavaliação nem lançamento.
 - `POST /spaces/{spaceId}/neutral-import/plan` (`imports.read`): recalcula os lotes e
   devolve o plano do lote `batchIndex` pelo `ImportService`, com `binding`. O
   `planHash` inclui o vínculo (manifesto, espaço de origem, hash do mapeamento,
@@ -1416,6 +1442,8 @@ Both operations require the `invoice.manage` capability in the workspace, only a
 
 `POST /spaces/{spaceId}/invoices/{invoiceId}/cancel` with `expectedVersion` (required, the `version` last read from the detail) and `reason` (required, 1 to 500 characters after trimming, valid UTF-8, no control characters) cancels an issued invoice or bill and its linked obligation. It requires the `invoice.manage` capability and is a **commercial** cancellation only: no refund, reversal, physical deletion, journal entry or fiscal transmission happens, and `lf_journals`, `lf_postings` and `lf_journal_claims` are never written.
 
+`GET /spaces/{spaceId}/invoices/{invoiceId}` (capability `invoice.read`) also returns the read-only `sourceEvidence` (#435): `null` for a document that was not imported, otherwise `{number, notes, orderReference, status, reference}` with the original document number, notes and source-verified order reference exactly as the source supplied them (`number`, `notes` and `orderReference` are `null` for legacy imports). It is evidence only: the native `invoice.number`, totals, dates, `remaining_minor` and statuses are unchanged, no posting is created, and clients must render the values as escaped text. The neutral/normalized import accepts the optional `sourceNumber`, `notes` and `orderReference` (neutral fields `source_number`, `notes`, `order_reference` + `order_reference_verified`) on bills and sales invoices; `FinanceApi::importBill` and `importSalesInvoice` take an optional trailing `sourceEvidence` array (`number`, `notes`, `orderReference`) and reject invalid text with `invalid_source_evidence` (422). A replay with different evidence is a conflict (409) and writes nothing.
+
 - Eligible: a document in `issued` status with `paid_minor` 0 whose single linked obligation is `open`, unpaid, and has no settlement, and with no allocation, journal claim or historical paid evidence (`lfi_bill_origins.source_paid_minor`).
 - One transaction updates the document (`status` `cancelled`, `version`+1), the obligation (`status` `cancelled`, `version`+1) and the `lfi_audit` row `invoice.cancelled`, which stores the trimmed reason (nullable `reason` column; plus an `obligation.invoice_cancelled` obligation audit). Lines, totals, tax snapshots, issue date, `issued_at` and the origin identity are kept.
 - The response (200) contains `id`, `number`, `kind`, `status`, `version`, `obligationId`, `obligationStatus`, `obligationVersion`, `reason` and `fiscalCancellation` (always `false`). The detail read then returns `cancellation` (`reason`, `cancelledBy`, `cancelledAt`, `fiscalCancellation`) and `remaining_minor` 0; the list accepts `status=cancelled`.
@@ -1502,6 +1530,20 @@ Document detail (`invoice.origin`) and list rows (`origin`) expose
 recorded identity, including every historical document, are `unknown`: no
 provenance is guessed or backfilled, and recording an identity never changes
 amounts, status, numbers or the append-only history of a document.
+
+`GET /spaces/{spaceId}/invoices/{invoiceId}/party-snapshot` (capability
+`invoice.read`, like the list) returns `{invoiceId, status, snapshot}` with the
+customer or supplier identity captured inside the issue transaction (issue #445):
+`{contactId, version, name, kind, taxId, email, profile, contentHash, capturedBy,
+capturedAt}`. It is separate from the live contact: editing or archiving the
+contact never changes it, and `contactId` stays as the stable reference. A draft,
+a document issued before snapshots existed and a historical import have
+`status: "unknown"` and `snapshot: null`; nothing is backfilled from the current
+contact. Issuing reads the contact under `contacts.read` (also when archived); a
+conflicting concurrent issue returns 409 `invoice_concurrent_change` and a retry
+of an issued document 409 `invoice_not_draft`, with no second snapshot. Historical
+import mapping, fiscal issuance and financial effects are out of scope; amounts
+and status are untouched.
 
 In the native create dialog, Check possible duplicates opens a read-only
 review using the selected party, document number, issue date and optional

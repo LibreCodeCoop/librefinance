@@ -307,7 +307,16 @@ try {
     $q = $db->getQueryBuilder();
     $q->update('lfm_stage_runs')->set('key_version', $q->createNamedParameter(2, IQueryBuilder::PARAM_INT))
         ->where($q->expr()->eq('id', $q->createNamedParameter($old['id'])))->executeStatement();
-    while ($old['state'] === 'verifying') $old = $service->verifyNext($spaceId, $old['id']);
+    // A genuine legacy capture has no sweep columns: clear them from the v3 projection.
+    $q = $db->getQueryBuilder();
+    $q->update('lfm_stage_rows')->set('native_order', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+        ->set('native_conflict', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+        ->where($q->expr()->eq('run_id', $q->createNamedParameter($old['id'])))->executeStatement();
+    $guard = 0;
+    while ($old['state'] === 'verifying') {
+        if (++$guard > 20) throw new RuntimeException('legacy verification did not terminate');
+        $old = $service->verifyNext($spaceId, $old['id']);
+    }
     $t->record('version 2 capture still verifies and reads without a sweep',
         $old['state'] === 'sealed' && $old['keyVersion'] === 2 && count($service->read($spaceId, $old['id'], 'tax_rules')['records']) === 2,
         'old projection');
@@ -316,10 +325,220 @@ try {
 
     // A discard during the sweep fences the cursor; the capture never becomes sealed.
     $racing = $taxCapture(array_reverse($taxRecords));
-    $racing = $service->verifyNext($spaceId, $racing['id']);
+    $guard = 0;
+    while ($racing['state'] === 'verifying' && $racing['verifiedThrough'] < $racing['rowCount']) {
+        if (++$guard > 20) throw new RuntimeException('row verification did not terminate');
+        $racing = $service->verifyNext($spaceId, $racing['id']);
+    }
+    $t->record('discard race starts only after every row verified, inside the sweep',
+        $racing['state'] === 'verifying' && $racing['verifiedThrough'] === $racing['rowCount'], 'sweep reached');
     $service->discardNext($spaceId, $racing['id']);
     $reject('discard fences a capture in the middle of verification or sweep', 'capture_state_conflict',
         fn() => $service->verifyNext($spaceId, $racing['id']));
+
+    // Page-level staged currency inventory (#436): bounded, read-only, pinned to the capture chain.
+    $session->setUser($users->get($a));
+    $otherSpaceId = (int)$t->check('create second workspace for inventory isolation', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic inventory other workspace', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+    $money = static fn(string $role, string $currency, int $scale): array =>
+        ['role' => $role, 'minor' => '1000', 'currency' => $currency, 'scale' => $scale];
+    $item = static fn(string $id, array $rows, string $state = 'active'): array =>
+        ['money' => $rows, 'state' => $state] + $make($id);
+    $big = static function (string $id, array $rows) use ($item): array {
+        $record = $item($id, $rows);
+        $record['fields']['padding'] = array_fill(0, 3, array_fill(0, 50, str_repeat('z', 4096)));
+        return $record;
+    };
+    $itemChunk = static function (string $id, array $records) use ($encode, $workspace): array {
+        $bytes = $encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $id,
+            'workspaceId' => $workspace, 'resource' => 'items', 'records' => $records]);
+        return [['id' => $id, 'workspaceId' => $workspace, 'resource' => 'items', 'count' => count($records),
+            'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes];
+    };
+    $small = [
+        $item('inv-brl', [$money('total', 'BRL', 2)]),
+        $item('inv-jpy', [$money('total', 'JPY', 0)]),
+        $item('inv-kwd', [$money('total', 'KWD', 3)]),
+        $item('inv-brl3', [$money('total', 'BRL', 3)]),
+        $item('inv-zzz', [$money('total', 'ZZZ', 2)]),
+        $item('inv-mixed-currency', [$money('total', 'BRL', 2), $money('tax', 'USD', 2)]),
+        $item('inv-mixed-scale', [$money('total', 'BRL', 2), $money('tax', 'BRL', 3)]),
+        $item('inv-none-archived', [], 'archived'),
+        $item('inv-none-deleted', [], 'deleted'),
+        $item('inv-scale9', [$money('total', 'BRL', 9)]),
+        $item('inv-brl-b', [$money('total', 'BRL', 2), $money('tax', 'BRL', 2)]),
+    ];
+    $inv = $service->start($spaceId, 'generic', 'synthetic-stage', $workspace, $cutoff, ['items', 'empty'], ['bank_statements']);
+    $invId = $inv['id'];
+    $runIds[] = $invId;
+    $inv = $service->append($spaceId, $invId, 0, ...$itemChunk('inv-0', $small));
+    $reject('a capturing run has no inventory', 'capture_state_conflict',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items'));
+    foreach ([1 => $big('inv-big-1', [$money('total', 'BRL', 2)]), 2 => $big('inv-big-2', []),
+        3 => $big('inv-big-3', [$money('total', 'JPY', 2)])] as $sequence => $record) {
+        $inv = $service->append($spaceId, $invId, $sequence, ...$itemChunk('inv-' . $sequence, [$record]));
+    }
+    $inv = $service->finishCapture($spaceId, $invId, 4, $inv['chainSha256'], ['items' => 14, 'empty' => 0]);
+    $reject('an unsealed (verifying) run has no inventory', 'capture_state_conflict',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items'));
+    while ($inv['state'] === 'verifying') $inv = $service->verifyNext($spaceId, $invId);
+    $chain = $inv['chainSha256'];
+
+    $stageTables = ['lfm_stage_runs', 'lfm_stage_rows', 'lfm_stage_pages', 'lfm_stage_refs'];
+    $tableCounts = static function () use ($db, $stageTables): array {
+        $out = [];
+        foreach ($stageTables as $table) {
+            $q = $db->getQueryBuilder();
+            $out[$table] = (int)$q->select($q->func()->count('*'))->from($table)->executeQuery()->fetchOne();
+        }
+        return $out;
+    };
+    $before = $tableCounts();
+    $statusBefore = $service->status($spaceId, $invId);
+
+    $walk = static function (bool $retained) use ($service, $spaceId, $invId, $chain): array {
+        $pages = [];
+        $after = 0;
+        do {
+            $pages[] = $page = $service->currencyInventory($spaceId, $invId, 'items', $after, $chain, $retained);
+            $after = $page['nextAfter'];
+        } while ($after !== null);
+        return $pages;
+    };
+    $pages = $walk(false);
+    $returned = array_map(static fn(array $p): int => $p['returned'], $pages);
+    // Exact page boundaries depend on the byte budget: assert complete, bounded, contiguous cursor coverage.
+    $ordinals = [];
+    foreach ($pages as $p) foreach ($p['rows'] as $row) $ordinals[] = $row['ordinal'];
+    $contiguous = true;
+    foreach ($pages as $i => $p) {
+        $last = $i === count($pages) - 1;
+        $contiguous = $contiguous && $p['after'] === ($i === 0 ? 0 : $pages[$i - 1]['nextAfter'])
+            && $p['returned'] >= 1 && $p['returned'] <= 100 && count($p['rows']) === $p['returned']
+            && ($last ? $p['nextAfter'] === null && $p['resourceExhausted']
+                : $p['nextAfter'] === $p['lastOrdinal'] && !$p['resourceExhausted']);
+    }
+    $t->record('the bounded cursor walk covers every verified record exactly once and reconciles with the verified count',
+        count($pages) >= 2 && $contiguous && array_sum($returned) === 14 && count($ordinals) === 14
+        && $ordinals === array_values(array_unique($ordinals)) && $ordinals === range(1, 14)
+        && $pages[0]['firstOrdinal'] === 1 && $pages[count($pages) - 1]['lastOrdinal'] === 14
+        && $pages[0]['resourceCount'] === 14 && $pages[0]['resourceCounts'] === ['empty' => 0, 'items' => 14]
+        && $pages[0]['unavailableResources'] === ['bank_statements'], 'page coverage');
+    $t->record('no page claims an aggregate, source attestation, apply authority or a write',
+        array_reduce($pages, static fn(bool $ok, array $p): bool => $ok && $p['aggregateComplete'] === false
+            && $p['scope'] === 'page' && $p['writes'] === false && $p['sourceAttested'] === false
+            && $p['applyAuthorized'] === false && $p['authority'] === 'owner_imports_read'
+            && $p['capture']['chainSha256'] === $chain && $p['capture']['state'] === 'sealed', true), 'page scope');
+    $classes = [];
+    foreach ($pages as $p) {
+        foreach ($p['classes'] as $name => $n) $classes[$name] = ($classes[$name] ?? 0) + $n;
+    }
+    $t->record('mixed currencies and scales are classified by CurrencyMetadata, with no-money records kept',
+        $classes === ['supported_creatable' => 5, 'supported_rate_only' => 0, 'unsupported_currency' => 1,
+            'scale_mismatch' => 3, 'inconsistent' => 2, 'unresolved' => 0, 'no_money' => 3]
+        && array_sum(array_map(static fn(array $p): int => $p['totals']['records'], $pages)) === 14
+        && array_sum(array_map(static fn(array $p): int => $p['totals']['entries'], $pages)) === 14, 'classification');
+    // Counts are merged across the walked pages so the checks do not depend on page boundaries.
+    $find = static function (array $pages, ?string $currency, ?int $scale, string $class): ?array {
+        $merged = null;
+        foreach ($pages as $page) {
+            foreach ($page['counts'] as $count) {
+                if ($count['currency'] === $currency && $count['scale'] === $scale && $count['classification'] === $class) {
+                    $merged ??= ['resource' => $count['resource'], 'records' => 0, 'entries' => 0];
+                    $merged['records'] += $count['records'];
+                    $merged['entries'] += $count['entries'];
+                }
+            }
+        }
+        return $merged;
+    };
+    $brl = $find($pages, 'BRL', 2, 'supported_creatable');
+    $usd = $find($pages, 'USD', 2, 'inconsistent');
+    $t->record('counts are kept by resource, currency, declared scale and classification',
+        $brl !== null && $brl['resource'] === 'items' && $brl['records'] === 3 && $brl['entries'] === 4
+        && $find($pages, 'JPY', 0, 'supported_creatable')['records'] === 1
+        && $find($pages, 'KWD', 3, 'supported_creatable')['records'] === 1
+        && $find($pages, 'BRL', 3, 'scale_mismatch')['records'] === 1
+        && $find($pages, 'BRL', 9, 'scale_mismatch')['records'] === 1
+        && $find($pages, 'ZZZ', 2, 'unsupported_currency')['records'] === 1
+        && $usd !== null && $usd['records'] === 1
+        && $find($pages, 'JPY', 2, 'scale_mismatch')['records'] === 1, 'counts');
+    $rowsById = [];
+    foreach ($pages as $p) foreach ($p['rows'] as $row) $rowsById[$row['recordId']] = $row;
+    $t->record('every original state, including archived and deleted records without money, has exact evidence',
+        count($rowsById) === 14
+        && $rowsById['inv-none-archived']['state'] === 'archived' && $rowsById['inv-none-archived']['classification'] === 'no_money'
+        && $rowsById['inv-none-archived']['entries'] === 0 && $rowsById['inv-none-archived']['currency'] === null
+        && $rowsById['inv-none-deleted']['state'] === 'deleted' && $rowsById['inv-none-deleted']['classification'] === 'no_money'
+        && $rowsById['inv-big-2']['classification'] === 'no_money'
+        && $rowsById['inv-mixed-currency']['classification'] === 'inconsistent'
+        && $rowsById['inv-mixed-currency']['detail'] === 'multiple_currencies' && $rowsById['inv-mixed-currency']['currency'] === null
+        && $rowsById['inv-mixed-scale']['detail'] === 'multiple_scales' && $rowsById['inv-mixed-scale']['scale'] === null
+        && $rowsById['inv-jpy']['currency'] === 'JPY' && $rowsById['inv-jpy']['scale'] === 0, 'row evidence');
+    $read = $service->read($spaceId, $invId, 'items', 0);
+    $t->record('inventory rows carry the ordinals and body hashes of the verified reader',
+        array_column($read['records'], 'sha256') === array_column($pages[0]['rows'], 'sha256')
+        && array_map(static fn(array $e): int => $e['ordinal'], $read['records']) === array_column($pages[0]['rows'], 'ordinal'), 'reader parity');
+    $empty = $service->currencyInventory($spaceId, $invId, 'empty', 0, $chain);
+    $t->record('a declared empty resource is an exhausted page with a zero verified count, never an aggregate',
+        $empty['returned'] === 0 && $empty['resourceCount'] === 0 && $empty['nextAfter'] === null
+        && $empty['resourceExhausted'] && !$empty['aggregateComplete'] && $empty['rows'] === [], 'empty resource');
+    $reject('an undeclared resource is refused', 'invalid_capture_scope',
+        fn() => $service->currencyInventory($spaceId, $invId, 'bank_statements', 0, $chain));
+    $reject('a negative cursor is refused', 'invalid_capture_scope',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', -1, $chain));
+    $reject('a malformed chain pin is refused', 'invalid_capture_scope',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, 'not-a-chain'));
+    $reject('a different chain pin is refused', 'capture_retention_evidence_mismatch',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, str_repeat('0', 64)));
+    $replay = $walk(false);
+    $t->record('an exact replay returns identical pages and hashes', $replay === $pages
+        && $service->currencyInventory($spaceId, $invId, 'items', 0) === $pages[0], 'replay');
+    $t->record('inventory reads wrote nothing to staging and left the capture unchanged',
+        $tableCounts() === $before && $service->status($spaceId, $invId) === $statusBefore, 'no staging writes');
+    $t->check('inventory created no destination contacts', $a, 'GET', $base . '/contacts',
+        null, 200, static fn(array $r): bool => $r['contacts'] === []);
+
+    $reject('the same capture is not visible through another workspace', 'capture_not_found',
+        fn() => $service->currencyInventory($otherSpaceId, $invId, 'items', 0, $chain));
+    $reject('the retained audit path needs a retained capture', 'capture_not_found',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, $chain, true));
+    $t->check('grant a second actor manager access', $a, 'POST', '/spaces/' . $spaceId . '/members',
+        ['uid' => $b, 'role' => 'manager'], 200);
+    $session->setUser($users->get($b));
+    $reject('a manager who did not capture cannot use the owner path', 'capture_not_found',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, $chain));
+    $session->setUser($users->get($a));
+    $service->retain($spaceId, $invId, $chain, true);
+    $t->check('make the second actor an auditor', $a, 'POST', '/spaces/' . $spaceId . '/members',
+        ['uid' => $b, 'role' => 'auditor'], 200);
+    $session->setUser($users->get($b));
+    $audit = $walk(true);
+    $t->record('retained audit.read reads the same page evidence under its own authority',
+        count($audit) === count($pages) && $audit[0]['authority'] === 'retained_audit_read'
+        && array_column($audit, 'rows') === array_column($pages, 'rows')
+        && array_column($audit, 'counts') === array_column($pages, 'counts')
+        && $audit[0]['capture']['state'] === 'retained', 'audit authority');
+    $reject('audit.read does not grant the owner imports.read path', 'permission_denied',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, $chain));
+    $reject('a foreign workspace without a grant does not disclose capture evidence', 'space_not_found',
+        fn() => $service->currencyInventory($otherSpaceId, $invId, 'items', 0, $chain, true));
+    $session->setUser($users->get($a));
+    $t->check('grant independent audit access in the other workspace', $a, 'POST', '/spaces/' . $otherSpaceId . '/members',
+        ['uid' => $b, 'role' => 'auditor'], 200);
+    $session->setUser($users->get($b));
+    $reject('the audit path stays bound to its workspace despite independent audit access', 'capture_not_found',
+        fn() => $service->currencyInventory($otherSpaceId, $invId, 'items', 0, $chain, true));
+    $session->setUser($users->get($a));
+    $t->check('revoke the independent audit grant', $a, 'DELETE', '/spaces/' . $otherSpaceId . '/members/' . $b, null, 200);
+    $t->check('downgrade the second actor to viewer', $a, 'POST', '/spaces/' . $spaceId . '/members',
+        ['uid' => $b, 'role' => 'viewer'], 200);
+    $session->setUser($users->get($b));
+    $reject('a viewer cannot read the retained inventory', 'permission_denied',
+        fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, $chain, true));
+    $session->setUser($users->get($a));
+    $t->check('revoke the inventory fixture membership', $a, 'DELETE', '/spaces/' . $spaceId . '/members/' . $b, null, 200);
+    $t->record('retained reads still wrote nothing', $tableCounts() === $before, 'no writes after retention');
 } finally {
     // Only the opaque run IDs created in this disposable fixture are removed.
     $session->setUser($users->get($a));

@@ -60,6 +60,13 @@ recursos indisponíveis, como um chunk ausente, aparecem em `coverage` e nunca c
 `tests/openapi/native-pilot.mjs` valida o contrato e rejeita deliberadamente uma
 especificação desatualizada. Os três JSON oficiais são regenerados apenas pelo extrator.
 
+O inventário de moedas por página de uma captura em estágio verificada (#436) é
+`ImportController::stagedCurrencyInventory`
+(`GET /api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory`), com o tipo
+`LibreFinanceStagedCurrencyInventory` em `lib/ResponseDefinitions.php`. Os artefatos
+OpenAPI gerados e `tests/ci/routes-expected.json` pertencem ao operador e devem ser
+regenerados apenas pelo extrator oficial; até lá o contrato gerado não inclui esta rota.
+
 A importação de pacote neutro (#369) são as operações tipadas
 `ImportController::neutralReview`, `neutralPlan` e `neutralApply`
 (`POST /api/spaces/{spaceId}/neutral-import/{review,plan,apply}`), com os tipos
@@ -104,6 +111,15 @@ não adiciona rotas nem tipos: usa `InvoiceController` (`POST`/`PUT` de faturas)
 existentes `LibreFinanceInvoiceLineInput` (`taxRuleId?`, `taxRuleIds?`, `discountMinor?`),
 `LibreFinanceTaxSnapshot` e `LibreFinanceTaxComponent` em `lib/ResponseDefinitions.php`.
 Nenhum arquivo gerado é editado; o nextcloud/openapi-extractor segue como único gerador.
+
+A evidência do documento original de faturas importadas (#435) é o campo somente
+leitura `sourceEvidence` de `LibreFinanceInvoiceDetail` (`GET /api/spaces/{spaceId}/invoices/{invoiceId}`,
+capacidade `invoice.read`): objeto tipado anulável, sem envoltório `allOf`, com
+`number`, `notes`, `orderReference` e `reference` anuláveis e `status` obrigatório;
+é `null` para documentos não importados. Nenhuma rota nova foi criada, portanto
+`tests/ci/routes-expected.json` não muda. Os três arquivos oficiais são regenerados
+apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` falha
+deliberadamente quando a especificação foi gerada antes de `sourceEvidence`.
 
 A confirmação em lote de conciliação (#375) é a operação tipada
 `ReconciliationController::confirmBatch` (`POST .../reconciliation-matches/batch`),
@@ -424,6 +440,15 @@ oficial gera os três artefatos. O corpo traz `sourceWorkspaceId`, `currency`,
 controles declarados, sem equivalência contábil nem atestação da origem. O
 teste tests/openapi/native-pilot.mjs verifica o contrato e a ausência da rota; a
 rota está em tests/ci/routes-expected.json.
+
+A operação partySnapshot de InvoiceController
+(`GET /spaces/{spaceId}/invoices/{invoiceId}/party-snapshot`, somente leitura,
+issue #445) usa o tipo LibreFinanceInvoicePartySnapshot de
+lib/ResponseDefinitions.php (`status` `verified` ou `unknown`, `snapshot`
+anulável); o extrator oficial gera os três artefatos. As respostas são 200, 401,
+403, 404 e 422. O teste tests/openapi/native-pilot.mjs verifica o contrato e a
+verificação negativa deliberada de especificação desatualizada; a rota está em
+tests/ci/routes-expected.json.
 
 As seis rotas de conexão bancária (#332: `connections`, `connection`,
 `createConnection`, `pauseConnection`, `resumeConnection`, `revokeConnection`

@@ -516,6 +516,11 @@
       "route": "librefinance.invoice.recordoriginidentity"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/party-snapshot",
+      "request": "GET",
+      "route": "librefinance.invoice.partysnapshot"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-origin-identities",
       "request": "GET",
       "route": "librefinance.invoice.originidentities"
@@ -759,6 +764,11 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/currency-inventory",
       "request": "POST",
       "route": "librefinance.import.currencyinventory"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory",
+      "request": "GET",
+      "route": "librefinance.import.stagedcurrencyinventory"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/plan",

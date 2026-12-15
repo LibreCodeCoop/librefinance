@@ -112,6 +112,18 @@ export function createAllocationAttempts(newKey = newAllocationKey) {
   }
 }
 
+/**
+ * Read-only immutable customer/supplier identity captured when a document was
+ * issued. Separate from the live contact; status "unknown" for legacy documents.
+ */
+export function invoicePartySnapshot(spaceId, invoiceId) {
+  const id = Number(invoiceId)
+  if (!Number.isSafeInteger(id) || id < 1) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi('librefinance_invoicing', spaceId, '/invoices/' + id + '/party-snapshot')
+}
+
 function nfseProfileRoute(path, companyId, cnpj) {
   const company = Number(companyId)
   if (!Number.isSafeInteger(company) || company < 1 || !/^[0-9]{14}$/.test(String(cnpj))) {
@@ -191,6 +203,26 @@ export function cancelInvoice(spaceId, invoiceId, expectedVersion, reason) {
   }
   return financeApi('librefinance_invoicing', spaceId, '/invoices/' + id + '/cancel', 'POST',
     { expectedVersion: version, reason: text })
+}
+
+/**
+ * Read-only original-document evidence of an imported invoice detail. Values are
+ * kept verbatim as plain strings (rendered only as escaped text); a document
+ * that was not imported, or a malformed payload, yields null.
+ */
+export function invoiceSourceEvidence(detail) {
+  const evidence = detail && typeof detail === 'object' ? detail.sourceEvidence : null
+  if (!evidence || typeof evidence !== 'object') {
+    return null
+  }
+  const text = (value) => (typeof value === 'string' ? value : null)
+  return {
+    number: text(evidence.number),
+    notes: text(evidence.notes),
+    orderReference: text(evidence.orderReference),
+    status: text(evidence.status) ?? '',
+    reference: text(evidence.reference),
+  }
 }
 
 const recurringRoot = '/invoice-recurring-templates'

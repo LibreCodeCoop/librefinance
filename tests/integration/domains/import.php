@@ -3582,6 +3582,67 @@ $t->checkModule('the partial sales invoice is paid and keeps its historical evid
         && (int)$v['invoice']['historical_paid_minor'] === 5000
         && (int)$v['invoice']['remaining_minor'] === 0);
 
+// Original document evidence (#435): exact number, notes and verified order reference are
+// stored next to the native document, replay is idempotent, a changed replay is rejected.
+$seMarkup = '<script>alert("x")</script> & <b>nota</b>';
+$seRow = $swInvoice('evid', ['sourceNumber' => ' Orig-Nº 00042/a ', 'notes' => $seMarkup,
+    'orderReference' => 'po-9001']);
+$seJson = json_encode($swFixture(['salesInvoices' => [$seRow]]), JSON_THROW_ON_ERROR);
+$seJournalsBefore = $t->check('journals before the evidence import', $a, 'GET', $swBase . '/journals', null, 200)['journals'];
+$sePlan = $t->checkModule('a sales invoice with source evidence plans as a create candidate', $a, $app,
+    'POST', $swBase . '/mapping-plan', ['exportJson' => $seJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true && $v['records'][0]['state'] === 'create_candidate');
+$sePreview = $t->checkModule('source evidence preview', $a, $app, 'POST', $swBase . '/preview',
+    ['exportJson' => $seJson], 200);
+$t->checkModule('confirmed batch stores the source evidence', $a, $app, 'POST', $swBase . '/import',
+    ['exportJson' => $seJson, 'previewHash' => $sePreview['previewHash'],
+        'planHash' => $sePlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$seId = 0;
+foreach ($t->check('read the evidence invoice', $a, 'GET', $swBase . '/invoices?kind=invoice', null, 200)['invoices'] as $row) {
+    if ($row['number'] === strtoupper($seRow['number'])) { $seId = (int)$row['id']; }
+}
+$seDetail = static fn(string $label, ?callable $check = null) => $t->checkModule($label, $a,
+    'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $seId, null, 200, $check);
+$seExpected = ['number' => ' Orig-Nº 00042/a ', 'notes' => $seMarkup, 'orderReference' => 'po-9001',
+    'status' => 'open', 'reference' => 'SO-evid'];
+$seDetail('source evidence is exact, the markup is verbatim text and the native number is untouched',
+    static fn(array $v): bool => $v['sourceEvidence'] === $seExpected
+        && $v['invoice']['number'] === strtoupper($seRow['number'])
+        && (int)$v['invoice']['total_minor'] === 11000 && $v['invoice']['issue_on'] === '2024-03-10'
+        && $v['invoice']['due_on'] === '2024-04-10' && (int)$v['invoice']['remaining_minor'] === 11000
+        && (int)$v['invoice']['paid_minor'] === 0 && $v['invoice']['status'] === 'issued');
+$t->checkModule('identical evidence replay is a no-op', $a, $app, 'POST', $swBase . '/import',
+    ['exportJson' => $seJson, 'previewHash' => $sePreview['previewHash'],
+        'planHash' => $sePlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 1);
+$t->checkModule('a conflicting evidence replay is rejected at planning', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture(['salesInvoices' => [
+        $swInvoice('evid', ['sourceNumber' => 'OTHER-1', 'notes' => 'changed', 'orderReference' => 'po-1'])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('source_record_changed', $v['records'][0]['reasons'], true));
+$t->checkModule('a conflicting replay of the old plan is refused and writes nothing', $a, $app, 'POST',
+    $swBase . '/import', ['exportJson' => json_encode($swFixture(['salesInvoices' => [
+        $swInvoice('evid', ['notes' => 'changed'])]]), JSON_THROW_ON_ERROR),
+        'previewHash' => $sePreview['previewHash'], 'planHash' => $sePlan['planHash'],
+        'confirmed' => true], 409);
+$seDetail('the evidence is unchanged after the conflicting replay and the balance is intact',
+    static fn(array $v): bool => $v['sourceEvidence'] === $seExpected
+        && (int)$v['invoice']['remaining_minor'] === 11000);
+$t->check('the evidence import created no journal entry', $a, 'GET', $swBase . '/journals', null, 200,
+    static fn(array $v): bool => $v['journals'] === $seJournalsBefore);
+$t->checkModule('a user without invoice access cannot read the source evidence', $b,
+    'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $seId, null, 404,
+    static fn(array $v): bool => !array_key_exists('sourceEvidence', $v));
+$t->checkModule('a document imported without evidence keeps null evidence fields', $a,
+    'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $swOpenId, null, 200,
+    static fn(array $v): bool => $v['sourceEvidence'] === ['number' => null, 'notes' => null,
+        'orderReference' => null, 'status' => 'open', 'reference' => 'SO-open']);
+$t->checkModule('invalid source evidence is rejected at planning', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture(['salesInvoices' => [
+        $swInvoice('badevid', ['sourceNumber' => str_repeat('x', 81)])]]), JSON_THROW_ON_ERROR)], 422);
+
 // A historical PAID sales invoice is recorded by evidence only: paid status, zero
 // remaining, a settled receivable with no settlement row, no journal, no allocation.
 $swPaidRow = $swInvoice('paidok', ['status' => 'paid', 'paidMinor' => 11000]);
@@ -3970,6 +4031,37 @@ $t->checkModule('the same bundle repartitioned into other chunks keeps batches a
     static fn(array $v): bool => $v['mappingHash'] === $nbReview['mappingHash']
         && array_column($v['batches'], 'sha256') === array_column($nbReview['batches'], 'sha256')
         && $v['manifestSha256'] !== $nbReview['manifestSha256']);
+// Read-only currency inventory (#436): same verified binding, imports.read only, never writes.
+$nbInventory = $t->checkModule('the neutral currency inventory reports verified evidence and writes nothing', $a, $app,
+    'POST', $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA), 200,
+    static fn(array $v): bool => $v['writes'] === false && $v['source']['bindingVerified'] === true
+        && $v['source']['instanceId'] === 'nb-inst' && $v['source']['workspaceId'] === $nbWs
+        && $v['destination'] === ['spaceId' => (int)$nbSpace['id']]
+        && $v['mappingHash'] === $nbReview['mappingHash'] && $v['manifestSha256'] === $nbReview['manifestSha256']
+        && $v['truncated'] === false && $v['nextOffset'] === null && $v['offset'] === 0
+        && $v['total'] === count($v['rows']) && $v['returned'] === $v['total'] && $v['total'] > 0
+        && $v['evidenceComplete'] === false && in_array('settlements', $v['unavailableResources'], true)
+        && count(array_filter($v['rows'], static fn(array $r): bool => $r['source'] === 'bundle'
+            && $r['resource'] === 'bills' && $r['recordId'] === 'bill-1' && $r['currency'] === 'BRL'
+            && $r['scale'] === 2)) === 1
+        && preg_match('/^[a-f0-9]{64}$/D', $v['inventoryHash']) === 1);
+$t->checkModule('the neutral currency inventory is deterministic across repeated calls', $a, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA), 200,
+    static fn(array $v): bool => $v === $nbInventory);
+$t->checkModule('an offset past the evidence is an empty, complete page', $a, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA, ['offset' => 100000]), 200,
+    static fn(array $v): bool => $v['returned'] === 0 && $v['truncated'] === false && $v['nextOffset'] === null
+        && $v['total'] === $nbInventory['total']);
+$t->checkModule('an outside user cannot inventory a foreign workspace', $b, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', $nbRequest($nbA), 404);
+$t->checkModule('a source workspace the manifest does not declare is refused by the inventory', $a, $app, 'POST',
+    $nbBase . '/neutral-import/currency-inventory', ['sourceWorkspaceId' => 'nb-unknown'] + $nbRequest($nbA), 422);
+$t->checkModule('a company bound in another workspace is unbound for the inventory (cross-workspace denial)', $a,
+    $app, 'POST', '/spaces/' . (int)$nbOther['id'] . '/neutral-import/currency-inventory', $nbRequest($nbA), 422);
+$nbInventoryJournals = $t->check('journals after the neutral currency inventory', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($nbInventoryJournals !== $nbJournalsBefore) {
+    throw new \RuntimeException('The neutral currency inventory changed the ledger.');
+}
 $nbBinding = static fn(int $index, array $over = []): array => $nbRequest($nbA, $over + ['batchIndex' => $index,
     'mappingHash' => $nbReview['mappingHash']]);
 $nbPlan0 = $t->checkModule('plan of the catalog batch is ready and writes nothing', $a, $app, 'POST',

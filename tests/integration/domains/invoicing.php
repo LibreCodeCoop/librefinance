@@ -181,6 +181,45 @@ $t->checkModule('cannot cancel a live invoice receivable independently', $a,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_payment_via_allocation');
 $t->checkModule('cannot issue same invoice twice',$a,$app,'POST',
     $base.'/invoices/'.$invoiceId.'/issue',null,409);
+// Immutable party identity snapshot (issue #445): captured in the issue
+// transaction, retains the stable contact reference, separate from live data.
+// A dedicated contact is archived so the shared fixture contact stays active.
+$snapContact=$t->check('create snapshot party contact',$a,'POST',$base.'/contacts',
+    ['name'=>'Snapshot party '.$tag,'kind'=>'customer'],201);
+$snapContactId=(int)$snapContact['id'];
+$snapDraft=$t->checkModule('create draft for the snapshot party',$a,$app,'POST',$base.'/invoices',
+    array_replace($invoicePayload,['number'=>'SNAP-'.$tag,'contactId'=>$snapContactId,
+        'lines'=>[['description'=>'Snapshot item','quantity'=>1,'unitPriceMinor'=>1000,
+            'taxRuleId'=>null]]]),201);
+$snapId=(int)$snapDraft['id'];
+$t->checkModule('a draft has no verified party snapshot',$a,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,200,
+    static fn(array $v):bool=>($v['status']??null)==='unknown'&&array_key_exists('snapshot',$v)&&$v['snapshot']===null);
+$t->checkModule('issue the snapshot party invoice',$a,$app,'POST',
+    $base.'/invoices/'.$snapId.'/issue',null,200);
+$partySnap=$t->checkModule('issued invoice exposes a verified party snapshot',$a,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,200,
+    static fn(array $v):bool=>($v['status']??null)==='verified'
+        && (int)($v['snapshot']['contactId']??0)===$snapContactId
+        && ($v['snapshot']['name']??null)==='Snapshot party '.$tag
+        && (int)($v['snapshot']['version']??0)===1
+        && strlen((string)($v['snapshot']['contentHash']??''))===64);
+$snapPartyBefore=$partySnap['snapshot']??null;
+$t->check('edit and archive the live contact after issue',$a,'PUT',$base.'/contacts/'.$snapContactId,
+    ['name'=>'Renamed after issue '.$tag,'kind'=>'customer','active'=>false],200);
+$t->checkModule('party snapshot is unchanged by contact edit and archival',$a,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,200,
+    static fn(array $v):bool=>($v['snapshot']??null)===$snapPartyBefore
+        && ($v['snapshot']['name']??null)==='Snapshot party '.$tag);
+$t->checkModule('retrying an issued document is rejected',$a,$app,'POST',
+    $base.'/invoices/'.$snapId.'/issue',null,409);
+$t->checkModule('retry wrote no second snapshot or changed it',$a,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,200,
+    static fn(array $v):bool=>($v['snapshot']??null)===$snapPartyBefore);
+$t->checkModule('other space cannot read the party snapshot',$b,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,404);
+$t->checkModule('unknown document has no party snapshot',$a,$app,'GET',
+    $base.'/invoices/999999999/party-snapshot',null,404);
 $payment=$t->check('post synthetic invoice bank deposit',$a,'POST',
     $base.'/journals',['debitId'=>$chart['1000'],'creditId'=>$chart['4000'],
         'amountMinor'=>12000,'date'=>$date,'memo'=>'Synthetic invoice settlement',
@@ -426,6 +465,11 @@ $t->checkModule('historical issued invoice has no invented link', $a, $app,
     static fn(array $v): bool => ($v['obligationId'] ?? null) === null
         && $v['invoice']['status'] === 'issued'
         && $v['allocations'] === []);
+// No backfill from the live contact: a legacy issued document stays unknown.
+$t->checkModule('legacy issued invoice party snapshot is unknown without identity', $a, $app,
+    'GET', $base.'/invoices/'.$old['id'].'/party-snapshot', null, 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'unknown'
+        && array_key_exists('snapshot', $v) && $v['snapshot'] === null);
 $t->checkModule('legacy unlinked issued invoice remains actionable without invented debt',
     $a, $app, 'GET', $base.'/invoices?status=attention', null, 200,
     static fn(array $v):bool=>count(array_filter($v['invoices']??[],
@@ -1462,6 +1506,47 @@ $t->checkModule('a bill with historical paid evidence cannot be cancelled', $a, 
 $t->checkModule('the denied historical cancellation left the bill issued', $a, $app, 'GET',
     $base . '/invoices/' . $cxHistorical, null, 200, static fn(array $v): bool =>
         $v['invoice']['status'] === 'issued' && ($obligationOf($cxHistorical)['status'] ?? null) === 'open');
+
+// Original-document evidence (#435): exact preservation, legacy null, escaped markup, authorization.
+[$evLegacy] = $issueDocument('document without imported evidence', 'bill', 3000);
+$t->checkModule('a document that was never imported has no source evidence', $a, $app, 'GET',
+    $base . '/invoices/' . $evLegacy, null, 200,
+    static fn(array $v): bool => array_key_exists('sourceEvidence', $v) && $v['sourceEvidence'] === null);
+$t->checkModule('legacy origin rows without the new columns read null evidence', $a, $app, 'GET',
+    $base . '/invoices/' . $cxHistorical, null, 200, static fn(array $v): bool =>
+        $v['sourceEvidence'] === ['number' => null, 'notes' => null, 'orderReference' => null,
+            'status' => 'partially_paid', 'reference' => 'synthetic:historical:' . $tag]);
+[$evDoc, $evDocument] = $issueDocument('bill with original evidence', 'bill', 7000);
+$evMarkup = '<script>alert("x")</script> & <b>nota</b>';
+$evNumber = ' Orig-Nº 00042/a ';
+$evInsert = $dbi->getQueryBuilder();
+$evInsert->insert('lfi_bill_origins')->values([
+    'space_id' => $evInsert->createNamedParameter($id, $qInt),
+    'invoice_id' => $evInsert->createNamedParameter($evDoc, $qInt),
+    'obligation_id' => $evInsert->createNamedParameter((int)$evDocument['obligationId'], $qInt),
+    'source_status' => $evInsert->createNamedParameter('open'),
+    'source_reference' => $evInsert->createNamedParameter('ref-' . $tag),
+    'source_number' => $evInsert->createNamedParameter($evNumber),
+    'source_notes' => $evInsert->createNamedParameter($evMarkup),
+    'source_order_reference' => $evInsert->createNamedParameter('po-9001'),
+    'source_total_minor' => $evInsert->createNamedParameter(7000, $qInt),
+    'source_paid_minor' => $evInsert->createNamedParameter(0, $qInt),
+    'outstanding_minor' => $evInsert->createNamedParameter(7000, $qInt),
+    'created_by' => $evInsert->createNamedParameter('lfmaintestA'),
+    'created_at' => $evInsert->createNamedParameter(time(), $qInt),
+])->executeStatement();
+$ledgerBeforeEvidence = $ledgerState();
+$t->checkModule('source evidence is returned verbatim and the native number is untouched', $a, $app, 'GET',
+    $base . '/invoices/' . $evDoc, null, 200, static fn(array $v): bool =>
+        $v['sourceEvidence'] === ['number' => $evNumber, 'notes' => $evMarkup, 'orderReference' => 'po-9001',
+            'status' => 'open', 'reference' => 'ref-' . $tag]
+        && $v['invoice']['total_minor'] === 7000 && $v['invoice']['status'] === 'issued'
+        && !str_contains((string)$v['invoice']['number'], 'Orig'));
+$t->checkModule('reading source evidence is read-only for the ledger', $a, $app, 'GET',
+    $base . '/invoices/' . $evDoc, null, 200, static fn(array $v): bool => $ledgerState() === $ledgerBeforeEvidence);
+$t->checkModule('a space without invoice access cannot read source evidence', $b, $app, 'GET',
+    $base . '/invoices/' . $evDoc, null, 404,
+    static fn(array $v): bool => !array_key_exists('sourceEvidence', $v));
 
 // Concurrent allocation against the same revision: exactly one writer wins.
 [$cxRace] = $issueDocument('cancel versus allocate race', 'invoice', 4500);

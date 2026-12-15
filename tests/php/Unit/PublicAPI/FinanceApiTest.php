@@ -129,4 +129,17 @@ class FinanceApiTest extends TestCase {
         }
         self::assertTrue(true);
     }
+
+    /** Legacy extension callers pass no evidence: the new trailing parameter must stay optional and empty. */
+    public function testHistoricalImportsTakeOptionalSourceEvidenceLastAndLegacyCallersStayValid(): void {
+        foreach (['importBill', 'importSalesInvoice'] as $method) {
+            $parameters = (new \ReflectionMethod(FinanceApi::class, $method))->getParameters();
+            $last = end($parameters);
+            self::assertSame('sourceEvidence', $last->getName());
+            self::assertTrue($last->isOptional());
+            self::assertSame([], $last->getDefaultValue());
+            self::assertSame('paidMinor', $parameters[count($parameters) - 2]->getName());
+            self::assertFalse($parameters[count($parameters) - 2]->isOptional());
+        }
+    }
 }
