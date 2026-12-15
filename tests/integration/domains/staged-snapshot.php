@@ -307,7 +307,16 @@ try {
     $q = $db->getQueryBuilder();
     $q->update('lfm_stage_runs')->set('key_version', $q->createNamedParameter(2, IQueryBuilder::PARAM_INT))
         ->where($q->expr()->eq('id', $q->createNamedParameter($old['id'])))->executeStatement();
-    while ($old['state'] === 'verifying') $old = $service->verifyNext($spaceId, $old['id']);
+    // A genuine legacy capture has no sweep columns: clear them from the v3 projection.
+    $q = $db->getQueryBuilder();
+    $q->update('lfm_stage_rows')->set('native_order', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+        ->set('native_conflict', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+        ->where($q->expr()->eq('run_id', $q->createNamedParameter($old['id'])))->executeStatement();
+    $guard = 0;
+    while ($old['state'] === 'verifying') {
+        if (++$guard > 20) throw new RuntimeException('legacy verification did not terminate');
+        $old = $service->verifyNext($spaceId, $old['id']);
+    }
     $t->record('version 2 capture still verifies and reads without a sweep',
         $old['state'] === 'sealed' && $old['keyVersion'] === 2 && count($service->read($spaceId, $old['id'], 'tax_rules')['records']) === 2,
         'old projection');
@@ -316,7 +325,13 @@ try {
 
     // A discard during the sweep fences the cursor; the capture never becomes sealed.
     $racing = $taxCapture(array_reverse($taxRecords));
-    $racing = $service->verifyNext($spaceId, $racing['id']);
+    $guard = 0;
+    while ($racing['state'] === 'verifying' && $racing['verifiedThrough'] < $racing['rowCount']) {
+        if (++$guard > 20) throw new RuntimeException('row verification did not terminate');
+        $racing = $service->verifyNext($spaceId, $racing['id']);
+    }
+    $t->record('discard race starts only after every row verified, inside the sweep',
+        $racing['state'] === 'verifying' && $racing['verifiedThrough'] === $racing['rowCount'], 'sweep reached');
     $service->discardNext($spaceId, $racing['id']);
     $reject('discard fences a capture in the middle of verification or sweep', 'capture_state_conflict',
         fn() => $service->verifyNext($spaceId, $racing['id']));

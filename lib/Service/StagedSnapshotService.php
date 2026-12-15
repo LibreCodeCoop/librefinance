@@ -505,7 +505,7 @@ final class StagedSnapshotService {
             $record = $this->decodeRow($row);
             $found = false;
             foreach ($record->references as $ref) {
-                $found = $found || ($ref->type === 'parent' && $ref->resource === $parentResource && $ref->id === $parentId);
+                $found = $found || ($ref->resource === $parentResource && $ref->id === $parentId);
             }
             if (!$found || $row['resource'] !== $resource) throw new DomainException('capture_content_integrity');
             $records[] = ['ordinal' => (int)$row['ordinal'], 'sha256' => $row['body_sha'], 'record' => $record];
@@ -711,18 +711,38 @@ final class StagedSnapshotService {
     private function rows(string $id, int $after, int $limit, ?string $resource = null,
         ?string $parentKey = null): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('r.ordinal', 'r.body_bytes')->from('lfm_stage_rows', 'r')
-            ->where($q->expr()->eq('r.run_id', $q->createNamedParameter($id)))
-            ->andWhere($q->expr()->gt('r.ordinal', $q->createNamedParameter($after, IQueryBuilder::PARAM_INT)));
-        if ($resource !== null) $q->andWhere($q->expr()->eq('r.resource', $q->createNamedParameter($resource)));
         if ($parentKey !== null) {
-            $q->innerJoin('r', 'lfm_stage_refs', 'f', 'r.run_id = f.run_id AND r.ordinal = f.from_ordinal')
-                ->andWhere($q->expr()->eq('f.target_key', $q->createNamedParameter($parentKey)))
-                ->andWhere($q->expr()->eq('f.relation_type', $q->createNamedParameter('parent')))
-                ->groupBy('r.ordinal')->addGroupBy('r.body_bytes');
+            // Bounded distinct child ordinals straight from the ordered reference
+            // index (run, target, source resource, from ordinal), irrespective of the
+            // declared relation type; duplicate refs of one child collapse to one.
+            $q->select('from_ordinal')->from('lfm_stage_refs')
+                ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+                ->andWhere($q->expr()->eq('target_key', $q->createNamedParameter($parentKey)))
+                ->andWhere($q->expr()->eq('source_resource', $q->createNamedParameter((string)$resource)))
+                ->andWhere($q->expr()->gt('from_ordinal', $q->createNamedParameter($after, IQueryBuilder::PARAM_INT)))
+                ->groupBy('from_ordinal')->orderBy('from_ordinal', 'ASC')->setMaxResults($limit + 1);
+            $candidates = array_map(static fn(array $row): int => (int)$row['from_ordinal'], $this->all($q));
+            if ($candidates === []) return ['rows' => [], 'more' => false];
+            $q = $this->db->getQueryBuilder();
+            $q->select('ordinal', 'resource', 'body_bytes')->from('lfm_stage_rows')
+                ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+                ->andWhere($q->expr()->in('ordinal', $q->createNamedParameter($candidates, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->orderBy('ordinal', 'ASC');
+            $metadata = $this->all($q);
+            if (array_map(static fn(array $row): int => (int)$row['ordinal'], $metadata) !== $candidates) {
+                throw new DomainException('capture_content_integrity');
+            }
+            foreach ($metadata as $row) {
+                if ($row['resource'] !== $resource) throw new DomainException('capture_content_integrity');
+            }
+        } else {
+            $q->select('r.ordinal', 'r.body_bytes')->from('lfm_stage_rows', 'r')
+                ->where($q->expr()->eq('r.run_id', $q->createNamedParameter($id)))
+                ->andWhere($q->expr()->gt('r.ordinal', $q->createNamedParameter($after, IQueryBuilder::PARAM_INT)));
+            if ($resource !== null) $q->andWhere($q->expr()->eq('r.resource', $q->createNamedParameter($resource)));
+            $q->orderBy('r.ordinal', 'ASC')->setMaxResults($limit + 1);
+            $metadata = $this->all($q);
         }
-        $q->orderBy('r.ordinal', 'ASC')->setMaxResults($limit + 1);
-        $metadata = $this->all($q);
         $ordinals = [];
         $size = 0;
         foreach ($metadata as $row) {

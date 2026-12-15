@@ -114,6 +114,8 @@ $records['bills'] = [
         [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '989')])),
     $record('bills', 'bill-bad-child', ['number' => 'STAGED-BAD-CHILD'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+    $record('bills', 'bill-bad-reference', ['number' => 'STAGED-BAD-REFERENCE'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], $docMoney),
     $record('bills', 'bill-dup-a', ['number' => 'STAGED BILL DUP'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
     $record('bills', 'bill-dup-b', ['number' => 'STAGED BILL DUP'] + $docFields,
@@ -145,7 +147,7 @@ $records['invoices'] = [
         [$ref('contacts', 'customer', 'customer')], $docMoney),
 ];
 $records['bill_lines'] = [];
-foreach (['bill-good', 'bill-paid', 'bill-adjustment', 'bill-bad-paid', 'bill-bad-child', 'bill-dup-a', 'bill-dup-b'] as $parent) {
+foreach (['bill-good', 'bill-paid', 'bill-adjustment', 'bill-bad-paid', 'bill-bad-child', 'bill-bad-reference', 'bill-dup-a', 'bill-dup-b'] as $parent) {
     $records['bill_lines'][] = $record('bill_lines', $parent . '-line', $lineFields,
         [$ref('bills', $parent, 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney);
 }
@@ -163,6 +165,14 @@ $records['bill_lines'][] = $record('bill_lines', 'deleted-line', $lineFields,
 $raw = $record('bill_lines', 'raw-child', $lineFields, [$ref('bills', 'bill-bad-child', 'document', 'parent')], $lineMoney);
 unset($raw['fields']['layout']);
 $records['bill_lines'][] = $raw;
+// The transport accepts reference-type relationships. A raw live sibling
+// must not be lost before the owning-relation qualification check. Two
+// differently declared references to one parent still identify one child.
+$rawReference = $record('bill_lines', 'raw-reference-child', $lineFields,
+    [$ref('bills', 'bill-bad-reference', 'bill', 'reference'),
+        $ref('bills', 'bill-bad-reference', 'document', 'reference')], $lineMoney);
+unset($rawReference['fields']['layout']);
+$records['bill_lines'][] = $rawReference;
 $records['invoice_lines'] = [
     $record('invoice_lines', 'invoice-line', $lineFields,
         [$ref('invoices', 'invoice-good', 'invoice', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney),
@@ -229,6 +239,14 @@ try {
         $children['nextAfter'] !== null && $more['nextAfter'] === null
         && $children['records'][0]['record']->id === 'bill-bad-child-line'
         && $more['records'][0]['record']->id === 'raw-child', 'child index');
+    $referenceChildren = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-reference', 0, 1);
+    $referenceMore = $referenceChildren['nextAfter'] === null ? ['records' => [], 'nextAfter' => null]
+        : $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-reference', $referenceChildren['nextAfter'], 1);
+    $t->record('child keyset paging includes a reference-type sibling once and excludes other parents',
+        $referenceChildren['nextAfter'] !== null && $referenceMore['nextAfter'] === null
+        && count($referenceChildren['records']) === 1 && count($referenceMore['records']) === 1
+        && $referenceChildren['records'][0]['record']->id === 'bill-bad-reference-line'
+        && $referenceMore['records'][0]['record']->id === 'raw-reference-child', 'type-agnostic child index');
     $e = $bindings->inspectCaptureEvidence($space, $id);
     $bindings->confirmCapture($space, $id, $e['evidenceDigest']);
     $stage->retain($space, $id, $run['chainSha256'], true);
@@ -294,7 +312,7 @@ try {
         } while ($after !== null);
     }
     $expected = ['accounts' => [3, 1], 'contacts' => [52, 52], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [8, 3], 'invoices' => [6, 2]];
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [9, 3], 'invoices' => [6, 2]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
@@ -305,7 +323,9 @@ try {
             static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key'), 'recordId'), true),
         'global key collision');
     $t->record('active unqualified child blocks document rather than silently dropping it',
-        in_array('capture_mapping_child_unqualified', array_column($diagnostics['bills'], 'detail'), true),
+        count(array_intersect(['bill-bad-child', 'bill-bad-reference'],
+            array_column(array_filter($diagnostics['bills'],
+                static fn(array $d): bool => $d['detail'] === 'capture_mapping_child_unqualified'), 'recordId'))) === 2,
         'explicit incomplete document');
     $t->record('duplicate numbers and tax periods across the entire capture are not applied',
         count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) >= 2
