@@ -332,4 +332,276 @@ try {
     }
     $session->setUser($previous);
 }
+// ---------------------------------------------------------------------------
+// Independent-review regressions, in a separate test-owned workspace so the
+// assertions and the retained-capture list of the workspace above are untouched.
+// 1. A legacy NULL origin written by the real unbound public ImportService is
+//    never reused by a staged application, including referenced dependencies.
+// 2. A retained tax rule mapped from one revision is never silently reused by a
+//    document captured against a changed revision of the same source tax rule.
+// ---------------------------------------------------------------------------
+$session->setUser($users->get($a));
+$rvSpace = (int)$t->check('create staged-provenance regression workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic staged provenance regression', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$rvImport = Server::get(\OCA\LibreFinance\Service\ImportService::class);
+$rvRuns = [];
+try {
+    $rvMoney = static fn(string $role, string $minor): array =>
+        ['role' => $role, 'minor' => $minor, 'currency' => 'BRL', 'scale' => 2];
+    $rvRef = static fn(string $ws, string $resource, string $rid, string $role, string $type = 'reference'): array =>
+        ['workspaceId' => $ws, 'resource' => $resource, 'id' => $rid, 'role' => $role, 'type' => $type];
+    $rvRecord = static function (string $resource, string $rid, array $fields, array $refs = [], array $money = []): array {
+        $layout = \OCA\LibreFinance\Import\Interchange\NeutralRecordLayout::forResource($resource);
+        return ['id' => $rid, 'version' => 'v1', 'kind' => $layout['kind'], 'state' => 'active',
+            'createdAt' => null, 'updatedAt' => null, 'money' => $money, 'references' => $refs, 'artifacts' => [],
+            'fields' => ['layout' => $layout['id']] + $fields];
+    };
+    // A positive base of 900 minor units: 10.00% and 10.01% both round to 90 minor units
+    // tax, so the rounded document totals are identical for either revision.
+    $rvRound = static fn(int $base, int $bps): int => intdiv($base * $bps + 5000, 10000);
+    $rvFixture = static function (string $ws, int $rateBps, bool $categories, ?string $bill)
+        use ($rvRecord, $rvRef, $rvMoney): array {
+        $suffix = strtoupper(substr(hash('sha256', $ws), 0, 8));
+        $out = ['contacts' => [$rvRecord('contacts', 'supplier',
+            ['name' => 'Synthetic supplier', 'contact_kind' => 'vendor'])]];
+        if ($categories) {
+            $out['categories'] = [
+                $rvRecord('categories', 'rv-child', ['code' => 'RV-CHILD' . '-' . $suffix, 'name' => 'Synthetic child',
+                    'category_kind' => 'expense'], [$rvRef($ws, 'categories', 'rv-parent', 'parent_category')]),
+                $rvRecord('categories', 'rv-parent', ['code' => 'RV-PARENT' . '-' . $suffix, 'name' => 'Synthetic parent',
+                    'category_kind' => 'expense']),
+            ];
+        }
+        $out['tax_rules'] = [$rvRecord('tax_rules', 'tax-valid', ['code' => 'RV-TAX' . '-' . $suffix, 'valid_from' => '2026-01-01',
+            'valid_through' => '2026-12-31', 'label' => 'Synthetic tax', 'country' => 'BR', 'tax_kind' => 'vat',
+            'rate_bps' => $rateBps, 'inclusive' => false, 'source_ref' => 'synthetic-test-evidence'])];
+        if ($bill !== null) {
+            $out['bills'] = [$rvRecord('bills', $bill, ['number' => 'RV ' . strtoupper($bill), 'issue_on' => '2026-03-01',
+                'due_on' => '2026-03-31', 'status' => 'open', 'country' => 'BR'],
+                [$rvRef($ws, 'contacts', 'supplier', 'supplier')],
+                [$rvMoney('total', '990'), $rvMoney('subtotal', '900'), $rvMoney('tax', '90'), $rvMoney('paid', '0')])];
+            $out['bill_lines'] = [$rvRecord('bill_lines', $bill . '-line', ['description' => 'Synthetic two-unit service',
+                'quantity' => '2', 'tax_evidence' => 'rules'],
+                [$rvRef($ws, 'bills', $bill, 'bill', 'parent'), $rvRef($ws, 'tax_rules', 'tax-valid', 'tax_rule')],
+                [$rvMoney('unit_price', '500'), $rvMoney('discount', '100')])];
+        }
+        return $out;
+    };
+    $rvSeal = function (string $ws, string $instance, array $records) use (&$rvRuns, $stage, $rvSpace, $cutoff): array {
+        $run = $stage->start($rvSpace, 'akaunting', $instance, $ws, $cutoff, array_keys($records));
+        $cid = $run['id'];
+        $rvRuns[] = $cid;
+        $seq = 0;
+        $counts = [];
+        foreach ($records as $resource => $entries) {
+            $counts[$resource] = count($entries);
+            $chunk = 'rv-' . $seq;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunk, 'workspaceId' => $ws,
+                'resource' => $resource, 'records' => $entries],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $run = $stage->append($rvSpace, $cid, $seq++, ['id' => $chunk, 'workspaceId' => $ws,
+                'resource' => $resource, 'count' => count($entries), 'bytes' => strlen($bytes),
+                'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+        $run = $stage->finishCapture($rvSpace, $cid, $seq, $run['chainSha256'], $counts);
+        while ($run['state'] === 'verifying') $run = $stage->verifyNext($rvSpace, $cid);
+        return [$cid, $run];
+    };
+    $rvBindRetain = function (string $cid, array $run) use ($bindings, $stage, $rvSpace): void {
+        $bindings->confirmCapture($rvSpace, $cid, $bindings->inspectCaptureEvidence($rvSpace, $cid)['evidenceDigest']);
+        $stage->retain($rvSpace, $cid, $run['chainSha256'], true);
+    };
+    $rvApplyAll = function (string $cid, array $resources) use ($apply, $rvSpace): array {
+        $created = [];
+        foreach ($resources as $resource) {
+            $created[$resource] = 0;
+            $cursor = 0;
+            do {
+                $review = $apply->review($rvSpace, $cid, $resource, $cursor);
+                if ($review['mapped'] > 0) {
+                    $planned = $apply->plan($rvSpace, $cid, $resource, $cursor, $review['mappingHash']);
+                    if (!$planned['plan']['ready']) {
+                        throw new RuntimeException('regression plan blocked for ' . $resource);
+                    }
+                    $created[$resource] += $apply->apply($rvSpace, $cid, $resource, $cursor,
+                        $review['mappingHash'], $planned['plan']['planHash'], true)['created'];
+                }
+                if ($review['nextAfter'] !== null && $review['nextAfter'] <= $cursor) {
+                    throw new RuntimeException('invalid regression continuation');
+                }
+                $cursor = $review['nextAfter'];
+            } while ($cursor !== null);
+        }
+        return $created;
+    };
+    $rvCount = static function (string $table) use ($db, $rvSpace): int {
+        $q = $db->getQueryBuilder();
+        $q->selectAlias($q->func()->count('*'), 'n')->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($rvSpace, IQueryBuilder::PARAM_INT)));
+        $r = $q->executeQuery();
+        try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+    };
+    $rvOrigins = static function (string $ws) use ($db, $rvSpace): array {
+        $q = $db->getQueryBuilder();
+        $q->select('record_kind', 'source_record_id', 'target_id', 'payload_hash', 'created_at', 'created_by', 'source_instance_id')
+            ->from('lfm_records')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($rvSpace, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($ws)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter('akaunting')))
+            ->orderBy('record_kind')->addOrderBy('source_record_id');
+        return $q->executeQuery()->fetchAllAssociative();
+    };
+    $rvDestination = static fn(): array => [$rvCount('lf_contacts'), $rvCount('lf_categories'),
+        $rvCount('lfi_tax_rules'), $rvCount('lfi_invoices'), $rvCount('lfi_invoice_lines')];
+
+    // --- 1. NULL origin from the real unbound public writer -----------------
+    $ws1 = 'synthetic-null-origin:1';
+    $inst1 = 'synthetic-null-origin';
+    $suffix = strtoupper(substr(hash('sha256', $ws1), 0, 8));
+    $publicJson = json_encode(['format' => 'librefinance.normalized.v1',
+        'source' => ['system' => 'akaunting', 'companyId' => $ws1],
+        'contacts' => [['sourceId' => 'supplier', 'name' => 'Synthetic supplier', 'kind' => 'vendor']],
+        'categories' => [['sourceId' => 'rv-parent', 'code' => 'RV-PARENT' . '-' . $suffix, 'name' => 'Synthetic parent', 'kind' => 'expense']],
+        'taxRules' => [['sourceId' => 'tax-valid', 'code' => 'RV-TAX' . '-' . $suffix, 'label' => 'Synthetic tax', 'country' => 'BR',
+            'kind' => 'vat', 'rateBps' => 1000, 'inclusive' => false, 'validFrom' => '2026-01-01',
+            'validThrough' => '2026-12-31', 'sourceRef' => 'synthetic-test-evidence']]],
+        JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    $publicPreview = $rvImport->preview($rvSpace, $publicJson);
+    $publicResult = $rvImport->apply($rvSpace, $publicJson, $publicPreview['previewHash'], true);
+    $nullOrigins = $rvOrigins($ws1);
+    $t->record('real unbound public import stores NULL source_instance_id for contact, category and tax rule origins',
+        $publicResult['created'] === 3 && $publicResult['complete'] && count($nullOrigins) === 3
+        && array_column($nullOrigins, 'record_kind') === ['category', 'contact', 'taxRule']
+        && count(array_filter($nullOrigins, static fn(array $r): bool => $r['source_instance_id'] === null)) === 3,
+        'unbound origin evidence');
+    [$nullCapture, $nullRun] = $rvSeal($ws1, $inst1, $rvFixture($ws1, 1000, true, 'bill-null'));
+    $t->record('sealing the capture before binding does not alter the NULL origins',
+        $rvOrigins($ws1) === $nullOrigins, 'origins before binding');
+    $rvBindRetain($nullCapture, $nullRun);
+    $beforeNull = [$rvOrigins($ws1), $rvDestination(), $rvCount('lfm_records')];
+    $nullPlan = [];
+    $nullApply = [];
+    $nullMapped = [];
+    $nullDiagnostics = [];
+    foreach (['contacts', 'categories', 'tax_rules', 'bills'] as $resource) {
+        $cursor = 0;
+        do {
+            $review = $apply->review($rvSpace, $nullCapture, $resource, $cursor);
+            $nullDiagnostics[$resource][] = $review['diagnostics'];
+            if ($review['mapped'] > 0) {
+                $nullMapped[$resource] = ($nullMapped[$resource] ?? 0) + $review['mapped'];
+                try {
+                    $apply->plan($rvSpace, $nullCapture, $resource, $cursor, $review['mappingHash']);
+                    $nullPlan[$resource][] = 'accepted';
+                } catch (DomainException $e) {
+                    $nullPlan[$resource][] = $e->getMessage();
+                }
+                try {
+                    // The origin check precedes plan-hash comparison, so any well-formed hash reaches it.
+                    $apply->apply($rvSpace, $nullCapture, $resource, $cursor, $review['mappingHash'], str_repeat('a', 64), true);
+                    $nullApply[$resource][] = 'accepted';
+                } catch (DomainException $e) {
+                    $nullApply[$resource][] = $e->getMessage();
+                }
+            }
+            $cursor = $review['nextAfter'];
+        } while ($cursor !== null);
+    }
+    foreach (['contacts', 'categories', 'tax_rules', 'bills'] as $resource) {
+        $t->record('unbound NULL origin is rejected by staged plan for ' . $resource
+            . ($resource === 'bills' ? ' through its referenced contact and tax rule dependencies' : ''),
+            ($nullMapped[$resource] ?? 0) > 0
+            && count(array_unique($nullPlan[$resource] ?? [])) === 1 && ($nullPlan[$resource][0] ?? '') === 'source_origin_unproven',
+            json_encode([$nullPlan[$resource] ?? null, $nullDiagnostics[$resource] ?? []]));
+        $t->record('unbound NULL origin is rejected by staged apply for ' . $resource,
+            count(array_unique($nullApply[$resource] ?? [])) === 1 && ($nullApply[$resource][0] ?? '') === 'source_origin_unproven',
+            json_encode($nullApply[$resource] ?? null));
+    }
+    $t->record('rejected NULL-origin staged plan and apply preserve full origin rows and destination counts',
+        [$rvOrigins($ws1), $rvDestination(), $rvCount('lfm_records')] === $beforeNull
+        && count(array_filter($rvOrigins($ws1), static fn(array $r): bool => $r['source_instance_id'] === null)) === 3,
+        'no writes');
+    // Control: the identical records written through a verified staged binding are reusable.
+    $ws1c = 'synthetic-verified-origin:1';
+    $inst1c = 'synthetic-verified-origin';
+    [$okCapture, $okRun] = $rvSeal($ws1c, $inst1c, $rvFixture($ws1c, 1000, true, 'bill-verified'));
+    $rvBindRetain($okCapture, $okRun);
+    $invoicesBefore = $rvCount('lfi_invoices');
+    $okCreated = $rvApplyAll($okCapture, ['contacts', 'categories', 'tax_rules', 'bills']);
+    $okOrigins = $rvOrigins($ws1c);
+    $t->record('verified-instance control writes instance-bearing origins and its dependent bill is planned and created',
+        $okCreated['contacts'] === 1 && $okCreated['categories'] === 2 && $okCreated['tax_rules'] === 1
+        && $okCreated['bills'] === 1 && $rvCount('lfi_invoices') === $invoicesBefore + 1
+        && array_column($okOrigins, 'record_kind') === ['bill', 'category', 'category', 'contact', 'taxRule']
+        && count(array_filter($okOrigins, static fn(array $r): bool => $r['source_instance_id'] === $inst1c)) === count($okOrigins),
+        json_encode($okCreated));
+
+    // --- 2. Changed tax rule revision with identical rounded totals ---------
+    $ws2 = 'synthetic-tax-revision:1';
+    $inst2 = 'synthetic-tax-revision';
+    [$revA, $revARun] = $rvSeal($ws2, $inst2, $rvFixture($ws2, 1000, false, null));
+    $rvBindRetain($revA, $revARun);
+    $revCreated = $rvApplyAll($revA, ['contacts', 'tax_rules']);
+    $taxOrigin = array_values(array_filter($rvOrigins($ws2), static fn(array $r): bool => $r['record_kind'] === 'taxRule'));
+    $t->record('original tax rule revision and source contact are retained and mapped under the verified instance',
+        $revCreated === ['contacts' => 1, 'tax_rules' => 1] && count($taxOrigin) === 1
+        && $taxOrigin[0]['source_instance_id'] === $inst2, 'original revision');
+    $changedFixture = $rvFixture($ws2, 1001, false, 'bill-changed');
+    $t->record('changed and original rates produce identical independently rounded totals from source evidence',
+        $rvRound(900, 1000) === 90 && $rvRound(900, 1001) === 90 && 1000 !== 1001
+        && $changedFixture['tax_rules'][0]['fields']['rate_bps'] === 1001
+        && array_column($changedFixture['bills'][0]['money'], 'minor', 'role')
+            === ['total' => (string)(900 + $rvRound(900, 1001)), 'subtotal' => '900', 'tax' => (string)$rvRound(900, 1001), 'paid' => '0'],
+        'subtotal 900, tax 90, total 990 for both revisions');
+    // Recapture of the same source instance and source tax rule id, changed rate.
+    [$revB, $revBRun] = $rvSeal($ws2, $inst2, $changedFixture);
+    $rvBindRetain($revB, $revBRun);
+    $changedReview = $apply->review($rvSpace, $revB, 'bills', 0);
+    $changedPlan = $apply->plan($rvSpace, $revB, 'bills', 0, $changedReview['mappingHash']);
+    $billPlan = array_values(array_filter($changedPlan['plan']['records'],
+        static fn(array $r): bool => $r['kind'] === 'bill' && $r['sourceId'] === 'bill-changed'));
+    $t->record('new bill against changed tax rule revision reaches the staged plan as conflict tax_rule_revision_mismatch',
+        $changedReview['mapped'] === 1 && count($billPlan) === 1 && $billPlan[0]['state'] === 'conflict'
+        && $billPlan[0]['reasons'] === ['tax_rule_revision_mismatch'] && $changedPlan['plan']['ready'] === false
+        && $changedPlan['plan']['writes'] === false, json_encode($billPlan));
+    $beforeRev = [$rvOrigins($ws2), $rvDestination(), $rvCount('lfm_records')];
+    $reject('apply with the conflicting plan hash is rejected as import_conflict', 'import_conflict',
+        fn() => $apply->apply($rvSpace, $revB, 'bills', 0, $changedReview['mappingHash'], $changedPlan['plan']['planHash'], true));
+    $t->record('rejected changed-revision apply leaves origins and destination rows untouched',
+        [$rvOrigins($ws2), $rvDestination(), $rvCount('lfm_records')] === $beforeRev, 'no writes');
+    // Control: an unchanged revision of the same source tax rule creates a new document.
+    [$revC, $revCRun] = $rvSeal($ws2, $inst2, $rvFixture($ws2, 1000, false, 'bill-control'));
+    $rvBindRetain($revC, $revCRun);
+    $controlReview = $apply->review($rvSpace, $revC, 'bills', 0);
+    $controlPlan = $apply->plan($rvSpace, $revC, 'bills', 0, $controlReview['mappingHash']);
+    $controlRecords = array_values(array_filter($controlPlan['plan']['records'],
+        static fn(array $r): bool => $r['kind'] === 'bill'));
+    $invoicesBefore = $rvCount('lfi_invoices');
+    $controlResult = $apply->apply($rvSpace, $revC, 'bills', 0, $controlReview['mappingHash'],
+        $controlPlan['plan']['planHash'], true);
+    $q = $db->getQueryBuilder();
+    $q->select('subtotal_minor', 'tax_minor', 'total_minor')->from('lfi_invoices')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($rvSpace, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('number', $q->createNamedParameter('RV BILL-CONTROL')));
+    $controlDoc = $q->executeQuery()->fetchAssociative();
+    $t->record('unchanged tax rule revision control is ready, creates a new document and stores the identical rounded totals',
+        $controlPlan['plan']['ready'] === true && count($controlRecords) === 1
+        && $controlRecords[0]['state'] === 'create_candidate' && $controlRecords[0]['reasons'] === []
+        && $controlResult['created'] === 1 && $rvCount('lfi_invoices') === $invoicesBefore + 1
+        && is_array($controlDoc) && (int)$controlDoc['subtotal_minor'] === 900
+        && (int)$controlDoc['tax_minor'] === $rvRound(900, 1000) && (int)$controlDoc['total_minor'] === 990,
+        json_encode([$controlRecords, $controlDoc]));
+} finally {
+    $session->setUser($users->get($a));
+    foreach ($rvRuns as $runId) {
+        try {
+            if ($stage->status($rvSpace, $runId)['state'] === 'retained') continue;
+            $discard = $stage->discardNext($rvSpace, $runId);
+            while ($discard['state'] === 'discarding') $discard = $stage->discardNext($rvSpace, $runId);
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'capture_not_found') throw $e;
+        }
+    }
+    $session->setUser($previous);
+}
 $t->finish();
