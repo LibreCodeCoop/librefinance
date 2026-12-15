@@ -1498,6 +1498,231 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['verified' => 8, 'mapped' => 3, 'withheld' => 5], $mapped['records']['invoices']);
     }
 
+    /** @param list<array{0:string,1:string,2:int}> $money role, currency, scale */
+    private static function moneyBill(string $id, array $money): array {
+        $rows = array_map(static fn(array $m): array => ['role' => $m[0], 'minor' => '100',
+            'currency' => $m[1], 'scale' => $m[2]], $money);
+        return self::rec($id, 'commercial_document', ['number' => 'N-' . $id, 'issue_on' => '2026-01-05',
+            'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'], $rows,
+            [self::ref('co-a', 'contacts', 's1', 'contact')]);
+    }
+
+    /** @return array<string,mixed> */
+    private function inventoryOf(array $bills, int $offset = 0, int $per = 250): array {
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [self::contact('s1')], 'bills' => $bills]], $per);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        return (new ReflectionMethod(NeutralBundleImportService::class, 'inventory'))
+            ->invoke(null, 7, $mapped, $offset);
+    }
+
+    /** @return array<string,string> bundle row id => classification */
+    private static function bundleClasses(array $inventory): array {
+        $out = [];
+        foreach ($inventory['rows'] as $row) {
+            if ($row['source'] === 'bundle' && $row['resource'] === 'bills') {
+                $out[$row['recordId']] = $row['classification'];
+            }
+        }
+        return $out;
+    }
+
+    public function testCurrencyInventoryClassifiesMixedCurrenciesIncompatibleScalesAndUnknownCodes(): void {
+        $inventory = $this->inventoryOf([
+            self::moneyBill('b1', [['total', 'BRL', 2], ['paid', 'BRL', 2]]),
+            self::moneyBill('b2', [['total', 'USD', 2]]),
+            self::moneyBill('b3', [['total', 'JPY', 2]]),
+            self::moneyBill('b4', [['total', 'KWD', 2]]),
+            self::moneyBill('b5', [['total', 'XYZ', 2]]),
+            self::moneyBill('b6', [['total', 'BRL', 2], ['paid', 'USD', 2]]),
+            self::moneyBill('b7', [['total', 'KWD', 3], ['paid', 'KWD', 2]]),
+            self::moneyBill('b8', [['total', 'JPY', 0]]),
+        ]);
+        self::assertSame(['b1' => 'supported_creatable', 'b2' => 'supported_rate_only',
+            'b3' => 'inconsistent', 'b4' => 'inconsistent', 'b5' => 'unsupported_currency',
+            'b6' => 'inconsistent', 'b7' => 'inconsistent', 'b8' => 'inconsistent'],
+            self::bundleClasses($inventory));
+        self::assertFalse($inventory['writes']);
+        self::assertSame(1, $inventory['registryVersion']);
+        self::assertFalse($inventory['truncated']);
+        self::assertNull($inventory['nextOffset']);
+        self::assertSame($inventory['total'], $inventory['returned']);
+        self::assertSame(array_sum($inventory['classes']), $inventory['totals']['entries']);
+        $bundle = array_values(array_filter($inventory['counts'], static fn(array $c): bool => $c['source'] === 'bundle'
+            && $c['resource'] === 'bills'));
+        $byKey = [];
+        foreach ($bundle as $c) {
+            $byKey[$c['currency'] . '/' . $c['scale'] . '/' . $c['classification']] = $c['entries'];
+        }
+        self::assertSame(2, $byKey['BRL/2/supported_creatable']);
+        self::assertSame(1, $byKey['USD/2/supported_rate_only']);
+        self::assertSame(1, $byKey['XYZ/2/unsupported_currency']);
+        // JPY is declared at 2 and at 0 inside the same resource: both observations are incompatible.
+        self::assertSame(1, $byKey['JPY/0/inconsistent']);
+        self::assertSame(1, $byKey['JPY/2/inconsistent']);
+        self::assertArrayNotHasKey('JPY/0/supported_creatable', $byKey);
+    }
+
+    public function testCurrencyInventoryFlagsAResourceScaleConflictAndAScaleMismatchAlone(): void {
+        $inventory = $this->inventoryOf([
+            self::moneyBill('a1', [['total', 'JPY', 2]]),
+            self::moneyBill('a2', [['total', 'JPY', 2]]),
+        ]);
+        self::assertSame(['a1' => 'scale_mismatch', 'a2' => 'scale_mismatch'], self::bundleClasses($inventory));
+        $conflict = $this->inventoryOf([
+            self::moneyBill('a1', [['total', 'JPY', 2]]),
+            self::moneyBill('a2', [['total', 'JPY', 0]]),
+        ]);
+        self::assertSame(['a1' => 'inconsistent', 'a2' => 'inconsistent'], self::bundleClasses($conflict));
+    }
+
+    public function testCurrencyInventoryReportsVerifiedScaleNineAndItsResourceConflict(): void {
+        $conflict = $this->inventoryOf([
+            self::moneyBill('c1', [['total', 'USD', 2]]),
+            self::moneyBill('c2', [['total', 'USD', 9]]),
+        ]);
+        self::assertSame(['c1' => 'inconsistent', 'c2' => 'inconsistent'], self::bundleClasses($conflict));
+        $details = [];
+        foreach ($conflict['rows'] as $row) {
+            if ($row['source'] === 'bundle' && $row['resource'] === 'bills') {
+                $details[$row['recordId']] = $row['detail'];
+            }
+        }
+        self::assertSame(['c1' => 'resource_scale_conflict', 'c2' => 'resource_scale_conflict'], $details);
+        $byKey = [];
+        foreach ($conflict['counts'] as $c) {
+            if ($c['source'] === 'bundle' && $c['resource'] === 'bills') {
+                $byKey[$c['currency'] . '/' . $c['scale'] . '/' . $c['classification']] = $c['entries'];
+            }
+        }
+        self::assertSame(['USD/2/inconsistent' => 1, 'USD/9/inconsistent' => 1], $byKey);
+        $alone = $this->inventoryOf([self::moneyBill('c3', [['total', 'USD', 9]])]);
+        self::assertSame(['c3' => 'scale_mismatch'], self::bundleClasses($alone));
+        // Control: USD/2 only stays unchanged.
+        $control = $this->inventoryOf([self::moneyBill('c4', [['total', 'USD', 2]])]);
+        self::assertSame(['c4' => 'supported_rate_only'], self::bundleClasses($control));
+    }
+
+    public function testLargeCapturesSpanPagesWithExactTotalsAndNoSilentTruncation(): void {
+        $bills = [];
+        for ($i = 0; $i < 620; $i++) {
+            $bills[] = self::moneyBill(sprintf('b%04d', $i), [['total', 'USD', 2], ['paid', 'USD', 2]]);
+        }
+        $first = $this->inventoryOf($bills, 0, 100);
+        self::assertSame(NeutralBundleImportService::MAX_INVENTORY_ROWS, $first['returned']);
+        self::assertTrue($first['truncated']);
+        self::assertSame(NeutralBundleImportService::MAX_INVENTORY_ROWS, $first['nextOffset']);
+        $seen = $first['rows'];
+        $page = $first;
+        while ($page['truncated']) {
+            $page = $this->inventoryOf($bills, $page['nextOffset'], 100);
+            self::assertSame($first['inventoryHash'], $page['inventoryHash']);
+            $seen = [...$seen, ...$page['rows']];
+        }
+        self::assertCount($first['total'], $seen);
+        self::assertGreaterThan(NeutralBundleImportService::MAX_INVENTORY_ROWS, $first['total']);
+        $bundleEntries = 0;
+        foreach ($first['counts'] as $c) {
+            if ($c['source'] === 'bundle' && $c['resource'] === 'bills') {
+                $bundleEntries += $c['entries'];
+                self::assertSame(620, $c['records']);
+            }
+        }
+        self::assertSame(1240, $bundleEntries);
+        self::assertSame(array_sum($first['classes']), $first['totals']['entries']);
+        $past = $this->inventoryOf($bills, $first['total'] + 10, 100);
+        self::assertSame([], $past['rows']);
+        self::assertFalse($past['truncated']);
+    }
+
+    public function testInventoryExposesUnavailableCoverageForMissingChunkAndKeepsVerifiedDistinct(): void {
+        $inventory = static fn(array $mapped): array => (new ReflectionMethod(NeutralBundleImportService::class, 'inventory'))
+            ->invoke(null, 7, $mapped, 0);
+        $resources = ['contacts' => [self::contact('s1')],
+            'bills' => [self::moneyBill('b1', [['total', 'USD', 2]]), self::moneyBill('b2', [['total', 'USD', 2]])]];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources], 1);
+        $complete = $inventory($this->build($manifest, $chunks, 'co-a'));
+        $states = array_column($complete['coverage'], 'state', 'resource');
+        self::assertSame('mapped', $states['bills']);
+        self::assertNotContains('bills', $complete['unavailableResources']);
+
+        foreach (json_decode($manifest, true)['chunks'] as $d) {
+            if ($d['resource'] === 'bills') {
+                unset($chunks[$d['id']]);
+            }
+        }
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $missing = $inventory($mapped);
+        $coverage = array_column($missing['coverage'], null, 'resource');
+        self::assertSame('unavailable', $coverage['bills']['state']);
+        self::assertSame('chunk_unverified', $coverage['bills']['reason']);
+        self::assertSame($mapped['coverage'], $missing['coverage']);
+        self::assertContains('bills', $missing['unavailableResources']);
+        self::assertFalse($missing['evidenceComplete']);
+        self::assertSame([], self::bundleClasses($missing));
+        self::assertNotSame($complete['inventoryHash'], $missing['inventoryHash']);
+    }
+
+    public function testStagedAccountWithoutDeclaredScaleIsUnresolvedNotOmitted(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => ['accounts' => [self::rec('cash', 'master_data',
+            ['code' => 'cx', 'name' => 'Cash', 'kind' => 'cash', 'enabled' => true, 'balance_as_of' => '2026-01-31'],
+            [self::brl('opening_balance', '10000'), self::brl('current_balance', '-250')])],
+            'contacts' => [self::contact('s1')],
+            'bills' => [self::bill('co-a', 'b1', 'nb-1', '10000', 's1')],
+            'bill_lines' => [self::line('co-a', 'l1', 'b1', '10000')]]]);
+        $inventory = (new ReflectionMethod(NeutralBundleImportService::class, 'inventory'))
+            ->invoke(null, 7, $this->build($manifest, $chunks, 'co-a'), 0);
+        $staged = array_values(array_filter($inventory['rows'],
+            static fn(array $r): bool => $r['source'] === 'staged' && $r['resource'] === 'accounts'));
+        self::assertCount(1, $staged);
+        self::assertSame('cash', $staged[0]['recordId']);
+        self::assertSame('unresolved', $staged[0]['classification']);
+        self::assertSame('scale_missing_or_malformed', $staged[0]['detail']);
+        $accountCounts = array_values(array_filter($inventory['counts'],
+            static fn(array $c): bool => $c['source'] === 'staged' && $c['resource'] === 'accounts'));
+        self::assertCount(1, $accountCounts);
+        self::assertSame('BRL', $accountCounts[0]['currency']);
+        self::assertNull($accountCounts[0]['scale']);
+        self::assertSame('unresolved', $accountCounts[0]['classification']);
+        self::assertGreaterThan(0, $inventory['classes']['unresolved']);
+        self::assertSame($inventory['classes']['unresolved'] + array_sum(array_diff_key($inventory['classes'],
+            ['unresolved' => 0])), $inventory['totals']['entries']);
+        // Control: the bill maps (it has lines), so staged bill rows exist and stay resolved.
+        $bills = array_values(array_filter($inventory['rows'],
+            static fn(array $r): bool => $r['source'] === 'staged' && $r['resource'] === 'bills'));
+        self::assertNotEmpty($bills, 'the mapped bill must be staged');
+        foreach ($bills as $b) {
+            self::assertNotSame('unresolved', $b['classification']);
+        }
+    }
+
+    public function testRepeatedInventoriesAreIdenticalAndWriteNothing(): void {
+        $bills = [self::moneyBill('b1', [['total', 'BRL', 2]]), self::moneyBill('b2', [['total', 'EUR', 2]])];
+        $one = $this->inventoryOf($bills);
+        $two = $this->inventoryOf($bills);
+        self::assertSame($one, $two);
+        self::assertFalse($one['writes']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $one['inventoryHash']);
+    }
+
+    public function testCurrencyInventoryChecksImportsReadBeforeAnyMappingWork(): void {
+        $finance = (new ReflectionClass(new class() extends \OCA\LibreFinance\PublicAPI\FinanceApi {
+            public function __construct() {}
+
+            public function requireModuleCapability(int $spaceId, string $moduleId, string $capability): void {
+                throw new DomainException($capability === 'imports.read' ? 'permission_denied' : 'wrong_capability');
+            }
+        }))->newInstanceWithoutConstructor();
+        $service = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(NeutralBundleImportService::class, 'finance'))->setValue($service, $finance);
+        try {
+            $service->currencyInventory(7, 'not json', 'co-a', 0);
+            self::fail('imports.read was not enforced');
+        } catch (DomainException $e) {
+            self::assertSame('permission_denied', $e->getMessage());
+            self::assertSame(403, NeutralBundleImportService::httpStatus($e->getMessage()));
+        }
+    }
+
     public function testBundlesWithoutSalesInvoicesKeepTheirPreviousShape(): void {
         [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
         $mapped = $this->build($manifest, $chunks, 'co-a');

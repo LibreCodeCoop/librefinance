@@ -1252,6 +1252,50 @@ namespace OCA\LibreFinance;
  *     writes: bool,
  * }
  *
+ * @psalm-type LibreFinanceNeutralCurrencyInventoryCount = array{
+ *     source: string,
+ *     resource: string,
+ *     currency: string|null,
+ *     scale: int|null,
+ *     classification: string,
+ *     records: int,
+ *     entries: int,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralCurrencyInventoryRow = array{
+ *     source: string,
+ *     resource: string,
+ *     recordId: string,
+ *     currency: string|null,
+ *     scale: int|null,
+ *     classification: string,
+ *     entries: int,
+ *     detail: string|null,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralCurrencyInventory = array{
+ *     format: string,
+ *     source: array{system: string, instanceId: string, workspaceId: string, bindingVerified: bool},
+ *     destination: array{spaceId: int},
+ *     manifestSha256: string,
+ *     mappingHash: string,
+ *     registryVersion: int,
+ *     coverage: list<LibreFinanceNeutralImportCoverage>,
+ *     evidenceComplete: bool,
+ *     unavailableResources: list<string>,
+ *     totals: array{records: int, entries: int},
+ *     classes: array<string, int>,
+ *     counts: list<LibreFinanceNeutralCurrencyInventoryCount>,
+ *     total: int,
+ *     returned: int,
+ *     offset: int,
+ *     nextOffset: int|null,
+ *     truncated: bool,
+ *     rows: list<LibreFinanceNeutralCurrencyInventoryRow>,
+ *     inventoryHash: string,
+ *     writes: bool,
+ * }
+ *
  * @psalm-type LibreFinanceNeutralImportPlan = array{
  *     batchIndex: int,
  *     batchCount: int,

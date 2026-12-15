@@ -74,6 +74,29 @@ final class CurrencyMetadata {
         ];
     }
 
+    /**
+     * Pure classification of one observed (currency, declared scale) pair against
+     * this registry. Several scales or currencies within one record or resource
+     * ("inconsistent") need more than one observation and are decided by the caller.
+     * Read-only: never converts, revalues or grants a posting capability.
+     *
+     * @return 'supported_creatable'|'supported_rate_only'|'unsupported_currency'|'scale_mismatch'|'unresolved'
+     */
+    public static function classify(mixed $currency, mixed $scale): string {
+        if (!is_string($currency) || preg_match('/^[A-Z]{3}$/D', $currency) !== 1
+            || !is_int($scale) || $scale < 0 || $scale > 8) {
+            return 'unresolved';
+        }
+        $registry = self::PRECISIONS[$currency] ?? null;
+        if ($registry === null) {
+            return 'unsupported_currency';
+        }
+        if ($registry !== $scale) {
+            return 'scale_mismatch';
+        }
+        return self::isCreatable($currency) ? 'supported_creatable' : 'supported_rate_only';
+    }
+
     public static function precision(string $currency): int {
         return self::PRECISIONS[$currency] ?? throw new DomainException('unsupported_currency');
     }
