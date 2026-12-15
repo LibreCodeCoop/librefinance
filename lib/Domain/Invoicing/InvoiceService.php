@@ -797,7 +797,7 @@ final class InvoiceService {
             if(array_key_exists('recordedWithholdings',$line)){
                 if(!$historical || !is_array($line['recordedWithholdings'])
                     || $taxId!==null || ($taxIds!==null && $taxIds!==[])
-                    || ($discount!==null && !is_int($discount))){
+                    || ($discount!==null && !is_int($discount)) || $quantity<0){
                     throw new DomainException('invalid_historical_withholding');
                 }
                 $calculated=TaxCalculator::calculateRecordedWithholding(
@@ -813,7 +813,9 @@ final class InvoiceService {
                     'discountMinor'=>$calculated['discountMinor'],
                     'recordedWithholdings'=>$line['recordedWithholdings']],JSON_THROW_ON_ERROR);
             } elseif($quantity<0 && $historical){
-                if($taxId!==null || ($taxIds!==null && $taxIds!==[]) || ($discount??0)!==0){
+                // Explicit evidence of no tax and zero discount; an omitted or
+                // null field is absence of evidence, never zero.
+                if($taxId!==null || $taxIds!==[] || $discount!==0){
                     throw new DomainException('invalid_historical_adjustment');
                 }
                 $calculated=TaxCalculator::calculateHistoricalAdjustment($quantity,$unitPrice);

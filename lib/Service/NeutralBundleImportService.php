@@ -1383,9 +1383,30 @@ final class NeutralBundleImportService {
             // the complete group rather than offering a partial batch or stopping
             // the capture cursor. Multi-record pages are retried with fewer rows.
             $diag[] = self::diagnostic('capture_mapping_group_too_large', $resource, $primaryIds[0], null, null);
-            return ['mapped' => 0, 'batch' => null, 'diagnostics' => $diag];
+            return ['mapped' => 0, 'batch' => null, 'diagnostics' => $diag, 'taxDependencies' => []];
         }
-        return ['mapped' => $mapped, 'batch' => $batches[0] ?? null, 'diagnostics' => $diag];
+        // The captured revision of every tax rule a document line depends on. The
+        // batch carries only the document, so the native plan compares these with
+        // the mapped origin instead of trusting the source rule id alone.
+        $taxDependencies = [];
+        if (in_array($resource, ['bills', 'invoices'], true)) {
+            $taxById = [];
+            foreach ($rows['taxRules'] as $taxRow) {
+                $taxById[$taxRow['sourceId']] = $taxRow;
+            }
+            foreach ($selected as $document) {
+                foreach ($document['lines'] as $documentLine) {
+                    foreach ($documentLine['taxRuleSourceIds'] as $taxId) {
+                        if (isset($taxById[$taxId])) {
+                            $taxDependencies[$taxId] = $taxById[$taxId];
+                        }
+                    }
+                }
+            }
+            ksort($taxDependencies, SORT_STRING);
+        }
+        return ['mapped' => $mapped, 'batch' => $batches[0] ?? null, 'diagnostics' => $diag,
+            'taxDependencies' => array_values($taxDependencies)];
     }
 
     /**

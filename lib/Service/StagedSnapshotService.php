@@ -208,14 +208,17 @@ final class StagedSnapshotService {
         if ($run['state'] !== 'verifying') throw new DomainException('capture_state_conflict');
         $cursor = (int)$run['verified_through'];
         $total = (int)$run['row_count'];
-        $rows = $this->rows($id, $cursor, self::PAGE)['rows'];
+        $version = (int)$run['key_version'];
+        // Once every row is verified, further calls only resume the tax sweep.
+        $rows = $cursor < $total ? $this->rows($id, $cursor, self::PAGE)['rows'] : [];
         $refs = [];
         $checks = [];
         foreach ($rows as $row) {
             if ((int)$row['ordinal'] !== ++$cursor) throw new DomainException('capture_content_integrity');
             $record = $this->decodeRow($row);
-            if (in_array((int)$run['key_version'], [1, NativeMappingKey::VERSION], true)) {
-                foreach (NativeMappingKey::project($row['resource'], $record, (int)$run['key_version']) as $column => $value) {
+            // v1/v2 projections of older captures stay verifiable (without a sweep column).
+            if (in_array($version, [1, 2, NativeMappingKey::VERSION], true)) {
+                foreach (NativeMappingKey::project($row['resource'], $record, $version) as $column => $value) {
                     if ($row[$column] !== $value) throw new DomainException('capture_content_integrity');
                 }
             }
@@ -245,8 +248,98 @@ final class StagedSnapshotService {
         if ($cursor > $total || ($rows === [] && $cursor < $total)) {
             throw new DomainException('capture_content_integrity');
         }
-        $this->advance($run, ['verified_through' => $cursor, 'state' => $cursor === $total ? 'sealed' : 'verifying']);
+        $values = ['verified_through' => $cursor];
+        $marks = [];
+        $complete = $cursor === $total;
+        if ($complete && $version === NativeMappingKey::VERSION && in_array('tax_rules', $this->resources($run), true)) {
+            // One bounded keyset step. The capture is not sealed until the sweep is exhausted.
+            [$scan, $marks, $complete] = $this->sweepTaxPeriods($run, $id);
+            $values += $scan + ['scan_steps' => (int)$run['scan_steps'] + 1];
+        }
+        $values['state'] = $complete ? 'sealed' : 'verifying';
+        $this->db->beginTransaction();
+        try {
+            // The run CAS is the fence against concurrent verify/discard; markers commit with the cursor.
+            $this->advance($run, $values);
+            foreach (array_chunk(array_values($marks), self::PAGE) as $ordinals) {
+                $q = $this->db->getQueryBuilder();
+                $q->update('lfm_stage_rows')->set('native_conflict', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+                    ->andWhere($q->expr()->eq('resource', $q->createNamedParameter('tax_rules')))
+                    ->andWhere($q->expr()->in('ordinal', $q->createNamedParameter($ordinals, IQueryBuilder::PARAM_INT_ARRAY)))
+                    ->executeStatement();
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
         return $this->status($spaceId, $id);
+    }
+
+    /**
+     * Resume the capture-wide tax revision overlap sweep by at most PAGE rows.
+     * Rows are visited by an indexed keyset (native_key, native_order, ordinal)
+     * after the persisted cursor, never by OFFSET. Valid periods sort by start,
+     * malformed ones first via ORDER_MALFORMED. Per key group only the maximum
+     * end and the ordinal that owns it are kept: a row starting at or before it
+     * overlaps that representative, so both endpoints are marked. Every
+     * overlapped row is marked this way (it overlaps either an earlier row, or
+     * is the earlier row some later row overlaps through the representative).
+     * In a group with a malformed period, any peer blocks every row.
+     *
+     * @return array{0:array,1:array<int,int>,2:bool} cursor columns, ordinals to mark, exhausted
+     */
+    private function sweepTaxPeriods(array $run, string $id): array {
+        $key = (string)$run['scan_key'];
+        $order = (string)$run['scan_order'];
+        $ordinal = (int)$run['scan_ordinal'];
+        $maxEnd = (string)$run['scan_max_end'];
+        $rep = (int)$run['scan_rep'];
+        $bad = (int)$run['scan_bad'];
+        $q = $this->db->getQueryBuilder();
+        $q->select('ordinal', 'native_key', 'native_order', 'native_through')->from('lfm_stage_rows')
+            ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+            ->andWhere($q->expr()->eq('resource', $q->createNamedParameter('tax_rules')))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->gt('native_key', $q->createNamedParameter($key)),
+                $q->expr()->andX($q->expr()->eq('native_key', $q->createNamedParameter($key)),
+                    $q->expr()->gt('native_order', $q->createNamedParameter($order))),
+                $q->expr()->andX($q->expr()->eq('native_key', $q->createNamedParameter($key)),
+                    $q->expr()->eq('native_order', $q->createNamedParameter($order)),
+                    $q->expr()->gt('ordinal', $q->createNamedParameter($ordinal, IQueryBuilder::PARAM_INT)))))
+            ->orderBy('native_key', 'ASC')->addOrderBy('native_order', 'ASC')->addOrderBy('ordinal', 'ASC')
+            ->setMaxResults(self::PAGE + 1);
+        $rows = $this->all($q);
+        $exhausted = count($rows) <= self::PAGE;
+        $marks = [];
+        foreach (array_slice($rows, 0, self::PAGE) as $row) {
+            $k = $row['native_key'];
+            $o = $row['native_order'];
+            $end = $row['native_through'];
+            $n = (int)$row['ordinal'];
+            if ($k === null || $o === null || $n < 1) throw new DomainException('capture_content_integrity');
+            $malformed = $o === NativeMappingKey::ORDER_MALFORMED;
+            if (!$malformed && ($end === null || $end < $o)) throw new DomainException('capture_content_integrity');
+            if ($k !== $key) {
+                [$rep, $bad, $maxEnd] = [$n, $malformed ? 1 : 0, $malformed ? '0' : $end];
+            } else {
+                if ($rep < 1 || ($malformed && $bad !== 1)) throw new DomainException('capture_content_integrity');
+                if ($bad === 1) {
+                    $marks[$n] = $n;
+                    $marks[$rep] = $rep;
+                } elseif ($o <= $maxEnd) {
+                    $marks[$n] = $n;
+                    $marks[$rep] = $rep;
+                    if ($end > $maxEnd) [$rep, $maxEnd] = [$n, $end];
+                } else {
+                    [$rep, $maxEnd] = [$n, $end];
+                }
+            }
+            [$key, $order, $ordinal] = [$k, $o, $n];
+        }
+        return [['scan_key' => $key, 'scan_order' => $order, 'scan_ordinal' => $ordinal,
+            'scan_max_end' => $maxEnd, 'scan_rep' => $rep, 'scan_bad' => $bad], $marks, $exhausted];
     }
 
     /** Read only verified, immutable source records. No mapping or posting capability. */
@@ -447,6 +540,13 @@ final class StagedSnapshotService {
             $keys[$projection['native_key']] = true;
             $projections[$source] = $projection;
         }
+        if ($resource === 'tax_rules') {
+            // Overlaps were computed once for the whole capture by the resumable
+            // sweep that sealed it. Review, plan and apply only read bounded markers.
+            $conflicts = $this->taxConflicts($id, $resource, $projections);
+            $this->assertStillSealed($run);
+            return $conflicts;
+        }
         $counts = [];
         if ($keys !== []) {
             $q = $this->db->getQueryBuilder();
@@ -459,28 +559,44 @@ final class StagedSnapshotService {
         }
         $conflicts = [];
         foreach ($projections as $source => $projection) {
-            $key = $projection['native_key'];
-            $count = $counts[$key] ?? 0;
+            $count = $counts[$projection['native_key']] ?? 0;
             if ($count < 1) throw new DomainException('capture_content_integrity');
-            if ($count === 1) continue;
-            if ($resource === 'tax_rules' && $projection['native_from'] !== null) {
-                // Use only the bounded candidate's interval in the predicate;
-                // never load an unbounded history of revisions into PHP.
-                $q = $this->db->getQueryBuilder();
-                $q->selectAlias($q->func()->count('*'), 'n')->from('lfm_stage_rows')
-                    ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
-                    ->andWhere($q->expr()->eq('resource', $q->createNamedParameter($resource)))
-                    ->andWhere($q->expr()->eq('native_key', $q->createNamedParameter($key)))
-                    ->andWhere($q->expr()->orX($q->expr()->isNull('native_from'), $q->expr()->isNull('native_through'),
-                        $q->expr()->andX(
-                            $q->expr()->lte('native_from', $q->createNamedParameter($projection['native_through'])),
-                            $q->expr()->gte('native_through', $q->createNamedParameter($projection['native_from'])))));
-                $count = (int)($this->one($q)['n'] ?? 0);
-                if ($count < 1) throw new DomainException('capture_content_integrity');
-            }
             if ($count > 1) $conflicts[] = (string)$source;
         }
         $this->assertStillSealed($run);
+        return $conflicts;
+    }
+
+    /**
+     * Read the sweep's persisted markers of at most one bounded entry list by
+     * exact record_key. Never counts or scans a key's revision history.
+     *
+     * @param array<string|int,array> $projections source id => candidate projection
+     * @return list<string>
+     */
+    private function taxConflicts(string $id, string $resource, array $projections): array {
+        $rows = [];
+        foreach (array_chunk(array_map('strval', array_keys($projections)), self::PAGE) as $sources) {
+            $byKey = [];
+            foreach ($sources as $source) $byKey[$this->key($resource, $source)] = $source;
+            $q = $this->db->getQueryBuilder();
+            $q->select('record_key', 'native_key', 'native_order', 'native_conflict')->from('lfm_stage_rows')
+                ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+                ->andWhere($q->expr()->in('record_key', $q->createNamedParameter(array_keys($byKey), IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($this->all($q) as $row) {
+                if (!isset($byKey[$row['record_key']])) throw new DomainException('capture_content_integrity');
+                $rows[$byKey[$row['record_key']]] = $row;
+            }
+        }
+        $conflicts = [];
+        foreach ($projections as $source => $projection) {
+            $row = $rows[(string)$source] ?? null;
+            if ($row === null || $row['native_key'] !== $projection['native_key']
+                || $row['native_order'] !== $projection['native_order']) {
+                throw new DomainException('capture_content_integrity');
+            }
+            if ((int)$row['native_conflict'] === 1) $conflicts[] = (string)$source;
+        }
         return $conflicts;
     }
 
@@ -580,8 +696,8 @@ final class StagedSnapshotService {
         $q = $this->db->getQueryBuilder();
         $q->update('lfm_stage_runs');
         foreach ($values as $column => $value) $q->set($column, $this->param($q, $value));
-        foreach (['id', 'space_id', 'actor_uid', 'state', 'next_page', 'verified_through', 'chain_sha'] as $column) {
-            $value = in_array($column, ['space_id', 'next_page', 'verified_through'], true)
+        foreach (['id', 'space_id', 'actor_uid', 'state', 'next_page', 'verified_through', 'chain_sha', 'scan_steps'] as $column) {
+            $value = in_array($column, ['space_id', 'next_page', 'verified_through', 'scan_steps'], true)
                 ? (int)$run[$column] : $run[$column];
             $q->andWhere($q->expr()->eq($column, $this->param($q, $value)));
         }
@@ -619,7 +735,7 @@ final class StagedSnapshotService {
         if ($ordinals === []) return ['rows' => [], 'more' => false];
         $q = $this->db->getQueryBuilder();
         $q->select('ordinal', 'resource', 'source_id', 'record_key', 'body_sha', 'body_bytes', 'body',
-            'native_key', 'native_from', 'native_through')->from('lfm_stage_rows')
+            'native_key', 'native_from', 'native_through', 'native_order')->from('lfm_stage_rows')
             ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
             ->andWhere($q->expr()->in('ordinal', $q->createNamedParameter($ordinals, IQueryBuilder::PARAM_INT_ARRAY)))
             ->orderBy('ordinal', 'ASC');

@@ -1077,3 +1077,17 @@ visible in the audit receipt. Backups, statutory retention and authorized
 purging policies still need to be managed as part of the deployment. Raw
 history is private, and this facility does not recover records physically
 removed from the source before capture.
+
+### Capture index and origin provenance
+
+Native mapping requires the current capture index (version 3). Older captures
+remain verifiable and readable as historical evidence, but must be recaptured
+before mapping. Verification of a version 3 capture includes a resumable
+bounded sweep of tax-rule periods before the run can be sealed.
+
+Existing native origins with no recorded source instance are not automatically
+associated with a newly verified capture. Staged application requires an exact
+source-instance match before reusing a native origin. A missing or different
+instance is an explicit conflict, not permission to recreate or relabel the
+existing financial record. The existing data and historical evidence remain
+intact; unresolved origins require reconciliation.

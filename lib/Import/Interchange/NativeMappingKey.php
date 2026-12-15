@@ -17,10 +17,14 @@ use stdClass;
  * first page. Tax revisions may share a code only for disjoint known periods.
  */
 final class NativeMappingKey {
-    public const VERSION = 2;
+    /** 3 adds the sortable tax period order used by the persisted overlap sweep. */
+    public const VERSION = 3;
+    /** Sorts before every valid day: a malformed tax period is explicit, never NULL. */
+    public const ORDER_MALFORMED = '0000-00-00';
 
     public static function project(string $resource, stdClass $record, int $version = self::VERSION): array {
         $empty = ['native_key' => null, 'native_from' => null, 'native_through' => null];
+        if ($version >= 3) $empty['native_order'] = null;
         $field = match ($resource) {
             'accounts', 'categories', 'tax_rules' => 'code',
             'items' => 'sku',
@@ -49,6 +53,9 @@ final class NativeMappingKey {
             if ($from !== null && $through !== null && $from <= $through) {
                 $empty['native_from'] = $from;
                 $empty['native_through'] = $through;
+                if ($version >= 3) $empty['native_order'] = $from;
+            } elseif ($version >= 3) {
+                $empty['native_order'] = self::ORDER_MALFORMED;
             }
         }
         return $empty;

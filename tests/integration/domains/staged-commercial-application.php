@@ -222,7 +222,7 @@ try {
     $run = $stage->finishCapture($space, $id, $sequence, $run['chainSha256'], $counts);
     while ($run['state'] === 'verifying') $run = $stage->verifyNext($space, $id);
     $t->record('complete capture verifies cross-page reference and native-key evidence',
-        $run['state'] === 'sealed' && $run['rowCount'] === array_sum($counts) && $run['keyVersion'] === 2, 'sealed');
+        $run['state'] === 'sealed' && $run['rowCount'] === array_sum($counts) && $run['keyVersion'] === 3, 'sealed');
     $children = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-child', 0, 1);
     $more = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-child', $children['nextAfter'], 1);
     $t->record('indexed children include both canonical and unqualified parent roles on separate pages',
@@ -374,7 +374,19 @@ try {
     $max = \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR;
     $big = ['description' => 'Maximum', 'quantity' => 1, 'unitPriceMinor' => $max];
     $plus = ['description' => 'Positive', 'quantity' => 1, 'unitPriceMinor' => 1];
-    $minus = ['description' => 'Adjustment', 'quantity' => -1, 'unitPriceMinor' => 1];
+    $negative = ['description' => 'Adjustment', 'quantity' => -1, 'unitPriceMinor' => 1];
+    foreach ([[], ['discountMinor' => 0], ['taxRuleIds' => []],
+        ['discountMinor' => null, 'taxRuleIds' => []], ['discountMinor' => 0, 'taxRuleIds' => null],
+        ['discountMinor' => 5, 'taxRuleIds' => []], ['discountMinor' => 0, 'taxRuleIds' => [7]]] as $index => $evidence) {
+        try {
+            $invoiceService->previewTotals($space, '2026-03-01', [$plus, $negative + $evidence], 'BR', null, true);
+            $t->record('historical adjustment rejects unproven evidence ' . $index, false, 'unexpected acceptance');
+        } catch (DomainException $e) {
+            $t->record('historical adjustment rejects unproven evidence ' . $index,
+                $e->getMessage() === 'invalid_historical_adjustment', $e->getMessage());
+        }
+    }
+    $minus = $negative + ['discountMinor' => 0, 'taxRuleIds' => []];
     $aTotals = $invoiceService->previewTotals($space, '2026-03-01', [$big, $plus, $minus], 'BR', null, true);
     $bTotals = $invoiceService->previewTotals($space, '2026-03-01', [$big, $minus, $plus], 'BR', null, true);
     $t->record('historical document final bounds do not depend on line order',

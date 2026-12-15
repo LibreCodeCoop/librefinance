@@ -317,6 +317,32 @@ final class ImportService {
     }
 
     /**
+     * Dedicated entry of the staged (verified source instance) application: the
+     * public mappingPlan signature is unchanged. $stage carries the verified
+     * instance id and the captured tax-rule dependencies of the page.
+     *
+     * @param array{instanceId:string,taxDependencies:list<array<string,mixed>>} $stage
+     * @return array<string,mixed>
+     */
+    public function stagedMappingPlan(int $spaceId, string $exportJson, string $cutoff,
+        string $binding, array $stage): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $this->validatePlanOptions($cutoff, 0, '', '');
+        self::validateBinding($binding);
+        self::validateStage($binding, $stage);
+        $batch = $this->parse($exportJson);
+        return $this->buildPlan($spaceId, $batch, $cutoff, 0, '', [], $binding, $stage)['plan'];
+    }
+
+    /** @param array<string,mixed> $stage */
+    private static function validateStage(string $binding, array $stage): void {
+        if ($binding === '' || !is_string($stage['instanceId'] ?? null) || $stage['instanceId'] === ''
+            || strlen($stage['instanceId']) > 128 || !is_array($stage['taxDependencies'] ?? null)) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+    }
+
+    /**
      * Optional evidence binding of a neutral-bundle batch (manifest hash, source
      * workspace, mapping hash, destination). It only enters the plan hash, so a
      * changed source, mapping or workspace invalidates the confirmation.
@@ -356,7 +382,8 @@ final class ImportService {
      */
     private function buildPlan(int $spaceId, array $batch, string $cutoff,
         int $destinationCompanyId, string $mappingRevision, array $assumeCreated = [],
-        string $binding = ''): array {
+        string $binding = '', array $stage = []): array {
+        $taxDependencies = $stage['taxDependencies'] ?? [];
         if ($destinationCompanyId > 0) {
             $c = $this->db->getQueryBuilder();
             $c->select('id')->from('lf_companies')
@@ -368,7 +395,8 @@ final class ImportService {
                 throw new DomainException('destination_company_not_found');
             }
         }
-        $existing = $this->existing($spaceId, $batch);
+        $existing = $this->existing($spaceId, $batch, $stage['instanceId'] ?? null);
+        $taxMismatch = $this->taxRevisionMismatches($taxDependencies, $existing);
         $inspection = $this->inspect($spaceId, $batch, $existing, $destinationCompanyId);
         $present = $this->presentTargets($spaceId, $existing);
 
@@ -431,6 +459,14 @@ final class ImportService {
                 if ($parentPrior !== null
                     && !isset($present['category'][(int)$parentPrior['target_id']])) {
                     $reasons[] = 'parent_target_missing';
+                }
+            }
+            if ($prior === null && $taxMismatch !== [] && ($kind === 'bill' || $kind === 'salesInvoice')) {
+                foreach ($row['lines'] as $docLine) {
+                    if (array_intersect($docLine['taxRuleSourceIds'], $taxMismatch) !== []) {
+                        $reasons[] = 'tax_rule_revision_mismatch';
+                        break;
+                    }
                 }
             }
             $reasons = array_values(array_unique($reasons));
@@ -545,6 +581,28 @@ final class ImportService {
     public function apply(int $spaceId, string $exportJson, string $previewHash, bool $confirmed,
         string $planHash = '', int $destinationCompanyId = 0, string $cutoff = '',
         int $limit = 0, int $offset = 0, string $binding = ''): array {
+        return $this->applyInternal($spaceId, $exportJson, $previewHash, $confirmed, $planHash,
+            $destinationCompanyId, $cutoff, $limit, $offset, $binding, []);
+    }
+
+    /**
+     * Dedicated entry of the staged application (verified source instance and
+     * captured tax dependencies); the public apply signature is unchanged.
+     *
+     * @param array{instanceId:string,taxDependencies:list<array<string,mixed>>} $stage
+     * @return array<string,mixed>
+     */
+    public function stagedApply(int $spaceId, string $exportJson, string $previewHash,
+        string $planHash, string $cutoff, int $limit, string $binding, array $stage): array {
+        self::validateStage($binding, $stage);
+        return $this->applyInternal($spaceId, $exportJson, $previewHash, true, $planHash, 0,
+            $cutoff, $limit, 0, $binding, $stage);
+    }
+
+    /** @return array<string,mixed> */
+    private function applyInternal(int $spaceId, string $exportJson, string $previewHash,
+        bool $confirmed, string $planHash, int $destinationCompanyId, string $cutoff,
+        int $limit, int $offset, string $binding, array $stage): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -563,7 +621,7 @@ final class ImportService {
         if ($planHash !== '') {
             return $this->applyPlanned($spaceId, $exportJson, $batch, $planHash,
                 $destinationCompanyId, $cutoff, $limit === 0 ? self::DEFAULT_BATCH : $limit,
-                $offset, $binding);
+                $offset, $binding, $stage);
         }
         if (($batch['bills'] ?? []) !== [] || ($batch['salesInvoices'] ?? []) !== []) {
             // Commercial evidence is applied only in confirmed, bounded,
@@ -757,7 +815,8 @@ final class ImportService {
      */
     private function applyPlanned(int $spaceId, string $exportJson, array $batch,
         string $planHash, int $destinationCompanyId, string $cutoff, int $limit,
-        int $offset, string $binding = ''): array {
+        int $offset, string $binding = '', array $stage = []): array {
+        $instanceId = $stage['instanceId'] ?? null;
         if (preg_match('/^[0-9a-f]{64}$/D', $planHash) !== 1 || $destinationCompanyId < 0
             || $limit < 1 || $limit > self::MAX_BATCH || $offset < 0) {
             throw new DomainException('invalid_import_plan_binding');
@@ -766,7 +825,7 @@ final class ImportService {
         $this->db->beginTransaction();
         try {
             $built = $this->buildPlan($spaceId, $batch, $cutoff, $destinationCompanyId, '',
-                [], $binding);
+                [], $binding, $stage);
             $plan = $built['plan'];
             // Validated ledger account IDs; codes are never resolved again.
             $accounts = $built['accounts'];
@@ -779,7 +838,7 @@ final class ImportService {
                 // drift leaves the hash different and the plan stale.
                 $writes = $this->planWrites($spaceId, $batch, $planHash);
                 if ($writes === [] || !hash_equals($this->buildPlan($spaceId, $batch,
-                    $cutoff, $destinationCompanyId, '', $writes, $binding)['plan']['planHash'],
+                    $cutoff, $destinationCompanyId, '', $writes, $binding, $stage)['plan']['planHash'],
                     $planHash)) {
                     throw new DomainException('import_mapping_stale');
                 }
@@ -793,7 +852,7 @@ final class ImportService {
             }
             $order = $this->applyOrder($batch);
             $total = count($order);
-            $existing = $this->existing($spaceId, $batch);
+            $existing = $this->existing($spaceId, $batch, $instanceId);
             // The offset may not skip records: everything before it must already
             // be covered (mapped, or the explicitly selected destination company).
             $covered = 0;
@@ -882,7 +941,7 @@ final class ImportService {
                     $id = (int)$target['id'];
                     $categoryIds[$sourceId] = $id;
                 }
-                $this->record($spaceId, $batch, $kind, $row, $id);
+                $this->record($spaceId, $batch, $kind, $row, $id, $instanceId);
                 // Per-record evidence: exactly which mappings this plan wrote.
                 $this->insert('lfm_audit', [
                     'space_id' => $spaceId,
@@ -1800,6 +1859,14 @@ final class ImportService {
                         throw new DomainException('invalid_import_bill');
                     }
                 }
+                // A negative historical adjustment needs explicit evidence of zero
+                // discount and no tax; an omitted or null field is absence, not zero.
+                if (((is_int($quantity) && $quantity < 0)
+                        || (is_string($quantity) && str_starts_with($quantity, '-')))
+                    && (($line['discountMinor'] ?? null) !== 0 || ($line['taxRuleSourceIds'] ?? null) !== []
+                        || array_key_exists('recordedWithholdings', $line))) {
+                    throw new DomainException('invalid_import_bill');
+                }
                 if (($line['sourceId'] ?? null) !== null
                     && !self::identifier($line['sourceId'], 80)) {
                     throw new DomainException('invalid_import_bill');
@@ -2053,6 +2120,49 @@ final class ImportService {
     }
 
     /**
+     * Indexes of tax rule rows whose validity period overlaps another row of the
+     * same code (rows without a start are never anchors). Bounded: one sort and
+     * one linear sweep per code, O(n log n). In from-order a row overlaps an
+     * earlier row iff its start is not after the running maximum end, and
+     * overlaps a later row iff the very next row starts within it, so no
+     * pairwise scan is needed. Malformed (ambiguous) periods are still flagged.
+     *
+     * @param array<int,array<string,mixed>> $rules
+     * @return array<int,true>
+     */
+    private static function overlappingTaxRuleIndexes(array $rules): array {
+        $byCode = [];
+        foreach ($rules as $index => $rule) {
+            if (($rule['validFrom'] ?? null) !== null) {
+                $byCode[(string)$rule['code']][] = [$rule['validFrom'],
+                    $rule['validThrough'] ?? '9999-12-31', $index];
+            }
+        }
+        $flagged = [];
+        foreach ($byCode as $group) {
+            $n = count($group);
+            if ($n < 2) {
+                continue;
+            }
+            usort($group, static fn(array $x, array $y): int
+                => [$x[0], $x[1], $x[2]] <=> [$y[0], $y[1], $y[2]]);
+            $maxEnd = null;
+            for ($i = 0; $i < $n; ++$i) {
+                if ($maxEnd !== null && $group[$i][0] <= $maxEnd) {
+                    $flagged[$group[$i][2]] = true;
+                }
+                if ($i + 1 < $n && $group[$i + 1][0] <= $group[$i][1]) {
+                    $flagged[$group[$i][2]] = true;
+                }
+                if ($maxEnd === null || $group[$i][1] > $maxEnd) {
+                    $maxEnd = $group[$i][1];
+                }
+            }
+        }
+        return $flagged;
+    }
+
+    /**
      * Exact decimal percent to basis points. null: valid text with precision
      * finer than one basis point (unknown, never rounded); false: not a rate.
      */
@@ -2068,13 +2178,54 @@ final class ImportService {
         return $bps > 100000 ? false : $bps;
     }
 
+    /**
+     * Normalized revision hash of captured tax-rule dependencies, by source id.
+     *
+     * @param list<array<string,mixed>> $rows mapped tax rule rows
+     * @return array<string,string>
+     */
+    public function taxRevisionHashes(array $rows): array {
+        $out = [];
+        foreach ($this->normalizeTaxRules(array_values($rows)) as $rule) {
+            $out[$rule['sourceId']] = self::rowHash($rule);
+        }
+        return $out;
+    }
+
+    /**
+     * Source tax rule ids whose durable mapping was written from a different
+     * revision than the one the captured document depends on. A document is
+     * never calculated against a mapped rule of another revision.
+     *
+     * @param list<array<string,mixed>> $taxDependencies
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     * @return list<string>
+     */
+    private function taxRevisionMismatches(array $taxDependencies, array $existing): array {
+        if ($taxDependencies === []) {
+            return [];
+        }
+        $mismatch = [];
+        foreach ($this->taxRevisionHashes($taxDependencies) as $sourceId => $hash) {
+            $mapped = $existing['taxRule'][$sourceId] ?? null;
+            if ($mapped !== null && !hash_equals((string)$mapped['payload_hash'], $hash)) {
+                $mismatch[] = (string)$sourceId;
+            }
+        }
+        return $mismatch;
+    }
+
     /** @return array<string,array<string,array<string,mixed>>> */
-    private function existing(int $spaceId, array $batch): array {
+    private function existing(int $spaceId, array $batch, ?string $instanceId = null): array {
         $result = ['contact' => [], 'category' => [], 'company' => [], 'account' => [],
             'item' => [], 'taxRule' => [], 'bill' => [], 'salesInvoice' => []];
+        $recordColumns = ['source_record_id', 'target_id', 'payload_hash', 'created_at'];
+        if ($instanceId !== null) {
+            $recordColumns[] = 'source_instance_id';
+        }
         if (($batch['company'] ?? null) !== null) {
             $q = $this->db->getQueryBuilder();
-            $q->select('source_record_id', 'target_id', 'payload_hash')->from('lfm_records')
+            $q->select(...$recordColumns)->from('lfm_records')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($batch['source']['system'])))
                 ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($batch['source']['companyId'])))
@@ -2111,7 +2262,7 @@ final class ImportService {
                 continue;
             }
             $q = $this->db->getQueryBuilder();
-            $q->select('source_record_id', 'target_id', 'payload_hash')->from('lfm_records')
+            $q->select(...$recordColumns)->from('lfm_records')
                 ->where($q->expr()->eq('space_id',
                     $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('source_system',
@@ -2125,7 +2276,45 @@ final class ImportService {
                 $result[$kind][$row['source_record_id']] = $row;
             }
         }
+        if ($instanceId !== null) {
+            $this->assertOriginsProven($spaceId, $batch, $result, $instanceId);
+        }
         return $result;
+    }
+
+    /**
+     * lfm_records.source_instance_id is explicit provenance, written only by a
+     * staged application under a verified binding. In a staged application an
+     * origin is reused only when its persisted source_instance_id equals the
+     * verified instance: NULL (legacy / unverified writes) and a different
+     * instance fail closed. Nothing is inferred from timestamps, amounts or
+     * the current binding. The live binding is re-read in the same
+     * transaction and must still name the verified instance.
+     *
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     */
+    private function assertOriginsProven(int $spaceId, array $batch, array $existing,
+        string $instanceId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('instance_id')->from('lfm_source_bindings')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($batch['source']['system'])))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($batch['source']['companyId'])));
+        $bound = $q->executeQuery()->fetchOne();
+        if ($bound === false || $bound === null) {
+            throw new DomainException('source_binding_required');
+        }
+        if (!hash_equals((string)$bound, $instanceId)) {
+            throw new DomainException('source_binding_conflict');
+        }
+        foreach ($existing as $rows) {
+            foreach ($rows as $row) {
+                $origin = $row['source_instance_id'] ?? null;
+                if (!is_string($origin) || !hash_equals($instanceId, $origin)) {
+                    throw new DomainException('source_origin_unproven');
+                }
+            }
+        }
     }
 
     /** @return array<string,mixed> */
@@ -2262,6 +2451,7 @@ final class ImportService {
             }
         }
         $incomingTaxRules = $batch['taxRules'] ?? [];
+        $batchOverlaps = self::overlappingTaxRuleIndexes($incomingTaxRules);
         foreach ($incomingTaxRules as $index => $row) {
             $sourceId = $row['sourceId'];
             $prior = $existing['taxRule'][$sourceId] ?? null;
@@ -2290,15 +2480,8 @@ final class ImportService {
                     $reasons[] = $block;
                 }
                 // Revisions of one code in the same batch may not overlap either.
-                $end = $row['validThrough'] ?? '9999-12-31';
-                foreach ($incomingTaxRules as $otherIndex => $other) {
-                    if ($otherIndex !== $index && $other['code'] === $row['code']
-                        && $other['validFrom'] !== null
-                        && $other['validFrom'] <= $end
-                        && $row['validFrom'] <= ($other['validThrough'] ?? '9999-12-31')) {
-                        $reasons[] = 'tax_period_overlap';
-                        break;
-                    }
+                if (isset($batchOverlaps[$index])) {
+                    $reasons[] = 'tax_period_overlap';
                 }
             }
             foreach (array_unique($reasons) as $reason) {
@@ -2616,8 +2799,10 @@ final class ImportService {
     }
 
     private function record(int $spaceId, array $batch, string $kind,
-        array $row, int $targetId): void {
-        $this->insert('lfm_records', [
+        array $row, int $targetId, ?string $instanceId = null): void {
+        // NULL provenance (the default) means instance-unverified.
+        $this->insert('lfm_records', ($instanceId === null ? []
+            : ['source_instance_id' => $instanceId]) + [
             'space_id' => $spaceId,
             'source_system' => $batch['source']['system'],
             'source_company_id' => $batch['source']['companyId'],

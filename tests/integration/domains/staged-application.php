@@ -214,6 +214,63 @@ try {
     ksort($actual, SORT_STRING);
     $t->record('destination names and durable source identities match independently expected records',
         $actual === $expected, 'destination equivalence');
+    // Provenance: a reused origin must carry the verified instance. A legacy NULL
+    // origin (pre-binding or public normalized import) and a different instance
+    // fail closed in plan and apply with no partial writes; the verified replay
+    // is idempotent. Nothing is inferred from timestamps or amounts.
+    $originRows = static function () use ($db, $space, $source): array {
+        $q = $db->getQueryBuilder();
+        $q->select('source_record_id', 'target_id', 'payload_hash', 'created_at', 'created_by', 'source_instance_id')
+            ->from('lfm_records')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter('akaunting')))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('contact')))
+            ->orderBy('source_record_id');
+        return $q->executeQuery()->fetchAllAssociative();
+    };
+    $setOrigin = static function (?string $instance) use ($db, $space, $source): void {
+        $q = $db->getQueryBuilder();
+        $q->update('lfm_records')->set('source_instance_id', $q->createNamedParameter($instance, $instance === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_STR))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter('akaunting')))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('contact')))
+            ->executeStatement();
+    };
+    $contactCount = static function () use ($db, $space): int {
+        $q = $db->getQueryBuilder();
+        $q->selectAlias($q->func()->count('*'), 'n')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)));
+        $r = $q->executeQuery();
+        try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+    };
+    $provReview = $apply->review($space, $id, 'contacts', 0);
+    $provMh = $provReview['mappingHash'];
+    $provPlan = $apply->plan($space, $id, 'contacts', 0, $provMh)['plan']['planHash'];
+    $provBefore = $originRows();
+    $provContacts = $contactCount();
+    $verifiedInstance = 'synthetic-staged-apply';
+    $t->record('applied origins carry the verified source instance',
+        is_string($verifiedInstance) && $verifiedInstance !== '' && $provBefore !== []
+        && count(array_filter($provBefore, static fn(array $r): bool => $r['source_instance_id'] === $verifiedInstance)) === count($provBefore),
+        'origin provenance');
+    foreach ([null, 'different-source-instance'] as $badOrigin) {
+        $label = $badOrigin === null ? 'legacy NULL origin' : 'different-instance origin';
+        $setOrigin($badOrigin);
+        $mutated = $originRows();
+        $reject($label . ' is not reused by plan', 'source_origin_unproven',
+            fn() => $apply->plan($space, $id, 'contacts', 0, $provMh));
+        $reject($label . ' is not reused by apply', 'source_origin_unproven',
+            fn() => $apply->apply($space, $id, 'contacts', 0, $provMh, $provPlan, true));
+        $t->record($label . ' leaves origins, timestamps and destination rows untouched',
+            $originRows() === $mutated && $contactCount() === $provContacts, 'no partial writes');
+    }
+    $setOrigin($verifiedInstance);
+    $verifiedReplay = $apply->apply($space, $id, 'contacts', 0, $provMh, $provPlan, true);
+    $t->record('same verified source replay is idempotent with identical origins and timestamps',
+        $verifiedReplay['created'] === 0 && $verifiedReplay['complete'] && $originRows() === $provBefore
+        && $contactCount() === $provContacts, 'verified replay');
     $reject('ordinary cleanup cannot remove retained source history', 'capture_retained',
         fn() => $stage->discardNext($space, $id));
     $t->record('all original source identities remain discoverable after native application',

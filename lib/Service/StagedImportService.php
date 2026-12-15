@@ -46,8 +46,8 @@ final class StagedImportService {
         string $mappingHash): array {
         $mapping = $this->mapping($spaceId, $captureId, $resource, $after);
         $batch = $this->confirmedBatch($mapping, $mappingHash);
-        return $this->present($mapping) + ['plan' => $this->import->mappingPlan($spaceId,
-            $batch['json'], $mapping['cutoffDay'], 0, '', '', $mapping['binding'])];
+        return $this->present($mapping) + ['plan' => $this->import->stagedMappingPlan($spaceId,
+            $batch['json'], $mapping['cutoffDay'], $mapping['binding'], self::stage($mapping))];
     }
 
     public function apply(int $spaceId, string $captureId, string $resource, int $after,
@@ -70,8 +70,13 @@ final class StagedImportService {
         if (!hash_equals($mapping['evidenceDigest'], $evidence['evidenceDigest'])) {
             throw new DomainException('import_mapping_stale');
         }
-        return $this->import->apply($spaceId, $batch['json'], $preview['previewHash'], true,
-            $planHash, 0, $mapping['cutoffDay'], $batch['records'], 0, $mapping['binding']);
+        return $this->import->stagedApply($spaceId, $batch['json'], $preview['previewHash'],
+            $planHash, $mapping['cutoffDay'], $batch['records'], $mapping['binding'], self::stage($mapping));
+    }
+
+    /** Verified source instance and captured tax dependencies of one mapped page. */
+    private static function stage(array $mapping): array {
+        return ['instanceId' => $mapping['instanceId'], 'taxDependencies' => $mapping['taxDependencies']];
     }
 
     private function mapping(int $spaceId, string $captureId, string $resource, int $after): array {
@@ -127,6 +132,8 @@ final class StagedImportService {
             'diagnostics' => $mapped['diagnostics'], 'mappingHash' => $hash, 'batch' => $batch,
             'evidenceDigest' => $digest, 'cutoffDay' => substr($run['cutoff'], 0, 10),
             'binding' => hash('sha256', json_encode(['librefinance.staged-apply.v1', $spaceId, $hash], JSON_THROW_ON_ERROR)),
+            'taxDependencies' => $mapped['taxDependencies'] ?? [],
+            'instanceId' => $source['instanceId'],
             'sourceAttested' => false, 'writes' => false];
     }
 
@@ -278,7 +285,7 @@ final class StagedImportService {
 
     private function present(array $mapping): array {
         $batch = $mapping['batch'];
-        unset($mapping['batch'], $mapping['binding']);
+        unset($mapping['batch'], $mapping['binding'], $mapping['taxDependencies'], $mapping['instanceId']);
         return $mapping + ['batchSha256' => $batch['sha256'] ?? null, 'applyAuthorized' => false];
     }
 }

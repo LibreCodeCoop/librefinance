@@ -209,6 +209,117 @@ try {
     $t->record('the complete capture was not removed', $service->status($spaceId, $id)['state'] === 'sealed', 'scope');
     $t->check('staging has not created destination contacts', $a, 'GET', $base . '/contacts',
         null, 200, static fn(array $r): bool => $r['contacts'] === []);
+
+    // Staged tax revision overlap sweep: bounded, resumable, keyset ordered, sealed only when complete.
+    $taxLayout = \OCA\LibreFinance\Import\Interchange\NeutralRecordLayout::forResource('tax_rules');
+    $taxFields = ['label' => 'Synthetic tax', 'country' => 'BR', 'tax_kind' => 'vat', 'rate_bps' => 1000,
+        'inclusive' => false, 'source_ref' => 'synthetic-test-evidence'];
+    $tax = static fn(string $id, string $code, string $from, ?string $through): array => [
+        'id' => $id, 'version' => 'v1', 'kind' => $taxLayout['kind'], 'state' => 'active', 'createdAt' => null,
+        'updatedAt' => null, 'money' => [], 'references' => [], 'artifacts' => [],
+        'fields' => ['layout' => $taxLayout['id'], 'code' => $code, 'valid_from' => $from]
+            + ($through === null ? [] : ['valid_through' => $through]) + $taxFields];
+    $taxCapture = static function (array $records) use ($service, $spaceId, $workspace, $cutoff, $encode, &$runIds): array {
+        $run = $service->start($spaceId, 'akaunting', 'synthetic-stage', $workspace, $cutoff, ['tax_rules']);
+        $runIds[] = $run['id'];
+        foreach (array_values($records) as $sequence => $record) {
+            $pageId = 'tax-' . $sequence;
+            $bytes = $encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $pageId, 'workspaceId' => $workspace,
+                'resource' => 'tax_rules', 'records' => [$record]]);
+            $run = $service->append($spaceId, $run['id'], $sequence, ['id' => $pageId, 'workspaceId' => $workspace,
+                'resource' => 'tax_rules', 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+        return $service->finishCapture($spaceId, $run['id'], count($records), $run['chainSha256'], ['tax_rules' => count($records)]);
+    };
+    $conflictsOf = static function (string $captureId) use ($service, $spaceId): array {
+        $entries = [];
+        $after = 0;
+        do {
+            $page = $service->read($spaceId, $captureId, 'tax_rules', $after);
+            foreach ($page['records'] as $entry) $entries[] = $entry;
+            $after = $page['nextAfter'];
+        } while ($after !== null);
+        $found = [];
+        foreach (array_chunk($entries, 100) as $batch) {
+            foreach ($service->mappingConflicts($spaceId, $captureId, 'tax_rules', $batch) as $source) $found[] = $source;
+        }
+        sort($found, SORT_STRING);
+        return $found;
+    };
+    $taxRecords = [];
+    $expected = [];
+    for ($n = 0; $n < 120; ++$n) {       // disjoint revisions of one key spanning several sweep pages
+        $year = 1900 + $n;
+        $taxRecords[] = $tax('disjoint-' . $n, 'SWEEP-DISJOINT', $year . '-01-01', $year . '-12-31');
+    }
+    for ($n = 0; $n <= 130; ++$n) {      // one long revision held as representative across pages
+        $taxRecords[] = $n === 0 ? $tax('long-0', 'SWEEP-LONG', '2000-01-01', '2099-12-31')
+            : $tax('long-' . $n, 'SWEEP-LONG', '2001-01-01', '2001-01-02');
+        $expected[] = 'long-' . $n;
+    }
+    array_push($taxRecords, $tax('chain-a', 'SWEEP-CHAIN', '2020-01-01', '2020-06-30'),
+        $tax('chain-b', 'SWEEP-CHAIN', '2020-06-30', '2020-12-31'),
+        $tax('chain-c', 'SWEEP-CHAIN', '2021-01-01', '2021-03-31'),
+        $tax('chain-d', 'SWEEP-CHAIN', '2020-03-01', '2020-03-02'),
+        $tax('adjacent-1', 'SWEEP-ADJACENT', '2022-01-01', '2022-01-31'),
+        $tax('adjacent-2', 'SWEEP-ADJACENT', '2022-02-01', '2022-02-28'),
+        $tax('bad-1', 'SWEEP-BAD', '2026-06-01', '2026-01-01'),
+        $tax('bad-2', 'SWEEP-BAD', '2026-01-01', '2026-01-31'),
+        $tax('bad3-1', 'SWEEP-BAD3', '2026-06-01', '2026-01-01'),
+        $tax('bad3-2', 'SWEEP-BAD3', '2027-06-01', '2027-01-01'),
+        $tax('bad3-3', 'SWEEP-BAD3', '2026-01-01', '2026-01-31'),
+        $tax('bad3-4', 'SWEEP-BAD3', '2030-01-01', null),
+        $tax('lone-bad', 'SWEEP-LONE', '2026-06-01', '2026-01-01'),
+        $tax('control', 'SWEEP-CONTROL', '2026-01-01', null));
+    array_push($expected, 'chain-a', 'chain-b', 'chain-d', 'bad-1', 'bad-2', 'bad3-1', 'bad3-2', 'bad3-3', 'bad3-4');
+    sort($expected, SORT_STRING);
+    $taxRun = $taxCapture(array_reverse($taxRecords));
+    $taxId = $taxRun['id'];
+    $reject('mapping needs a sealed capture before the sweep completes', 'capture_state_conflict',
+        fn() => $service->mappingConflicts($spaceId, $taxId, 'tax_rules', []));
+    $steps = 0;
+    $unsealedAfterVerification = false;
+    $service = new StagedSnapshotService($db, Server::get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $session,
+        Server::get(\OCA\LibreFinance\Service\AccessService::class));
+    while ($taxRun['state'] === 'verifying') {
+        $taxRun = $service->verifyNext($spaceId, $taxId);
+        if (++$steps > 20) throw new RuntimeException('tax sweep did not terminate');
+        if ($taxRun['state'] === 'verifying' && $taxRun['verifiedThrough'] === $taxRun['rowCount']) {
+            $unsealedAfterVerification = true;
+            $reject('a fully verified capture is not mapping-ready until the sweep ends', 'capture_state_conflict',
+                fn() => $service->mappingConflicts($spaceId, $taxId, 'tax_rules', []));
+        }
+    }
+    $t->record('tax sweep resumes through bounded steps and seals only after completion',
+        $taxRun['state'] === 'sealed' && $taxRun['keyVersion'] === 3 && $unsealedAfterVerification
+        && $taxRun['rowCount'] === count($taxRecords), 'sweep completion');
+    $t->record('disjoint, adjacent, single-malformed and control revisions are clear; overlaps and malformed peers are marked on both sides',
+        $conflictsOf($taxId) === $expected, 'sweep markers');
+    $q = $db->getQueryBuilder();
+    $marked = (int)$q->select($q->func()->count('*'))->from('lfm_stage_rows')
+        ->where($q->expr()->eq('run_id', $q->createNamedParameter($taxId)))
+        ->andWhere($q->expr()->eq('native_conflict', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+    $t->record('persisted markers are exactly the computed conflicts', $marked === count($expected), 'marker count');
+
+    // Older projections keep verifying read-only, but cannot be used for mapping.
+    $old = $taxCapture([$tax('old-1', 'SWEEP-OLD', '2026-01-01', '2026-12-31'), $tax('old-2', 'SWEEP-OLD', '2026-06-01', null)]);
+    $q = $db->getQueryBuilder();
+    $q->update('lfm_stage_runs')->set('key_version', $q->createNamedParameter(2, IQueryBuilder::PARAM_INT))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($old['id'])))->executeStatement();
+    while ($old['state'] === 'verifying') $old = $service->verifyNext($spaceId, $old['id']);
+    $t->record('version 2 capture still verifies and reads without a sweep',
+        $old['state'] === 'sealed' && $old['keyVersion'] === 2 && count($service->read($spaceId, $old['id'], 'tax_rules')['records']) === 2,
+        'old projection');
+    $reject('version 2 capture requires recapture for mapping', 'capture_mapping_index_required',
+        fn() => $service->mappingConflicts($spaceId, $old['id'], 'tax_rules', []));
+
+    // A discard during the sweep fences the cursor; the capture never becomes sealed.
+    $racing = $taxCapture(array_reverse($taxRecords));
+    $racing = $service->verifyNext($spaceId, $racing['id']);
+    $service->discardNext($spaceId, $racing['id']);
+    $reject('discard fences a capture in the middle of verification or sweep', 'capture_state_conflict',
+        fn() => $service->verifyNext($spaceId, $racing['id']));
 } finally {
     // Only the opaque run IDs created in this disposable fixture are removed.
     $session->setUser($users->get($a));

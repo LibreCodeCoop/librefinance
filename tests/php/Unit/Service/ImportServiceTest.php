@@ -211,6 +211,52 @@ final class ImportServiceTest extends TestCase {
         self::assertSame('1.5', $rows[0]['lines'][0]['quantity']);
     }
 
+    public function testNegativeAdjustmentRequiresExplicitZeroDiscountAndNoTaxEvidence(): void {
+        $adjust = static fn(array $line): array => self::bill(['totalMinor' => 900, 'subtotalMinor' => null,
+            'taxMinor' => null, 'lines' => [['description' => 'Positive', 'quantity' => 1,
+                'unitPriceMinor' => 1000, 'discountMinor' => 0, 'taxRuleSourceIds' => []],
+                ['description' => 'Adjustment', 'quantity' => -1, 'unitPriceMinor' => 100] + $line]]);
+        // Positive control: explicit zero discount and an explicit empty tax list.
+        $rows = $this->call('normalizeBills', [$adjust(['discountMinor' => 0, 'taxRuleSourceIds' => []])]);
+        self::assertSame(-1, $rows[0]['lines'][1]['quantity']);
+        // Negative controls: absence, null, a discount or a tax rule are never zero evidence.
+        foreach ([[], ['discountMinor' => 0], ['taxRuleSourceIds' => []],
+            ['discountMinor' => null, 'taxRuleSourceIds' => []],
+            ['discountMinor' => 0, 'taxRuleSourceIds' => null],
+            ['discountMinor' => 5, 'taxRuleSourceIds' => []],
+            ['discountMinor' => 0, 'taxRuleSourceIds' => ['vat-1']]] as $line) {
+            try {
+                $this->call('normalizeBills', [$adjust($line)]);
+                self::fail('Expected rejection of a negative adjustment without explicit zero evidence');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_bill', $e->getMessage());
+            }
+        }
+        // A textual negative quantity is held to the same rule.
+        $this->expectExceptionMessage('invalid_import_bill');
+        $this->call('normalizeBills', [self::bill(['lines' => [['description' => 'Adjustment',
+            'quantity' => '-1.5', 'unitPriceMinor' => 100]]])]);
+    }
+
+    public function testNegativeAdjustmentWithRecordedWithholdingIsRejectedByParser(): void {
+        $component = ['source_id' => '17', 'tax_id' => '3', 'label' => 'Retention',
+            'rate_bps' => 1000, 'amount_minor' => 10];
+        $this->expectExceptionMessage('invalid_import_bill');
+        $this->call('normalizeBills', [self::bill(['totalMinor' => 90, 'subtotalMinor' => 100, 'taxMinor' => 0,
+            'paidMinor' => 0, 'withheldMinor' => 10, 'status' => 'open', 'lines' => [[
+                'description' => 'Adjustment', 'quantity' => -1, 'unitPriceMinor' => 100,
+                'discountMinor' => 0, 'taxRuleSourceIds' => [], 'recordedWithholdings' => [$component]]]])]);
+    }
+
+    public function testTaxRevisionHashDistinguishesRevisionsOfOneSourceRule(): void {
+        $a = $this->call('taxRevisionHashes', [self::tax()]);
+        $same = $this->call('taxRevisionHashes', [self::tax()]);
+        $other = $this->call('taxRevisionHashes', [self::tax(['rateBps' => 600])]);
+        self::assertSame($a, $same);
+        self::assertArrayHasKey('tax-1', $a);
+        self::assertNotSame($a['tax-1'], $other['tax-1']);
+    }
+
     public function testBillRejectsFloatsUnknownKeysBadDatesAndDuplicates(): void {
         foreach ([['totalMinor' => 110.5], ['unexpected' => true], ['issueOn' => '2024-02-30'],
             ['dueOn' => "2024-04-10\0"], ['lines' => []], ['paidMinor' => -1],
@@ -394,5 +440,76 @@ final class ImportServiceTest extends TestCase {
             self::assertTrue($last->isOptional());
             self::assertSame('', $last->getDefaultValue());
         }
+        // Staged context (verified instance, tax dependencies) uses dedicated entries.
+        foreach (['stagedMappingPlan', 'stagedApply'] as $name) {
+            $names = array_map(static fn($p) => $p->getName(),
+                (new \ReflectionMethod(ImportService::class, $name))->getParameters());
+            self::assertContains('binding', $names);
+            self::assertSame('stage', end($names));
+        }
+    }
+
+    public function testStageRequiresBindingAndVerifiedInstance(): void {
+        $this->call('validateStage', str_repeat('a', 64), ['instanceId' => 'inst-1', 'taxDependencies' => []]);
+        foreach ([['', ['instanceId' => 'inst-1', 'taxDependencies' => []]],
+            [str_repeat('a', 64), ['taxDependencies' => []]],
+            [str_repeat('a', 64), ['instanceId' => '', 'taxDependencies' => []]],
+            [str_repeat('a', 64), ['instanceId' => 'inst-1']]] as [$binding, $stage]) {
+            try {
+                $this->call('validateStage', $binding, $stage);
+                self::fail('Expected rejection of an unverified stage');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_plan_binding', $e->getMessage());
+            }
+        }
+    }
+
+    public function testRevisionMismatchDetectsChangedRateEvenWhenTotalWouldMatch(): void {
+        $mappedHash = $this->call('taxRevisionHashes', [self::tax()])['tax-1'];
+        $existing = ['taxRule' => ['tax-1' => ['payload_hash' => $mappedHash]]];
+        // Matching captured revision: no mismatch.
+        self::assertSame([], $this->call('taxRevisionMismatches', [self::tax()], $existing));
+        // A changed rate is a different revision whatever rounding would yield.
+        self::assertSame(['tax-1'], $this->call('taxRevisionMismatches',
+            [self::tax(['rateBps' => 501])], $existing));
+        // An unmapped rule is not a mismatch (it is reviewed as not imported).
+        self::assertSame([], $this->call('taxRevisionMismatches', [self::tax()], ['taxRule' => []]));
+    }
+
+    public function testBatchTaxOverlapSweepKeepsAmbiguityAndDisjointPeriods(): void {
+        $rule = static fn(string $code, ?string $from, ?string $through): array
+            => ['code' => $code, 'validFrom' => $from, 'validThrough' => $through];
+        // A=[1,10] hides C=[5,6] behind B=[2,3]: all three are ambiguous.
+        $flagged = $this->call('overlappingTaxRuleIndexes', [
+            $rule('X', '2020-01-01', '2020-01-10'), $rule('X', '2020-01-02', '2020-01-03'),
+            $rule('X', '2020-01-05', '2020-01-06')]);
+        self::assertSame([0, 1, 2], array_keys($flagged));
+        // Valid disjoint periods, another code and an unknown start are not flagged.
+        self::assertSame([], $this->call('overlappingTaxRuleIndexes', [
+            $rule('X', '2020-01-01', '2020-01-31'), $rule('X', '2020-02-01', null),
+            $rule('Y', '2020-01-15', '2020-01-20'), $rule('X', null, null)]));
+        // An open-ended revision overlaps any later start of the same code.
+        self::assertSame([0, 1], array_keys($this->call('overlappingTaxRuleIndexes', [
+            $rule('X', '2020-01-01', null), $rule('X', '2021-01-01', '2021-12-31')])));
+    }
+
+    public function testBatchTaxOverlapSweepIsNotQuadratic(): void {
+        $rules = [];
+        for ($i = 0; $i < 20000; ++$i) {
+            $rules[] = ['code' => 'X', 'validFrom' => sprintf('%04d-01-01', 1000 + intdiv($i, 12)),
+                'validThrough' => null];
+        }
+        // Chain of open-ended revisions: only a linear sweep finishes promptly.
+        $start = microtime(true);
+        $flagged = $this->call('overlappingTaxRuleIndexes', $rules);
+        self::assertCount(20000, $flagged);
+        self::assertLessThan(5.0, microtime(true) - $start);
+    }
+
+    public function testNegativeAdjustmentWithRecordedWithholdingIsRejected(): void {
+        $this->expectExceptionMessage('invalid_import_bill');
+        $this->call('normalizeBills', [self::bill(['lines' => [['description' => 'Adjustment',
+            'quantity' => -1, 'unitPriceMinor' => 100, 'discountMinor' => 0,
+            'taxRuleSourceIds' => [], 'recordedWithholdings' => []]]])]);
     }
 }
