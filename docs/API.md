@@ -404,6 +404,40 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `incompatible_invoice_layout`, `bill_payment_review_required` ou
   `unresolved_reference`. Nenhum pagamento, liquidação ou documento fiscal é criado.
   Não grava nada.
+- `POST /spaces/{spaceId}/neutral-import/currency-inventory` (`imports.read`):
+  inventário somente leitura (`writes=false`) das moedas e escalas monetárias
+  declaradas no pacote verificado e nos lotes preparados a partir dele; reutiliza a
+  validação e o vínculo de origem do mapeamento. Entrada: `bundleJson`,
+  `sourceWorkspaceId` e `offset`. A resposta traz `counts` (contagens completas por
+  fonte, recurso, moeda, escala e classe), `classes`, `totals`, `registryVersion`,
+  `inventoryHash` (estável em revisões repetidas) e as linhas de evidência `rows`
+  (uma por registro, ordenadas por fonte, recurso e identificador), paginadas por
+  `offset` com no máximo 500 linhas: `total`, `returned`, `nextOffset` e `truncated`
+  nunca omitem resultados em silêncio. Classes (contra o registro
+  `CurrencyMetadata`): `supported_creatable`, `supported_rate_only` (escala do
+  registro, mas não criável), `unsupported_currency` (sem escala no registro),
+  `scale_mismatch` (escala declarada difere da do registro), `inconsistent`
+  (várias moedas ou escalas em um registro, ou a mesma moeda com escalas diferentes
+  no mesmo recurso) e `unresolved` (moeda ou escala ausente ou malformada).
+  A resposta repete a `coverage` do mapeamento (a mesma da revisão), com
+  `evidenceComplete` e `unavailableResources`: um recurso indisponível (por exemplo
+  com um chunk ausente) pode contribuir com evidência parcial verificada dos chunks
+  entregues (as linhas e contagens do pacote incluem esses registros, sem filtro por
+  cobertura) e a cobertura sinaliza a lacuna; a indisponibilidade nunca prova
+  ausência de exposição cambial e não deve ser lida como tal. Entregar todos os
+  chunks remove apenas o motivo `chunk_unverified`; um recurso com status declarado
+  `excluded`, `not_declared` ou qualquer outro diferente de `complete`/`empty`
+  continua com `state` `unavailable` e aparece em `unavailableResources`, com o
+  status no campo `reason` (lacuna de cobertura). `unavailableResources` só fica
+  vazio quando todo recurso exigido está declarado com status `complete` ou `empty`
+  e não tem chunk ausente: um recurso declarado `complete` com chunk ausente aparece
+  com o motivo `chunk_unverified`, e um recurso exigido omitido pelo pacote aparece
+  com o motivo `not_declared`. Um recurso verificado e vazio permanece distinguível
+  (`state` diferente de `unavailable`). A cobertura entra no
+  `inventoryHash`.
+  Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
+  mapeamento do pacote neutro verificado (não há fonte independente de captura);
+  não converte, reavalia nem lança moeda estrangeira; `counts` não é paginado.
 - `POST /spaces/{spaceId}/neutral-import/plan` (`imports.read`): recalcula os lotes e
   devolve o plano do lote `batchIndex` pelo `ImportService`, com `binding`. O
   `planHash` inclui o vínculo (manifesto, espaço de origem, hash do mapeamento,

@@ -77,6 +77,33 @@ final class CurrencyMetadataTest extends TestCase {
         }
     }
 
+    /** @return array<string,array{mixed,mixed,string}> */
+    public static function classificationProvider(): array {
+        return [
+            'creatable BRL' => ['BRL', 2, 'supported_creatable'],
+            'creatable JPY' => ['JPY', 0, 'supported_creatable'],
+            'creatable KWD' => ['KWD', 3, 'supported_creatable'],
+            'rate only USD' => ['USD', 2, 'supported_rate_only'],
+            'rate only CLP' => ['CLP', 0, 'supported_rate_only'],
+            'JPY at 2' => ['JPY', 2, 'scale_mismatch'],
+            'KWD at 2' => ['KWD', 2, 'scale_mismatch'],
+            'unknown code' => ['XYZ', 2, 'unsupported_currency'],
+            'missing currency' => [null, 2, 'unresolved'],
+            'lowercase currency' => ['usd', 2, 'unresolved'],
+            'malformed currency' => ['US1', 2, 'unresolved'],
+            'missing scale' => ['USD', null, 'unresolved'],
+            'string scale' => ['USD', '2', 'unresolved'],
+            'negative scale' => ['USD', -1, 'unresolved'],
+            'oversized scale' => ['USD', 9, 'unresolved'],
+        ];
+    }
+
+    #[DataProvider('classificationProvider')]
+    public function testClassifyIsAPureReadOnlyRegistryClassification(mixed $currency, mixed $scale, string $expected): void {
+        $this->assertSame($expected, CurrencyMetadata::classify($currency, $scale));
+        $this->assertSame($expected, CurrencyMetadata::classify($currency, $scale));
+    }
+
     public static function unsupportedCurrenciesProvider(): array {
         return [
             'lowercase_usd' => ['usd'],
