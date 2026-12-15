@@ -35,6 +35,20 @@ final class EvidenceReferenceTest extends TestCase {
         $this->assertArrayNotHasKey('content', $data);
     }
 
+    public function testNeutralAttachmentValuesBuildAnExactOriginalReferenceAndNeverMatchAnotherHash(): void {
+        // The neutral attachment layout values (bill subject, original role, lowercase SHA-256).
+        $hash = hash('sha256', 'neutral attachment bytes');
+        $ref = $this->ref(['subjectType' => 'bill', 'subjectId' => 'bill-dest-1', 'sha256' => $hash,
+            'kind' => EvidenceReference::ORIGINAL]);
+        $this->assertTrue($ref->isOriginal());
+        $this->assertSame('available', $ref->status(1, 'bill', 'bill-dest-1', 42, 'v1', $hash));
+        $this->assertSame('unavailable', $ref->status(1, 'bill', 'bill-dest-1', 42, 'v1', hash('sha256', 'other')));
+        $this->assertSame('unavailable', $ref->status(2, 'bill', 'bill-dest-1', 42, 'v1', $hash));
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('invalid_evidence_hash');
+        $this->ref(['sha256' => strtoupper($hash)]);
+    }
+
     public function testExactMatchIsAvailable(): void {
         $ref = $this->ref();
         $this->assertSame('available', $ref->status(1, 'statement', 'st-1', 42, 'v1', $ref->sha256));

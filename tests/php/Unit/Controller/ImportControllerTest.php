@@ -31,6 +31,22 @@ final class ImportControllerTest extends TestCase {
             'permission' => ['permission_denied', 403],
             'invalid contact profile stays 422' => ['invalid_import_contact', 422],
             'conflicting contact profile replay is 409' => ['import_conflict', 409],
+            // Custom-field import (#442): a conflicting definition or value is a conflict, bad input is not.
+            'custom field conflict' => ['import_conflict', 409],
+            'invalid custom field definition' => ['invalid_import_custom_field', 422],
+            'invalid custom field value' => ['invalid_import_custom_value', 422],
+            'duplicate custom field definition' => ['duplicate_import_custom_field', 422],
+            'duplicate custom field value' => ['duplicate_import_custom_value', 422],
+            // Attachment linking (#443).
+            'stale attachment digest' => ['import_preview_changed', 409],
+            'stale attachment workspace' => ['evidence_stale_workspace', 409],
+            'stale attachment file revision' => ['evidence_stale_revision', 409],
+            'ambiguous attachment file' => ['evidence_ambiguous_selection', 409],
+            'attachment file absent or unreadable' => ['file_not_found', 404],
+            'attachment original absent' => ['evidence_not_found', 404],
+            'invalid attachment mapping' => ['invalid_attachment_mapping', 422],
+            'no verified attachment' => ['no_verified_attachments', 422],
+            'oversized attachment' => ['evidence_too_large', 422],
         ];
     }
 

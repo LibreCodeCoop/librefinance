@@ -1339,6 +1339,49 @@ namespace OCA\LibreFinance;
  *     unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  * }
  *
+ * @psalm-type LibreFinanceNeutralAttachmentEntry = array{
+ *     recordId: string,
+ *     originId: ?string,
+ *     subjectType: ?string,
+ *     subjectId: ?string,
+ *     role: ?string,
+ *     fileId: ?int,
+ *     status: 'verified'|'missing'|'mismatch'|'unsupported',
+ *     reasons: list<string>,
+ *     size: ?int,
+ *     sha256: ?string,
+ *     observedSize: ?int,
+ *     observedSha256: ?string,
+ *     expectedRevision: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralAttachmentsPlan = array{
+ *     format: string,
+ *     digest: string,
+ *     workspaceRevision: string,
+ *     summary: array{verified: int, missing: int, mismatch: int, unsupported: int},
+ *     entries: list<LibreFinanceNeutralAttachmentEntry>,
+ *     writes: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralAttachmentLinkResult = array{
+ *     recordId: string,
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     result: 'linked'|'refused',
+ *     evidence?: LibreFinanceEvidence|LibreFinanceEvidenceRedacted,
+ *     error?: string,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralAttachmentsLinked = array{
+ *     format: string,
+ *     digest: string,
+ *     linked: int,
+ *     skipped: int,
+ *     results: list<LibreFinanceNeutralAttachmentLinkResult>,
+ * }
+ *
  * @psalm-type LibreFinanceInventoryResource = array{
  *     resource: string,
  *     sourceCount: int,

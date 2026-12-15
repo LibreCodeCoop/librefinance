@@ -5,6 +5,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Importação OFX/CSV e campos personalizados
 
+> Migração (#442): definições e valores de campos personalizados de contatos,
+> itens, contas a pagar e faturas entram pelo mesmo fluxo confirmado de
+> migração neutra (revisão, plano, aplicação), com identidade de origem
+> durável. Tipos e valores são mantidos exatamente; uma definição ou valor
+> conflitante é informado e nunca sobrescrito; tipos não suportados, entidades
+> não mapeadas, campos obrigatórios e o limite de 30 definições por entidade
+> são diagnósticos distintos. Exige `imports.read`/`imports.apply` e
+> `custom_fields.manage`. Veja `docs/MIGRATION-MAPPING-V1.md`.
+
 ## Como importar extratos
 
 Em Financeiro > Movimentações, escolha Importar extrato > Arquivo CSV

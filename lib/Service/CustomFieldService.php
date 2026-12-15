@@ -232,6 +232,114 @@ final class CustomFieldService {
         return $this->valuesForEntities($spaceId, 'company', $companyIds);
     }
 
+    /** @return list<string> Native entity kinds; the import only maps the ones with a durable source mapping. */
+    public static function supportedEntities(): array {
+        return self::ENTITIES;
+    }
+
+    /** @return list<string> Native field types; no import adds a type. */
+    public static function supportedTypes(): array {
+        return self::TYPES;
+    }
+
+    /**
+     * Pure preflight of a definition through the native rules (no write): the stable
+     * reason or null. Reused by the import plan so it can never accept more than create().
+     *
+     * @param list<mixed> $options
+     */
+    public static function definitionReason(string $key, string $label, string $type,
+        bool $required, array $options): ?string {
+        try {
+            self::metadata($key, $label, $type, $required, true, null, 0, 12);
+            if (self::validOptions($type, $options) !== $options) {
+                return 'invalid_custom_field';
+            }
+        } catch (DomainException) {
+            return 'invalid_custom_field';
+        }
+        return null;
+    }
+
+    /**
+     * True only when the native validator accepts the value AND returns it unchanged: an
+     * import never trims, rounds or otherwise coerces a typed value.
+     *
+     * @param list<mixed> $options
+     */
+    public static function acceptsExactly(string $type, array $options, mixed $value): bool {
+        if ($value === null || $value === '') {
+            return false;
+        }
+        try {
+            return self::validateOne(['type' => $type, 'options' => $options], $value) === $value;
+        } catch (DomainException) {
+            return false;
+        }
+    }
+
+    /**
+     * Definitions of one entity kind (including inactive) for an import comparison.
+     * Needs the same custom_fields.manage capability as creating a definition.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function definitionsForImport(int $spaceId, string $entityKind): array {
+        self::entity($entityKind);
+        $this->access->requireFinancialCapability($spaceId, 'custom_fields.manage');
+        return $this->definitions($spaceId, $entityKind);
+    }
+
+    /**
+     * Every stored value of the entities, keyed [entityId][fieldId]. An explicit null
+     * (a cleared value) is returned as null so the caller can treat it as absent.
+     *
+     * @param list<int> $entityIds
+     * @return array<int,array<string,mixed>>
+     */
+    public function valuesForImport(int $spaceId, string $entityKind, array $entityIds): array {
+        self::entity($entityKind);
+        $this->access->requireFinancialCapability($spaceId, 'custom_fields.manage');
+        return $this->valuesForEntities($spaceId, $entityKind, $entityIds, true);
+    }
+
+    /**
+     * Writes one imported value without any required-field coupling and never over an
+     * existing different value. An identical value is a no-op. Returns the value row ID.
+     */
+    public function importValue(int $spaceId, string $entityKind, int $entityId,
+        int $fieldId, mixed $value): int {
+        self::entity($entityKind);
+        $this->access->requireFinancialCapability($spaceId, 'custom_fields.manage');
+        $definition = $this->byId($spaceId, $entityKind, $fieldId);
+        if ($definition === null || !$definition['active']) {
+            throw new DomainException('custom_field_not_found');
+        }
+        if (!self::acceptsExactly($definition['type'], $definition['options'], $value)) {
+            throw new DomainException('invalid_custom_field_value');
+        }
+        $stored = $this->valuesForEntities($spaceId, $entityKind, [$entityId], true)[$entityId] ?? [];
+        $current = $stored[(string)$fieldId] ?? null;
+        if ($current !== null && $current !== $value) {
+            throw new DomainException('custom_field_value_conflict');
+        }
+        if ($current === null) {
+            $this->saveValues($spaceId, $entityId,
+                [$fieldId => json_encode($value, JSON_THROW_ON_ERROR)], $entityKind);
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_custom_values')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter($entityKind)))
+            ->andWhere($q->expr()->eq('entity_id', $q->createNamedParameter($entityId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('field_id', $q->createNamedParameter($fieldId, IQueryBuilder::PARAM_INT)));
+        $id = $q->executeQuery()->fetchOne();
+        if ($id === false) {
+            throw new DomainException('custom_field_not_found');
+        }
+        return (int)$id;
+    }
+
     private function byId(int $spaceId, string $entityKind, int $fieldId): ?array {
         foreach ($this->definitions($spaceId, $entityKind) as $field) {
             if ($field['id'] === $fieldId) return $field;

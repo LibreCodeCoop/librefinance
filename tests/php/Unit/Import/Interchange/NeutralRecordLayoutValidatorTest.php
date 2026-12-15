@@ -372,13 +372,54 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $withoutEffects = array_values(array_diff(NeutralRecordLayout::resources(), $effects));
         self::assertSame(['invoices', 'invoice_lines'], array_slice($withoutEffects, 7));
         self::assertSame($effects, array_slice(NeutralRecordLayout::resources(), 9));
+        // Issue #443: the attachment relationship layout is defined and qualified, but listed apart.
+        self::assertSame(['attachments'], NeutralRecordLayout::relationships());
+        self::assertNotContains('attachments', NeutralRecordLayout::resources());
+        self::assertSame('librefinance.neutral.attachment.v1', NeutralRecordLayout::forResource('attachments')['id']);
         self::assertSame([], array_intersect(NeutralRecordLayout::UNSUPPORTED, NeutralRecordLayout::resources()));
+        // Issue #442: the optional custom-field layouts are listed apart and appended after everything else.
+        $custom = ['custom_field_definitions', 'custom_field_values'];
+        self::assertSame($custom, NeutralRecordLayout::CUSTOM_FIELD_RESOURCES);
+        self::assertSame([], array_intersect($custom, NeutralRecordLayout::resources()));
+        self::assertSame($custom, array_slice(NeutralRecordLayout::allResources(), 14));
+        self::assertSame(NeutralRecordLayout::resources(), array_slice(NeutralRecordLayout::allResources(), 0, 14));
+        self::assertSame([], array_intersect(NeutralRecordLayout::UNSUPPORTED, $custom));
         // invoices/invoice_lines left UNSUPPORTED on purpose (issue #400); every other listed resource stays unsupported.
         self::assertNotContains('invoices', NeutralRecordLayout::UNSUPPORTED);
         self::assertNotContains('invoice_lines', NeutralRecordLayout::UNSUPPORTED);
         self::assertNull(NeutralRecordLayout::forResource('taxes'));
         self::assertNull(NeutralRecordLayout::forResource('transfers'));
         self::assertSame('librefinance.neutral.invoice.v1', NeutralRecordLayout::forResource('invoices')['id']);
+    }
+
+    public function testCustomFieldLayoutsQualifyExactValuesAndRejectInexactOnes(): void {
+        $definition = static fn(array $fields): array => self::rec('cf-1', 'master_data',
+            'librefinance.neutral.custom_field_definition.v1', $fields);
+        $value = static fn(array $fields): array => self::rec('cv-1', 'master_data',
+            'librefinance.neutral.custom_field_value.v1', $fields);
+        $good = ['key' => 'region_code', 'label' => 'Region', 'field_type' => 'select',
+            'entity_kind' => 'contact', 'required' => false, 'options' => ['north', 'south']];
+        $goodValue = ['entity_kind' => 'contact', 'entity_id' => 'sup-1',
+            'definition_key' => 'region_code', 'value' => 'north'];
+        $base = self::resources();
+        $run = function (array $definitionFields, array $valueFields) use ($definition, $value, $base): array {
+            $base['A']['custom_field_definitions'] = [$definition($definitionFields)];
+            $base['A']['custom_field_values'] = [$value($valueFields)];
+            return self::go($base);
+        };
+        $ok = $run($good, $goodValue);
+        self::assertTrue(self::item($ok, 'A/custom_field_definitions/cf-1')['qualified']);
+        self::assertTrue(self::item($ok, 'A/custom_field_values/cv-1')['qualified']);
+        $bad = $run(['options' => ['north', 'north']] + $good, ['value' => ' padded '] + $goodValue);
+        self::assertSame(['field_invalid:options'], self::item($bad, 'A/custom_field_definitions/cf-1')['reasons']);
+        self::assertSame(['field_invalid:value'], self::item($bad, 'A/custom_field_values/cv-1')['reasons']);
+        $bad = $run(['key' => 'Region'] + $good, ['entity_id' => 'bad id'] + $goodValue);
+        self::assertSame(['field_invalid:key'], self::item($bad, 'A/custom_field_definitions/cf-1')['reasons']);
+        self::assertSame(['field_invalid:entity_id'], self::item($bad, 'A/custom_field_values/cv-1')['reasons']);
+        $missing = $good;
+        unset($missing['required']);
+        self::assertSame(['field_missing:required'],
+            self::item($run($missing, $goodValue), 'A/custom_field_definitions/cf-1')['reasons']);
     }
 
     public function testInvoiceAndInvoiceLineLayoutsQualifyAndRejectInconsistentRecords(): void {
@@ -475,6 +516,61 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $r = self::resources();
         $r['A'] = array_merge($r['A'], $effects);
         return self::go($r);
+    }
+
+    /** @param array<string,mixed> $override */
+    private static function attachment(string $id, array $override = [], string $subject = 'bill-1',
+        string $subjectResource = 'bills'): array {
+        return self::rec($id, 'source_only', 'librefinance.neutral.attachment.v1',
+            $override + ['origin_id' => $id, 'subject_type' => 'bill', 'role' => 'original',
+                'size' => 12, 'sha256' => hash('sha256', 'synthetic-' . $id)],
+            [], [self::ref('A', $subjectResource, $subject, 'subject')]);
+    }
+
+    public function testAttachmentRelationshipsQualifyOnlyExactSubjectRoleSizeAndHash(): void {
+        $layout = NeutralRecordLayout::forResource('attachments');
+        self::assertSame('librefinance.neutral.attachment.v1', $layout['id']);
+        self::assertSame(\OCA\LibreFinance\Service\EvidenceService::MAX_BYTES, $layout['fields']['size']['max']);
+        self::assertSame(0, $layout['fields']['size']['min']);
+        $result = self::goEffects(['attachments' => [
+            self::attachment('att-1'),
+            self::attachment('att-zero', ['size' => 0]),
+            self::attachment('att-max', ['size' => \OCA\LibreFinance\Service\EvidenceService::MAX_BYTES]),
+            self::attachment('att-big', ['size' => \OCA\LibreFinance\Service\EvidenceService::MAX_BYTES + 1]),
+            self::attachment('att-neg', ['size' => -1]),
+            self::attachment('att-upper', ['sha256' => strtoupper(hash('sha256', 'x'))]),
+            self::attachment('att-short', ['sha256' => 'abc']),
+            self::attachment('att-role', ['role' => 'copy']),
+            self::attachment('att-origin', ['origin_id' => 'other']),
+            self::attachment('att-type', ['subject_type' => 'invoice']),
+            self::attachment('att-bad-subject', [], 'sup-1', 'contacts'),
+        ]]);
+        foreach (['att-1', 'att-zero', 'att-max'] as $id) {
+            $item = self::item($result, 'A/attachments/' . $id);
+            self::assertTrue($item['qualified'], $id . ' ' . json_encode($item['reasons']));
+        }
+        self::assertSame('original', self::item($result, 'A/attachments/att-1')['values']['role']);
+        $reasons = static fn(string $id): array => self::item($result, 'A/attachments/' . $id)['reasons'];
+        self::assertContains('field_invalid:size', $reasons('att-big'));
+        self::assertContains('field_invalid:size', $reasons('att-neg'));
+        self::assertContains('field_invalid:sha256', $reasons('att-upper'));
+        self::assertContains('field_invalid:sha256', $reasons('att-short'));
+        self::assertContains('field_invalid:role', $reasons('att-role'));
+        self::assertContains('field_invalid:origin_id', $reasons('att-origin'));
+        self::assertContains('field_invalid:subject_type', $reasons('att-type'));
+        self::assertContains('reference_invalid:subject', $reasons('att-bad-subject'));
+    }
+
+    public function testDuplicateAttachmentRelationshipsAreAllRejected(): void {
+        $hash = hash('sha256', 'same-bytes');
+        $result = self::goEffects(['attachments' => [
+            self::attachment('att-a', ['sha256' => $hash]),
+            self::attachment('att-b', ['sha256' => $hash]),
+            self::attachment('att-c', ['sha256' => $hash, 'role' => 'derivative']),
+        ]]);
+        self::assertContains('duplicate_attachment', self::item($result, 'A/attachments/att-a')['reasons']);
+        self::assertContains('duplicate_attachment', self::item($result, 'A/attachments/att-b')['reasons']);
+        self::assertTrue(self::item($result, 'A/attachments/att-c')['qualified']);
     }
 
     public function testEffectLayoutsQualifyOnlyExactBoundedPairedAndEvidencedRecords(): void {

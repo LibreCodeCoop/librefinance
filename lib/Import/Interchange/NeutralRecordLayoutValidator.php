@@ -226,7 +226,7 @@ final class NeutralRecordLayoutValidator {
             if (count($list) > $spec['max']) $reasons[] = 'reference_excess:' . $role;
             foreach ($list as $r) {
                 $target = $this->id($r);
-                if ($r['resource'] !== $spec['resource'] || $r['type'] !== $spec['type'] || $target === $key
+                if (!in_array($r['resource'], (array)$spec['resource'], true) || $r['type'] !== $spec['type'] || $target === $key
                     || strlen((string)$r['id']) > NeutralRecordLayout::MAX_SOURCE_ID) {
                     $reasons[] = 'reference_invalid:' . $role;
                     continue;
@@ -243,6 +243,13 @@ final class NeutralRecordLayoutValidator {
         if ($refs !== []) {
             usort($refs, static fn(array $a, array $b): int => strcmp($a['role'] . "\0" . $a['id'], $b['role'] . "\0" . $b['id']));
             $values['references'] = $refs;
+        }
+        // An attachment's subject type must name the resource of its subject reference.
+        if (isset($values['subject_type'])) {
+            $subject = $byRole['subject'][0]['resource'] ?? null;
+            if (($values['subject_type'] === 'bill' ? 'bills' : 'invoices') !== $subject) {
+                $reasons[] = 'field_invalid:subject_type';
+            }
         }
         if (isset($values['tax_evidence'])) {
             $taxRules = count($byRole['tax_rule'] ?? []);
@@ -425,7 +432,7 @@ final class NeutralRecordLayoutValidator {
         // payments, a reconciliation on reconciliations and payments, a payment on both
         // payments and settlements. An unrelated incomplete collection never withholds it.
         $partial = [];
-        $watched = ['settlements', 'payments', 'reconciliations', 'transfer_legs', 'movements'];
+        $watched = ['settlements', 'payments', 'reconciliations', 'transfer_legs', 'movements', 'attachments'];
         foreach ($entries as $e) {
             foreach ($watched as $resource) {
                 if (isset($incompleteScopes[$e['workspaceId'] . '/' . $resource])) {
@@ -452,6 +459,7 @@ final class NeutralRecordLayoutValidator {
                 'reconciliations' => ['reconciliations', 'payments', 'movements'],
                 'transfer_legs' => ['transfer_legs'],
                 'movements' => [],
+                'attachments' => ['attachments'],
             ];
             foreach ($watched as $resource) {
                 foreach ($by($resource) as $k) {
@@ -463,6 +471,16 @@ final class NeutralRecordLayoutValidator {
                     }
                 }
             }
+        }
+        // Attachments: the same subject, role and content hash is one relationship; every
+        // record that repeats it is rejected, so a duplicate is never silently collapsed.
+        $relations = [];
+        foreach ($by('attachments') as $k) {
+            $v = $local[$k]['values'];
+            $relations[implode("\0", [$target($k, 'subject'), $v['role'], $v['sha256']])][] = $k;
+        }
+        foreach ($relations as $keys) {
+            if (count($keys) > 1) foreach ($keys as $k) $reject[$k][] = 'duplicate_attachment';
         }
         // A reconciliation is evaluated against the FINAL qualification of its payment: a
         // payment withheld above (for any reason) never leaves its reconciliation planned.
@@ -495,6 +513,15 @@ final class NeutralRecordLayoutValidator {
                 return in_array($v, $spec['values'], true);
             case 'bool':
                 return is_bool($v);
+            case 'list':
+                // Exact option strings: no trimming, no empty or duplicate entry.
+                if (!is_array($v) || !array_is_list($v) || $v === [] || count($v) > $spec['max']
+                    || count(array_unique($v)) !== count($v)) return false;
+                foreach ($v as $item) {
+                    if (!is_string($item) || $item === '' || $item !== trim($item)
+                        || mb_strlen($item) > $spec['item_max']) return false;
+                }
+                return true;
             case 'int':
                 return is_int($v) && $v >= $spec['min'] && $v <= $spec['max'];
             case 'date':

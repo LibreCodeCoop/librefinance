@@ -448,7 +448,18 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `replayed`, `items`) traz `nextOffset` enquanto `complete` for falso. Pacote,
   mapeamento, espaço de origem ou destino alterado resulta em 409
   `import_mapping_stale` sem escrita. Não há empresa de destino: o destino é o
-  espaço da rota.
+  espaço da rota. Campos personalizados (#442): as coleções opcionais
+  `custom_field_definitions` e `custom_field_values` viram os lotes
+  `customFieldDefinitions` e `customFieldValues` (definições antes dos valores,
+  depois das entidades), sem novas rotas. Revisão e plano exigem
+  `imports.read` e `custom_fields.manage`; a aplicação exige `imports.apply` e
+  `custom_fields.manage` (sem a capacidade: 403). Uma definição com a mesma
+  chave e tipo, opções ou obrigatoriedade diferentes
+  (`custom_field_definition_conflict`) ou um valor diferente já existente
+  (`custom_field_value_conflict`) bloqueia o plano (409 na aplicação) e nunca
+  é sobrescrito; tipo não suportado, entidade não suportada ou não mapeada,
+  definição não mapeada, campo obrigatório e limite de 30 definições por
+  entidade são diagnósticos distintos na revisão.
 - `POST /spaces/{spaceId}/neutral-import/effects-plan` (`imports.read`): plano
   somente leitura dos efeitos financeiros (movimentos, transferências pareadas,
   baixas e conciliações) com `effectsHash`; registros não qualificados voltam em
@@ -464,6 +475,28 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   retorna 409 `journal_already_claimed`. Pacote ou mapeamento alterado resulta em
   409 `import_mapping_stale`; pacote sem efeitos resulta em 422
   `no_financial_effects`.
+- `POST /spaces/{spaceId}/neutral-import/attachments-plan` (`imports.read` e
+  `evidence.link`): prévia **somente leitura** das relações neutras de anexo
+  (layout `librefinance.neutral.attachment.v1`: `origin_id`, assunto, papel,
+  `size` e `sha256`) contra a observação ao vivo do Nextcloud Files. O pedido traz
+  `bundleJson`, `sourceWorkspaceId` e `mappings` (até 50 itens
+  `{recordId, fileId, subjectId}`: arquivo e assunto de destino explícitos,
+  nunca inferidos por nome). Cada registro volta como `verified` (tamanho e
+  SHA-256 iguais aos observados), `missing` (nó ausente, ilegível ou sem
+  mapeamento), `mismatch` (tamanho ou SHA-256 diferentes) ou `unsupported`
+  (registro não qualificado, papel `derivative` ou arquivo acima de 16 MiB). Um
+  `verified` nunca existe sem hash ao vivo. A resposta traz `digest` e
+  `workspaceRevision`; nenhum nome, caminho ou byte é devolvido.
+- `POST /spaces/{spaceId}/neutral-import/attachments-link` (`imports.apply` e
+  `evidence.link`): exige `confirmed`, `digest` e `workspaceRevision` da prévia e
+  os mesmos `mappings`. A prévia é recalculada; digest, revisão do workspace ou
+  versão do arquivo desatualizados resultam em 409 (`import_preview_changed`,
+  `evidence_stale_workspace`, `evidence_stale_revision`) sem escrita. Apenas as
+  entradas `verified` são vinculadas, por `EvidenceService::confirm` (reuso do
+  vínculo existente com `expectedRevision` e `approvedWorkspace`); o acesso ao
+  arquivo exige o acesso nativo do usuário (IRootFolder) além da capacidade no
+  workspace. Repetir a confirmação devolve `linked` sem uma segunda linha. Sem
+  nenhuma entrada verificada: 422 `no_verified_attachments`.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
 (contas, contatos, categorias com pais primeiro, itens, regras de imposto

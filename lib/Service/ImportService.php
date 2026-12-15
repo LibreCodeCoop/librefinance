@@ -46,6 +46,13 @@ final class ImportService {
     ];
     private const UNRESOLVED_RESOURCES = ['journal_entries', 'documents', 'settlements',
         'workforce', 'fiscal_artifacts'];
+    /**
+     * Native custom-field entity kind => durable mapping kind of the entity. Company and
+     * journal fields have no source mapping here, so they are never imported.
+     */
+    private const CUSTOM_ENTITIES = ['contact' => 'contact', 'item' => 'item',
+        'bill' => 'bill', 'invoice' => 'salesInvoice'];
+    private const MAX_CUSTOM_DEFINITIONS = 30;
 
     public function __construct(
         private FinanceApi $finance,
@@ -411,7 +418,8 @@ final class ImportService {
         foreach (['account' => 'accounts', 'contact' => 'contacts',
             'category' => 'categories', 'item' => 'items',
             'taxRule' => 'taxRules', 'bill' => 'bills',
-            'salesInvoice' => 'salesInvoices'] as $kind => $field) {
+            'salesInvoice' => 'salesInvoices', 'customField' => 'customFieldDefinitions',
+            'customValue' => 'customFieldValues'] as $kind => $field) {
             foreach (($batch[$field] ?? []) as $row) {
                 $rows[] = [$kind, $row];
             }
@@ -419,7 +427,8 @@ final class ImportService {
         $missingRelation = ['parent_not_imported', 'account_not_found_or_incompatible',
             'parent_target_missing', 'bill_supplier_not_imported',
             'bill_tax_rule_not_imported', 'invoice_customer_not_imported',
-            'invoice_tax_rule_not_imported'];
+            'invoice_tax_rule_not_imported', 'custom_field_entity_not_imported',
+            'custom_field_definition_not_imported'];
         // Unknown validity, classification or precision needs an explicit
         // operator mapping (a completed export row); it is never inferred.
         // The same holds for a bill whose status or payment evidence is
@@ -434,7 +443,7 @@ final class ImportService {
             'bill_capability_unavailable', 'invoice_status_unknown',
             'invoice_payment_evidence_missing',
             'invoice_payment_inconsistent', 'invoice_quantity_unsupported',
-            'invoice_capability_unavailable'];
+            'invoice_capability_unavailable', 'custom_field_type_unsupported'];
         $records = [];
         $counts = ['mapped' => 0, 'create_candidate' => 0, 'conflict' => 0,
             'missing_relation' => 0, 'unavailable' => 0];
@@ -557,7 +566,8 @@ final class ImportService {
         foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
             'category' => 'lf_categories', 'account' => 'lf_accounts',
             'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules',
-            'bill' => 'lfi_invoices', 'salesInvoice' => 'lfi_invoices'] as $kind => $table) {
+            'bill' => 'lfi_invoices', 'salesInvoice' => 'lfi_invoices',
+            'customField' => 'lf_custom_fields', 'customValue' => 'lf_custom_values'] as $kind => $table) {
             $out[$kind] = [];
             $ids = array_values(array_unique(array_map(static fn(array $r): int =>
                 (int)$r['target_id'], $existing[$kind] ?? [])));
@@ -623,7 +633,9 @@ final class ImportService {
                 $destinationCompanyId, $cutoff, $limit === 0 ? self::DEFAULT_BATCH : $limit,
                 $offset, $binding, $stage);
         }
-        if (($batch['bills'] ?? []) !== [] || ($batch['salesInvoices'] ?? []) !== []) {
+        if (($batch['bills'] ?? []) !== [] || ($batch['salesInvoices'] ?? []) !== []
+            || ($batch['customFieldDefinitions'] ?? []) !== []
+            || ($batch['customFieldValues'] ?? []) !== []) {
             // Commercial evidence is applied only in confirmed, bounded,
             // plan-bound batches, never as one unbound whole-batch write.
             throw new DomainException('invalid_import_plan_binding');
@@ -925,6 +937,10 @@ final class ImportService {
                     $id = $this->createBillRow($spaceId, $batch, $row, $existing);
                 } elseif ($kind === 'salesInvoice') {
                     $id = $this->createSalesInvoiceRow($spaceId, $batch, $row, $existing);
+                } elseif ($kind === 'customField') {
+                    $id = $this->createCustomFieldRow($spaceId, $row);
+                } elseif ($kind === 'customValue') {
+                    $id = $this->createCustomValueRow($spaceId, $row, $existing);
                 } else {
                     $parentSourceId = $row['parentSourceId'];
                     $parentId = null;
@@ -1055,6 +1071,13 @@ final class ImportService {
         foreach (($batch['salesInvoices'] ?? []) as $row) {
             $order[] = ['salesInvoice', $row];
         }
+        // Definitions precede values; both follow the entities they reference.
+        foreach (($batch['customFieldDefinitions'] ?? []) as $row) {
+            $order[] = ['customField', $row];
+        }
+        foreach (($batch['customFieldValues'] ?? []) as $row) {
+            $order[] = ['customValue', $row];
+        }
         return $order;
     }
 
@@ -1164,6 +1187,56 @@ final class ImportService {
                 : ($total > 0 && $paid === $total ? [] : ['bill_payment_inconsistent']),
             default => ['bill_status_unknown'],
         };
+    }
+
+    /**
+     * Definition through the native Field Studio rules. An existing definition with the
+     * same entity kind and key is adopted ONLY when its type, options and required flag
+     * are identical; any difference is a conflict and nothing is overwritten.
+     *
+     * @param array<string,mixed> $row
+     */
+    private function createCustomFieldRow(int $spaceId, array $row): int {
+        foreach ($this->finance->importCustomFieldDefinitions($spaceId, self::MODULE,
+            $row['entityKind']) as $definition) {
+            if ($definition['key'] !== $row['key']) {
+                continue;
+            }
+            if (!self::sameDefinition($definition, $row)) {
+                throw new DomainException('import_conflict');
+            }
+            return (int)$definition['id'];
+        }
+        $target = $this->finance->importCustomField($spaceId, self::MODULE, $row['key'],
+            $row['label'], $row['type'], $row['required'], $row['options'], $row['entityKind']);
+        return (int)$target['id'];
+    }
+
+    /**
+     * Typed value of a mapped entity and a mapped definition. An existing different
+     * value is a conflict (never overwritten); an identical one is adopted.
+     *
+     * @param array<string,mixed> $row
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     */
+    private function createCustomValueRow(int $spaceId, array $row, array $existing): int {
+        $entity = $existing[self::CUSTOM_ENTITIES[$row['entityKind']]][$row['entitySourceId']] ?? null;
+        $definition = $existing['customField'][$row['definitionSourceId']] ?? null;
+        if ($entity === null || $definition === null) {
+            throw new DomainException('import_conflict');
+        }
+        return $this->finance->importCustomValue($spaceId, self::MODULE, $row['entityKind'],
+            (int)$entity['target_id'], (int)$definition['target_id'], $row['value']);
+    }
+
+    /**
+     * @param array<string,mixed> $definition Destination definition
+     * @param array<string,mixed> $row Incoming definition
+     */
+    private static function sameDefinition(array $definition, array $row): bool {
+        return $definition['active'] === true && $definition['type'] === $row['type']
+            && $definition['required'] === $row['required']
+            && $definition['options'] === $row['options'];
     }
 
     /** Item through the canonical catalog rules; exact minor-unit prices, no inference. */
@@ -1473,7 +1546,8 @@ final class ImportService {
         if (!is_array($data) || array_is_list($data)
             || ($data['format'] ?? null) !== self::FORMAT
             || !self::onlyKeys($data, ['format', 'source', 'company', 'contacts', 'categories', 'accounts',
-                'items', 'taxRules', 'bills', 'salesInvoices'])
+                'items', 'taxRules', 'bills', 'salesInvoices',
+                'customFieldDefinitions', 'customFieldValues'])
             || !is_array($data['source'] ?? null)
             || !self::onlyKeys($data['source'], ['system', 'companyId'])) {
             throw new DomainException('invalid_import_format');
@@ -1529,11 +1603,15 @@ final class ImportService {
         $taxRules = $data['taxRules'] ?? [];
         $bills = $data['bills'] ?? [];
         $salesInvoices = $data['salesInvoices'] ?? [];
-        if (!is_array($salesInvoices) || !array_is_list($salesInvoices)) {
+        $customDefinitions = $data['customFieldDefinitions'] ?? [];
+        $customValues = $data['customFieldValues'] ?? [];
+        if (!is_array($salesInvoices) || !array_is_list($salesInvoices)
+            || !is_array($customDefinitions) || !array_is_list($customDefinitions)
+            || !is_array($customValues) || !array_is_list($customValues)) {
             throw new DomainException('invalid_import_batch');
         }
-        // Sales invoices count toward the same bounded batch size as bills.
-        $salesCount = count($salesInvoices);
+        // Sales invoices and custom-field rows count toward the same bounded batch size as bills.
+        $salesCount = count($salesInvoices) + count($customDefinitions) + count($customValues);
         if (!is_array($contacts) || !array_is_list($contacts)
             || !is_array($categories) || !array_is_list($categories)
             || !is_array($liquidAccounts) || !array_is_list($liquidAccounts)
@@ -1552,6 +1630,8 @@ final class ImportService {
         $normalizedTaxRules = $this->normalizeTaxRules($taxRules);
         $normalizedBills = $this->normalizeBills($bills);
         $normalizedSales = $this->normalizeSalesInvoices($salesInvoices);
+        $normalizedCustomDefinitions = $this->normalizeCustomDefinitions($customDefinitions);
+        $normalizedCustomValues = $this->normalizeCustomValues($customValues);
 
         $normalizedContacts = [];
         $normalizedCategories = [];
@@ -1705,9 +1785,101 @@ final class ImportService {
         if (array_key_exists('salesInvoices', $data)) {
             $batch['salesInvoices'] = $normalizedSales;
         }
+        // Absent keys keep every earlier batch digest unchanged.
+        if (array_key_exists('customFieldDefinitions', $data)) {
+            $batch['customFieldDefinitions'] = $normalizedCustomDefinitions;
+        }
+        if (array_key_exists('customFieldValues', $data)) {
+            $batch['customFieldValues'] = $normalizedCustomValues;
+        }
         $batch['digest'] = hash('sha256', json_encode($batch,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         return $batch;
+    }
+
+    /**
+     * Strict custom-field definitions. Only a supported native type and entity kind is
+     * accepted and every row must satisfy the native Field Studio rules exactly; nothing
+     * is trimmed, coerced or defaulted.
+     *
+     * @param list<mixed> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function normalizeCustomDefinitions(array $rows): array {
+        $out = [];
+        $ids = [];
+        $identities = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || array_is_list($row)
+                || !self::onlyKeys($row, ['sourceId', 'key', 'label', 'type', 'entityKind',
+                    'required', 'options'])
+                || !self::identifier($row['sourceId'] ?? null, 80)
+                || !is_string($row['key'] ?? null) || !is_string($row['label'] ?? null)
+                || !is_string($row['type'] ?? null)
+                || !is_string($row['entityKind'] ?? null)
+                || !isset(self::CUSTOM_ENTITIES[$row['entityKind']])
+                || !is_bool($row['required'] ?? null)
+                || !is_array($row['options'] ?? null) || !array_is_list($row['options'])
+                || $row['key'] !== strtolower(trim($row['key']))
+                || $row['label'] !== trim($row['label'])
+                || CustomFieldService::definitionReason($row['key'], $row['label'],
+                    $row['type'], $row['required'], $row['options']) !== null) {
+                throw new DomainException('invalid_import_custom_field');
+            }
+            $identity = $row['entityKind'] . "\0" . $row['key'];
+            if (isset($ids[$row['sourceId']]) || isset($identities[$identity])) {
+                throw new DomainException('duplicate_import_custom_field');
+            }
+            $ids[$row['sourceId']] = true;
+            $identities[$identity] = true;
+            $out[] = ['sourceId' => $row['sourceId'], 'key' => $row['key'],
+                'label' => $row['label'], 'type' => $row['type'],
+                'entityKind' => $row['entityKind'], 'required' => $row['required'],
+                'options' => $row['options']];
+        }
+        return $out;
+    }
+
+    /**
+     * Strict typed custom values. The value is kept exactly (a decimal stays a string, a
+     * boolean is a boolean); the plan validates it against the destination definition.
+     *
+     * @param list<mixed> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function normalizeCustomValues(array $rows): array {
+        $out = [];
+        $ids = [];
+        $identities = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || array_is_list($row)
+                || !self::onlyKeys($row, ['sourceId', 'entityKind', 'entitySourceId',
+                    'definitionSourceId', 'type', 'value'])
+                || !self::identifier($row['sourceId'] ?? null, 80)
+                || !is_string($row['entityKind'] ?? null)
+                || !isset(self::CUSTOM_ENTITIES[$row['entityKind']])
+                || !self::identifier($row['entitySourceId'] ?? null, 80)
+                || !self::identifier($row['definitionSourceId'] ?? null, 80)
+                || !is_string($row['type'] ?? null)
+                || !in_array($row['type'], CustomFieldService::supportedTypes(), true)
+                || !($row['type'] === 'boolean' ? is_bool($row['value'] ?? null)
+                    : (is_string($row['value'] ?? null) && $row['value'] !== ''
+                        && mb_strlen($row['value']) <= 2000))) {
+                throw new DomainException('invalid_import_custom_value');
+            }
+            $identity = $row['entityKind'] . "\0" . $row['entitySourceId'] . "\0"
+                . $row['definitionSourceId'];
+            if (isset($ids[$row['sourceId']]) || isset($identities[$identity])) {
+                throw new DomainException('duplicate_import_custom_value');
+            }
+            $ids[$row['sourceId']] = true;
+            $identities[$identity] = true;
+            $out[] = ['sourceId' => $row['sourceId'], 'entityKind' => $row['entityKind'],
+                'entitySourceId' => $row['entitySourceId'],
+                'definitionSourceId' => $row['definitionSourceId'],
+                'type' => $row['type'], 'value' => $row['value']];
+        }
+        return $out;
     }
 
     /**
@@ -2218,7 +2390,8 @@ final class ImportService {
     /** @return array<string,array<string,array<string,mixed>>> */
     private function existing(int $spaceId, array $batch, ?string $instanceId = null): array {
         $result = ['contact' => [], 'category' => [], 'company' => [], 'account' => [],
-            'item' => [], 'taxRule' => [], 'bill' => [], 'salesInvoice' => []];
+            'item' => [], 'taxRule' => [], 'bill' => [], 'salesInvoice' => [],
+            'customField' => [], 'customValue' => []];
         $recordColumns = ['source_record_id', 'target_id', 'payload_hash', 'created_at'];
         if ($instanceId !== null) {
             $recordColumns[] = 'source_instance_id';
@@ -2238,8 +2411,17 @@ final class ImportService {
         foreach (['contact' => 'contacts', 'category' => 'categories',
             'account' => 'accounts', 'item' => 'items',
             'taxRule' => 'taxRules', 'bill' => 'bills',
-            'salesInvoice' => 'salesInvoices'] as $kind => $field) {
+            'salesInvoice' => 'salesInvoices', 'customField' => 'customFieldDefinitions',
+            'customValue' => 'customFieldValues'] as $kind => $field) {
             $ids = array_column($batch[$field] ?? [], 'sourceId');
+            // A value resolves its entity and definition only through durable mappings.
+            foreach (($batch['customFieldValues'] ?? []) as $customValue) {
+                if ($kind === self::CUSTOM_ENTITIES[$customValue['entityKind']]) {
+                    $ids[] = $customValue['entitySourceId'];
+                } elseif ($kind === 'customField') {
+                    $ids[] = $customValue['definitionSourceId'];
+                }
+            }
             // Documents resolve their party and tax rules only through mappings.
             foreach (['bills' => 'supplierSourceId',
                 'salesInvoices' => 'customerSourceId'] as $docField => $partyField) {
@@ -2314,6 +2496,160 @@ final class ImportService {
                     throw new DomainException('source_origin_unproven');
                 }
             }
+        }
+    }
+
+    /**
+     * Custom-field definitions and typed values against the destination. A conflicting
+     * definition (same entity kind and key with another type, options or required flag),
+     * a conflicting value (an existing different value), an unsupported type or entity,
+     * a definition-limit overrun, a required-field interaction and an unmapped entity are
+     * each a distinct reason; nothing is ever overwritten.
+     *
+     * @param array<string,mixed> $batch
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     * @param list<array<string,mixed>> $issues
+     * @param list<array<string,mixed>> $records
+     * @param array<string,int> $counts
+     */
+    private function inspectCustomFields(int $spaceId, array $batch, array $existing,
+        array &$issues, array &$records, array &$counts): void {
+        $definitions = $batch['customFieldDefinitions'] ?? [];
+        $values = $batch['customFieldValues'] ?? [];
+        if ($definitions === [] && $values === []) {
+            return;
+        }
+        $entityKinds = [];
+        foreach ($definitions as $row) {
+            $entityKinds[$row['entityKind']] = true;
+        }
+        foreach ($values as $row) {
+            $entityKinds[$row['entityKind']] = true;
+        }
+        $destination = [];
+        $byId = [];
+        foreach (array_keys($entityKinds) as $entityKind) {
+            $destination[$entityKind] = $this->finance->importCustomFieldDefinitions(
+                $spaceId, self::MODULE, (string)$entityKind);
+            foreach ($destination[$entityKind] as $definition) {
+                $byId[$entityKind][(int)$definition['id']] = $definition;
+            }
+        }
+        $added = [];
+        $populated = [];
+        foreach ($definitions as $row) {
+            $sourceId = $row['sourceId'];
+            $entityKind = $row['entityKind'];
+            $prior = $existing['customField'][$sourceId] ?? null;
+            $status = $prior === null ? 'new'
+                : ($prior['payload_hash'] === self::rowHash($row) ? 'unchanged' : 'conflict');
+            $reasons = [];
+            if ($prior !== null && $status === 'conflict') {
+                $reasons[] = 'source_record_changed';
+            }
+            if (!in_array($row['type'], CustomFieldService::supportedTypes(), true)) {
+                $reasons[] = 'custom_field_type_unsupported';
+            }
+            if ($prior === null && $reasons === []) {
+                $match = null;
+                foreach ($destination[$entityKind] as $definition) {
+                    if ($definition['key'] === $row['key']) {
+                        $match = $definition;
+                    }
+                }
+                if ($match !== null) {
+                    // Same key: only an identical definition may be adopted.
+                    if (!self::sameDefinition($match, $row)) {
+                        $reasons[] = 'custom_field_definition_conflict';
+                    }
+                } else {
+                    $added[$entityKind] = ($added[$entityKind] ?? 0) + 1;
+                    if (count($destination[$entityKind]) + $added[$entityKind]
+                        > self::MAX_CUSTOM_DEFINITIONS) {
+                        $reasons[] = 'custom_field_limit';
+                    }
+                    if ($row['required']) {
+                        // A new required field would invalidate every entity that already
+                        // exists without a value for it.
+                        $populated[$entityKind] ??= $this->finance->importCustomFieldEntities(
+                            $spaceId, self::MODULE, $entityKind) !== [];
+                        if ($populated[$entityKind]) {
+                            $reasons[] = 'required_custom_field_existing_entities';
+                        }
+                    }
+                }
+            }
+            foreach (array_unique($reasons) as $reason) {
+                $issues[] = ['kind' => 'customField', 'sourceId' => $sourceId, 'reason' => $reason];
+            }
+            if ($reasons !== []) {
+                $status = 'conflict';
+            }
+            ++$counts[$status];
+            $records[] = ['kind' => 'customField', 'sourceId' => $sourceId, 'status' => $status];
+        }
+        $entityIds = [];
+        foreach ($values as $row) {
+            $entity = $existing[self::CUSTOM_ENTITIES[$row['entityKind']]][$row['entitySourceId']] ?? null;
+            if ($entity !== null) {
+                $entityIds[$row['entityKind']][(int)$entity['target_id']] = true;
+            }
+        }
+        $present = [];
+        $stored = [];
+        foreach ($entityIds as $entityKind => $set) {
+            $ids = array_keys($set);
+            $present[$entityKind] = $this->finance->importCustomFieldEntities(
+                $spaceId, self::MODULE, (string)$entityKind, $ids);
+            $stored[$entityKind] = $this->finance->importCustomFieldValues(
+                $spaceId, self::MODULE, (string)$entityKind, $ids);
+        }
+        foreach ($values as $row) {
+            $sourceId = $row['sourceId'];
+            $entityKind = $row['entityKind'];
+            $prior = $existing['customValue'][$sourceId] ?? null;
+            $status = $prior === null ? 'new'
+                : ($prior['payload_hash'] === self::rowHash($row) ? 'unchanged' : 'conflict');
+            $reasons = [];
+            if ($prior !== null && $status === 'conflict') {
+                $reasons[] = 'source_record_changed';
+            }
+            $entity = $existing[self::CUSTOM_ENTITIES[$entityKind]][$row['entitySourceId']] ?? null;
+            $mapped = $existing['customField'][$row['definitionSourceId']] ?? null;
+            if ($entity === null) {
+                $reasons[] = 'custom_field_entity_not_imported';
+            } elseif (!isset($present[$entityKind][(int)$entity['target_id']])) {
+                $reasons[] = 'custom_field_entity_target_missing';
+            }
+            if ($mapped === null) {
+                $reasons[] = 'custom_field_definition_not_imported';
+            } else {
+                $definition = $byId[$entityKind][(int)$mapped['target_id']] ?? null;
+                if ($definition === null) {
+                    $reasons[] = 'custom_field_definition_target_missing';
+                } elseif ($definition['type'] !== $row['type']) {
+                    $reasons[] = 'custom_field_value_type_mismatch';
+                } elseif ($definition['active'] !== true) {
+                    $reasons[] = 'custom_field_definition_inactive';
+                } elseif (!CustomFieldService::acceptsExactly($definition['type'],
+                    $definition['options'], $row['value'])) {
+                    $reasons[] = 'invalid_custom_field_value';
+                } elseif ($prior === null && $entity !== null
+                    && isset($present[$entityKind][(int)$entity['target_id']])) {
+                    $current = $stored[$entityKind][(int)$entity['target_id']][(string)$definition['id']] ?? null;
+                    if ($current !== null && $current !== $row['value']) {
+                        $reasons[] = 'custom_field_value_conflict';
+                    }
+                }
+            }
+            foreach (array_unique($reasons) as $reason) {
+                $issues[] = ['kind' => 'customValue', 'sourceId' => $sourceId, 'reason' => $reason];
+            }
+            if ($reasons !== []) {
+                $status = 'conflict';
+            }
+            ++$counts[$status];
+            $records[] = ['kind' => 'customValue', 'sourceId' => $sourceId, 'status' => $status];
         }
     }
 
@@ -2493,6 +2829,8 @@ final class ImportService {
             ++$counts[$status];
             $records[] = ['kind' => 'taxRule', 'sourceId' => $sourceId, 'status' => $status];
         }
+
+        $this->inspectCustomFields($spaceId, $batch, $existing, $issues, $records, $counts);
 
         // Purchase bills and sales invoices share one evidence contract; sales
         // reasons carry the "invoice_" prefix instead of "bill_".

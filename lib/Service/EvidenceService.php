@@ -449,6 +449,78 @@ final class EvidenceService {
             'results' => $results];
     }
 
+    /**
+     * Record the durable neutral source identity (a one-way digest, never a path or name) of an
+     * evidence reference created from a confirmed attachment relationship. It fills only an empty
+     * `source_origin` of an active reference of this workspace and never rewrites one; an origin
+     * already held by another reference of the workspace (unique key) is left as is. Returns
+     * whether the origin is now recorded for this reference.
+     */
+    public function recordSourceOrigin(int $spaceId, string $evidenceId, string $sourceOrigin): bool {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        if (preg_match('/^o[0-9a-f]{64}$/D', $sourceOrigin) !== 1
+            || preg_match(self::TOKEN, $evidenceId) !== 1) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        $row = $this->find($spaceId, $evidenceId);
+        if ($row === null) {
+            return false;
+        }
+        if (($row['source_origin'] ?? null) === $sourceOrigin) {
+            return true;
+        }
+        if (($row['source_origin'] ?? null) !== null) {
+            return false;
+        }
+        try {
+            $q = $this->db->getQueryBuilder();
+            $q->update('lf_evidence')
+                ->set('source_origin', $q->createNamedParameter($sourceOrigin))
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+                ->andWhere($q->expr()->isNull('source_origin'));
+            $q->executeStatement();
+        } catch (\OCP\DB\Exception $e) {
+            if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                return false;
+            }
+            throw $e;
+        }
+        return true;
+    }
+
+    /**
+     * Read-only live observation of explicit file IDs for the neutral attachment preview. It
+     * requires evidence.link on the workspace and native read access per file, never lists
+     * native versions (no metadata write) and returns no name, path or byte. A file the actor
+     * cannot resolve, read or download is `missing`; an object beyond MAX_BYTES is `too_large`.
+     *
+     * @param list<int> $fileIds
+     * @return array{workspaceRevision:string,files:array<int,array{status:string,size:?int,sha256:?string,expectedRevision:?string}>}
+     */
+    public function observeFiles(int $spaceId, array $fileIds): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        $files = [];
+        foreach (array_values(array_unique($fileIds)) as $fileId) {
+            $out = ['status' => 'missing', 'size' => null, 'sha256' => null, 'expectedRevision' => null];
+            $node = $fileId < 1 ? null : $this->file($uid, $fileId);
+            if ($node !== null) {
+                [$versionId, $sha256] = $this->observe($uid, $node, false, false);
+                if ($versionId === null || $sha256 === null) {
+                    $out['status'] = $this->overLimit ? 'too_large' : 'missing';
+                } elseif ($this->downloadGrant($node) !== null) {
+                    $out = ['status' => 'ok', 'size' => (int)$node->getSize(), 'sha256' => $sha256,
+                        'expectedRevision' => $versionId . ':' . $sha256];
+                }
+            }
+            $files[$fileId] = $out;
+        }
+        // The workspace grant is checked again after the storage work; the revision binds the role.
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        return ['workspaceRevision' => $this->workspaceRevision($spaceId, $role), 'files' => $files];
+    }
+
     /** True when the live file resolves and its base identity differs from the approved one. */
     private function liveBaseChanged(string $uid, int $fileId, string $expectedRevision): bool {
         $pos = strpos($expectedRevision, ':');

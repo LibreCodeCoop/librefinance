@@ -337,6 +337,84 @@ final class ImportServiceTest extends TestCase {
             self::sale(['sourceId' => 'sale-2'])]);
     }
 
+    /** @return array<string,mixed> */
+    private static function definition(array $over = []): array {
+        return [...['sourceId' => 'def-1', 'key' => 'region', 'label' => 'Region', 'type' => 'select',
+            'entityKind' => 'contact', 'required' => false, 'options' => ['north', 'south']], ...$over];
+    }
+
+    /** @return array<string,mixed> */
+    private static function customValue(array $over = []): array {
+        return [...['sourceId' => 'val-1', 'entityKind' => 'contact', 'entitySourceId' => 'c1',
+            'definitionSourceId' => 'def-1', 'type' => 'select', 'value' => 'north'], ...$over];
+    }
+
+    public function testCustomDefinitionKeepsKeyTypeOptionsAndRequiredFlagExactly(): void {
+        $rows = $this->call('normalizeCustomDefinitions', [self::definition(),
+            self::definition(['sourceId' => 'def-2', 'key' => 'score', 'type' => 'number',
+                'options' => [], 'required' => true, 'entityKind' => 'item'])]);
+        self::assertSame(self::definition(), $rows[0]);
+        self::assertSame('number', $rows[1]['type']);
+        self::assertTrue($rows[1]['required']);
+        self::assertSame([], $rows[1]['options']);
+        self::assertSame('item', $rows[1]['entityKind']);
+    }
+
+    public function testCustomDefinitionRejectsUnsupportedTypeEntityAndInexactText(): void {
+        foreach ([['type' => 'currency'], ['entityKind' => 'company'], ['entityKind' => 'journal'],
+            ['key' => 'Region'], ['key' => ' region'], ['label' => ' Region '], ['unexpected' => 1],
+            ['required' => 1], ['options' => ['north', 'north']], ['options' => []],
+            ['type' => 'text', 'options' => ['x']], ['sourceId' => 'bad id']] as $bad) {
+            try {
+                $this->call('normalizeCustomDefinitions', [self::definition($bad)]);
+                self::fail('Expected rejection of ' . json_encode($bad));
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_custom_field', $e->getMessage());
+            }
+        }
+        $this->expectExceptionMessage('duplicate_import_custom_field');
+        $this->call('normalizeCustomDefinitions', [self::definition(),
+            self::definition(['sourceId' => 'def-2'])]);
+    }
+
+    public function testCustomValueKeepsExactStringsAndBooleans(): void {
+        $rows = $this->call('normalizeCustomValues', [self::customValue(),
+            self::customValue(['sourceId' => 'val-2', 'definitionSourceId' => 'def-2', 'type' => 'number',
+                'value' => '10.50']),
+            self::customValue(['sourceId' => 'val-3', 'definitionSourceId' => 'def-3', 'type' => 'boolean',
+                'value' => false, 'entityKind' => 'invoice'])]);
+        self::assertSame('north', $rows[0]['value']);
+        self::assertSame('10.50', $rows[1]['value']);
+        self::assertFalse($rows[2]['value']);
+        self::assertSame('invoice', $rows[2]['entityKind']);
+    }
+
+    public function testCustomValueRejectsCoercibleOrMalformedValues(): void {
+        foreach ([['value' => 10.5, 'type' => 'number'], ['value' => 1, 'type' => 'integer'],
+            ['value' => 'true', 'type' => 'boolean'], ['value' => true, 'type' => 'text'],
+            ['value' => ''], ['entityKind' => 'company'], ['type' => 'currency'],
+            ['entitySourceId' => 'bad id'], ['unexpected' => 1]] as $bad) {
+            try {
+                $this->call('normalizeCustomValues', [self::customValue($bad)]);
+                self::fail('Expected rejection of ' . json_encode($bad));
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_custom_value', $e->getMessage());
+            }
+        }
+        $this->expectExceptionMessage('duplicate_import_custom_value');
+        $this->call('normalizeCustomValues', [self::customValue(), self::customValue(['sourceId' => 'val-2'])]);
+    }
+
+    public function testDefinitionIdentityComparesTypeOptionsAndRequiredFlagOnly(): void {
+        $destination = ['id' => 7, 'key' => 'region', 'type' => 'select', 'required' => false,
+            'active' => true, 'options' => ['north', 'south']];
+        self::assertTrue($this->call('sameDefinition', $destination, self::definition(['label' => 'Other label'])));
+        foreach ([['type' => 'text', 'options' => []], ['options' => ['north']], ['required' => true]] as $diff) {
+            self::assertFalse($this->call('sameDefinition', $destination, self::definition($diff)));
+        }
+        self::assertFalse($this->call('sameDefinition', ['active' => false] + $destination, self::definition()));
+    }
+
     /** @return string Wire JSON of a one-contact synthetic neutral bundle. */
     private static function neutralBundle(bool $withLayout): string {
         $wire = static fn(mixed $v): string => json_encode($v, JSON_THROW_ON_ERROR

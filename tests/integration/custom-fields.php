@@ -91,6 +91,12 @@ $t->check('viewer cannot overwrite typed company values', $b, 'PUT', $company . 
     [...$minimal, 'customFields' => [(string)$fieldId => 'stolen']], 403);
 $t->check('viewer cannot rename custom field', $b, 'PUT', $defs . '/' . $fieldId,
     ['label' => 'No'], 403);
+// Entity-kind definitions are the destination of the neutral import (#442): the same permissions
+// apply to the import preview and apply, because the import reuses these capabilities.
+$contactDefs = $base . '/custom-fields/contact';
+$t->check('viewer can inspect contact field metadata', $b, 'GET', $contactDefs, null, 200);
+$t->check('viewer cannot register a contact custom field', $b, 'POST', $contactDefs,
+    ['key' => 'imported_note', 'label' => 'No', 'type' => 'text'], 403);
 $t->check('revoke readonly access', $a, 'DELETE', $base . '/members/' . $b, null, 200);
 $t->check('revoked viewer blocked immediately', $b, 'GET', $defs, null, 404);
 $t->finish();

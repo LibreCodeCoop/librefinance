@@ -71,6 +71,19 @@ os erros 401, 403, 404, 409 e 422 no PHPDoc. As rotas constam em
 `tests/ci/routes-expected.json`; `tests/openapi/native-pilot.mjs` valida o contrato e
 inclui a verificação negativa deliberada de uma especificação desatualizada. Os
 três arquivos oficiais são regenerados apenas pelo nextcloud/openapi-extractor.
+Os campos personalizados neutros (#442) também não adicionam rotas nem tipos:
+as definições e os valores usam `records` (mapa genérico por recurso) e os
+diagnósticos tipados da revisão, e as rotas
+`/api/spaces/{spaceId}/custom-fields/{entityKind}` mantêm as respostas de
+capacidade 403; `tests/openapi/native-pilot.mjs` verifica ambos com uma
+verificação negativa deliberada de especificação desatualizada.
+Os anexos neutros (#443) são as operações tipadas `ImportController::attachmentsPlan` e
+`attachmentsLink` (`POST /api/spaces/{spaceId}/neutral-import/{attachments-plan,attachments-link}`),
+com os tipos `LibreFinanceNeutralAttachmentsPlan` e `LibreFinanceNeutralAttachmentsLinked`
+(entradas `LibreFinanceNeutralAttachmentEntry` com os estados `verified`, `missing`, `mismatch`
+e `unsupported`) em `lib/ResponseDefinitions.php` e os erros 401, 403, 404, 409 e 422 no PHPDoc.
+As rotas constam em `tests/ci/routes-expected.json` e o contrato em `tests/openapi/native-pilot.mjs`
+(com a verificação negativa deliberada preservada); os arquivos oficiais não são editados à mão.
 As faturas de venda neutras (#400) não adicionam rotas nem tipos: `records` e
 `controls` de `LibreFinanceNeutralImportReview` são mapas genéricos que passam a
 incluir `invoices`, `invoice_lines`, `invoices_total` e `invoices_outstanding`, e

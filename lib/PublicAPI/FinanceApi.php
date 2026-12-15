@@ -387,6 +387,114 @@ class FinanceApi {
         }
     }
 
+    /** Import-mapped custom-field entity kinds: kind => [table, invoice kind or null]. */
+    private const IMPORT_CUSTOM_ENTITIES = [
+        'contact' => ['lf_contacts', null], 'item' => ['lf_items', null],
+        'bill' => ['lfi_invoices', 'bill'], 'invoice' => ['lfi_invoices', 'invoice'],
+    ];
+
+    private function customFields(): \OCA\LibreFinance\Service\CustomFieldService {
+        return \OCP\Server::get(\OCA\LibreFinance\Service\CustomFieldService::class);
+    }
+
+    /**
+     * Existing definitions (including inactive ones) of one entity kind, for a
+     * conflict-safe import comparison. Needs imports.read AND custom_fields.manage.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function importCustomFieldDefinitions(int $spaceId, string $moduleId,
+        string $entityKind): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        return $this->customFields()->definitionsForImport($spaceId, $entityKind);
+    }
+
+    /**
+     * Stored custom values of mapped entities, keyed [entityId][fieldId].
+     *
+     * @param list<int> $entityIds
+     * @return array<int,array<string,mixed>>
+     */
+    public function importCustomFieldValues(int $spaceId, string $moduleId, string $entityKind,
+        array $entityIds): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        return $this->customFields()->valuesForImport($spaceId, $entityKind, $entityIds);
+    }
+
+    /**
+     * Which of the mapped entity IDs still exist in this workspace (an entity the
+     * mapping points at may have been deleted). With no IDs: whether any entity of
+     * the kind exists, as ID 0 => true.
+     *
+     * @param list<int> $ids
+     * @return array<int,bool>
+     */
+    public function importCustomFieldEntities(int $spaceId, string $moduleId, string $entityKind,
+        array $ids = []): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        if (!isset(self::IMPORT_CUSTOM_ENTITIES[$entityKind])) {
+            return [];
+        }
+        [$table, $invoiceKind] = self::IMPORT_CUSTOM_ENTITIES[$entityKind];
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        if ($invoiceKind !== null) {
+            $q->andWhere($q->expr()->eq('kind', $q->createNamedParameter($invoiceKind)));
+        }
+        if ($ids !== []) {
+            $q->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        } else {
+            $q->setMaxResults(1);
+        }
+        $found = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $found[$ids === [] ? 0 : (int)$row['id']] = true;
+        }
+        return $found;
+    }
+
+    /**
+     * Creates one definition through the native Field Studio rules (key, type, options,
+     * required and the per-entity limit). A key or limit race is an import conflict.
+     *
+     * @param list<string> $options
+     * @return array<string,mixed>
+     */
+    public function importCustomField(int $spaceId, string $moduleId, string $key,
+        string $label, string $type, bool $required, array $options, string $entityKind): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            return $this->customFields()->create($spaceId, $key, $label, $type, $required,
+                $options, $entityKind);
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['custom_field_key_conflict', 'custom_field_limit'], true)) {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Writes one typed value, never over a different existing value, and returns the
+     * value row ID. The entity must exist in this workspace.
+     */
+    public function importCustomValue(int $spaceId, string $moduleId, string $entityKind,
+        int $entityId, int $fieldId, mixed $value): int {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        if (($this->importCustomFieldEntities($spaceId, $moduleId, $entityKind, [$entityId])[$entityId] ?? false) !== true) {
+            throw new DomainException('import_conflict');
+        }
+        try {
+            return $this->customFields()->importValue($spaceId, $entityKind, $entityId, $fieldId, $value);
+        } catch (DomainException $e) {
+            if ($e->getMessage() === 'custom_field_value_conflict') {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
     /**
      * Read-only preflight of a historical purchase bill: the blocking reason or
      * null. Reports an unavailable invoicing capability, an invalid or already

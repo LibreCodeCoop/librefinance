@@ -40,6 +40,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceNeutralCurrencyInventory from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralEffectsPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralEffectsApplied from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralAttachmentsPlan from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralAttachmentsLinked from ResponseDefinitions
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
@@ -463,6 +465,59 @@ final class ImportController extends Controller {
         string $mappingHash, string $effectsHash, bool $confirmed = false): JSONResponse {
         return $this->respond(fn(): array => $this->neutral->effectsApply($spaceId, $bundleJson,
             $sourceWorkspaceId, $mappingHash, $effectsHash, $confirmed));
+    }
+
+    /**
+     * Read-only preview of the neutral attachment relationships against the live Nextcloud Files observation (writes nothing)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param list<array{recordId: string, fileId: int, subjectId: string}> $mappings Explicit destination Files node and subject per attachment record (at most 50)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralAttachmentsPlan, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Per-record status verified, missing, mismatch or unsupported with the preview digest and workspace revision
+     * 401: Authentication required
+     * 403: Capability imports.read or evidence.link denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The source binding conflicts
+     * 422: Invalid bundle, source workspace or mapping
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/attachments-plan')]
+    public function attachmentsPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        array $mappings = []): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->neutral->attachmentsPlan($spaceId, $bundleJson, $sourceWorkspaceId, $mappings));
+    }
+
+    /**
+     * Link only the verified attachments as Nextcloud Files evidence bound to the preview digest and workspace revision; a replay never adds a second link
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param list<array{recordId: string, fileId: int, subjectId: string}> $mappings Same explicit mappings as the preview (at most 50)
+     * @param string $digest Preview digest returned by the attachments plan
+     * @param string $workspaceRevision Workspace revision returned by the attachments plan
+     * @param bool $confirmed Deliberate confirmation, must be true
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralAttachmentsLinked, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Per-record linked or refused result; an exact replay reports linked without a second row
+     * 401: Authentication required
+     * 403: Capability imports.apply or evidence.link denied or module disabled
+     * 404: Workspace, module or file not found
+     * 409: Stale preview digest, workspace revision or file version; nothing was linked
+     * 422: Missing confirmation, invalid bundle, mapping or binding, or no verified attachment
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/attachments-link')]
+    public function attachmentsLink(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $digest, string $workspaceRevision, array $mappings = [], bool $confirmed = false): JSONResponse {
+        return $this->respond(fn(): array => $this->neutral->attachmentsLink($spaceId, $bundleJson,
+            $sourceWorkspaceId, $mappings, $digest, $workspaceRevision, $confirmed));
     }
 
     private function respond(callable $work): JSONResponse {

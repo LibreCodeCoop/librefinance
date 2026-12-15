@@ -159,6 +159,50 @@ source row, a number or origin identity already owned by another document is a
 conflict (409). Bill, lines, payable, origin identity, status evidence and the
 `lfm_records` mapping commit in one transaction or not at all.
 
+### Custom-field definitions and values (`customFieldDefinitions`, `customFieldValues`)
+
+Two OPTIONAL neutral layouts (`custom_field_definitions`, `custom_field_values`,
+layouts `librefinance.neutral.custom_field_definition.v1` and
+`...custom_field_value.v1`) travel through the same confirmed review, plan and
+apply batches. A bundle without them keeps its mapping hash, coverage and
+batches unchanged. They are mapped after every entity they reference, in two
+batches of their own: definitions first, then values (a value resolves its
+entity and its definition only through already applied durable mappings).
+
+| Source (neutral) | Normalized row / destination |
+| --- | --- |
+| definition `key`, `label`, `field_type`, `entity_kind`, `required`, `options` | `customFieldDefinitions[]` (`sourceId` = record id) -> `lf_custom_fields` through `CustomFieldService::create` (native key, type, options and the 30-per-entity limit) |
+| value `entity_kind`, `entity_id`, `definition_key`, `value` | `customFieldValues[]` (`entitySourceId`, `definitionSourceId`, `type`, `value`) -> `lf_custom_values` |
+| source identity | `lfm_records` kinds `customField` / `customValue` (the existing table and unique key; no migration, no new column) |
+
+Exactness: a value is an exact string (a `number`/`integer` keeps its decimal
+text, e.g. `10.50`; a `boolean` is exactly `true` or `false` and becomes a
+boolean). It is never trimmed, rounded, coerced or defaulted; a value the native
+validator would change is withheld (`unqualified_field`). The definition
+fingerprint is the `lfm_records.payload_hash` of the normalized row.
+
+Supported entity kinds are the ones with a durable source mapping: `contact`,
+`item`, `bill` and `invoice`. Distinct review diagnostics (each withholds only
+its record): `custom_field_type_unsupported`, `custom_field_entity_unsupported`
+(`company`, `journal`), `custom_field_entity_unmapped`,
+`custom_field_definition_unmapped`, `custom_field_required_interaction` (a
+required definition while entities of that kind are imported without a value),
+`custom_field_limit` (more than 30 definitions of one entity kind),
+`duplicate_destination_key` and `layout_unqualified` (`layout_missing`).
+
+Plan reasons: `custom_field_definition_conflict` (same entity kind and key with a
+different type, options or required flag, or an inactive definition),
+`custom_field_value_conflict` (the entity already holds a different value),
+`custom_field_limit`, `required_custom_field_existing_entities`,
+`custom_field_entity_not_imported` and `custom_field_definition_not_imported`
+(`missing_relation`), `custom_field_value_type_mismatch`,
+`invalid_custom_field_value`. Conflicts are reported and NEVER overwritten: an
+identical existing definition or value is adopted (mapped, not changed), a
+different one blocks the plan (`import_conflict`, 409). Replay is idempotent and
+an interrupted run resumes at `nextOffset`. Permissions: preview needs
+`imports.read` plus `custom_fields.manage`, apply needs `imports.apply` plus
+`custom_fields.manage`. No new native field type and no financial posting.
+
 ### Historical sales invoices (`salesInvoices`, record kind `salesInvoice`)
 
 The optional `salesInvoices` list of `librefinance.normalized.v1` reuses the
@@ -754,6 +798,27 @@ sorted and paged by `offset` (at most 500 per page) with `total`, `returned`, `n
 `truncated`; `inventoryHash` is stable across repeated reviews. Limitation: staged captures are
 inventoried only through the batches of the verified neutral bundle mapping; no standalone
 staged-capture source is read. No conversion, revaluation or foreign-currency posting occurs.
+
+### Attachment relationships (`attachments`, #443)
+
+Layout `librefinance.neutral.attachment.v1` (kind `source_only`, state `active`) is a neutral
+relationship, never a file: `origin_id` (the record ID, up to 80 characters, is the durable source
+identity), `subject_type` (`bill` or `invoice`, which must name the resource of the single
+`subject` reference to `bills` or `invoices`), `role` (`original` or `derivative`), `size` (integer
+from 0 to 16777216, `EvidenceService::MAX_BYTES`) and `sha256` (64 lowercase hexadecimal
+characters). The validator rejects unsupported, malformed and duplicate relationships (the same
+subject, role and hash repeated is `duplicate_attachment`); `documents` stays unsupported.
+
+`attachments-plan` (read-only) takes explicit `mappings` (`recordId`, `fileId`, `subjectId`) and
+reports each record as `verified` (size and SHA-256 equal the live `EvidenceService` observation),
+`missing` (no mapping, or the Files node is absent or unreadable by the acting user),
+`mismatch` (size or SHA-256 differ) or `unsupported` (unqualified record, `derivative` role or a file
+beyond the limit). `attachments-link` requires `confirmed`, the plan `digest` and the
+`workspaceRevision`, recomputes the plan, and links only `verified` entries through
+`EvidenceService::confirm` (expected revision, approved workspace, idempotent duplicates). A stale
+digest, workspace revision or file version answers 409 and writes nothing; a replay reports
+`linked` without a second `lf_evidence` row. No byte is extracted, no file is uploaded and no
+financial effect is created.
 
 Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of
 bank-flagged accounts up to the inclusive cutoff day, in the functional currency only (mixed
