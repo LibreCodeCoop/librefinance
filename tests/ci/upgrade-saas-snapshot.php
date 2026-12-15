@@ -406,8 +406,20 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         public function advance($step = 1, $description = ''): void {}
         public function finishProgress(): void {}
     };
+    // The migration looks tables up by their UNPREFIXED name, as in production. Use the pinned
+    // Nextcloud SchemaWrapper (see tests/integration/account-deletion.php) over the real connection
+    // and prove the unprefixed table is visible, so the re-run cannot pass by finding nothing.
+    $migrationWrapper = new \OC\DB\SchemaWrapper(\OC::$server->get(\OC\DB\Connection::class));
+    if (!$migrationWrapper->hasTable('lfi_bill_origins')) {
+        throw new RuntimeException('Unprefixed lfi_bill_origins is not visible to the migration schema');
+    }
+    foreach (['source_number', 'source_notes', 'source_order_reference'] as $column) {
+        if (!$migrationWrapper->getTable('lfi_bill_origins')->hasColumn($column)) {
+            throw new RuntimeException('Migration schema lacks evidence column: ' . $column);
+        }
+    }
     $rerun = (new \OCA\LibreFinance\Migration\Version005000Date20261214025248())
-        ->changeSchema($output, static fn() => $db->createSchema(), []);
+        ->changeSchema($output, static fn() => $migrationWrapper, []);
     if ($rerun !== null) throw new RuntimeException('Evidence migration is not idempotent on re-run');
     $qb = $db->getQueryBuilder();
     $row = $qb->select('source_status', 'source_reference', 'source_total_minor', 'outstanding_minor',

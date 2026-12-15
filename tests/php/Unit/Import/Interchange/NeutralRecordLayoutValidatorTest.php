@@ -268,6 +268,10 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $r['A']['bills'][0]['fields']->order_reference_verified = true;
         self::assertSame(['field_invalid:order_reference_verified'],
             self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        // An explicit false without a reference qualifies (control).
+        $r = self::resources();
+        $r['A']['bills'][0]['fields']->order_reference_verified = false;
+        self::assertTrue(self::item(self::go($r), 'A/bills/bill-1')['qualified']);
     }
 
     public function testInvoiceLayoutAcceptsTheSameSourceEvidenceFields(): void {

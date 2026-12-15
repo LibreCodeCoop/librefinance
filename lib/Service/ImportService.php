@@ -37,10 +37,10 @@ final class ImportService {
             'statutoryCalculationCertification'],
         // Never carried by the bill apply path; also listed per record when the
         // export names them in unmappedFields. Payments are never executed.
-        'bill' => ['attachments', 'customFields', 'recurrence', 'notes', 'history',
+        'bill' => ['attachments', 'customFields', 'recurrence', 'history',
             'paymentTransactions', 'fiscalDocument', 'fractionalQuantity'],
         // Same contract for sales: no payment, settlement, fiscal re-issuance or collection.
-        'salesInvoice' => ['attachments', 'customFields', 'recurrence', 'notes', 'history',
+        'salesInvoice' => ['attachments', 'customFields', 'recurrence', 'history',
             'paymentTransactions', 'fiscalDocument', 'fractionalQuantity',
             'collectionActions'],
     ];

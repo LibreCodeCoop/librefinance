@@ -150,7 +150,7 @@ canonical `accounts` and `items` layouts require an explicit boolean `enabled`
 supported resource as `verified`, including those of an unavailable collection
 (mapped 0, withheld equal to verified). Fields the exporter could not map are
 listed per bill in `unmappedFields` and shown in the plan; the unsupported
-source fields (`attachments`, `customFields`, `recurrence`, `notes`,
+source fields (`attachments`, `customFields`, `recurrence`,
 `history`, `paymentTransactions`, `fiscalDocument`) are reported by `coverage`.
 
 Later payment: a partial bill is settled only through the native invoice
@@ -217,7 +217,7 @@ or journal; it cannot be allocated again. `paid` with any other `paidMinor` is
 `invoice_payment_inconsistent`. Purchase bills use the same paid-evidence rule.
 
 Unresolved evidence: fractional quantities, attachments, custom
-fields, recurrence, notes, history, payment transactions, fiscal documents and
+fields, recurrence, history, payment transactions, fiscal documents and
 collection actions are not carried (`coverage` reports them). The Akaunting REST
 bundle converter and source adapter still declare `invoices` as empty-only; a
 sales export reaches this importer through the neutral `salesInvoices` list,
