@@ -242,6 +242,43 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         self::assertContains('currency_inconsistent', self::item(self::go($r), 'A/bills/bill-1')['reasons']);
     }
 
+    public function testBillSourceEvidenceIsOptionalExactAndBounded(): void {
+        // Legacy bills without the evidence fields keep qualifying.
+        self::assertTrue(self::item(self::go(self::resources()), 'A/bills/bill-1')['qualified']);
+        $r = self::resources();
+        $f = $r['A']['bills'][0]['fields'];
+        $f->source_number = 'nf-0001/2023';
+        $f->notes = '<b>Original</b> "note" & more';
+        $f->order_reference = 'PO-7788';
+        $f->order_reference_verified = true;
+        self::assertTrue(self::item(self::go($r), 'A/bills/bill-1')['qualified']);
+        foreach (['source_number' => 81, 'notes' => 1001, 'order_reference' => 81] as $field => $length) {
+            $r = self::resources();
+            $r['A']['bills'][0]['fields']->{$field} = str_repeat('x', $length);
+            self::assertSame(['field_invalid:' . $field], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        }
+        // No trimming: padded text and control characters are unqualified, never normalized.
+        $r = self::resources();
+        $r['A']['bills'][0]['fields']->source_number = ' padded';
+        $r['A']['bills'][0]['fields']->notes = "line\nbreak";
+        self::assertSame(['field_invalid:notes', 'field_invalid:source_number'],
+            self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        // A verification mark without an order reference is contradictory.
+        $r = self::resources();
+        $r['A']['bills'][0]['fields']->order_reference_verified = true;
+        self::assertSame(['field_invalid:order_reference_verified'],
+            self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+    }
+
+    public function testInvoiceLayoutAcceptsTheSameSourceEvidenceFields(): void {
+        $fields = NeutralRecordLayout::all()['invoices']['fields'];
+        foreach (['source_number', 'notes', 'order_reference', 'order_reference_verified'] as $name) {
+            self::assertArrayHasKey($name, $fields);
+            self::assertFalse($fields[$name]['required']);
+            self::assertArrayHasKey($name, NeutralRecordLayout::all()['bills']['fields']);
+        }
+    }
+
     public function testInclusiveWithholdingTaxRuleIsUnqualified(): void {
         $r = self::resources();
         $r['A']['tax_rules'][0]['fields']->tax_kind = 'withholding';

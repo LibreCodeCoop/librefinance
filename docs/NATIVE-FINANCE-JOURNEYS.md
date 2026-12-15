@@ -5,6 +5,16 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Native financial journeys: audit and proposed wireframes
 
+### Party identity at issue
+
+Confirming a sale or purchase records, in the same transaction, the customer or
+supplier identity as it was at that moment (name, kind, tax ID, email and contact
+profile) with the stable contact reference. The invoice detail shows it as
+"Party identity at issue", separate from the live contact: later edits or
+archiving of the contact do not change it. Documents issued earlier, drafts and
+historical imports show "Unknown" and are never filled from the current contact.
+No amount, status, fiscal document or ledger entry is affected.
+
 ### Member capital and reserve
 
 In Reports, "Member capital and reserve" shows, for a competence year and an

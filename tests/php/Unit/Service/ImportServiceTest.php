@@ -159,6 +159,39 @@ final class ImportServiceTest extends TestCase {
         self::assertSame(['vat-1'], $rows[0]['lines'][0]['taxRuleSourceIds']);
         self::assertSame(2, $rows[0]['lines'][0]['quantity']);
     }
+    public function testBillSourceEvidenceIsKeptExactAndLegacyRowsKeepTheirShape(): void {
+        $legacy = $this->call('normalizeBills', [self::bill()]);
+        foreach (['sourceNumber', 'notes', 'orderReference'] as $key) {
+            self::assertArrayNotHasKey($key, $legacy[0], 'a legacy row keeps its previous shape and payload hash');
+        }
+        $markup = '<img src=x onerror=alert(1)> & "q"';
+        $rows = $this->call('normalizeBills', [self::bill(['sourceNumber' => ' nf-0042/a ',
+            'notes' => $markup, 'orderReference' => 'po-9'])]);
+        self::assertSame('HB-1', $rows[0]['number'], 'the native number is never rewritten');
+        self::assertSame(' nf-0042/a ', $rows[0]['sourceNumber']);
+        self::assertSame($markup, $rows[0]['notes']);
+        self::assertSame('po-9', $rows[0]['orderReference']);
+        $sales = $this->call('normalizeSalesInvoices', [(function (): array {
+            $row = self::bill(['sourceNumber' => 'S-1']);
+            $row['customerSourceId'] = $row['supplierSourceId'];
+            unset($row['supplierSourceId']);
+            return $row;
+        })()]);
+        self::assertSame('S-1', $sales[0]['sourceNumber']);
+    }
+
+    public function testBillSourceEvidenceRejectsOversizedEmptyOrControlText(): void {
+        foreach ([['sourceNumber' => str_repeat('x', 81)], ['notes' => str_repeat('x', 1001)],
+            ['orderReference' => str_repeat('x', 81)], ['sourceNumber' => ''],
+            ['notes' => "a\x00b"], ['orderReference' => 5]] as $bad) {
+            try {
+                $this->call('normalizeBills', [self::bill($bad)]);
+                self::fail('Expected rejection');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_bill', $e->getMessage());
+            }
+        }
+    }
 
     public function testHistoricalDocumentNumbersKeepInternalSpacesAndRejectControls(): void {
         $rows = $this->call('normalizeBills', [self::bill(['number' => ' Receipt 2026 / 12 '])]);

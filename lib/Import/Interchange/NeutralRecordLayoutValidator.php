@@ -180,6 +180,10 @@ final class NeutralRecordLayoutValidator {
         if (($values['tax_kind'] ?? null) === 'withholding' && ($values['inclusive'] ?? null) === true) {
             $reasons[] = 'field_invalid:inclusive';
         }
+        // A verification mark without the order reference it vouches for is contradictory.
+        if (isset($values['order_reference_verified']) && !isset($values['order_reference'])) {
+            $reasons[] = 'field_invalid:order_reference_verified';
+        }
         // Money: exact minor units, one currency and scale per record.
         $rows = [];
         foreach ($record['money'] as $m) $rows[$m['role']] = $m;

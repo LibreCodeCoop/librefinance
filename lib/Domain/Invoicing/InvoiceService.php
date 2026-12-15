@@ -357,7 +357,29 @@ final class InvoiceService {
             :max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId),
-            'cancellation'=>$cast['status']===self::CANCELLED?$this->cancellationEvidence($spaceId,$invoiceId):null];
+            'cancellation'=>$cast['status']===self::CANCELLED?$this->cancellationEvidence($spaceId,$invoiceId):null,
+            'sourceEvidence'=>$this->sourceEvidence($spaceId,$invoiceId)];
+    }
+
+    /**
+     * Read-only original-document evidence of an imported document; null when the
+     * document was not imported. Legacy rows read missing columns as null.
+     *
+     * @return array{number:?string,notes:?string,orderReference:?string,status:string,reference:?string}|null
+     */
+    private function sourceEvidence(int $spaceId,int $invoiceId):?array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('source_status','source_reference','source_number','source_notes','source_order_reference')
+            ->from('lfi_bill_origins')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        $row=$q->executeQuery()->fetchAssociative();
+        if($row===false){return null;}
+        return ['number'=>$row['source_number']!==null?(string)$row['source_number']:null,
+            'notes'=>$row['source_notes']!==null?(string)$row['source_notes']:null,
+            'orderReference'=>$row['source_order_reference']!==null?(string)$row['source_order_reference']:null,
+            'status'=>(string)$row['source_status'],
+            'reference'=>$row['source_reference']!==null?(string)$row['source_reference']:null];
     }
 
     /**
@@ -898,10 +920,11 @@ final class InvoiceService {
     public function importHistoricalBill(int $spaceId,string $number,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
-        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
+        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor,
+        array $sourceEvidence=[]):array {
         return $this->importHistorical('bill',$spaceId,$number,$contactId,$issueOn,$dueOn,
             $lines,$country,$region,$sourceNamespace,$sourceCompany,$sourceRecordId,
-            $sourceStatus,$sourceReference,$expected,$paidMinor);
+            $sourceStatus,$sourceReference,$expected,$paidMinor,$sourceEvidence);
     }
 
     /**
@@ -918,18 +941,30 @@ final class InvoiceService {
     public function importHistoricalInvoice(int $spaceId,string $number,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
-        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
+        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor,
+        array $sourceEvidence=[]):array {
         return $this->importHistorical('invoice',$spaceId,$number,$contactId,$issueOn,$dueOn,
             $lines,$country,$region,$sourceNamespace,$sourceCompany,$sourceRecordId,
-            $sourceStatus,$sourceReference,$expected,$paidMinor);
+            $sourceStatus,$sourceReference,$expected,$paidMinor,$sourceEvidence);
     }
 
     /** @return array<string,mixed> */
     private function importHistorical(string $kind,int $spaceId,string $number,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
-        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
+        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor,
+        array $sourceEvidence=[]):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        // Exact canonical text: no trimming or case-folding; the native number is untouched.
+        $evidence=[];
+        foreach(['number'=>80,'notes'=>1000,'orderReference'=>80] as $key=>$limit){
+            $value=$sourceEvidence[$key]??null;
+            if($value!==null && (!is_string($value)||$value===''||mb_strlen($value)>$limit
+                ||preg_match('/[\x00-\x1F\x7F]/',$value)===1||preg_match('//u',$value)!==1)){
+                throw new DomainException('invalid_source_evidence');
+            }
+            $evidence[$key]=$value;
+        }
         $totalMinor=(int)$expected['totalMinor'];
         foreach($lines as $line){
             if(is_array($line) && array_key_exists('recordedWithholdings',$line)
@@ -961,7 +996,7 @@ final class InvoiceService {
             $this->origins->record($spaceId,$invoiceId,$sourceNamespace,$sourceCompany,
                 $kind,$sourceRecordId);
             $outstanding=$totalMinor-$paidMinor;
-            $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null);
+            $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null,false);
             if($paidEvidence){
                 // Evidence-only paid state: paid_minor stays 0 (no allocation exists);
                 // the historical evidence row below carries the full amount.
@@ -982,6 +1017,8 @@ final class InvoiceService {
             $this->insert('lfi_bill_origins',[
                 'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'obligation_id'=>$obligationId,
                 'source_status'=>$sourceStatus,'source_reference'=>$sourceReference,
+                'source_number'=>$evidence['number'],'source_notes'=>$evidence['notes'],
+                'source_order_reference'=>$evidence['orderReference'],
                 'source_total_minor'=>$totalMinor,'source_paid_minor'=>$paidMinor,
                 'outstanding_minor'=>$outstanding,'created_by'=>$this->uid(),
                 'created_at'=>time(),
@@ -1002,7 +1039,7 @@ final class InvoiceService {
      * rejected as a concurrent change. Omitting it keeps the legacy behavior.
      */
     public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null,
-        ?int $historicalOutstandingMinor=null):array {
+        ?int $historicalOutstandingMinor=null,bool $captureParty=true):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.issue');
         $this->db->beginTransaction();
         try{
@@ -1017,6 +1054,8 @@ final class InvoiceService {
             }
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
+            // Historical imports never invent a verified issue-time identity.
+            if($captureParty){$this->capturePartySnapshot($spaceId,$invoiceId,$inv);}
             // The commercial document and its payable/receivable become
             // visible together, or neither becomes visible after a rollback.
             $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv,$historicalOutstandingMinor);
@@ -1026,6 +1065,86 @@ final class InvoiceService {
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
         }
+    }
+
+    /**
+     * Append the immutable identity of the document's contact inside the open
+     * issue transaction. The row is never updated or backfilled; the unique
+     * (space, invoice) key makes a conflicting concurrent issue fail.
+     *
+     * @param array<string,mixed> $inv
+     */
+    private function capturePartySnapshot(int $spaceId,int $invoiceId,array $inv):void {
+        $contactId=(int)($inv['contact_id']??0);
+        if($contactId<=0){throw new DomainException('contact_required');}
+        $identity=$this->finance->contactIdentitySnapshot($spaceId,self::MODULE,$contactId);
+        try{
+            $this->insert('lfi_party_snapshots',[
+                'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'contact_id'=>$contactId,
+                'snapshot_version'=>(int)$identity['version'],
+                'identity'=>json_encode($identity,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
+                'content_hash'=>\OCA\LibreFinance\Service\ContactProfile::snapshotHash($identity),
+                'created_by'=>$this->uid(),'created_at'=>time(),
+            ]);
+        }catch(\OCP\DB\Exception $e){
+            if($e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION){
+                throw new DomainException('invoice_concurrent_change',previous:$e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Read-only party identity snapshot of one document, separate from the
+     * live contact. Requires invoice.read like list(); a document without a
+     * verified row (legacy, historical import) is explicitly "unknown".
+     *
+     * @return array<string,mixed>
+     */
+    public function partySnapshot(int $spaceId,int $invoiceId):array {
+        $this->finance->requireModuleCapability($spaceId,self::MODULE,'invoice.read');
+        if($invoiceId<=0||!$this->find($spaceId,$invoiceId)){
+            throw new DomainException('invoice_not_found');
+        }
+        return $this->partySnapshotsFor($spaceId,[$invoiceId])[$invoiceId];
+    }
+
+    /**
+     * Batched projection in the style of OriginIdentityService::originFor.
+     * The caller has already authorized reading the workspace documents.
+     *
+     * @param list<int> $invoiceIds
+     * @return array<int,array<string,mixed>>
+     */
+    public function partySnapshotsFor(int $spaceId,array $invoiceIds):array {
+        $result=[];
+        foreach($invoiceIds as $id){
+            $result[(int)$id]=['invoiceId'=>(int)$id,'status'=>'unknown','snapshot'=>null];
+        }
+        if($result===[]){return $result;}
+        $q=$this->db->getQueryBuilder();
+        $q->select('*')->from('lfi_party_snapshots')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('invoice_id',
+                $q->createNamedParameter(array_keys($result),IQueryBuilder::PARAM_INT_ARRAY)));
+        foreach($q->executeQuery()->fetchAllAssociative() as $row){
+            $identity=json_decode((string)$row['identity'],true);
+            if(!is_array($identity)
+                ||!hash_equals((string)$row['content_hash'],
+                    \OCA\LibreFinance\Service\ContactProfile::snapshotHash($identity))){
+                // A row that fails its own hash is not verified evidence.
+                continue;
+            }
+            $id=(int)$row['invoice_id'];
+            $result[$id]=['invoiceId'=>$id,'status'=>'verified','snapshot'=>[
+                'contactId'=>(int)$row['contact_id'],'version'=>(int)$row['snapshot_version'],
+                'name'=>(string)$identity['name'],'kind'=>(string)$identity['kind'],
+                'taxId'=>$identity['taxId']??null,'email'=>$identity['email']??null,
+                'profile'=>$identity['profile'],'contentHash'=>(string)$row['content_hash'],
+                'capturedBy'=>(string)$row['created_by'],'capturedAt'=>(int)$row['created_at'],
+            ]];
+        }
+        return $result;
     }
 
     /**

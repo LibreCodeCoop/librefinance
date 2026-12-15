@@ -896,7 +896,6 @@ test('neutral bundle journey: an unresolved tax rule reference withholds the bil
   await expect(controls.filter({ hasText: 'bills_tax_total' })).toHaveCount(0)
 })
 
-
 test('imported historical withholding is displayed without recalculating the recorded amount', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
@@ -949,4 +948,45 @@ test('imported historical withholding is displayed without recalculating the rec
   await expect(row).toContainText('0,50')
   await expect(detail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
   expect(await request('GET', '/journals', 200)).toEqual(before)
+})
+
+test('imported source evidence renders as escaped text and never as markup', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const customer = await request('POST', '/contacts', 201, { name: 'Synthetic customer', kind: 'customer' })
+  const invoice = await request('POST', '/invoices', 201, { number: 'EVID-SALE-1', kind: 'invoice',
+    contactId: customer.id, issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'BR',
+    lines: [{ description: 'Synthetic sale', quantity: 1, unitPriceMinor: 20000 }] })
+  await request('POST', '/invoices/' + invoice.id + '/issue', 200, {})
+  const markup = '<img src=x onerror="window.__evidenceXss=1"><b>bold</b> & "q"'
+  // The typed read-only evidence is served by the native detail contract.
+  await page.route('**/invoices/' + invoice.id, async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const data = await response.json()
+    data.sourceEvidence = { number: ' Orig-Nº 00042/a ', notes: markup, orderReference: 'po-9001',
+      status: 'open', reference: 'SO-1' }
+    await route.fulfill({ response, json: data })
+  })
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await page.getByRole('row', { name: /EVID-SALE-1/ }).getByRole('button', { name: 'Detalhes' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  const evidence = dialog.locator('[data-testid="invoice-source-evidence"]')
+  await expect(evidence).toBeVisible()
+  await expect(evidence.locator('[data-testid="invoice-source-notes"]')).toHaveText(markup)
+  await expect(evidence.locator('[data-testid="invoice-source-number"]')).toContainText('Orig-Nº 00042/a')
+  await expect(evidence.locator('[data-testid="invoice-source-order"]')).toHaveText('po-9001')
+  await expect(evidence.locator('img, b, script')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__evidenceXss)).toBeUndefined()
 })

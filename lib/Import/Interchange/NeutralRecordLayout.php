@@ -154,6 +154,11 @@ final class NeutralRecordLayout {
                     'country' => $text(true, 2, '/^[A-Z]{2}$/D'),
                     'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
                     'reference' => $text(false, 80),
+                    // Original document evidence: exact text, never rewritten into `number`.
+                    'source_number' => $text(false, 80, 'no_control'),
+                    'notes' => $text(false, 1000, 'no_control'),
+                    'order_reference' => $text(false, 80, 'no_control'),
+                    'order_reference_verified' => ['type' => 'bool', 'required' => false],
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
@@ -187,6 +192,11 @@ final class NeutralRecordLayout {
                     'country' => $text(true, 2, '/^[A-Z]{2}$/D'),
                     'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
                     'reference' => $text(false, 80),
+                    // Original document evidence: exact text, never rewritten into `number`.
+                    'source_number' => $text(false, 80, 'no_control'),
+                    'notes' => $text(false, 1000, 'no_control'),
+                    'order_reference' => $text(false, 80, 'no_control'),
+                    'order_reference_verified' => ['type' => 'bool', 'required' => false],
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],

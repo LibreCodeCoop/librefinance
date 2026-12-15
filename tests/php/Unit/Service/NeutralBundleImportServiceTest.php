@@ -457,6 +457,44 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('bill_lines/l4/unit_price', self::codes($mapped, 'currency_mismatch'));
     }
 
+    /** @param array<string,array<string,list<array<string,mixed>>>> $workspaces @return array<string,mixed> */
+    private function buildCompany(array $workspaces): array {
+        [$manifest, $chunks] = self::bundle($workspaces);
+        return $this->build($manifest, $chunks, 'co-a');
+    }
+
+    public function testBillSourceEvidenceIsCarriedExactlyAndLegacyRowsKeepTheirShape(): void {
+        $resources = self::company('co-a');
+        $legacy = $this->buildCompany(['co-a' => $resources]);
+        $legacyBills = json_decode($legacy['batches'][1]['json'], true)['bills'];
+        foreach (['sourceNumber', 'notes', 'orderReference'] as $key) {
+            self::assertArrayNotHasKey($key, $legacyBills[0], 'a legacy payload keeps the exact previous row shape');
+        }
+        $markup = '<script>alert(1)</script> & "quoted"';
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', [
+            'source_number' => ' Original-Nº 0042/a ', 'notes' => $markup,
+            'order_reference' => 'po-9001', 'order_reference_verified' => true]);
+        $mapped = $this->buildCompany(['co-a' => $resources]);
+        $bill = json_decode($mapped['batches'][1]['json'], true)['bills'][0];
+        self::assertSame('NB-1', $bill['number'], 'the native number is never rewritten from the evidence');
+        self::assertSame(' Original-Nº 0042/a ', $bill['sourceNumber'], 'no trimming or case-folding');
+        self::assertSame($markup, $bill['notes']);
+        self::assertSame('po-9001', $bill['orderReference']);
+    }
+
+    public function testUnverifiedOrderReferenceIsNotStoredAndInvalidEvidenceWithholdsTheBill(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', [
+            'order_reference' => 'PO-1']);
+        $mapped = $this->buildCompany(['co-a' => $resources]);
+        $bill = json_decode($mapped['batches'][1]['json'], true)['bills'][0];
+        self::assertArrayNotHasKey('orderReference', $bill);
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', [
+            'source_number' => "bad\x00number"]);
+        $mapped = $this->buildCompany(['co-a' => $resources]);
+        self::assertContains('bills/b1/source_number', self::codes($mapped, 'unqualified_field'));
+    }
+
     public function testUnresolvedAndWithheldReferencesAreReportedPerRecord(): void {
         $resources = self::company('co-a');
         $resources['contacts'] = [self::contact('vendor-1', ['kind' => null])];

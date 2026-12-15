@@ -59,6 +59,33 @@ final class ContactProfileTest extends TestCase {
         ContactProfile::normalize(['billingAddress' => ['country' => 'br']]);
     }
 
+    public function testSnapshotIsVersionedBoundedAndHashStable(): void {
+        $row = ['name' => 'Cliente Sintético', 'kind' => 'both', 'tax_id' => '00000000000191',
+            'email' => 'a@example.invalid', 'phone' => '123', 'billing_city' => 'Rio',
+            'active' => 0, 'id' => 9, 'space_id' => 3];
+        $snapshot = ContactProfile::snapshot($row);
+        self::assertSame(1, $snapshot['version']);
+        self::assertSame(ContactProfile::SNAPSHOT_VERSION, $snapshot['version']);
+        self::assertSame('Cliente Sintético', $snapshot['name']);
+        self::assertSame('00000000000191', $snapshot['taxId']);
+        self::assertSame('Rio', $snapshot['profile']['billingAddress']['city']);
+        self::assertNull($snapshot['profile']['shippingAddress']['line1']);
+        // Live-only fields never leak into the immutable identity.
+        self::assertArrayNotHasKey('active', $snapshot);
+        self::assertArrayNotHasKey('id', $snapshot);
+        self::assertArrayNotHasKey('space_id', $snapshot);
+        self::assertSame(ContactProfile::snapshotHash($snapshot), ContactProfile::snapshotHash(
+            ContactProfile::snapshot(array_reverse($row, true))));
+        $edited = ContactProfile::snapshot(['name' => 'Renamed'] + $row);
+        self::assertSame('Cliente Sintético', ContactProfile::snapshot($row)['name']);
+        self::assertSame(64, strlen(ContactProfile::snapshotHash($snapshot)));
+        $bounded = ContactProfile::snapshot(['name' => str_repeat('n', 400), 'kind' => 'customer']);
+        self::assertSame(160, mb_strlen($bounded['name']));
+        self::assertNull($bounded['taxId']);
+        self::assertSame('Renamed', $edited['name']);
+        self::assertNotSame(ContactProfile::snapshotHash($snapshot), ContactProfile::snapshotHash($edited));
+    }
+
     public static function invalidProfiles(): array {
         return [
             'unknown field' => [['taxId' => 'not identity']],

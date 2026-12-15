@@ -91,6 +91,24 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   await expect(issuedDetail).toContainText('EDIT-ISSUED')
   await expect(issuedDetail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
   await expect(issuedDetail.getByRole('button', { name: 'Remover rascunho' })).toHaveCount(0)
+
+  // The issue-time party identity is immutable and separate from the live contact.
+  const partyPanel = issuedDetail.locator('[data-party-snapshot]')
+  await expect(partyPanel).toContainText('Identidade da contraparte na emissão')
+  await expect(partyPanel.locator('[data-snapshot-name]')).toHaveText('Synthetic customer')
+  await request('PUT', '/contacts/' + contact.id, 200,
+    { name: 'Renamed customer', kind: 'both', active: false })
+  const snapshot = await request('GET', '/invoices/' + issued.id + '/party-snapshot', 200)
+  expect(snapshot.status).toBe('verified')
+  expect(snapshot.snapshot.contactId).toBe(contact.id)
+  expect(snapshot.snapshot.name).toBe('Synthetic customer')
+  await issuedDetail.getByRole('button', { name: 'Fechar detalhes' }).click()
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await row('EDIT-ISSUED').getByRole('button', { name: 'Detalhes' }).click()
+  const reopened = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await expect(reopened.locator('[data-snapshot-name]')).toHaveText('Synthetic customer')
+  await expect(reopened.locator('[data-party-snapshot]')).not.toContainText('Renamed customer')
   expect(await request('GET', '/journals', 200)).toEqual(ledgerBefore)
 })
 

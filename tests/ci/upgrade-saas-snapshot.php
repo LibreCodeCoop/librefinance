@@ -244,6 +244,20 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
+    // Party identity snapshots (#445) are additive and never backfilled from the live
+    // contacts: the table exists, is empty, and its (space, invoice) key is unique, so every
+    // historical document stays "unknown" until a real issue transaction records one.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_party_snapshots')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade backfilled party snapshots from contacts');
+    $snapPrefix = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_');
+    $snapUnique = [];
+    foreach ($db->createSchema()->getTable($snapPrefix . 'lfi_party_snapshots')->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $snapUnique[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'invoice_id'], $snapUnique, true)) {
+        throw new RuntimeException('Missing party snapshot unique key');
+    }
     // Recurrence templates and occurrences are additive: both tables exist and the upgrade
     // never infers a schedule or generates an obligation from historical titles.
     foreach (['lfob_rec_templates', 'lfob_rec_occurrences'] as $table) {
@@ -356,6 +370,58 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_bill_origins')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented historical bill evidence');
+    // Original document evidence (#435) is additive: three nullable columns exist, a legacy origin row
+    // (written without them) survives untouched with null evidence, and the guarded migration re-runs.
+    $originTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+        . 'lfi_bill_origins';
+    $originSchema = $db->createSchema();
+    foreach (['source_number' => 80, 'source_notes' => null, 'source_order_reference' => 80] as $column => $length) {
+        if (!$originSchema->getTable($originTable)->hasColumn($column)) {
+            throw new RuntimeException('Missing bill origin evidence column: ' . $column);
+        }
+        $definition = $originSchema->getTable($originTable)->getColumn($column);
+        if ($definition->getNotnull() || ($length !== null && $definition->getLength() !== $length)) {
+            throw new RuntimeException('Bill origin evidence column must be nullable and bounded: ' . $column);
+        }
+    }
+    $legacy = $db->getQueryBuilder();
+    $legacyInt = \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+    $legacy->insert('lfi_bill_origins')->values([
+        'space_id' => $legacy->createNamedParameter(987654, $legacyInt),
+        'invoice_id' => $legacy->createNamedParameter(987655, $legacyInt),
+        'obligation_id' => $legacy->createNamedParameter(null, $legacyInt),
+        'source_status' => $legacy->createNamedParameter('open'),
+        'source_reference' => $legacy->createNamedParameter('legacy-ref'),
+        'source_total_minor' => $legacy->createNamedParameter(1000, $legacyInt),
+        'source_paid_minor' => $legacy->createNamedParameter(0, $legacyInt),
+        'outstanding_minor' => $legacy->createNamedParameter(1000, $legacyInt),
+        'created_by' => $legacy->createNamedParameter('legacy-user'),
+        'created_at' => $legacy->createNamedParameter(1700000000, $legacyInt),
+    ])->executeStatement();
+    $output = new class implements \OCP\Migration\IOutput {
+        public function info($message): void {}
+        public function warning($message): void {}
+        public function startProgress($max = 0): void {}
+        public function advance($step = 1, $description = ''): void {}
+        public function finishProgress(): void {}
+    };
+    $rerun = (new \OCA\LibreFinance\Migration\Version005000Date20261214025248())
+        ->changeSchema($output, static fn() => $db->createSchema(), []);
+    if ($rerun !== null) throw new RuntimeException('Evidence migration is not idempotent on re-run');
+    $qb = $db->getQueryBuilder();
+    $row = $qb->select('source_status', 'source_reference', 'source_total_minor', 'outstanding_minor',
+        'source_number', 'source_notes', 'source_order_reference')->from('lfi_bill_origins')
+        ->where($qb->expr()->eq('invoice_id', $qb->createNamedParameter(987655, $legacyInt)))
+        ->executeQuery()->fetchAssociative();
+    if ($row === false || $row['source_status'] !== 'open' || $row['source_reference'] !== 'legacy-ref'
+        || (int)$row['source_total_minor'] !== 1000 || (int)$row['outstanding_minor'] !== 1000
+        || $row['source_number'] !== null || $row['source_notes'] !== null
+        || $row['source_order_reference'] !== null) {
+        throw new RuntimeException('Legacy bill origin did not survive with null evidence');
+    }
+    $qb = $db->getQueryBuilder();
+    $qb->delete('lfi_bill_origins')
+        ->where($qb->expr()->eq('invoice_id', $qb->createNamedParameter(987655, $legacyInt)))->executeStatement();
     // Historical sales invoices (#359) reuse the same evidence table and the same origin identity
     // table: the upgrade never maps a sales document to a source or invents a collected amount.
     $qb = $db->getQueryBuilder();

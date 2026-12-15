@@ -92,6 +92,15 @@ existentes `LibreFinanceInvoiceLineInput` (`taxRuleId?`, `taxRuleIds?`, `discoun
 `LibreFinanceTaxSnapshot` e `LibreFinanceTaxComponent` em `lib/ResponseDefinitions.php`.
 Nenhum arquivo gerado é editado; o nextcloud/openapi-extractor segue como único gerador.
 
+A evidência do documento original de faturas importadas (#435) é o campo somente
+leitura `sourceEvidence` de `LibreFinanceInvoiceDetail` (`GET /api/spaces/{spaceId}/invoices/{invoiceId}`,
+capacidade `invoice.read`): objeto tipado anulável, sem envoltório `allOf`, com
+`number`, `notes`, `orderReference` e `reference` anuláveis e `status` obrigatório;
+é `null` para documentos não importados. Nenhuma rota nova foi criada, portanto
+`tests/ci/routes-expected.json` não muda. Os três arquivos oficiais são regenerados
+apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` falha
+deliberadamente quando a especificação foi gerada antes de `sourceEvidence`.
+
 A confirmação em lote de conciliação (#375) é a operação tipada
 `ReconciliationController::confirmBatch` (`POST .../reconciliation-matches/batch`),
 com os tipos `LibreFinanceReconciliationBatch*` em `lib/ResponseDefinitions.php`;
@@ -411,6 +420,15 @@ oficial gera os três artefatos. O corpo traz `sourceWorkspaceId`, `currency`,
 controles declarados, sem equivalência contábil nem atestação da origem. O
 teste tests/openapi/native-pilot.mjs verifica o contrato e a ausência da rota; a
 rota está em tests/ci/routes-expected.json.
+
+A operação partySnapshot de InvoiceController
+(`GET /spaces/{spaceId}/invoices/{invoiceId}/party-snapshot`, somente leitura,
+issue #445) usa o tipo LibreFinanceInvoicePartySnapshot de
+lib/ResponseDefinitions.php (`status` `verified` ou `unknown`, `snapshot`
+anulável); o extrator oficial gera os três artefatos. As respostas são 200, 401,
+403, 404 e 422. O teste tests/openapi/native-pilot.mjs verifica o contrato e a
+verificação negativa deliberada de especificação desatualizada; a rota está em
+tests/ci/routes-expected.json.
 
 As seis rotas de conexão bancária (#332: `connections`, `connection`,
 `createConnection`, `pauseConnection`, `resumeConnection`, `revokeConnection`

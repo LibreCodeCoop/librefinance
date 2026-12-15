@@ -66,9 +66,11 @@ final class NeutralBundleImportService {
             'shipping_postal_code', 'shipping_country'],
         'categories' => ['code', 'name', 'kind', 'account_code'],
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
-        'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
+        'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
+            'source_number', 'notes', 'order_reference', 'order_reference_verified'],
         'bill_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
-        'invoices' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
+        'invoices' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
+            'source_number', 'notes', 'order_reference', 'order_reference_verified'],
         'invoice_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
             'valid_from', 'valid_through', 'source_ref'],
@@ -1850,6 +1852,27 @@ final class NeutralBundleImportService {
                 $bad('reference');
             }
         }
+        // Original document evidence: exact canonical text, no trimming or case-folding.
+        $evidence = ['source_number' => null, 'notes' => null, 'order_reference' => null];
+        foreach (['source_number' => 80, 'notes' => 1000, 'order_reference' => 80] as $field => $limit) {
+            if (!array_key_exists($field, $o) || $o[$field] === null) {
+                continue;
+            }
+            $evidence[$field] = self::exactText($o[$field], $limit);
+            if ($evidence[$field] === null) {
+                $bad($field);
+            }
+        }
+        $sourceNumber = $evidence['source_number'];
+        $sourceNotes = $evidence['notes'];
+        $orderReference = $evidence['order_reference'];
+        if (array_key_exists('order_reference_verified', $o) && !is_bool($o['order_reference_verified'])) {
+            $bad('order_reference_verified');
+        }
+        // An order reference is carried only when the source marks it verified.
+        if (($o['order_reference_verified'] ?? false) !== true) {
+            $orderReference = null;
+        }
         $supplier = null;
         $suppliers = [];
         foreach ($record['references'] as $ref) {
@@ -2064,7 +2087,10 @@ final class NeutralBundleImportService {
             'paidMinor' => $money['paid'] ?? null,
             'country' => $country, 'region' => $region,
             'unmappedFields' => array_slice($names, 0, 50), 'lines' => $lineRows,
-        ] + (isset($money['withheld']) ? ['withheldMinor' => $money['withheld']] : []);
+            // Legacy payloads without the evidence keep the exact previous row shape.
+        ] + (isset($money['withheld']) ? ['withheldMinor' => $money['withheld']] : [])
+            + array_filter(['sourceNumber' => $sourceNumber, 'notes' => $sourceNotes,
+            'orderReference' => $orderReference], static fn(?string $v): bool => $v !== null);
     }
 
     /**
@@ -2690,6 +2716,16 @@ final class NeutralBundleImportService {
         }
         $pattern = $multiline ? '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/' : '/[\x00-\x1F\x7F]/';
         return preg_match($pattern, $value) === 1 ? null : $value;
+    }
+
+    /** Exact canonical text: no trimming or case-folding; empty, oversized or control text is rejected. */
+    private static function exactText(mixed $value, int $max): ?string {
+        if (!is_string($value) || $value === '' || mb_strlen($value) > $max
+            || preg_match('/[\x00-\x1F\x7F]/', $value) === 1
+            || preg_match('//u', $value) !== 1) {
+            return null;
+        }
+        return $value;
     }
 
     private static function day(mixed $value): ?string {

@@ -1081,8 +1081,19 @@ final class ImportService {
             $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
                 'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor'],
                 'withheldMinor' => $row['withheldMinor'] ?? null],
-            (int)$row['paidMinor']);
+            (int)$row['paidMinor'], self::sourceEvidence($row));
         return (int)$target['id'];
+    }
+
+    /**
+     * Original document evidence of a bill or invoice row; absent fields are null.
+     *
+     * @param array<string,mixed> $row
+     * @return array{number:?string,notes:?string,orderReference:?string}
+     */
+    private static function sourceEvidence(array $row): array {
+        return ['number' => $row['sourceNumber'] ?? null, 'notes' => $row['notes'] ?? null,
+            'orderReference' => $row['orderReference'] ?? null];
     }
 
     /**
@@ -1109,7 +1120,7 @@ final class ImportService {
             $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
                 'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor'],
                 'withheldMinor' => $row['withheldMinor'] ?? null],
-            (int)$row['paidMinor']);
+            (int)$row['paidMinor'], self::sourceEvidence($row));
         return (int)$target['id'];
     }
 
@@ -1774,7 +1785,7 @@ final class ImportService {
                 || !self::onlyKeys($row, ['sourceId', 'number', 'supplierSourceId', 'issueOn',
                     'dueOn', 'reference', 'currency', 'currencyScale', 'status', 'totalMinor',
                     'subtotalMinor', 'taxMinor', 'paidMinor', 'withheldMinor', 'country', 'region',
-                    'unmappedFields', 'lines'])
+                    'unmappedFields', 'lines', 'sourceNumber', 'notes', 'orderReference'])
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !self::identifier($row['supplierSourceId'] ?? null, 80)
                 || !is_string($row['number'] ?? null)
@@ -1817,6 +1828,18 @@ final class ImportService {
                     throw new DomainException('invalid_import_bill');
                 }
                 $reference = trim($reference) === '' ? null : trim($reference);
+            }
+            // Original document evidence: exact canonical text, never trimmed or case-folded.
+            $evidence = [];
+            foreach (['sourceNumber' => 80, 'notes' => 1000, 'orderReference' => 80] as $field => $limit) {
+                $value = $row[$field] ?? null;
+                if ($value !== null && (!is_string($value) || $value === ''
+                    || mb_strlen($value) > $limit
+                    || preg_match('/[\x00-\x1F\x7F]/', $value) === 1
+                    || preg_match('//u', $value) !== 1)) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                $evidence[$field] = $value;
             }
             $unmapped = $row['unmappedFields'] ?? [];
             if (!is_array($unmapped) || !array_is_list($unmapped) || count($unmapped) > 50) {
@@ -1911,7 +1934,8 @@ final class ImportService {
                 'paidMinor' => $row['paidMinor'] ?? null,
                 'country' => $country, 'region' => $region,
                 'unmappedFields' => $unmapped, 'lines' => $lines,
-            ] + (isset($row['withheldMinor']) ? ['withheldMinor' => $row['withheldMinor']] : []);
+            ] + (isset($row['withheldMinor']) ? ['withheldMinor' => $row['withheldMinor']] : [])
+                + array_filter($evidence, static fn(mixed $v): bool => $v !== null);
         }
         return $out;
     }

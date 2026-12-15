@@ -13,6 +13,11 @@ require a funding, personnel, fiscal or other optional domain.
 
 ## Stable source identity and explicit destination decisions
 
+Boundary (issue #445): the issue-time customer or supplier identity snapshot of
+native documents is not part of this vocabulary. Historical import mapping does
+not create, infer or backfill a party snapshot; imported documents stay
+`unknown`. Fiscal issuance and financial effects are likewise excluded.
+
 Every mapping is bound to the source system, instance, workspace, resource,
 record identity, version and verified content hash. A separately authorized
 destination workspace and (where applicable) company are selected before a
@@ -158,6 +163,22 @@ Replay: an identical bill is `replayed` (no duplicate, no write); a changed
 source row, a number or origin identity already owned by another document is a
 conflict (409). Bill, lines, payable, origin identity, status evidence and the
 `lfm_records` mapping commit in one transaction or not at all.
+
+Original document evidence (#435, bills and sales invoices): optional neutral
+fields `source_number`, `notes`, `order_reference` and `order_reference_verified`
+(normalized: `sourceNumber`, `notes`, `orderReference`) are kept as exact
+canonical text (no trimming or case-folding; `source_number` and `order_reference`
+up to 80 and `notes` up to 1000 characters; control characters rejected) in
+`lfi_bill_origins.source_number`, `source_notes` and `source_order_reference`. The
+order reference is stored only when the source marks it verified
+(`order_reference_verified = true`); otherwise it is dropped, never guessed. The
+native `number` is never rewritten from `source_number`. Legacy payloads without
+these fields keep their exact row shape and payload hash, so existing mappings
+replay unchanged; a replay with different evidence is a changed source row
+(`source_record_changed`, conflict 409) and writes nothing. Totals, dates,
+outstanding balances, statuses and journals are unchanged and no posting is
+created. The evidence is shown read-only in the authorized invoice detail
+(`sourceEvidence`) as escaped text.
 
 ### Historical sales invoices (`salesInvoices`, record kind `salesInvoice`)
 
