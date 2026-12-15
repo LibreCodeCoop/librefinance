@@ -38,6 +38,42 @@ namespace OCA\LibreFinance;
  *     identity: LibreFinanceOriginIdentity,
  * }
  *
+ * @psalm-type LibreFinancePartyAddress = array{
+ *     line1: ?string,
+ *     line2: ?string,
+ *     city: ?string,
+ *     region: ?string,
+ *     postalCode: ?string,
+ *     country: ?string,
+ * }
+ *
+ * @psalm-type LibreFinancePartySnapshotProfile = array{
+ *     contactPerson: ?string,
+ *     phone: ?string,
+ *     website: ?string,
+ *     billingAddress: LibreFinancePartyAddress,
+ *     shippingAddress: LibreFinancePartyAddress,
+ * }
+ *
+ * @psalm-type LibreFinancePartySnapshotIdentity = array{
+ *     contactId: int,
+ *     version: int,
+ *     name: string,
+ *     kind: string,
+ *     taxId: ?string,
+ *     email: ?string,
+ *     profile: LibreFinancePartySnapshotProfile,
+ *     contentHash: string,
+ *     capturedBy: string,
+ *     capturedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoicePartySnapshot = array{
+ *     invoiceId: int,
+ *     status: 'verified'|'unknown',
+ *     snapshot: ?LibreFinancePartySnapshotIdentity,
+ * }
+ *
  * @psalm-type LibreFinanceRateSelection = array{
  *     sourceCurrency: string,
  *     targetCurrency: string,
@@ -2754,6 +2790,7 @@ namespace OCA\LibreFinance;
  *     allocations: list<LibreFinanceInvoiceAllocation>,
  *     obligationId: ?int,
  *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
+ *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string},
  * }
  *
  * @psalm-type LibreFinanceInvoiceCancelled = array{

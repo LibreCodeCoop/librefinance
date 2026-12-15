@@ -7147,7 +7147,8 @@
                     "lines",
                     "allocations",
                     "obligationId",
-                    "cancellation"
+                    "cancellation",
+                    "sourceEvidence"
                 ],
                 "properties": {
                     "invoice": {
@@ -7192,6 +7193,38 @@
                             },
                             "fiscalCancellation": {
                                 "type": "boolean"
+                            }
+                        }
+                    },
+                    "sourceEvidence": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "number",
+                            "notes",
+                            "orderReference",
+                            "status",
+                            "reference"
+                        ],
+                        "properties": {
+                            "number": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "notes": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "orderReference": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "reference": {
+                                "type": "string",
+                                "nullable": true
                             }
                         }
                     }
@@ -7814,6 +7847,35 @@
                         "items": {
                             "$ref": "#/components/schemas/OriginIdentity"
                         }
+                    }
+                }
+            },
+            "InvoicePartySnapshot": {
+                "type": "object",
+                "required": [
+                    "invoiceId",
+                    "status",
+                    "snapshot"
+                ],
+                "properties": {
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "verified",
+                            "unknown"
+                        ]
+                    },
+                    "snapshot": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PartySnapshotIdentity"
+                            }
+                        ]
                     }
                 }
             },
@@ -11236,6 +11298,125 @@
                     },
                     "identity": {
                         "$ref": "#/components/schemas/OriginIdentity"
+                    }
+                }
+            },
+            "PartyAddress": {
+                "type": "object",
+                "required": [
+                    "line1",
+                    "line2",
+                    "city",
+                    "region",
+                    "postalCode",
+                    "country"
+                ],
+                "properties": {
+                    "line1": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "line2": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "city": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "region": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "postalCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "country": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "PartySnapshotIdentity": {
+                "type": "object",
+                "required": [
+                    "contactId",
+                    "version",
+                    "name",
+                    "kind",
+                    "taxId",
+                    "email",
+                    "profile",
+                    "contentHash",
+                    "capturedBy",
+                    "capturedAt"
+                ],
+                "properties": {
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "taxId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "email": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "profile": {
+                        "$ref": "#/components/schemas/PartySnapshotProfile"
+                    },
+                    "contentHash": {
+                        "type": "string"
+                    },
+                    "capturedBy": {
+                        "type": "string"
+                    },
+                    "capturedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PartySnapshotProfile": {
+                "type": "object",
+                "required": [
+                    "contactPerson",
+                    "phone",
+                    "website",
+                    "billingAddress",
+                    "shippingAddress"
+                ],
+                "properties": {
+                    "contactPerson": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "phone": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "website": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "billingAddress": {
+                        "$ref": "#/components/schemas/PartyAddress"
+                    },
+                    "shippingAddress": {
+                        "$ref": "#/components/schemas/PartyAddress"
                     }
                 }
             },
@@ -30826,7 +31007,7 @@
         "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}": {
             "get": {
                 "operationId": "invoice-show",
-                "summary": "Get an invoice with its lines, allocations and linked obligation",
+                "summary": "Get an invoice with its lines, allocations, linked obligation and read-only imported source evidence",
                 "tags": [
                     "invoice"
                 ],
@@ -31898,6 +32079,123 @@
                     },
                     "422": {
                         "description": "Invalid identity component",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/party-snapshot": {
+            "get": {
+                "operationId": "invoice-party-snapshot",
+                "summary": "Read the immutable customer or supplier identity captured when a document was issued",
+                "description": "It is separate from the live contact. A document without a verified snapshot (issued before snapshots existed, or imported) has status unknown and no identity.",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Native document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Snapshot or explicit unknown status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoicePartySnapshot"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or document not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
                         "content": {
                             "application/json": {
                                 "schema": {

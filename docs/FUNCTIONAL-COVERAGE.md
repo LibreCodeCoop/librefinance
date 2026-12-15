@@ -112,6 +112,16 @@ fiscal document or sent as a collection
 [upgrade](../tests/ci/upgrade-saas-snapshot.php),
 [browser](../tests/e2e/finance.spec.mjs), [OpenAPI](../tests/openapi/native-pilot.mjs)).
 The Akaunting REST converter does not yet carry sales invoices.
+Issuing an invoice or bill records an immutable, versioned identity snapshot of
+its customer or supplier in the same transaction (issue #445), keeping the stable
+contact reference and exposed apart from the live contact; legacy documents stay
+`unknown` and are never backfilled. Historical import mapping, fiscal issuance and
+financial effects are excluded
+([unit](../tests/php/Unit/Domain/Invoicing/InvoicePartySnapshotTest.php),
+[integration](../tests/integration/domains/invoicing.php),
+[upgrade](../tests/ci/upgrade-saas-snapshot.php),
+[browser](../tests/e2e/invoice-draft-edit.spec.mjs),
+[OpenAPI](../tests/openapi/native-pilot.mjs)).
 Core owns the versioned neutral record layouts for catalog kinds and purchase
 bills with lines ([validator test](../tests/php/Unit/Import/Interchange/NeutralRecordLayoutValidatorTest.php)):
 records lacking layout-required facts are unqualified, never converted. The
@@ -132,6 +142,22 @@ A catalog migration does not prove financial-history equivalence, and
 matching counts do not demonstrate full parity. The browser journey is covered
 by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies
 the catalog workflow only and asserts no parity beyond it.
+
+Original document evidence of imported bills and sales invoices (#435, Partial): the
+original document number, notes and a source-verified order reference are kept as
+exact text in `lfi_bill_origins` (additive `Version005000Date20261214025248`) and
+shown read-only, as escaped text, in the authorized invoice detail
+(`sourceEvidence`); the native `number`, totals, dates, outstanding balances and
+statuses are untouched and nothing is posted. Legacy rows read `null`; an identical
+replay is a no-op and a changed replay is a conflict
+([validator](../tests/php/Unit/Import/Interchange/NeutralRecordLayoutValidatorTest.php),
+[unit](../tests/php/Unit/Service/ImportServiceTest.php),
+[import](../tests/integration/domains/import.php),
+[invoicing](../tests/integration/domains/invoicing.php),
+[upgrade](../tests/ci/upgrade-saas-snapshot.php),
+[OpenAPI](../tests/openapi/native-pilot.mjs),
+[browser](../tests/e2e/neutral-migration.spec.mjs)). Source adapters, new postings
+and fiscal reissuance remain out of scope.
 
 ## Reconciliation at an epic handoff
 

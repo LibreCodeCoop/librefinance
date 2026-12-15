@@ -30,6 +30,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceInvoiceCreated from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceIssued from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceAllocated from ResponseDefinitions
+ * @psalm-import-type LibreFinanceInvoicePartySnapshot from ResponseDefinitions
  * @psalm-import-type LibreFinanceOriginIdentityRecorded from ResponseDefinitions
  * @psalm-import-type LibreFinanceOriginIdentityMatch from ResponseDefinitions
  * @psalm-import-type LibreFinanceRecurringInvoicePreview from ResponseDefinitions
@@ -103,7 +104,7 @@ final class InvoiceController extends Controller {
             $sourceNamespace, $sourceCompany, $resource, $sourceRecordId));
     }
     /**
-     * Get an invoice with its lines, allocations and linked obligation
+     * Get an invoice with its lines, allocations, linked obligation and read-only imported source evidence
      *
      * @param int $spaceId Workspace identifier
      * @param int $invoiceId Document identifier
@@ -341,6 +342,28 @@ final class InvoiceController extends Controller {
             $response->setStatus(200);
         }
         return $response;
+    }
+    /**
+     * Read the immutable customer or supplier identity captured when a document was issued
+     *
+     * It is separate from the live contact. A document without a verified snapshot
+     * (issued before snapshots existed, or imported) has status unknown and no identity.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Native document identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoicePartySnapshot, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Snapshot or explicit unknown status
+     * 401: Authentication required
+     * 403: Capability invoice.read denied or module disabled
+     * 404: Workspace or document not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/party-snapshot')]
+    public function partySnapshot(int $spaceId,int $invoiceId):JSONResponse {
+        return $this->respond(fn()=>$this->service->partySnapshot($spaceId,$invoiceId));
     }
     /**
      * Find the native document of an exact origin identity within one workspace

@@ -1966,7 +1966,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || recurringInvoicePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 36)
+  assert.equal(routes.length, 37)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -1990,13 +1990,15 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceCompany', false], ['resource', false], ['sourceRecordId', false]], null],
     'librefinance.invoice.originidentities': ['200', write, ['status', 'invoiceId', 'identity'],
       [['spaceId', true], ['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]], null],
+    'librefinance.invoice.partysnapshot': ['200', read, ['invoiceId', 'status', 'snapshot'],
+      [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.recordoriginidentity': ['201', write, ['replayed', 'identity'],
       [['spaceId', true], ['invoiceId', true]],
       [['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]]],
     'librefinance.invoice.cancel': ['200', write,
       ['id', 'number', 'kind', 'status', 'version', 'obligationId', 'obligationStatus', 'obligationVersion', 'reason', 'fiscalCancellation'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
-    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation'],
+    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation', 'sourceEvidence'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
@@ -2131,6 +2133,32 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
   }
 
+  // Party identity snapshot (#445): explicit unknown status, nullable identity, and a
+  // deliberate stale-spec negative check for a specification generated before the route.
+  {
+    const partyRoute = routes.find(route => route.route === 'librefinance.invoice.partysnapshot')
+    assert(partyRoute, 'party snapshot route is registered')
+    const partyOp = operations.get(keyOf(partyRoute))
+    const partyOk = partyOp.responses['200'].content['application/json'].schema
+    assert.deepEqual(partyOk.required.slice().sort(), ['invoiceId', 'snapshot', 'status'], 'party snapshot response fields')
+    assert.deepEqual(partyOk.properties.status.enum?.slice().sort(), ['unknown', 'verified'], 'party snapshot status enum')
+    const assertPartySnapshot = ops => {
+      const op = ops.get(keyOf(partyRoute))
+      if (!op) throw new Error('party snapshot route missing')
+      const schema = op.responses['200'].content['application/json'].schema
+      if (!schema.required.includes('snapshot')) throw new Error('party snapshot response lacks snapshot')
+    }
+    assertPartySnapshot(operations)
+    const stalePartyOperations = new Map(operations)
+    const stalePartyOp = structuredClone(partyOp)
+    stalePartyOp.responses['200'].content['application/json'].schema.required = ['invoiceId', 'status']
+    stalePartyOperations.set(keyOf(partyRoute), stalePartyOp)
+    assert.throws(() => assertPartySnapshot(stalePartyOperations), /lacks snapshot/)
+    const missingParty = new Map(operations)
+    missingParty.delete(keyOf(partyRoute))
+    assert.throws(() => assertPartySnapshot(missingParty), /route missing/)
+  }
+
   // The document is OpenAPI 3.0.3 (asserted above), where null acceptance is
   // `nullable: true` on a Schema Object that also declares a `type`. Evaluate
   // acceptance of concrete values instead of searching for a keyword.
@@ -2154,6 +2182,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const field of ['reason', 'cancelledBy', 'cancelledAt', 'fiscalCancellation']) {
       assert(cancellation.properties[field], 'invoice detail cancellation ' + field)
     }
+    // Deliberate stale-spec check: a spec generated before the typed sourceEvidence contract
+    // lacks this schema and fails here until the official extractor regenerates it.
+    const evidence = detail.properties.sourceEvidence
+    assert(evidence, 'invoice detail declares sourceEvidence (regenerate the OpenAPI artifacts)')
+    const sourceEvidence = resolve(evidence)
+    assert.equal(sourceEvidence.type, 'object', 'invoice detail sourceEvidence is a typed object')
+    assert.equal(sourceEvidence.nullable, true, 'invoice detail sourceEvidence accepts null for documents not imported')
+    assert(!sourceEvidence.allOf, 'invoice detail sourceEvidence is not a nullable allOf wrapper')
+    for (const field of ['number', 'notes', 'orderReference', 'status', 'reference']) {
+      assert(sourceEvidence.properties[field], 'invoice detail sourceEvidence ' + field)
+    }
+    for (const field of ['number', 'notes', 'orderReference', 'reference']) {
+      assert.equal(resolve(sourceEvidence.properties[field]).nullable, true, 'sourceEvidence.' + field + ' is nullable')
+    }
+    assert.equal(sourceEvidence.properties.status.nullable, undefined, 'sourceEvidence.status is never null')
+    assert(sourceEvidence.required.includes('status'), 'sourceEvidence.status is required')
   }
   const accepts = (raw, value) => {
     const schema = resolve(raw)

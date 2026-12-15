@@ -126,6 +126,50 @@ final class ContactProfile {
         return $profile;
     }
 
+    /** Version of the immutable document-party identity projection. */
+    public const SNAPSHOT_VERSION = 1;
+
+    /**
+     * Versioned, bounded identity projection of a contact row, as it stood when
+     * a document was issued. Pure: it reads nothing and never infers a value.
+     *
+     * @return array<string,mixed>
+     */
+    public static function snapshot(array $row): array {
+        $bound = static fn(mixed $value, int $limit): ?string => $value === null || $value === ''
+            ? null : mb_substr((string)$value, 0, $limit);
+        $profile = self::fromRow($row);
+        foreach (self::FIELDS as $key => [, $limit]) {
+            $profile[$key] = $bound($profile[$key], $limit);
+        }
+        foreach (self::ADDRESSES as $key => $_prefix) {
+            foreach (self::ADDRESS_FIELDS as $field => [, $limit]) {
+                $profile[$key][$field] = $bound($profile[$key][$field], $limit);
+            }
+        }
+        return [
+            'version' => self::SNAPSHOT_VERSION,
+            'name' => (string)mb_substr((string)($row['name'] ?? ''), 0, 160),
+            'kind' => (string)mb_substr((string)($row['kind'] ?? ''), 0, 16),
+            'taxId' => $bound($row['tax_id'] ?? null, 40),
+            'email' => $bound($row['email'] ?? null, 190),
+            'profile' => $profile,
+        ];
+    }
+
+    /** Stable content hash of a snapshot payload (sorted keys, no whitespace). */
+    public static function snapshotHash(array $snapshot): string {
+        $sort = static function (mixed $value) use (&$sort): mixed {
+            if (!is_array($value)) {
+                return $value;
+            }
+            ksort($value);
+            return array_map($sort, $value);
+        };
+        return hash('sha256', json_encode($sort($snapshot),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
     private static function text(mixed $value, int $limit): ?string {
         if ($value === null || $value === '') {
             return null;

@@ -26,6 +26,8 @@ final class ImportControllerTest extends TestCase {
             'concurrent allocation' => ['invoice_concurrent_change', 409],
             'idempotency conflict' => ['idempotency_conflict', 409],
             'stale mapping' => ['import_mapping_stale', 409],
+            'conflicting source evidence replay' => ['import_conflict', 409],
+            'invalid source evidence stays 422' => ['invalid_source_evidence', 422],
             'invalid input stays 422' => ['invalid_import_bundle', 422],
             'unconfirmed stays 422' => ['import_confirmation_required', 422],
             'permission' => ['permission_denied', 403],

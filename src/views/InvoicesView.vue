@@ -21,9 +21,10 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
+import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
-import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, normalizeInvoiceLine } from '../services/api.js'
+import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
   components: false, discount: '', taxRuleIds: [], persisted: null })
@@ -156,6 +157,7 @@ async function onCashPaid(result) {
 }
 const chosenObligationId=ref(null)
 const chosenCancellation=ref(null)
+const chosenSourceEvidence=ref(null)
 const chosenLines=ref([])
 const allocated=ref(false)
 const form=ref({
@@ -240,6 +242,7 @@ function closeDetails(open) {
   chosen.value=null
   chosenObligationId.value=null
   chosenCancellation.value=null
+  chosenSourceEvidence.value=null
   chosenLines.value=[]
   allocated.value=false
 }
@@ -385,6 +388,7 @@ async function showInvoice(id, refresh=false) {
       chosenObligationId.value=response.obligationId
       chosenLines.value=response.lines||[]
       chosenCancellation.value=response.cancellation||null
+      chosenSourceEvidence.value=invoiceSourceEvidence(response)
       allocation.value={bankAccountId:0,journalId:0,
         amount:w.amountInput(Number(response.invoice.remaining_minor
           ??(Number(response.invoice.total_minor)-Number(response.invoice.paid_minor))), response.invoice)}
@@ -1078,6 +1082,21 @@ function openLinkedObligation() {
           <dt>{{ t('librefinance', 'Due date') }}</dt>
           <dd>{{chosen.due_on}}</dd>
         </dl>
+        <section v-if="chosenSourceEvidence" class="lf-muted" data-testid="invoice-source-evidence">
+          <h4>{{ t('librefinance', 'Original source evidence') }}</h4>
+          <dl>
+            <dt>{{ t('librefinance', 'Original document number') }}</dt>
+            <dd data-testid="invoice-source-number">{{chosenSourceEvidence.number||'—'}}</dd>
+            <dt>{{ t('librefinance', 'Original notes') }}</dt>
+            <dd data-testid="invoice-source-notes" style="white-space:pre-wrap">{{chosenSourceEvidence.notes||'—'}}</dd>
+            <dt>{{ t('librefinance', 'Verified order reference') }}</dt>
+            <dd data-testid="invoice-source-order">{{chosenSourceEvidence.orderReference||'—'}}</dd>
+            <dt>{{ t('librefinance', 'Original status') }}</dt>
+            <dd>{{chosenSourceEvidence.status}}</dd>
+            <dt>{{ t('librefinance', 'Source reference') }}</dt>
+            <dd>{{chosenSourceEvidence.reference||'—'}}</dd>
+          </dl>
+        </section>
         <ul v-if="chosenLines.length" class="lf-muted">
           <li v-for="(line,index) in chosenLines" :key="line.id||index">
             {{line.description}} — {{ t('librefinance', 'Quantity') }}: {{line.quantity}}
@@ -1095,6 +1114,8 @@ function openLinkedObligation() {
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
         </p>
+        <InvoicePartySnapshot :invoice-id="Number(chosen.id)" :status="String(chosen.status)"
+          :key="'party-' + activeId + ':' + chosen.id + ':' + chosen.status" />
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <NcButton v-if="manager&&chosen.status==='draft'" variant="primary"
           :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
