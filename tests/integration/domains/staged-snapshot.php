@@ -521,9 +521,16 @@ try {
         && $audit[0]['capture']['state'] === 'retained', 'audit authority');
     $reject('audit.read does not grant the owner imports.read path', 'permission_denied',
         fn() => $service->currencyInventory($spaceId, $invId, 'items', 0, $chain));
-    $reject('the audit path stays bound to its workspace', 'capture_not_found',
+    $reject('a foreign workspace without a grant does not disclose capture evidence', 'space_not_found',
         fn() => $service->currencyInventory($otherSpaceId, $invId, 'items', 0, $chain, true));
     $session->setUser($users->get($a));
+    $t->check('grant independent audit access in the other workspace', $a, 'POST', '/spaces/' . $otherSpaceId . '/members',
+        ['uid' => $b, 'role' => 'auditor'], 200);
+    $session->setUser($users->get($b));
+    $reject('the audit path stays bound to its workspace despite independent audit access', 'capture_not_found',
+        fn() => $service->currencyInventory($otherSpaceId, $invId, 'items', 0, $chain, true));
+    $session->setUser($users->get($a));
+    $t->check('revoke the independent audit grant', $a, 'DELETE', '/spaces/' . $otherSpaceId . '/members/' . $b, null, 200);
     $t->check('downgrade the second actor to viewer', $a, 'POST', '/spaces/' . $spaceId . '/members',
         ['uid' => $b, 'role' => 'viewer'], 200);
     $session->setUser($users->get($b));
