@@ -13187,6 +13187,275 @@
                     }
                 }
             },
+            "StagedCurrencyInventory": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "scope",
+                    "authority",
+                    "capture",
+                    "registryVersion",
+                    "resource",
+                    "resourceCount",
+                    "resourceCounts",
+                    "unavailableResources",
+                    "after",
+                    "returned",
+                    "firstOrdinal",
+                    "lastOrdinal",
+                    "nextAfter",
+                    "resourceExhausted",
+                    "aggregateComplete",
+                    "totals",
+                    "classes",
+                    "counts",
+                    "rows",
+                    "inventoryHash",
+                    "sourceAttested",
+                    "applyAuthorized",
+                    "writes"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "scope": {
+                        "type": "string"
+                    },
+                    "authority": {
+                        "type": "string"
+                    },
+                    "capture": {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "state",
+                            "chainSha256",
+                            "cutoff",
+                            "source"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "state": {
+                                "type": "string"
+                            },
+                            "chainSha256": {
+                                "type": "string"
+                            },
+                            "cutoff": {
+                                "type": "string"
+                            },
+                            "source": {
+                                "type": "object",
+                                "required": [
+                                    "system",
+                                    "instanceId",
+                                    "workspaceId"
+                                ],
+                                "properties": {
+                                    "system": {
+                                        "type": "string"
+                                    },
+                                    "instanceId": {
+                                        "type": "string"
+                                    },
+                                    "workspaceId": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "registryVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "resourceCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "resourceCounts": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "unavailableResources": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "after": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "returned": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "firstOrdinal": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "lastOrdinal": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "nextAfter": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "resourceExhausted": {
+                        "type": "boolean"
+                    },
+                    "aggregateComplete": {
+                        "type": "boolean"
+                    },
+                    "totals": {
+                        "type": "object",
+                        "required": [
+                            "records",
+                            "entries"
+                        ],
+                        "properties": {
+                            "records": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "entries": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "classes": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "counts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StagedCurrencyInventoryCount"
+                        }
+                    },
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StagedCurrencyInventoryRow"
+                        }
+                    },
+                    "inventoryHash": {
+                        "type": "string"
+                    },
+                    "sourceAttested": {
+                        "type": "boolean"
+                    },
+                    "applyAuthorized": {
+                        "type": "boolean"
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "StagedCurrencyInventoryCount": {
+                "type": "object",
+                "required": [
+                    "resource",
+                    "currency",
+                    "scale",
+                    "classification",
+                    "records",
+                    "entries"
+                ],
+                "properties": {
+                    "resource": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "records": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "entries": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "StagedCurrencyInventoryRow": {
+                "type": "object",
+                "required": [
+                    "ordinal",
+                    "recordId",
+                    "sha256",
+                    "state",
+                    "currency",
+                    "scale",
+                    "classification",
+                    "entries",
+                    "detail"
+                ],
+                "properties": {
+                    "ordinal": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "recordId": {
+                        "type": "string"
+                    },
+                    "sha256": {
+                        "type": "string"
+                    },
+                    "state": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "entries": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "detail": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "SummaryBreakdown": {
                 "type": "object",
                 "required": [
@@ -28934,6 +29203,168 @@
                     },
                     "422": {
                         "description": "Invalid bundle, unbound or unknown source workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/staged-captures/{captureId}/currency-inventory": {
+            "get": {
+                "operationId": "import-staged-currency-inventory",
+                "summary": "Inventory the currencies and declared scales of ONE bounded page of a verified staged capture resource (read-only, never an aggregate of the capture)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "captureId",
+                        "in": "path",
+                        "description": "Opaque 32-character hexadecimal capture identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "resource",
+                        "in": "query",
+                        "description": "Declared capture resource to inventory (one page of at most 100 records and 1 MiB of record bodies)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "description": "Cursor: only records with a greater capture ordinal (0 for the first page; then the previous nextAfter)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "chain",
+                        "in": "query",
+                        "description": "Optional capture chain (SHA-256) to pin across pages; a different chain is refused",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "retained",
+                        "in": "query",
+                        "description": "False for the owner path (imports.read on a sealed or retained capture); true for the retained audit path (audit.read)",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page coverage against the verified resource count, counts by resource, currency, scale and classification, and exact per-record evidence including records without money",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StagedCurrencyInventory"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read (owner path) or audit.read (retained path) denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or capture not found for this actor and workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Capture is not sealed, changed or does not match the pinned chain",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid capture identifier, resource, cursor or chain",
                         "content": {
                             "application/json": {
                                 "schema": {
