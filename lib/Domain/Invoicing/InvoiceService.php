@@ -408,6 +408,9 @@ final class InvoiceService {
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical);
         $this->db->beginTransaction();
         try{
+            // Authoritative re-validation inside the transaction, serialized with
+            // required-definition creation (the prepareDraft result is only a fast pre-check).
+            $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind,true);
             $this->insert('lfi_invoices',[
                 'space_id'=>$spaceId,'number'=>$number,'kind'=>$kind,'status'=>'draft',
                 'contact_id'=>$contactId,'currency'=>$currency,

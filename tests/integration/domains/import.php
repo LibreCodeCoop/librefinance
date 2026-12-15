@@ -2888,6 +2888,104 @@ $t->checkModule('a plan without new contacts stays ready under the required fiel
     'POST', $rfBase . '/mapping-plan', ['exportJson' => json_encode($rfNoContact,
         JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true);
 
+// Required definition import vs native contact creation (#449). The import of a required
+// contact definition and a native contact create in the same workspace race for the same
+// workspace lock: exactly one wins, the loser is refused with a stable error, and no contact
+// ever exists without a value for a committed required definition.
+$rcDefinition = static fn(string $co): string => json_encode([
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $co],
+    'contacts' => [], 'categories' => [],
+    'customFieldDefinitions' => [['sourceId' => 'rcd-1', 'key' => 'race_required',
+        'label' => 'Race required', 'type' => 'text', 'entityKind' => 'contact',
+        'required' => true, 'options' => []]]], JSON_THROW_ON_ERROR);
+$rcPrepare = static function (string $label, string $co) use ($t, $a, $app, $rcDefinition): array {
+    $space = $t->check($label . ': create an empty workspace', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic required race ' . $label, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $path = '/spaces/' . (int)$space['id'];
+    $json = $rcDefinition($co);
+    $plan = $t->checkModule($label . ': the definition-only plan is ready', $a, $app, 'POST',
+        $path . '/mapping-plan', ['exportJson' => $json], 200,
+        static fn(array $v): bool => ($v['ready'] ?? null) === true);
+    $preview = $t->checkModule($label . ': the definition-only preview', $a, $app, 'POST',
+        $path . '/preview', ['exportJson' => $json], 200);
+    return ['path' => $path, 'json' => $json, 'plan' => $plan, 'preview' => $preview,
+        'body' => ['exportJson' => $json, 'previewHash' => $preview['previewHash'],
+            'planHash' => $plan['planHash'], 'confirmed' => true, 'limit' => 100]];
+};
+
+// Allowed sequentially: a definition-only import into an empty workspace, then explicit values.
+$rcSeq = $rcPrepare('sequential', 'rcs-' . $tag);
+$t->checkModule('sequential: the required definition imports into an empty workspace', $a, $app,
+    'POST', $rcSeq['path'] . '/import', $rcSeq['body'], 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 1 && ($v['complete'] ?? null) === true);
+$t->check('sequential: the import created no contact', $a, 'GET', $rcSeq['path'] . '/contacts', null, 200,
+    static fn(array $v): bool => ($v['contacts'] ?? null) === []);
+$rcSeqDefs = $t->check('sequential: exactly one required definition exists', $a, 'GET',
+    $rcSeq['path'] . '/custom-fields/contact', null, 200,
+    static fn(array $v): bool => count($v['fields'] ?? []) === 1
+        && ($v['fields'][0]['key'] ?? null) === 'race_required' && ($v['fields'][0]['required'] ?? null) === true);
+$rcSeqField = (string)(int)$rcSeqDefs['fields'][0]['id'];
+$t->check('sequential: a native contact without the required value is refused', $a, 'POST',
+    $rcSeq['path'] . '/contacts', ['name' => 'Synthetic no value', 'kind' => 'customer'], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'required_custom_field');
+$t->check('sequential: the refused contact left nothing behind', $a, 'GET',
+    $rcSeq['path'] . '/contacts', null, 200, static fn(array $v): bool => ($v['contacts'] ?? null) === []);
+$t->check('sequential: a native contact with an explicit value is created', $a, 'POST',
+    $rcSeq['path'] . '/contacts', ['name' => 'Synthetic with value', 'kind' => 'customer',
+        'customFields' => [$rcSeqField => 'REF-1']], 201,
+    static fn(array $v): bool => ($v['custom_fields'][$rcSeqField] ?? null) === 'REF-1');
+
+// Simultaneous: exactly one of the two commits.
+$rcImportWins = 0;
+$rcContactWins = 0;
+for ($rcRound = 0; $rcRound < 4; ++$rcRound) {
+    $rc = $rcPrepare('race ' . $rcRound, 'rcr' . $rcRound . '-' . $tag);
+    [$rcImport, $rcContact] = $t->parallel(
+        ['user' => $a, 'method' => 'POST', 'path' => $rc['path'] . '/import', 'module' => $app,
+            'data' => $rc['body']],
+        ['user' => $a, 'method' => 'POST', 'path' => $rc['path'] . '/contacts', 'module' => null,
+            'data' => ['name' => 'Synthetic racing contact ' . $rcRound, 'kind' => 'customer']]);
+    $rcDefs = $t->check('race ' . $rcRound . ': read the committed definitions', $a, 'GET',
+        $rc['path'] . '/custom-fields/contact', null, 200);
+    $rcRows = $t->check('race ' . $rcRound . ': read the committed contacts', $a, 'GET',
+        $rc['path'] . '/contacts', null, 200);
+    $rcRequired = array_values(array_filter($rcDefs['fields'] ?? [],
+        static fn(array $f): bool => ($f['required'] ?? false) === true && ($f['active'] ?? false) === true));
+    $rcLacking = 0;
+    foreach ($rcRows['contacts'] ?? [] as $rcRow) {
+        foreach ($rcRequired as $rcField) {
+            if (($rcRow['custom_fields'][(string)$rcField['id']] ?? null) === null) {
+                ++$rcLacking;
+            }
+        }
+    }
+    $rcImportOk = $rcImport['code'] === 200;
+    $rcContactOk = $rcContact['code'] === 201;
+    if ($rcImportOk) {
+        ++$rcImportWins;
+        $rcOutcome = !$rcContactOk && $rcContact['code'] === 422
+            && ($rcContact['body']['error'] ?? null) === 'required_custom_field'
+            && count($rcRequired) === 1 && ($rcRows['contacts'] ?? null) === [];
+    } else {
+        ++$rcContactWins;
+        $rcOutcome = $rcContactOk && $rcImport['code'] === 409
+            && in_array($rcImport['body']['error'] ?? null, ['import_conflict', 'import_preview_changed',
+                'import_mapping_stale', 'import_concurrent_change'], true)
+            && $rcRequired === [] && count($rcRows['contacts'] ?? []) === 1;
+    }
+    $t->record('race ' . $rcRound . ': exactly one outcome succeeds and the loser is a stable refusal',
+        $rcOutcome && $rcImportOk !== $rcContactOk, 'codes import=' . $rcImport['code']
+            . ' contact=' . $rcContact['code'], ['import' => $rcImport, 'contact' => $rcContact]);
+    $t->record('race ' . $rcRound . ': no contact lacks a committed required value',
+        $rcLacking === 0, 'lacking=' . $rcLacking);
+    $t->record('race ' . $rcRound . ': never answers 5xx', $rcImport['code'] < 500
+        && $rcContact['code'] < 500, 'codes ' . $rcImport['code'] . ',' . $rcContact['code']);
+}
+// Sequential scheduling may favour one side; the invariant above holds for either outcome.
+$t->record('required race rounds completed', $rcImportWins + $rcContactWins === 4,
+    'importWins=' . $rcImportWins . ' contactWins=' . $rcContactWins);
+
 // A required company custom field cannot be satisfied by an export either.
 $cf = $t->check('create workspace for the required company field preflight', $a, 'POST',
     '/spaces', ['name' => 'Synthetic required company field', 'kind' => 'organization',

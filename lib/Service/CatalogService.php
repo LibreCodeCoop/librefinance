@@ -69,9 +69,10 @@ final class CatalogService {
         $taxId = $this->normalizeTaxId($taxId);
         $profileColumns = ContactProfile::patch($profile);
         $uid = $this->access->uid();
-        $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'contact');
         $this->db->beginTransaction();
         try {
+            // Inside the transaction and serialized with required-definition creation.
+            $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'contact', true);
             $this->writer->insert('lf_contacts', [
                 'space_id' => $spaceId, 'name' => $name, 'kind' => $kind,
                 'email' => $email, 'tax_id' => $taxId, 'active' => 1,
@@ -181,9 +182,10 @@ final class CatalogService {
         $this->pricingKeys($pricing);
         $extra = $this->normalizedPricing($kind, $unitPriceMinor, $pricing);
         $currency = $this->currency($spaceId);
-        $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'item');
         $this->db->beginTransaction();
         try {
+            // Inside the transaction and serialized with required-definition creation.
+            $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'item', true);
             $this->writer->insert('lf_items', [
                 'space_id' => $spaceId, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
                 'description' => $description, 'unit_price_minor' => $unitPriceMinor,

@@ -466,9 +466,10 @@ class FinanceApi {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return $this->customFields()->create($spaceId, $key, $label, $type, $required,
-                $options, $entityKind);
+                $options, $entityKind, rejectIfEntitiesExist: true);
         } catch (DomainException $e) {
-            if (in_array($e->getMessage(), ['custom_field_key_conflict', 'custom_field_limit'], true)) {
+            if (in_array($e->getMessage(), ['custom_field_key_conflict', 'custom_field_limit',
+                'custom_field_entities_exist'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;

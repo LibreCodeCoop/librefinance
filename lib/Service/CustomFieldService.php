@@ -62,7 +62,8 @@ final class CustomFieldService {
     public function create(int $spaceId, string $key, string $label, string $type,
         bool $required = false, array $options = [], string $entityKind = 'company',
         bool $visible = true, ?string $help = null, int $sortOrder = 0,
-        int $columnSpan = 12, ?bool $apiVisible = null): array {
+        int $columnSpan = 12, ?bool $apiVisible = null,
+        bool $rejectIfEntitiesExist = false): array {
         $this->access->requireFinancialCapability($spaceId, 'custom_fields.manage');
         // Preserve the pre-v3 contract: hidden fields were also withheld from
         // non-manager API readers. API-only disclosure requires explicit opt-in.
@@ -85,6 +86,13 @@ final class CustomFieldService {
             $this->access->requireFinancialCapability($spaceId, 'custom_fields.manage');
             if (count($this->definitions($spaceId, $entityKind, true)) >= 30) {
                 throw new DomainException('custom_field_limit');
+            }
+            // Import population guard, decided under the same workspace lock that native entity
+            // creation takes (validateValues with $serialize) and with a current read: an entity
+            // either committed before this point (seen here) or must wait and then validate
+            // against this committed required definition.
+            if ($required && $rejectIfEntitiesExist && $this->entitiesExist($spaceId, $entityKind)) {
+                throw new DomainException('custom_field_entities_exist');
             }
             $this->write->insert('lf_custom_fields', [
                 'space_id' => $spaceId, 'entity_kind' => $entityKind,
@@ -154,11 +162,16 @@ final class CustomFieldService {
      * @return array<int,string>
      */
     public function validateValues(int $spaceId, array $submitted, bool $isNew,
-        int $entityId = 0, string $entityKind = 'company'): array {
+        int $entityId = 0, string $entityKind = 'company', bool $serialize = false): array {
         self::entity($entityKind);
         $role = $this->access->requireFinancialCapability($spaceId, 'custom_fields.submit');
         if (count($submitted) > 30) { throw new DomainException('custom_field_limit'); }
-        $fields = $this->definitions($spaceId, $entityKind);
+        // $serialize: the caller is inside the entity-write transaction. Take the same workspace
+        // lock as create() BEFORE reading definitions, and read them as a current read, so a
+        // definition committed before this entity commits is always seen, and one that commits
+        // later waits for this entity (and is then rejected by the population guard).
+        if ($serialize) { $this->lockWorkspace($spaceId); }
+        $fields = $this->definitions($spaceId, $entityKind, $serialize);
         $mapped = [];
         foreach ($fields as $field) { $mapped[$field['id']] = $field; }
         $result = [];
@@ -398,6 +411,31 @@ final class CustomFieldService {
             }
             throw $e;
         }
+    }
+
+    /** Entity tables per kind: kind => [table, invoice kind or null]. Company/journal have no import mapping. */
+    private const POPULATION_TABLES = [
+        'contact' => ['lf_contacts', null], 'item' => ['lf_items', null],
+        'bill' => ['lfi_invoices', 'bill'], 'invoice' => ['lfi_invoices', 'invoice'],
+    ];
+
+    /** Locking current read: whether any entity of the kind exists (caller holds lockWorkspace). */
+    private function entitiesExist(int $spaceId, string $entityKind): bool {
+        if (!isset(self::POPULATION_TABLES[$entityKind])) {
+            return false;
+        }
+        [$table, $invoiceKind] = self::POPULATION_TABLES[$entityKind];
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        if ($invoiceKind !== null) {
+            $q->andWhere($q->expr()->eq('kind', $q->createNamedParameter($invoiceKind)));
+        }
+        if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     /** Same-value UPDATE of the workspace row: an exclusive row lock without a schema change. */
