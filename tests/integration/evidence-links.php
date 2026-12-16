@@ -143,4 +143,61 @@ $t->checkModule('the original pair still replays as linked', $a, $app, 'POST', $
     static fn(array $v): bool => $v['linked'] === 1 && $v['results'][0]['result'] === 'linked');
 $t->record('the replay after the refusal persisted no duplicate', $count() === 1, 'count ' . $count());
 $cleanup();
+
+// Legacy evidence rows (#443): rows written by an older release carry a NULL source_origin. Re-running
+// the idempotent migration step must leave them byte-identical, and the unique (space_id, source_origin)
+// key must treat NULLs as distinct on SQLite, MySQL, MariaDB and PostgreSQL.
+require_once dirname(__DIR__, 4) . '/lib/base.php';
+\OC_App::loadApp('librefinance');
+$evDb = \OC::$server->get(\OCP\IDBConnection::class);
+$legacy = [];
+foreach ([1, 2] as $n) {
+    $legacy[$n] = ['space_id' => (int)$space['id'], 'evidence_id' => 'legacy-' . $tag . '-' . $n,
+        'subject_type' => 'bill', 'subject_id' => 'legacy-bill-' . $n, 'file_id' => 900000 + $n,
+        'version_id' => 'legacy-v' . $n, 'sha256' => hash('sha256', 'legacy ' . $tag . $n), 'kind' => 'original',
+        'state' => 'active', 'created_by' => $a, 'created_at' => time()];
+}
+$legacyRows = static function () use ($evDb, $space, $tag): array {
+    $q = $evDb->getQueryBuilder();
+    $q->select('evidence_id', 'file_id', 'version_id', 'sha256', 'source_origin')->from('lf_evidence')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter((int)$space['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->like('evidence_id', $q->createNamedParameter('legacy-' . $tag . '-%')))
+        ->orderBy('evidence_id', 'ASC');
+    return $q->executeQuery()->fetchAllAssociative();
+};
+$insertedLegacy = false;
+try {
+    foreach ($legacy as $row) {
+        $q = $evDb->getQueryBuilder();
+        $values = [];
+        foreach ($row as $column => $value) {
+            $values[$column] = $q->createNamedParameter($value,
+                is_int($value) ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR);
+        }
+        $q->insert('lf_evidence')->values($values)->executeStatement();
+    }
+    $insertedLegacy = true;
+} catch (\Throwable $e) {
+    $t->record('two legacy rows with a NULL origin in the same workspace are accepted (NULLs are distinct)', false,
+        get_class($e) . ': ' . $e->getMessage());
+}
+if ($insertedLegacy) {
+    $before = $legacyRows();
+    $t->record('two legacy rows with a NULL origin in the same workspace are accepted (NULLs are distinct)',
+        count($before) === 2 && $before[0]['source_origin'] === null && $before[1]['source_origin'] === null,
+        'rows ' . count($before));
+    $step = new \OCA\LibreFinance\Migration\Version005200Date20261214025255();
+    $rerun = $step->changeSchema(new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class), 'librefinance'), static fn() => new \OC\DB\SchemaWrapper($evDb), []);
+    $after = $legacyRows();
+    $t->record('re-running the migration schema step is idempotent', $rerun === null, 'schema step');
+    $t->record('legacy rows keep identical evidence, file, version and hash and a NULL origin',
+        $after === $before && $after[0]['source_origin'] === null && $after[1]['source_origin'] === null
+        && (int)$after[0]['file_id'] === 900001 && $after[0]['sha256'] === $legacy[1]['sha256'],
+        'rows ' . count($after));
+}
+$purge = $evDb->getQueryBuilder();
+$purge->delete('lf_evidence')
+    ->where($purge->expr()->eq('space_id', $purge->createNamedParameter((int)$space['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($purge->expr()->like('evidence_id', $purge->createNamedParameter('legacy-' . $tag . '-%')))
+    ->executeStatement();
 $t->finish();

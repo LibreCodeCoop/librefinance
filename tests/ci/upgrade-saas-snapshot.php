@@ -538,6 +538,12 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         if ((int)$qb->executeQuery()->fetchOne() !== 0) {
             throw new RuntimeException('Upgrade invented an evidence source origin');
         }
+        // Row-level form of the same guarantee: every row present after the upgrade has a NULL origin.
+        $qb = $db->getQueryBuilder();
+        $qb->select('id')->from('lf_evidence')->where($qb->expr()->isNotNull('source_origin'))->setMaxResults(1);
+        if ($qb->executeQuery()->fetchOne() !== false) {
+            throw new RuntimeException('Upgrade gave a pre-existing evidence row a source origin');
+        }
     }
     // Posting dimension allocations (#168) are additive: the table exists, no historical posting
     // (categorized or unallocated) is allocated by the upgrade, and its keys and indexes exist.
