@@ -138,6 +138,7 @@ not unbounded reads or weaker validation.
 | Settlement | Preserve its identity and links. Never initiate a payment or repeat a posted settlement. |
 | Fiscal authorization | Preserve historical authorization metadata and approved evidence. Do not generate, authorize, cancel or resend a fiscal document. |
 | Source-only historical fact | Preserve the portable record and declare the missing mapping. Never turn it into a financial transaction by guessing. |
+| Attachment relationship (`attachments`, #443) | A neutral record carries only a durable source identity, a subject reference, a role, the exact size and the SHA-256; no byte, name or path. It is previewed read-only against the live Nextcloud Files observation (`verified`, `missing`, `mismatch`, `unsupported`) and linked only after confirmation, through the existing evidence service. It has no financial effect and no binary extraction or upload. |
 
 A destination-specific plan must establish authorized workspace/company
 bindings, resource mapping, exact balances, dependency order, idempotency,

@@ -168,7 +168,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 60) // includes currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 62) // includes neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -407,6 +407,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['format', 'mappingHash', 'effectsHash', 'result', 'unresolved'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['mappingHash', true],
         ['effectsHash', true], ['confirmed', false]]],
+    // Neutral attachments (#443): read-only live-hash preview and digest-bound confirmed linking.
+    'librefinance.import.attachmentsplan': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'digest', 'workspaceRevision', 'summary', 'entries', 'writes'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['mappings', false]]],
+    'librefinance.import.attachmentslink': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'digest', 'linked', 'skipped', 'results'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['digest', true],
+        ['workspaceRevision', true], ['mappings', false], ['confirmed', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -711,6 +719,30 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleReview.responses['200'].content['application/json'].schema.properties.controls
   staleReceivables.set('POST ' + base + 'neutral-import/review', staleReview)
   assert.throws(() => assertNeutralReceivables(staleReceivables), /neutral review lacks exact control totals/)
+
+  // Neutral custom fields (#442) reuse the confirmed review/plan/apply contracts and the native
+  // Field Studio permissions: the review reports every distinct diagnostic and per-resource record
+  // counts through generic typed maps, and the definition routes keep their capability responses.
+  const assertNeutralCustomFields = specOperations => {
+    const review = specOperations.get('POST ' + base + 'neutral-import/review')
+      .responses['200'].content['application/json'].schema
+    assert(review.properties.records && review.properties.records.additionalProperties,
+      'neutral review lacks generic per-resource record counts for custom fields')
+    const diagnostic = review.properties.diagnostics.items.properties
+    assert(diagnostic.code && diagnostic.resource && diagnostic.recordId && diagnostic.field && diagnostic.detail,
+      'neutral review lacks the diagnostic shape for custom fields')
+    const plan = specOperations.get('POST ' + base + 'neutral-import/plan')
+      .responses['200'].content['application/json'].schema
+    assert(plan.properties.plan, 'neutral plan lacks the mapping plan for custom fields')
+  }
+  assertNeutralCustomFields(operations)
+  // Deliberate stale-spec negative check: a specification generated before the typed diagnostics
+  // existed must be rejected by the same assertion.
+  const staleCustom = new Map(operations)
+  const staleCustomReview = structuredClone(operations.get('POST ' + base + 'neutral-import/review'))
+  delete staleCustomReview.responses['200'].content['application/json'].schema.properties.diagnostics.items.properties.detail
+  staleCustom.set('POST ' + base + 'neutral-import/review', staleCustomReview)
+  assert.throws(() => assertNeutralCustomFields(staleCustom), /neutral review lacks the diagnostic shape for custom fields/)
 
   // Exact monetary and nullable semantics visible to clients.
   const schemaOf = (name, status = '200') =>
@@ -1779,6 +1811,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(operations.get('DELETE ' + base + 'members/{uid}').responses['428'])
   assert(operations.get('POST ' + base + 'categories').responses['409'])
   assert(operations.get('POST ' + base + 'items').responses['409'])
+  // The neutral custom-field import reuses the Field Studio permissions (#442): definition reads and
+  // writes keep their capability (403) responses, which the import preview and apply inherit.
+  const assertCustomFieldPermissions = specOperations => {
+    for (const verb of ['GET', 'POST']) {
+      const route = specOperations.get(verb + ' ' + base + 'custom-fields/{entityKind}')
+      assert(route && route.responses['403'], 'custom field ' + verb + ' route lacks its capability response')
+    }
+  }
+  assertCustomFieldPermissions(operations)
+  // Deliberate stale-spec negative check: a specification without the permission response is rejected.
+  const staleCustomRoute = new Map(operations)
+  const staleCustomPost = structuredClone(operations.get('POST ' + base + 'custom-fields/{entityKind}'))
+  delete staleCustomPost.responses['403']
+  staleCustomRoute.set('POST ' + base + 'custom-fields/{entityKind}', staleCustomPost)
+  assert.throws(() => assertCustomFieldPermissions(staleCustomRoute),
+    /custom field POST route lacks its capability response/)
   // Exact amounts are integers in minor units; nullable fields stay nullable.
   const item = body('POST ' + base + 'items', '201')
   assert.equal(item.properties.unit_price_minor.type, 'integer')

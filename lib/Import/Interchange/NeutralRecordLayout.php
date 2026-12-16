@@ -28,9 +28,12 @@ final class NeutralRecordLayout {
     public const VERSION = 'librefinance.neutral.layouts.v1';
     public const MAX_AMOUNT = 9000000000000;
     public const MAX_SCALE = 8;
+    /** Transport bound; equals the runtime evidence service bound (EvidenceService::MAX_BYTES), asserted in unit tests. */
+    public const MAX_ATTACHMENT_BYTES = 16777216;
     public const FIELD_LAYOUT = 'layout';
     public const MAX_BILL_LINES = 20;
     public const MAX_SOURCE_ID = 80;
+    public const RELATIONSHIPS = ['attachments'];
 
     /**
      * Resources the normalized importer or the bill workflow cannot accept as a
@@ -53,7 +56,7 @@ final class NeutralRecordLayout {
                 : ['required' => $required, 'signed' => $signed];
         // Posting contract of the financial-effect layouts: the origin ID must equal the record ID.
         $origin = $text(true, self::MAX_SOURCE_ID, '/^[A-Za-z0-9_.:-]{1,80}$/D');
-        $ref = static fn(string $resource, string $type, int $min, int $max): array =>
+        $ref = static fn(string|array $resource, string $type, int $min, int $max): array =>
             ['resource' => $resource, 'type' => $type, 'min' => $min, 'max' => $max];
         return [
             'accounts' => [
@@ -279,6 +282,54 @@ final class NeutralRecordLayout {
                     'payment' => $ref('payments', 'reference', 0, 1),
                 ],
             ],
+            // Optional custom-field metadata (appended: earlier layout positions never move). The
+            // definition is keyed by its native key and entity kind; the native type is carried
+            // verbatim (an unsupported one is diagnosed by the mapping, never converted). No new
+            // native field type exists.
+            'custom_field_definitions' => [
+                'id' => 'librefinance.neutral.custom_field_definition.v1', 'kind' => 'master_data',
+                'destination' => 'normalized customFieldDefinitions[]', 'states' => ['active'],
+                'fields' => [
+                    'key' => $text(true, 40, '/^[a-z][a-z0-9_]{1,39}$/D'),
+                    'label' => $text(true, 100, 'no_control'),
+                    'field_type' => $text(true, 32, '/^[a-z_]{1,32}$/D'),
+                    'entity_kind' => $text(true, 32, '/^[a-z_]{1,32}$/D'),
+                    'required' => ['type' => 'bool', 'required' => true],
+                    'options' => ['type' => 'list', 'required' => false, 'max' => 15, 'item_max' => 80],
+                ],
+                'money' => [], 'references' => [],
+            ],
+            // The typed value is an exact string (a number or integer stays a decimal string; a
+            // boolean is exactly "true" or "false"). It is never coerced, rounded or trimmed.
+            'custom_field_values' => [
+                'id' => 'librefinance.neutral.custom_field_value.v1', 'kind' => 'master_data',
+                'destination' => 'normalized customFieldValues[]', 'states' => ['active'],
+                'fields' => [
+                    'entity_kind' => $text(true, 32, '/^[a-z_]{1,32}$/D'),
+                    'entity_id' => $text(true, self::MAX_SOURCE_ID, '/^[A-Za-z0-9_.:-]{1,80}$/D'),
+                    'definition_key' => $text(true, 40, '/^[a-z][a-z0-9_]{1,39}$/D'),
+                    'value' => $text(true, 2000),
+                ],
+                'money' => [], 'references' => [],
+            ],
+            // Neutral relationship between a source attachment and its subject document: durable
+            // source identity (origin_id = record ID), role, exact size and SHA-256. It carries no
+            // bytes, name or path and no financial effect; the linking of a verified Files version
+            // is a separate confirmed step (EvidenceService::confirm).
+            'attachments' => [
+                'id' => 'librefinance.neutral.attachment.v1', 'kind' => 'source_only',
+                'destination' => 'EvidenceService::link (confirmed)', 'states' => ['active'],
+                'fields' => [
+                    'origin_id' => $origin,
+                    'subject_type' => $enum(['bill', 'invoice']),
+                    'role' => $enum(['original', 'derivative']),
+                    'size' => ['type' => 'int', 'required' => true, 'min' => 0,
+                        'max' => self::MAX_ATTACHMENT_BYTES],
+                    'sha256' => $text(true, 64, '/^[0-9a-f]{64}$/D'),
+                ],
+                'money' => [],
+                'references' => ['subject' => $ref(['bills', 'invoices'], 'reference', 1, 1)],
+            ],
         ];
     }
 
@@ -287,8 +338,27 @@ final class NeutralRecordLayout {
         return self::all()[$resource] ?? null;
     }
 
-    /** @return list<string> */
+    /** Optional custom-field layouts (#442), listed apart so the core resource order stays fixed. */
+    public const CUSTOM_FIELD_RESOURCES = ['custom_field_definitions', 'custom_field_values'];
+
+    /** @return list<string> Core layouts; the optional custom-field layouts are in CUSTOM_FIELD_RESOURCES. */
     public static function resources(): array {
-        return array_keys(self::all());
+        return array_values(array_diff(array_keys(self::all()),
+            self::CUSTOM_FIELD_RESOURCES, self::RELATIONSHIPS));
+    }
+
+    /** @return list<string> Every record layout, core first, then the optional custom-field layouts (relationships excluded). */
+    public static function allResources(): array {
+        return array_values(array_diff(array_keys(self::all()), self::RELATIONSHIPS));
+    }
+
+    /**
+     * Relationship layouts (issue #443): qualified by the validator like any layout, but kept out of
+     * resources(), the ordered list of record layouts, so its established order is unchanged.
+     *
+     * @return list<string>
+     */
+    public static function relationships(): array {
+        return self::RELATIONSHIPS;
     }
 }

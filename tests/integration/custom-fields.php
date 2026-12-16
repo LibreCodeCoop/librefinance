@@ -82,6 +82,28 @@ $t->check('inactive field refuses new value', $a, 'PUT', $company . '/' . $compa
     [...$minimal, 'customFields' => [(string)$choiceId => 'B']], 404);
 $t->check('inactive field retains historical values on read', $a, 'GET', $company, null, 200,
     static fn(array $v): bool => ($v['companies'][0]['custom_fields'][(string)$choiceId] ?? null) === 'A');
+// Concurrent definition creation must serialize before the 30-definition count: with 29
+// definitions, two parallel creators can only produce exactly one more (never 31).
+$raceSpace = $t->check('create isolated definition limit race workspace', $a, 'POST', '/spaces',
+    ['name' => 'Field limit race ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$raceDefs = '/spaces/' . (int)$raceSpace['id'] . '/custom-fields/contact';
+for ($i = 1; $i <= 29; ++$i) {
+    $t->check('limit race: seed contact definition #' . $i, $a, 'POST', $raceDefs,
+        ['key' => 'seed_' . $i, 'label' => 'Seed ' . $i, 'type' => 'text'], 201);
+}
+[$first, $second] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $raceDefs,
+        'data' => ['key' => 'race_one', 'label' => 'Race one', 'type' => 'text']],
+    ['user' => $a, 'method' => 'POST', 'path' => $raceDefs,
+        'data' => ['key' => 'race_two', 'label' => 'Race two', 'type' => 'text']]);
+$codes = [$first['code'], $second['code']];
+sort($codes);
+$t->record('limit race: exactly one concurrent creator wins the last slot',
+    ($codes === [201, 422] || $codes === [201, 409])
+        && (($first['code'] === 201 ? $second['body']['error'] : $first['body']['error']) ?? null) === 'custom_field_limit',
+    'codes=' . implode(',', $codes), ['first' => $first, 'second' => $second]);
+$t->check('limit race: never more than 30 definitions persisted', $a, 'GET', $raceDefs, null, 200,
+    static fn(array $v): bool => count($v['fields'] ?? []) === 30);
 $t->check('grant readonly access', $a, 'POST', $base . '/members',
     ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('viewer can inspect field metadata', $b, 'GET', $defs, null, 200);
@@ -91,6 +113,12 @@ $t->check('viewer cannot overwrite typed company values', $b, 'PUT', $company . 
     [...$minimal, 'customFields' => [(string)$fieldId => 'stolen']], 403);
 $t->check('viewer cannot rename custom field', $b, 'PUT', $defs . '/' . $fieldId,
     ['label' => 'No'], 403);
+// Entity-kind definitions are the destination of the neutral import (#442): the same permissions
+// apply to the import preview and apply, because the import reuses these capabilities.
+$contactDefs = $base . '/custom-fields/contact';
+$t->check('viewer can inspect contact field metadata', $b, 'GET', $contactDefs, null, 200);
+$t->check('viewer cannot register a contact custom field', $b, 'POST', $contactDefs,
+    ['key' => 'imported_note', 'label' => 'No', 'type' => 'text'], 403);
 $t->check('revoke readonly access', $a, 'DELETE', $base . '/members/' . $b, null, 200);
 $t->check('revoked viewer blocked immediately', $b, 'GET', $defs, null, 404);
 $t->finish();

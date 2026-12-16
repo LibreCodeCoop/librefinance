@@ -59,9 +59,17 @@ final class EvidenceService {
      */
     public function link(int $spaceId, int $fileId, string $subjectType, string $subjectId,
         string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null,
-        ?string $expectedRevision = null, ?string $approvedWorkspace = null): array {
+        ?string $expectedRevision = null, ?string $approvedWorkspace = null,
+        ?string $sourceOrigin = null): array {
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         $uid = $this->access->uid();
+        // The source origin is an internal argument (never an HTTP item field) and only applies
+        // to a confirmed original; it is bound or checked under the workspace lock below.
+        if ($sourceOrigin !== null
+            && (preg_match('/^o[0-9a-f]{64}$/D', $sourceOrigin) !== 1
+                || $kind !== EvidenceReference::ORIGINAL || $derivativeId !== null || $expectedRevision === null)) {
+            throw new DomainException('invalid_evidence_reference');
+        }
         // Validate the typed contract before touching the file.
         new EvidenceReference($spaceId, 'ev' . str_repeat('0', 32), $subjectType, $subjectId,
             $fileId, 'v0', str_repeat('0', 64), $kind, $derivativeId);
@@ -162,6 +170,19 @@ final class EvidenceService {
                 }
                 $duplicate = $this->activeOriginal($spaceId, $subjectType, $subjectId, $fileId,
                     $versionId . ':' . $sha256);
+                if ($sourceOrigin !== null) {
+                    // Atomic origin check under the workspace lock: the origin may be held only by
+                    // the exact active pair requested; anything else is refused before a write.
+                    $holder = $this->originHolder($spaceId, $sourceOrigin);
+                    if ($holder !== null) {
+                        if ($duplicate === null || (string)$holder['evidence_id'] !== (string)$duplicate['evidence_id']) {
+                            throw new DomainException('evidence_origin_conflict');
+                        }
+                    } elseif ($duplicate !== null && ($duplicate['source_origin'] ?? null) !== null) {
+                        // The pair is already bound to a different origin: never reassigned.
+                        throw new DomainException('evidence_origin_conflict');
+                    }
+                }
             }
             if ($derivativeId !== null) {
                 // Serialize with revoke(): the same-value update takes the parent's row
@@ -213,11 +234,36 @@ final class EvidenceService {
                     $this->versionOf($uid, $nodeLocked, false))) {
                 throw new DomainException('evidence_stale_revision');
             }
+            $adopted = false;
             if ($duplicate !== null) {
-                // The same pair was committed meanwhile: return it, write nothing.
+                // The same pair was committed meanwhile: return it. An ordinary reference without
+                // origin is adopted by a conditional update under the lock (a real write, counted
+                // only when exactly one row changed); an equal origin writes nothing.
                 $row = $duplicate;
+                if ($sourceOrigin !== null && ($duplicate['source_origin'] ?? null) === null) {
+                    $adopt = $this->db->getQueryBuilder();
+                    $adopt->update('lf_evidence')
+                        ->set('source_origin', $adopt->createNamedParameter($sourceOrigin))
+                        ->where($adopt->expr()->eq('space_id', $adopt->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($adopt->expr()->eq('evidence_id', $adopt->createNamedParameter((string)$duplicate['evidence_id'])))
+                        ->andWhere($adopt->expr()->eq('state', $adopt->createNamedParameter('active')))
+                        ->andWhere($adopt->expr()->isNull('source_origin'));
+                    try {
+                        $changed = $adopt->executeStatement();
+                    } catch (\OCP\DB\Exception $e) {
+                        if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                            throw new DomainException('evidence_origin_conflict');
+                        }
+                        throw $e;
+                    }
+                    if ($changed !== 1) {
+                        throw new DomainException('evidence_origin_conflict');
+                    }
+                    $row = $this->require($spaceId, (string)$duplicate['evidence_id']);
+                    $adopted = true;
+                }
             } else {
-                $this->writer->insert('lf_evidence', [
+                $values = [
                     'space_id' => $spaceId,
                     'evidence_id' => $evidenceId,
                     'subject_type' => $subjectType,
@@ -230,13 +276,25 @@ final class EvidenceService {
                     'state' => 'active',
                     'created_by' => $uid,
                     'created_at' => $now,
-                ]);
+                ];
+                if ($sourceOrigin !== null) {
+                    $values['source_origin'] = $sourceOrigin;
+                }
+                try {
+                    $this->writer->insert('lf_evidence', $values);
+                } catch (\OCP\DB\Exception $e) {
+                    if ($sourceOrigin !== null
+                        && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                        throw new DomainException('evidence_origin_conflict');
+                    }
+                    throw $e;
+                }
                 $row = $this->require($spaceId, $evidenceId);
                 $this->audit($spaceId, $row, 'evidence.linked');
             }
             $this->db->commit();
-            // Only a real insert counts as a write of this call; a reused duplicate does not.
-            $this->linkInserted = $duplicate === null;
+            // A real insert or origin adoption counts as a write of this call; a reused duplicate does not.
+            $this->linkInserted = $duplicate === null || $adopted;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -348,7 +406,7 @@ final class EvidenceService {
      * @param mixed $items list of {fileId, subjectType, subjectId, expectedRevision}
      * @return array<string,mixed>
      */
-    public function confirm(int $spaceId, string $workspaceRevision, mixed $items): array {
+    public function confirm(int $spaceId, string $workspaceRevision, mixed $items, array $sourceOrigins = []): array {
         $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         $uid = $this->access->uid();
         if (!hash_equals($this->workspaceRevision($spaceId, $role), $workspaceRevision)) {
@@ -400,8 +458,11 @@ final class EvidenceService {
             $head = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
                 'subjectId' => $item['subjectId']];
             try {
-                $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
-                    $item['fileId'], (string)$item['expectedRevision']);
+                $origin = $sourceOrigins[$item['fileId']] ?? null;
+                // An item with a source origin always goes through link(): the origin is bound or
+                // checked atomically under the workspace lock, never by this unlocked shortcut.
+                $existing = $origin !== null ? null : $this->activeOriginal($spaceId, $item['subjectType'],
+                    $item['subjectId'], $item['fileId'], (string)$item['expectedRevision']);
                 if ($existing !== null && $this->liveBaseChanged($uid, $item['fileId'], (string)$item['expectedRevision'])) {
                     // The file moved since approval: never report an old row as linked; link()
                     // observes the live file and refuses with evidence_stale_revision.
@@ -418,7 +479,8 @@ final class EvidenceService {
                 } else {
                     $this->linkInserted = false;
                     $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
-                        $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision);
+                        $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision,
+                        $origin);
                     // The write signal comes from link(): a duplicate reused under the lock wrote nothing.
                     $wrote = $wrote || $this->linkInserted;
                 }
@@ -428,9 +490,12 @@ final class EvidenceService {
             } catch (\Throwable $e) {
                 // An overlapping confirmation may have committed this exact pair meanwhile: a fresh
                 // committed read (outside any transaction) reports it as linked, never as refused.
-                // A pre-write stale refusal is never recovered: the file changed after approval.
-                $stale = $e instanceof DomainException && $e->getMessage() === 'evidence_stale_revision';
-                $committed = $stale ? null : $this->committedOriginal($spaceId, $item, $uid);
+                // A stale refusal is never recovered: the file or approved workspace changed.
+                $stale = $e instanceof DomainException && in_array($e->getMessage(),
+                    ['evidence_stale_revision', 'evidence_stale_workspace'], true);
+                $conflict = $e instanceof DomainException && $e->getMessage() === 'evidence_origin_conflict';
+                $committed = ($stale || $conflict) ? null
+                    : $this->committedOriginal($spaceId, $item, $uid, $sourceOrigins[$item['fileId']] ?? null);
                 if ($committed !== null) {
                     $results[] = $head + ['result' => 'linked', 'evidence' => $committed];
                 } elseif (!$wrote) {
@@ -447,6 +512,63 @@ final class EvidenceService {
         }
         return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
             'results' => $results];
+    }
+
+    /**
+     * Read-only live observation of explicit file IDs for the neutral attachment preview. It
+     * requires evidence.link on the workspace and native read access per file, never lists
+     * native versions (no metadata write) and returns no name, path or byte. A file the actor
+     * cannot resolve, read or download is `missing`; an object beyond MAX_BYTES is `too_large`.
+     *
+     * @param list<int> $fileIds
+     * @return array{workspaceRevision:string,files:array<int,array{status:string,size:?int,sha256:?string,expectedRevision:?string}>}
+     */
+    public function observeFiles(int $spaceId, array $fileIds): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        $files = [];
+        foreach (array_values(array_unique($fileIds)) as $fileId) {
+            $out = ['status' => 'missing', 'size' => null, 'sha256' => null, 'expectedRevision' => null];
+            $node = $fileId < 1 ? null : $this->file($uid, $fileId);
+            if ($node !== null) {
+                [$versionId, $sha256] = $this->observe($uid, $node, false, false);
+                if ($versionId === null || $sha256 === null) {
+                    $out['status'] = $this->overLimit ? 'too_large' : 'missing';
+                } elseif ($this->downloadGrant($node) !== null) {
+                    $out = ['status' => 'ok', 'size' => (int)$node->getSize(), 'sha256' => $sha256,
+                        'expectedRevision' => $versionId . ':' . $sha256];
+                }
+            }
+            $files[$fileId] = $out;
+        }
+        // Earlier observations may have lost their native grant while later files were read.
+        // Re-resolve only the explicitly requested non-missing files; never return their old
+        // metadata if native access has gone away. No additional content reads are needed.
+        foreach ($files as $fileId => $out) {
+            if ($out['status'] !== 'missing' && !$this->disclosable($uid, (int)$fileId)) {
+                $files[$fileId] = ['status' => 'missing', 'size' => null, 'sha256' => null,
+                    'expectedRevision' => null];
+            }
+        }
+        // The workspace grant is checked again after the storage work; the revision binds the role.
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        return ['workspaceRevision' => $this->workspaceRevision($spaceId, $role), 'files' => $files];
+    }
+
+    /**
+     * Reference of this workspace holding the source origin in any state (the unique key spans
+     * revoked rows too), or null. Read under the workspace lock by link().
+     *
+     * @return array<string,mixed>|null
+     */
+    private function originHolder(int $spaceId, string $sourceOrigin): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_origin', $q->createNamedParameter($sourceOrigin)))
+            ->setMaxResults(1);
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row === false ? null : $row;
     }
 
     /** True when the live file resolves and its base identity differs from the approved one. */
@@ -477,11 +599,15 @@ final class EvidenceService {
      * @param array<string,mixed> $item
      * @return array<string,mixed>|null
      */
-    private function committedOriginal(int $spaceId, array $item, string $uid): ?array {
+    private function committedOriginal(int $spaceId, array $item, string $uid, ?string $sourceOrigin = null): ?array {
         try {
             $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
                 $item['fileId'], (string)$item['expectedRevision']);
             if ($existing === null) {
+                return null;
+            }
+            // With a requested source origin, only a reference bound to exactly that origin is linked.
+            if ($sourceOrigin !== null && ($existing['source_origin'] ?? null) !== $sourceOrigin) {
                 return null;
             }
             $evidence = $this->existingView($existing, $uid);
