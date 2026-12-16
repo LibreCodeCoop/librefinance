@@ -1761,6 +1761,138 @@ final class NeutralBundleImportServiceTest extends TestCase {
         }
     }
 
+    /** @return array<string,mixed> */
+    private static function cfDefinition(string $id, string $key, string $type, string $entity = 'contact',
+        array $over = []): array {
+        return self::lrec($id, 'master_data', 'librefinance.neutral.custom_field_definition.v1',
+            [...['key' => $key, 'label' => 'Synthetic ' . $key, 'field_type' => $type,
+                'entity_kind' => $entity, 'required' => false], ...$over]);
+    }
+
+    /** @return array<string,mixed> */
+    private static function cfValue(string $id, string $entityId, string $key, string $value,
+        string $entity = 'contact'): array {
+        return self::lrec($id, 'master_data', 'librefinance.neutral.custom_field_value.v1',
+            ['entity_kind' => $entity, 'entity_id' => $entityId, 'definition_key' => $key, 'value' => $value]);
+    }
+
+    public function testCustomFieldsMapTypedExactValuesInDependencyOrder(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'contacts' => [self::contact('cust-1', ['kind' => 'customer'])],
+            'custom_field_definitions' => [
+                self::cfDefinition('d-region', 'region', 'select', 'contact', ['options' => ['north', 'south']]),
+                self::cfDefinition('d-score', 'score', 'number'),
+                self::cfDefinition('d-flag', 'is_vip', 'boolean'),
+            ],
+            'custom_field_values' => [
+                self::cfValue('v-region', 'cust-1', 'region', 'north'),
+                self::cfValue('v-score', 'cust-1', 'score', '10.50'),
+                self::cfValue('v-flag', 'cust-1', 'is_vip', 'true'),
+            ],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertCount(3, $mapped['batches'], 'contacts, then definitions, then values');
+        self::assertSame(['contacts' => 1], $mapped['batches'][0]['counts']);
+        self::assertSame(['customFieldDefinitions' => 3], $mapped['batches'][1]['counts']);
+        self::assertSame(['customFieldValues' => 3], $mapped['batches'][2]['counts']);
+        $definitions = json_decode($mapped['batches'][1]['json'], true)['customFieldDefinitions'];
+        self::assertSame(['d-flag', 'd-region', 'd-score'], array_column($definitions, 'sourceId'));
+        self::assertSame(['north', 'south'], $definitions[1]['options']);
+        self::assertSame('select', $definitions[1]['type']);
+        $values = json_decode($mapped['batches'][2]['json'], true)['customFieldValues'];
+        self::assertSame(['v-flag', 'v-region', 'v-score'], array_column($values, 'sourceId'));
+        // Exact types: a boolean is a boolean, a decimal stays the same string.
+        self::assertTrue($values[0]['value']);
+        self::assertSame('north', $values[1]['value']);
+        self::assertSame('10.50', $values[2]['value']);
+        self::assertSame('d-score', $values[2]['definitionSourceId']);
+        self::assertSame('cust-1', $values[2]['entitySourceId']);
+        self::assertSame(['verified' => 3, 'mapped' => 3, 'withheld' => 0], $mapped['records']['custom_field_definitions']);
+        self::assertSame(['verified' => 3, 'mapped' => 3, 'withheld' => 0], $mapped['records']['custom_field_values']);
+        $this->assertNoPostingWords($mapped['batches'][1]['json'] . $mapped['batches'][2]['json']);
+        // Deterministic: a second mapping of the same bundle is byte-identical.
+        self::assertSame($mapped['mappingHash'], $this->build($manifest, $chunks, 'co-a')['mappingHash']);
+    }
+
+    public function testCustomFieldDiagnosticsAreDistinctAndNeverCoerce(): void {
+        $definitions = [
+            self::cfDefinition('d-ok', 'region', 'text'),
+            self::cfDefinition('d-type', 'ratio', 'currency'),
+            self::cfDefinition('d-company', 'company_note', 'text', 'company'),
+            self::cfDefinition('d-req', 'must_have', 'text', 'contact', ['required' => true]),
+            self::cfDefinition('d-num', 'score', 'number'),
+            self::cfDefinition('d-flag', 'is_vip', 'boolean'),
+        ];
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'contacts' => [self::contact('cust-1', ['kind' => 'customer'])],
+            'custom_field_definitions' => $definitions,
+            'custom_field_values' => [
+                self::cfValue('v-ok', 'cust-1', 'region', 'north'),
+                self::cfValue('v-unmapped', 'ghost', 'region', 'north'),
+                self::cfValue('v-nodef', 'cust-1', 'nothing', 'x'),
+                self::cfValue('v-badnum', 'cust-1', 'score', '1,5'),
+                self::cfValue('v-badflag', 'cust-1', 'is_vip', 'yes'),
+                self::cfValue('v-company', 'co-1', 'company_note', 'x', 'company'),
+            ],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['custom_field_definitions/d-type/field_type'],
+            self::codes($mapped, 'custom_field_type_unsupported'));
+        self::assertEqualsCanonicalizing(['custom_field_definitions/d-company/entity_kind',
+            'custom_field_values/v-company/entity_kind'], self::codes($mapped, 'custom_field_entity_unsupported'));
+        self::assertSame(['custom_field_definitions/d-req/required'],
+            self::codes($mapped, 'custom_field_required_interaction'));
+        self::assertSame(['custom_field_values/v-unmapped/entity_id'],
+            self::codes($mapped, 'custom_field_entity_unmapped'));
+        self::assertSame(['custom_field_values/v-nodef/definition_key'],
+            self::codes($mapped, 'custom_field_definition_unmapped'));
+        self::assertEqualsCanonicalizing(['custom_field_values/v-badnum/value', 'custom_field_values/v-badflag/value'],
+            self::codes($mapped, 'unqualified_field'));
+        self::assertSame(['d-flag', 'd-num', 'd-ok'], self::sourceIds($mapped, 'customFieldDefinitions'));
+        self::assertSame(['v-ok'], self::sourceIds($mapped, 'customFieldValues'));
+        self::assertSame(['verified' => 6, 'mapped' => 3, 'withheld' => 3], $mapped['records']['custom_field_definitions']);
+        self::assertSame(['verified' => 6, 'mapped' => 1, 'withheld' => 5], $mapped['records']['custom_field_values']);
+    }
+
+    public function testCustomFieldDefinitionLimitAndAmbiguousKeysAreReported(): void {
+        $definitions = [];
+        for ($i = 1; $i <= 31; $i++) {
+            $definitions[] = self::cfDefinition(sprintf('d%02d', $i), sprintf('f%02d', $i), 'text');
+        }
+        $definitions[] = self::cfDefinition('dup-a', 'twin', 'text', 'item');
+        $definitions[] = self::cfDefinition('dup-b', 'twin', 'integer', 'item');
+        [$manifest, $chunks] = self::bundle(['co-a' => ['custom_field_definitions' => $definitions]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['custom_field_definitions/d31/entity_kind'], self::codes($mapped, 'custom_field_limit'));
+        self::assertEqualsCanonicalizing(['custom_field_definitions/dup-a/key', 'custom_field_definitions/dup-b/key'],
+            self::codes($mapped, 'duplicate_destination_key'));
+        self::assertCount(30, self::sourceIds($mapped, 'customFieldDefinitions'));
+        self::assertNotContains('d31', self::sourceIds($mapped, 'customFieldDefinitions'));
+    }
+
+    public function testCustomFieldRecordsWithoutLayoutAreNeverMapped(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'contacts' => [self::contact('cust-1', ['kind' => 'customer'])],
+            'custom_field_definitions' => [self::rec('d-raw', 'master_data', ['key' => 'region', 'label' => 'R',
+                'field_type' => 'text', 'entity_kind' => 'contact', 'required' => false])],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame([], self::sourceIds($mapped, 'customFieldDefinitions'));
+        self::assertSame(['custom_field_definitions/d-raw/layout_missing'], self::codes($mapped, 'layout_unqualified'));
+    }
+
+    public function testBundlesWithoutCustomFieldsKeepTheirPreviousShape(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertArrayNotHasKey('custom_field_definitions', $mapped['records']);
+        self::assertArrayNotHasKey('custom_field_values', $mapped['records']);
+        self::assertNotContains('custom_field_definitions', array_column($mapped['coverage'], 'resource'));
+        foreach ($mapped['batches'] as $batch) {
+            self::assertArrayNotHasKey('customFieldDefinitions', $batch['counts']);
+            self::assertArrayNotHasKey('customFieldValues', $batch['counts']);
+        }
+    }
+
     public function testBundlesWithoutSalesInvoicesKeepTheirPreviousShape(): void {
         [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
         $mapped = $this->build($manifest, $chunks, 'co-a');
@@ -1770,5 +1902,155 @@ final class NeutralBundleImportServiceTest extends TestCase {
         foreach ($mapped['batches'] as $batch) {
             self::assertArrayNotHasKey('salesInvoices', $batch['counts']);
         }
+    }
+
+    /** @return array<string,mixed> */
+    private static function attachment(string $ws, string $id, array $over = []): array {
+        return ['id' => $id, 'version' => 'v1', 'kind' => 'source_only', 'state' => 'active',
+            'createdAt' => null, 'updatedAt' => null, 'money' => [],
+            'references' => [self::ref($ws, 'bills', 'bill-1', 'subject')], 'artifacts' => [],
+            'fields' => $over + ['layout' => 'librefinance.neutral.attachment.v1', 'origin_id' => $id,
+                'subject_type' => 'bill', 'role' => 'original', 'size' => 5,
+                'sha256' => hash('sha256', 'bytes-' . $id)]];
+    }
+
+    /**
+     * @param array<string,array<string,mixed>> $records attachment records by ID
+     * @param array<int,array<string,mixed>> $live live observation by file ID
+     * @param array<string,array{fileId:int,subjectId:string}> $maps
+     * @return array{0:array<string,mixed>,1:object}
+     */
+    private function attachmentPlan(array $records, array $live, array $maps,
+        string $revision = 'w000000000000000000000000', string $instance = 'inst-1'): array {
+        $workspaces = ['co-a' => ['contacts' => [self::contact('vendor-1')],
+            'bills' => [self::bill('co-a', 'bill-1', 'B-1', '1000', 'vendor-1')],
+            'attachments' => array_values($records)]];
+        [$manifestText, $chunks] = self::bundle($workspaces);
+        $report = (new BundleValidator())->inspectVerified($manifestText, $chunks, []);
+        $manifest = json_decode($manifestText, true, 32, JSON_THROW_ON_ERROR);
+        $fake = new class($live, $revision) {
+            /** @var list<int> */
+            public array $asked = [];
+            public function __construct(private array $live, private string $revision) {}
+            public function observeFiles(int $spaceId, array $ids): array {
+                $this->asked = $ids;
+                $files = [];
+                foreach ($ids as $id) {
+                    $files[$id] = $this->live[$id] ?? ['status' => 'missing', 'size' => null,
+                        'sha256' => null, 'expectedRevision' => null];
+                }
+                return ['workspaceRevision' => $this->revision, 'files' => $files];
+            }
+        };
+        $service = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(NeutralBundleImportService::class, 'evidence'))->setValue($service, $fake);
+        $plan = (new ReflectionMethod(NeutralBundleImportService::class, 'attachmentsFrom'))->invoke($service,
+            7, $manifestText, $manifest, $report, $manifest['workspaces'][0], 'generic', $instance,
+            ['co-a' => 'inst-1'], $maps);
+        return [$plan, $fake];
+    }
+
+    /** @return array<string,mixed> */
+    private static function liveFile(string $id, int $size = 5, ?string $hash = null): array {
+        $hash ??= hash('sha256', 'bytes-' . $id);
+        return ['status' => 'ok', 'size' => $size, 'sha256' => $hash, 'expectedRevision' => 'v' . $id . ':' . $hash];
+    }
+
+    public function testAttachmentPreviewReportsVerifiedMissingMismatchAndUnsupportedFromTheLiveObservation(): void {
+        $records = [];
+        foreach (['ok', 'size', 'hash', 'gone', 'nomap', 'deriv', 'big', 'toolarge'] as $id) {
+            $records[$id] = self::attachment('co-a', $id, match ($id) {
+                'deriv' => ['role' => 'derivative'],
+                'toolarge' => ['size' => 16777217],
+                default => [],
+            });
+        }
+        $live = [11 => self::liveFile('ok'), 12 => self::liveFile('size', 6),
+            13 => self::liveFile('hash', 5, hash('sha256', 'other')),
+            17 => ['status' => 'too_large', 'size' => null, 'sha256' => null, 'expectedRevision' => null]];
+        $maps = ['ok' => ['fileId' => 11, 'subjectId' => 'inv-1'], 'size' => ['fileId' => 12, 'subjectId' => 'inv-1'],
+            'hash' => ['fileId' => 13, 'subjectId' => 'inv-1'], 'gone' => ['fileId' => 14, 'subjectId' => 'inv-1'],
+            'deriv' => ['fileId' => 16, 'subjectId' => 'inv-1'], 'big' => ['fileId' => 17, 'subjectId' => 'inv-1'],
+            'toolarge' => ['fileId' => 18, 'subjectId' => 'inv-1']];
+        [$plan, $fake] = $this->attachmentPlan($records, $live, $maps);
+        $by = array_column($plan['entries'], null, 'recordId');
+        self::assertSame('verified', $by['ok']['status']);
+        self::assertSame('vok:' . hash('sha256', 'bytes-ok'), $by['ok']['expectedRevision']);
+        self::assertSame(hash('sha256', 'bytes-ok'), $by['ok']['observedSha256']);
+        self::assertSame('mismatch', $by['size']['status']);
+        self::assertSame(['size_mismatch'], $by['size']['reasons']);
+        self::assertSame(6, $by['size']['observedSize']);
+        self::assertSame('mismatch', $by['hash']['status']);
+        self::assertSame(['sha256_mismatch'], $by['hash']['reasons']);
+        self::assertNull($by['hash']['expectedRevision']);
+        self::assertSame('missing', $by['gone']['status']);
+        self::assertSame('missing', $by['nomap']['status']);
+        self::assertSame(['file_mapping_absent'], $by['nomap']['reasons']);
+        self::assertSame('unsupported', $by['deriv']['status']);
+        self::assertSame(['role_not_mapped'], $by['deriv']['reasons']);
+        self::assertSame('unsupported', $by['big']['status']);
+        self::assertSame(['file_over_limit'], $by['big']['reasons']);
+        self::assertSame('unsupported', $by['toolarge']['status']);
+        self::assertContains('field_invalid:size', $by['toolarge']['reasons']);
+        self::assertSame(['verified' => 1, 'missing' => 2, 'mismatch' => 2, 'unsupported' => 3], $plan['summary']);
+        self::assertFalse($plan['writes']);
+        // The durable source identity is a one-way digest of system, instance, workspace and origin ID.
+        self::assertSame('o' . hash('sha256', implode("\0", ['generic', 'inst-1', 'co-a', 'ok'])),
+            $plan['_origins']['ok']);
+        self::assertNotSame($plan['_origins']['ok'], $plan['_origins']['size']);
+        // Only qualified original relationships are observed; a derivative or invalid record never is.
+        self::assertSame([17, 14, 13, 11, 12], $fake->asked); // record ID order
+        // A match is never claimed without a live hash.
+        foreach ($plan['entries'] as $entry) {
+            if ($entry['status'] === 'verified') {
+                self::assertNotNull($entry['observedSha256']);
+                self::assertNotNull($entry['expectedRevision']);
+            } else {
+                self::assertNull($entry['expectedRevision']);
+            }
+        }
+    }
+
+    public function testAttachmentPreviewDigestBindsTheLiveRevisionAndTheWorkspaceRevision(): void {
+        $records = ['ok' => self::attachment('co-a', 'ok')];
+        $maps = ['ok' => ['fileId' => 11, 'subjectId' => 'inv-1']];
+        [$a] = $this->attachmentPlan($records, [11 => self::liveFile('ok')], $maps);
+        [$again] = $this->attachmentPlan($records, [11 => self::liveFile('ok')], $maps);
+        self::assertSame($a['digest'], $again['digest']);
+        $moved = self::liveFile('ok');
+        $moved['expectedRevision'] = 'vnew:' . hash('sha256', 'bytes-ok');
+        [$b] = $this->attachmentPlan($records, [11 => $moved], $maps);
+        self::assertNotSame($a['digest'], $b['digest']);
+        [$c] = $this->attachmentPlan($records, [11 => self::liveFile('ok')], $maps, 'w' . str_repeat('1', 24));
+        self::assertNotSame($a['digest'], $c['digest']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $a['digest']);
+    }
+
+    public function testAttachmentPreviewRefusesAConflictingSourceBindingAndInvalidMappings(): void {
+        $records = ['ok' => self::attachment('co-a', 'ok')];
+        try {
+            $this->attachmentPlan($records, [], [], 'w000000000000000000000000', 'other-instance');
+            self::fail('a conflicting source binding must refuse');
+        } catch (DomainException $e) {
+            self::assertSame('source_binding_conflict', $e->getMessage());
+        }
+        $mapping = new ReflectionMethod(NeutralBundleImportService::class, 'attachmentMappings');
+        foreach ([
+            [['recordId' => 'a', 'fileId' => 1, 'subjectId' => 's'], ['recordId' => 'a', 'fileId' => 2, 'subjectId' => 's']],
+            [['recordId' => 'a', 'fileId' => 1, 'subjectId' => 's'], ['recordId' => 'b', 'fileId' => 1, 'subjectId' => 's']],
+            [['recordId' => 'a', 'fileId' => 0, 'subjectId' => 's']],
+            [['recordId' => 'a', 'fileId' => 1, 'subjectId' => '../s']],
+            [['recordId' => 'a', 'fileId' => 1, 'subjectId' => 's', 'path' => '/x']],
+            'not-a-list',
+        ] as $bad) {
+            try {
+                $mapping->invoke(null, $bad);
+                self::fail('invalid mapping accepted');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_attachment_mapping', $e->getMessage());
+            }
+        }
+        self::assertSame(['a' => ['fileId' => 1, 'subjectId' => 's']],
+            $mapping->invoke(null, [['recordId' => 'a', 'fileId' => 1, 'subjectId' => 's']]));
     }
 }

@@ -880,6 +880,97 @@ test('neutral bundle journey: qualified tax rules map to independent totals, wit
   await expect(batches.locator('li[data-state="applied"]')).toHaveCount(2)
 })
 
+// Synthetic custom-field bundle (never real data): one contact, typed definitions and exact values.
+// With unsupported=true the second definition uses a type the destination does not offer, so it is
+// withheld with its own diagnostic and nothing is converted.
+function customFieldBundle(tag, unsupported = false) {
+  const workspace = 'neutral-cf-' + tag
+  const encode = value => JSON.stringify(value)
+  const base = { version: 'v1', kind: 'master_data', state: 'active', createdAt: null, updatedAt: null,
+    money: [], references: [], artifacts: [] }
+  const chunk = (id, resource, records) => {
+    const text = encode({ format: 'librefinance.interchange.chunk.v1', id, workspaceId: workspace, resource, records })
+    return {
+      text,
+      descriptor: {
+        id, workspaceId: workspace, resource, count: records.length,
+        bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex'),
+      },
+    }
+  }
+  const definition = (id, key, type, extra = {}) => ({ ...base, id, fields: {
+    layout: 'librefinance.neutral.custom_field_definition.v1', key, label: 'Synthetic ' + key,
+    field_type: type, entity_kind: 'contact', required: false, ...extra } })
+  const value = (id, key, text) => ({ ...base, id, fields: {
+    layout: 'librefinance.neutral.custom_field_value.v1', entity_kind: 'contact', entity_id: 'cust-1',
+    definition_key: key, value: text } })
+  const contacts = chunk('cf-contacts', 'contacts', [{ ...base, id: 'cust-1',
+    fields: { observed: { name: 'Synthetic custom-field customer ' + tag, kind: 'customer' } } }])
+  const definitions = chunk('cf-defs', 'custom_field_definitions', [
+    definition('d-tier', 'tier', 'select', { options: ['gold', 'silver'] }),
+    definition('d-second', 'second', unsupported ? 'currency' : 'number')])
+  const values = chunk('cf-values', 'custom_field_values', [
+    value('v-tier', 'tier', 'gold'), ...(unsupported ? [] : [value('v-second', 'second', '10.50')])])
+  const manifest = encode({
+    format: 'librefinance.interchange.v1',
+    source: { system: 'generic', instanceId: 'inst-cf-' + tag, version: '1' },
+    snapshotId: 'snap-cf-' + tag, cutoff: '2026-01-31T00:00:00Z',
+    workspaces: [{ id: workspace, resources: [
+      { resource: 'contacts', status: 'complete', count: 1 },
+      { resource: 'custom_field_definitions', status: 'complete', count: 2 },
+      { resource: 'custom_field_values', status: 'complete', count: values.descriptor.count },
+    ] }],
+    chunks: [contacts.descriptor, definitions.descriptor, values.descriptor],
+    artifacts: [],
+  })
+  return {
+    workspace,
+    json: JSON.stringify({ manifest, chunks: {
+      'cf-contacts': contacts.text, 'cf-defs': definitions.text, 'cf-values': values.text,
+    } }),
+  }
+}
+
+test('neutral bundle journey: custom-field definitions and exact values apply in three batches and replay safely', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = customFieldBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const { neutral, review, applyButton } = await bindAndReview(page, bundle)
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  const checkbox = review.getByRole('checkbox')
+  const done = neutral.locator('[data-testid="lf-neutral-done"]')
+  const batches = review.locator('[data-testid="lf-neutral-batches"]')
+  await expect(batches.locator('li')).toHaveCount(3)
+  await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await applyButton.click()
+  await expect(done).toBeVisible()
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(3)
+  // Replay: every record keeps its durable mapping, so nothing is created twice.
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await applyButton.click()
+  await expect(done).toBeVisible()
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(3)
+})
+
+test('neutral bundle journey: an unsupported custom-field type is reported and never converted', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = customFieldBundle(tag, true)
+  await goToView(page, 'Migração de dados')
+  const { review } = await bindAndReview(page, bundle)
+  const diagnostics = review.locator('[data-testid="lf-neutral-diagnostics"]')
+  await expect(diagnostics).toContainText('custom_field_type_unsupported')
+  await expect(diagnostics).toContainText('d-second')
+})
+
 test('neutral bundle journey: an unresolved tax rule reference withholds the bill and never infers tax', async ({ page }) => {
   test.setTimeout(300_000)
   await login(page)
@@ -948,6 +1039,35 @@ test('imported historical withholding is displayed without recalculating the rec
   await expect(row).toContainText('0,50')
   await expect(detail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
   expect(await request('GET', '/journals', 200)).toEqual(before)
+})
+
+test('neutral attachments refuse an unverifiable request before reading any file or writing a link (#443)', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const base = '/index.php/apps/librefinance/api/spaces/' + spaceId + '/neutral-import'
+  const token = await page.evaluate(() => OC.requestToken)
+  const headers = { requesttoken: token, 'OCS-APIRequest': 'true' }
+  const post = async (route, data, status) => {
+    const response = await page.request.fetch(base + route, { method: 'POST', headers, data })
+    expect(response.status(), route).toBe(status)
+    return response.json()
+  }
+  // A bundle that is not a verified interchange bundle never reaches the Files observation.
+  const plan = await post('/attachments-plan', { bundleJson: '{"manifest":"x","chunks":{}}', sourceWorkspaceId: 'any', mappings: [] }, 422)
+  expect(plan.error).toBeTruthy()
+  // The digest and workspace revision must be well formed, and the confirmation explicit.
+  const unconfirmed = await post('/attachments-link', {
+    bundleJson: '{"manifest":"x","chunks":{}}', sourceWorkspaceId: 'any', mappings: [],
+    digest: '0'.repeat(64), workspaceRevision: 'w' + '0'.repeat(24),
+  }, 422)
+  expect(unconfirmed.error).toBe('import_confirmation_required')
+  const malformed = await post('/attachments-link', {
+    bundleJson: '{"manifest":"x","chunks":{}}', sourceWorkspaceId: 'any', mappings: [],
+    digest: 'not-a-digest', workspaceRevision: 'stale', confirmed: true,
+  }, 422)
+  expect(malformed.error).toBe('invalid_import_plan_binding')
 })
 
 test('imported source evidence renders as escaped text and never as markup', async ({ page }) => {

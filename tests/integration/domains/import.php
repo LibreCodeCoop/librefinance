@@ -2888,6 +2888,104 @@ $t->checkModule('a plan without new contacts stays ready under the required fiel
     'POST', $rfBase . '/mapping-plan', ['exportJson' => json_encode($rfNoContact,
         JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true);
 
+// Required definition import vs native contact creation (#449). The import of a required
+// contact definition and a native contact create in the same workspace race for the same
+// workspace lock: exactly one wins, the loser is refused with a stable error, and no contact
+// ever exists without a value for a committed required definition.
+$rcDefinition = static fn(string $co): string => json_encode([
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $co],
+    'contacts' => [], 'categories' => [],
+    'customFieldDefinitions' => [['sourceId' => 'rcd-1', 'key' => 'race_required',
+        'label' => 'Race required', 'type' => 'text', 'entityKind' => 'contact',
+        'required' => true, 'options' => []]]], JSON_THROW_ON_ERROR);
+$rcPrepare = static function (string $label, string $co) use ($t, $a, $app, $rcDefinition): array {
+    $space = $t->check($label . ': create an empty workspace', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic required race ' . $label, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $path = '/spaces/' . (int)$space['id'];
+    $json = $rcDefinition($co);
+    $plan = $t->checkModule($label . ': the definition-only plan is ready', $a, $app, 'POST',
+        $path . '/mapping-plan', ['exportJson' => $json], 200,
+        static fn(array $v): bool => ($v['ready'] ?? null) === true);
+    $preview = $t->checkModule($label . ': the definition-only preview', $a, $app, 'POST',
+        $path . '/preview', ['exportJson' => $json], 200);
+    return ['path' => $path, 'json' => $json, 'plan' => $plan, 'preview' => $preview,
+        'body' => ['exportJson' => $json, 'previewHash' => $preview['previewHash'],
+            'planHash' => $plan['planHash'], 'confirmed' => true, 'limit' => 100]];
+};
+
+// Allowed sequentially: a definition-only import into an empty workspace, then explicit values.
+$rcSeq = $rcPrepare('sequential', 'rcs-' . $tag);
+$t->checkModule('sequential: the required definition imports into an empty workspace', $a, $app,
+    'POST', $rcSeq['path'] . '/import', $rcSeq['body'], 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 1 && ($v['complete'] ?? null) === true);
+$t->check('sequential: the import created no contact', $a, 'GET', $rcSeq['path'] . '/contacts', null, 200,
+    static fn(array $v): bool => ($v['contacts'] ?? null) === []);
+$rcSeqDefs = $t->check('sequential: exactly one required definition exists', $a, 'GET',
+    $rcSeq['path'] . '/custom-fields/contact', null, 200,
+    static fn(array $v): bool => count($v['fields'] ?? []) === 1
+        && ($v['fields'][0]['key'] ?? null) === 'race_required' && ($v['fields'][0]['required'] ?? null) === true);
+$rcSeqField = (string)(int)$rcSeqDefs['fields'][0]['id'];
+$t->check('sequential: a native contact without the required value is refused', $a, 'POST',
+    $rcSeq['path'] . '/contacts', ['name' => 'Synthetic no value', 'kind' => 'customer'], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'required_custom_field');
+$t->check('sequential: the refused contact left nothing behind', $a, 'GET',
+    $rcSeq['path'] . '/contacts', null, 200, static fn(array $v): bool => ($v['contacts'] ?? null) === []);
+$t->check('sequential: a native contact with an explicit value is created', $a, 'POST',
+    $rcSeq['path'] . '/contacts', ['name' => 'Synthetic with value', 'kind' => 'customer',
+        'customFields' => [$rcSeqField => 'REF-1']], 201,
+    static fn(array $v): bool => ($v['custom_fields'][$rcSeqField] ?? null) === 'REF-1');
+
+// Simultaneous: exactly one of the two commits.
+$rcImportWins = 0;
+$rcContactWins = 0;
+for ($rcRound = 0; $rcRound < 4; ++$rcRound) {
+    $rc = $rcPrepare('race ' . $rcRound, 'rcr' . $rcRound . '-' . $tag);
+    [$rcImport, $rcContact] = $t->parallel(
+        ['user' => $a, 'method' => 'POST', 'path' => $rc['path'] . '/import', 'module' => $app,
+            'data' => $rc['body']],
+        ['user' => $a, 'method' => 'POST', 'path' => $rc['path'] . '/contacts', 'module' => null,
+            'data' => ['name' => 'Synthetic racing contact ' . $rcRound, 'kind' => 'customer']]);
+    $rcDefs = $t->check('race ' . $rcRound . ': read the committed definitions', $a, 'GET',
+        $rc['path'] . '/custom-fields/contact', null, 200);
+    $rcRows = $t->check('race ' . $rcRound . ': read the committed contacts', $a, 'GET',
+        $rc['path'] . '/contacts', null, 200);
+    $rcRequired = array_values(array_filter($rcDefs['fields'] ?? [],
+        static fn(array $f): bool => ($f['required'] ?? false) === true && ($f['active'] ?? false) === true));
+    $rcLacking = 0;
+    foreach ($rcRows['contacts'] ?? [] as $rcRow) {
+        foreach ($rcRequired as $rcField) {
+            if (($rcRow['custom_fields'][(string)$rcField['id']] ?? null) === null) {
+                ++$rcLacking;
+            }
+        }
+    }
+    $rcImportOk = $rcImport['code'] === 200;
+    $rcContactOk = $rcContact['code'] === 201;
+    if ($rcImportOk) {
+        ++$rcImportWins;
+        $rcOutcome = !$rcContactOk && $rcContact['code'] === 422
+            && ($rcContact['body']['error'] ?? null) === 'required_custom_field'
+            && count($rcRequired) === 1 && ($rcRows['contacts'] ?? null) === [];
+    } else {
+        ++$rcContactWins;
+        $rcOutcome = $rcContactOk && $rcImport['code'] === 409
+            && in_array($rcImport['body']['error'] ?? null, ['import_conflict', 'import_preview_changed',
+                'import_mapping_stale', 'import_concurrent_change'], true)
+            && $rcRequired === [] && count($rcRows['contacts'] ?? []) === 1;
+    }
+    $t->record('race ' . $rcRound . ': exactly one outcome succeeds and the loser is a stable refusal',
+        $rcOutcome && $rcImportOk !== $rcContactOk, 'codes import=' . $rcImport['code']
+            . ' contact=' . $rcContact['code'], ['import' => $rcImport, 'contact' => $rcContact]);
+    $t->record('race ' . $rcRound . ': no contact lacks a committed required value',
+        $rcLacking === 0, 'lacking=' . $rcLacking);
+    $t->record('race ' . $rcRound . ': never answers 5xx', $rcImport['code'] < 500
+        && $rcContact['code'] < 500, 'codes ' . $rcImport['code'] . ',' . $rcContact['code']);
+}
+// Sequential scheduling may favour one side; the invariant above holds for either outcome.
+$t->record('required race rounds completed', $rcImportWins + $rcContactWins === 4,
+    'importWins=' . $rcImportWins . ' contactWins=' . $rcContactWins);
+
 // A required company custom field cannot be satisfied by an export either.
 $cf = $t->check('create workspace for the required company field preflight', $a, 'POST',
     '/spaces', ['name' => 'Synthetic required company field', 'kind' => 'organization',
@@ -4148,6 +4246,138 @@ $nfJournalsAfter = $t->check('journals after the effects guards', $a, 'GET', $nb
 if ($nfJournalsAfter !== $nbJournalsBefore) {
     throw new \RuntimeException('The neutral effects guards posted journal entries.');
 }
+
+// Neutral attachments (#443): a read-only preview against the live Nextcloud Files observation and a
+// digest-bound confirmed link of the verified relationships only, through the existing evidence
+// service. Real synthetic files; no binary extraction, no upload by the app and no financial effect.
+$atSpace = $t->check('create workspace for the neutral attachments', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral attachments', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$atOther = $t->check('create a second workspace for attachment isolation', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic attachments isolation', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$atBase = '/spaces/' . (int)$atSpace['id'];
+$atWs = 'at-' . $tag;
+$atOkName = 'lf-at-ok-' . $tag . '.txt';
+$atBadName = 'lf-at-bad-' . $tag . '.txt';
+$atOkBytes = 'synthetic attachment original ' . $tag;
+$atBadBytes = 'synthetic attachment different ' . $tag;
+$atCleanup = static function () use ($t, $a, $atOkName, $atBadName): void {
+    foreach ([$atOkName, $atBadName] as $name) {
+        try {
+            $t->davDelete($a, $name);
+        } catch (\Throwable) {
+            // Best effort: the synthetic fixture may already be gone.
+        }
+    }
+};
+register_shutdown_function($atCleanup);
+$t->record('the synthetic attachment files are uploaded', $t->davPut($a, $atOkName, $atOkBytes)['code'] === 201
+    && $t->davPut($a, $atBadName, $atBadBytes)['code'] === 201, 'uploaded through native WebDAV');
+$atOkId = $t->davFileId($a, $atOkName);
+$atBadId = $t->davFileId($a, $atBadName);
+$atRef = ['workspaceId' => $atWs, 'resource' => 'bills', 'id' => 'bill-1', 'role' => 'subject', 'type' => 'reference'];
+$atRec = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1', 'kind' => 'source_only',
+    'state' => 'active', 'createdAt' => null, 'updatedAt' => null, 'money' => [], 'references' => [$atRef],
+    'artifacts' => [], 'fields' => array_replace(['layout' => 'librefinance.neutral.attachment.v1', 'origin_id' => $id,
+        'subject_type' => 'bill', 'role' => 'original'], $fields)];
+$atMoney = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+    'currency' => 'BRL', 'scale' => 2];
+$atGroups = [
+    'contacts' => [$hrRecord('vendor-1', 'master_data', [], [], ['name' => 'Synthetic vendor', 'kind' => 'vendor'])],
+    'bills' => [$hrRecord('bill-1', 'commercial_document', [$atMoney('total', '1000'), $atMoney('paid', '0')],
+        [['workspaceId' => $atWs, 'resource' => 'contacts', 'id' => 'vendor-1', 'role' => 'contact', 'type' => 'reference']],
+        ['number' => 'AT-' . strtoupper(substr(md5($atWs), 0, 6)), 'issue_on' => '2026-01-05',
+            'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'])],
+    'attachments' => [
+        $atRec('att-ok', ['size' => strlen($atOkBytes), 'sha256' => hash('sha256', $atOkBytes)]),
+        // Declared hash differs from the live bytes of the mapped file.
+        $atRec('att-bad', ['size' => strlen($atBadBytes), 'sha256' => hash('sha256', 'declared-other-' . $tag)]),
+        $atRec('att-gone', ['size' => 3, 'sha256' => hash('sha256', 'gone-' . $tag)]),
+        $atRec('att-deriv', ['size' => 3, 'sha256' => hash('sha256', 'deriv-' . $tag), 'role' => 'derivative']),
+    ],
+];
+$atResources = [];
+$atDescriptors = [];
+$atTexts = [];
+foreach ($atGroups as $resource => $records) {
+    $atResources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+    $id = 'at-c' . (count($atDescriptors) + 1);
+    $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id, 'workspaceId' => $atWs,
+        'resource' => $resource, 'records' => $records]);
+    $atTexts[$id] = $text;
+    $atDescriptors[] = ['id' => $id, 'workspaceId' => $atWs, 'resource' => $resource,
+        'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+}
+$atManifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+    'source' => ['system' => 'generic', 'instanceId' => 'at-inst', 'version' => '1'],
+    'snapshotId' => 'at-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+    'workspaces' => [['id' => $atWs, 'resources' => $atResources]],
+    'chunks' => $atDescriptors, 'artifacts' => []]);
+$atReq = ['bundleJson' => $hrEncode(['manifest' => $atManifest, 'chunks' => $atTexts]), 'sourceWorkspaceId' => $atWs];
+$atMaps = [['recordId' => 'att-ok', 'fileId' => $atOkId, 'subjectId' => 'bill-1-dest'],
+    ['recordId' => 'att-bad', 'fileId' => $atBadId, 'subjectId' => 'bill-1-dest'],
+    ['recordId' => 'att-gone', 'fileId' => $atOkId + 9000000, 'subjectId' => 'bill-1-dest']];
+$atApi = $atBase . '/neutral-import/attachments-plan';
+$atLinkApi = $atBase . '/neutral-import/attachments-link';
+$atCount = static function () use ($t, $a, $atSpace): int {
+    $v = $t->check('count the persisted attachment evidence', $a, 'GET', '/evidence/v1/spaces/' . (int)$atSpace['id']
+        . '/evidence?subjectType=bill&subjectId=bill-1-dest', null, 200,
+        static fn(array $r): bool => is_array($r['evidence'] ?? null));
+    return count($v['evidence']);
+};
+$t->checkModule('the attachment source instance is bound explicitly', $a, $app, 'POST', $atBase . '/source-bindings',
+    $atReq + ['sourceCompanyId' => $atWs, 'evidenceDigest' => hash('sha256', $atManifest),
+        'expectedRevision' => 0], 200);
+$t->checkModule('an attachment preview without a mapping of its own record is refused', $a, $app, 'POST', $atApi,
+    $atReq + ['mappings' => [['recordId' => 'nope', 'fileId' => $atOkId, 'subjectId' => 'bill-1-dest']]], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_attachment_mapping');
+$t->checkModule('a repeated file in the mapping is ambiguous and refused', $a, $app, 'POST', $atApi,
+    $atReq + ['mappings' => [['recordId' => 'att-ok', 'fileId' => $atOkId, 'subjectId' => 'bill-1-dest'],
+        ['recordId' => 'att-bad', 'fileId' => $atOkId, 'subjectId' => 'bill-1-dest']]], 422);
+$atPlan = $t->checkModule('the preview reports verified, mismatch, missing and unsupported from live hashes', $a, $app,
+    'POST', $atApi, $atReq + ['mappings' => $atMaps], 200,
+    static fn(array $v): bool => $v['writes'] === false
+        && $v['summary'] === ['verified' => 1, 'missing' => 1, 'mismatch' => 1, 'unsupported' => 1]
+        && array_column($v['entries'], 'status', 'recordId') === ['att-bad' => 'mismatch',
+            'att-deriv' => 'unsupported', 'att-gone' => 'missing', 'att-ok' => 'verified']
+        && preg_match('/^[0-9a-f]{64}$/D', $v['digest']) === 1
+        && !str_contains(json_encode($v), $atOkName) && !str_contains(json_encode($v), $atOkBytes));
+$t->record('the preview wrote no evidence reference', $atCount() === 0, 'count ' . $atCount());
+$atLink = $atReq + ['mappings' => $atMaps, 'digest' => $atPlan['digest'],
+    'workspaceRevision' => $atPlan['workspaceRevision'], 'confirmed' => true];
+$t->checkModule('linking without confirmation is refused', $a, $app, 'POST', $atLinkApi,
+    ['confirmed' => false] + $atLink, 422, static fn(array $v): bool => ($v['error'] ?? null) === 'import_confirmation_required');
+$t->checkModule('a stale preview digest is refused with a conflict', $a, $app, 'POST', $atLinkApi,
+    ['digest' => str_repeat('0', 64)] + $atLink, 409, static fn(array $v): bool => ($v['error'] ?? null) === 'import_preview_changed');
+$t->checkModule('a stale workspace revision is refused with a conflict', $a, $app, 'POST', $atLinkApi,
+    ['workspaceRevision' => 'w' . str_repeat('0', 24)] + $atLink, 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'evidence_stale_workspace');
+$t->checkModule('an outside user cannot preview or link in a foreign workspace', $b, $app, 'POST', $atApi,
+    $atReq + ['mappings' => $atMaps], 404);
+$t->checkModule('a workspace without the verified source binding refuses the preview', $a, $app, 'POST',
+    '/spaces/' . (int)$atOther['id'] . '/neutral-import/attachments-plan', $atReq + ['mappings' => $atMaps], 422);
+$t->check('viewer B added for the attachment links', $a, 'POST', $atBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('a viewer cannot link attachments', $b, $app, 'POST', $atLinkApi, $atLink, 403);
+$t->check('viewer B removed after the attachment links', $a, 'DELETE', $atBase . '/members/' . $b, null, 200);
+// A file re-saved after the preview (same bytes, new version identity) invalidates the confirmation.
+$t->davPut($a, $atOkName, $atOkBytes, time() + 3600);
+$t->checkModule('a file version changed after the preview refuses the link and writes nothing', $a, $app, 'POST',
+    $atLinkApi, $atLink, 409);
+$t->record('the refused links wrote no evidence reference', $atCount() === 0, 'count ' . $atCount());
+$atPlan2 = $t->checkModule('the preview is repeated against the current file version', $a, $app, 'POST', $atApi,
+    $atReq + ['mappings' => $atMaps], 200, static fn(array $v): bool => $v['summary']['verified'] === 1);
+$atLink2 = ['digest' => $atPlan2['digest'], 'workspaceRevision' => $atPlan2['workspaceRevision']] + $atLink;
+$t->checkModule('only the verified attachment is linked; the others are skipped', $a, $app, 'POST', $atLinkApi,
+    $atLink2, 200, static fn(array $v): bool => $v['linked'] === 1 && $v['skipped'] === 3
+        && count($v['results']) === 1 && $v['results'][0]['recordId'] === 'att-ok'
+        && $v['results'][0]['result'] === 'linked' && $v['results'][0]['subjectType'] === 'bill');
+$t->record('exactly one evidence reference exists', $atCount() === 1, 'count ' . $atCount());
+$t->checkModule('a replayed confirmation reports linked without a second row', $a, $app, 'POST', $atLinkApi,
+    $atLink2, 200, static fn(array $v): bool => $v['linked'] === 1 && $v['results'][0]['result'] === 'linked');
+$t->record('the replay created no duplicate reference', $atCount() === 1, 'count ' . $atCount());
+$t->checkModule('a digest of another mapping set is stale and links nothing', $a, $app, 'POST', $atLinkApi,
+    ['mappings' => [['recordId' => 'att-bad', 'fileId' => $atBadId, 'subjectId' => 'bill-1-dest']]]
+        + ['digest' => str_repeat('0', 64)] + $atLink2, 409);
+$atCleanup();
 
 // Neutral financial effects applied end to end (#401): standalone movement and transfer pair resolve
 // their accounts through the verified origin mappings, apply in one transaction, are idempotent on
@@ -5634,6 +5864,232 @@ $t->checkModule('banking disabled: the preview reports the banking collection un
         && !str_contains(json_encode($v), 'payloadHash'));
 $t->check('reactivate banking after the relationship preview denial test', $a, 'PUT',
     $hrBase . '/modules/librefinance_banking', ['enabled' => true], 200);
+
+// Neutral custom fields (#442): definitions and typed values travel through the same confirmed,
+// durable-mapping batches. Synthetic data only; nothing is posted and nothing is overwritten.
+$ncEncode = $hrEncode;
+$ncRecord = static fn(string $id, string $layout, array $fields): array => [
+    'id' => $id, 'version' => 'v1', 'kind' => 'master_data', 'state' => 'active', 'createdAt' => null,
+    'updatedAt' => null, 'money' => [], 'references' => [], 'artifacts' => [],
+    'fields' => (object)(['layout' => $layout] + $fields)];
+$ncDef = static fn(string $id, string $key, string $type, array $options = [], bool $required = false,
+    string $entity = 'contact'): array => $ncRecord($id, 'librefinance.neutral.custom_field_definition.v1',
+    ['key' => $key, 'label' => 'Synthetic ' . $key, 'field_type' => $type, 'entity_kind' => $entity,
+        'required' => $required] + ($options === [] ? [] : ['options' => $options]));
+$ncVal = static fn(string $id, string $entityId, string $key, string $value): array => $ncRecord($id,
+    'librefinance.neutral.custom_field_value.v1', ['entity_kind' => 'contact', 'entity_id' => $entityId,
+        'definition_key' => $key, 'value' => $value]);
+$ncBuild = static function (string $ws, string $contactId, string $contactName, array $definitions, array $values)
+    use ($ncEncode, $hrRecord): array {
+    $groups = ['contacts' => [$hrRecord($contactId, 'master_data', [], [], ['name' => $contactName, 'kind' => 'customer'])],
+        'custom_field_definitions' => $definitions, 'custom_field_values' => $values];
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'nc-' . (count($descriptors) + 1);
+        $text = $ncEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $ws, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $ws, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $ncEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'nc-inst-' . $ws, 'version' => '1'],
+        'snapshotId' => 'nc-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $ws, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'bundleJson' => $ncEncode(['manifest' => $manifest, 'chunks' => $texts])];
+};
+$ncReq = static fn(array $b, string $ws, array $extra = []): array => ['bundleJson' => $b['bundleJson'],
+    'sourceWorkspaceId' => $ws] + $extra;
+$ncSetup = static function (string $label, array $b, string $ws) use ($t, $a, $app, $nbBase, $ncReq): array {
+    $t->checkModule($label . ': the source is bound explicitly', $a, $app, 'POST', $nbBase . '/source-bindings',
+        $ncReq($b, $ws) + ['sourceCompanyId' => $ws, 'evidenceDigest' => hash('sha256', $b['manifest']),
+            'expectedRevision' => 0], 200);
+    return $t->checkModule($label . ': the review is read-only', $a, $app, 'POST',
+        $nbBase . '/neutral-import/review', $ncReq($b, $ws), 200, static fn(array $v): bool => $v['writes'] === false);
+};
+$ncPlan = static fn(string $label, array $b, string $ws, array $review, int $i): array => $t->checkModule($label,
+    $a, $app, 'POST', $nbBase . '/neutral-import/plan',
+    $ncReq($b, $ws, ['batchIndex' => $i, 'mappingHash' => $review['mappingHash']]), 200);
+$ncApply = static fn(string $label, array $b, string $ws, array $review, array $plan, int $i, int $status,
+    ?callable $check = null, array $extra = []): mixed => $t->checkModule($label, $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $ncReq($b, $ws, ['batchIndex' => $i, 'mappingHash' => $review['mappingHash'],
+        'planHash' => $plan['plan']['planHash'], 'confirmed' => true] + $extra + ['limit' => 100]), $status, $check);
+$ncFields = static fn(): array => array_column($t->check('custom field definitions of contacts', $a, 'GET',
+    $nbBase . '/custom-fields/contact', null, 200)['fields'], null, 'key');
+$ncFieldsBefore = array_keys($ncFields());
+
+// Source A: a clean bundle with three typed fields, applied through contacts, definitions and values.
+$ncA = 'nca-' . $tag;
+$ncABundle = $ncBuild($ncA, 'cust-1', 'Synthetic custom-field customer A', [
+    $ncDef('d-region', 'ncregion', 'select', ['north', 'south']), $ncDef('d-score', 'ncscore', 'number'),
+    $ncDef('d-vip', 'ncvip', 'boolean')], [
+    $ncVal('v-region', 'cust-1', 'ncregion', 'north'), $ncVal('v-score', 'cust-1', 'ncscore', '10.50'),
+    $ncVal('v-vip', 'cust-1', 'ncvip', 'true')]);
+$ncAReview = $ncSetup('custom fields A', $ncABundle, $ncA);
+if ($ncAReview['records']['custom_field_definitions'] !== ['verified' => 3, 'mapped' => 3, 'withheld' => 0]
+    || $ncAReview['records']['custom_field_values'] !== ['verified' => 3, 'mapped' => 3, 'withheld' => 0]
+    || count($ncAReview['batches']) !== 3) {
+    throw new \RuntimeException('The custom-field review did not map every definition and value in three batches.');
+}
+$t->checkModule('an outsider cannot preview custom fields in this workspace', $b, $app, 'POST',
+    $nbBase . '/neutral-import/review', $ncReq($ncABundle, $ncA), 404);
+$ncAContacts = $ncPlan('custom fields A: the contact batch plans', $ncABundle, $ncA, $ncAReview, 0);
+$ncApply('custom fields A: the contact batch applies', $ncABundle, $ncA, $ncAReview, $ncAContacts, 0, 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$t->checkModule('a value batch cannot be planned ready before its definitions are applied', $a, $app, 'POST',
+    $nbBase . '/neutral-import/plan', $ncReq($ncABundle, $ncA, ['batchIndex' => 2,
+        'mappingHash' => $ncAReview['mappingHash']]), 200,
+    static fn(array $v): bool => $v['plan']['ready'] === false && $v['plan']['counts']['missing_relation'] === 3
+        && in_array('custom_field_definition_not_imported', $v['plan']['records'][0]['reasons'], true));
+$ncADefs = $ncPlan('custom fields A: the definition batch plans', $ncABundle, $ncA, $ncAReview, 1);
+if ($ncADefs['plan']['ready'] !== true || $ncADefs['plan']['counts']['create_candidate'] !== 3) {
+    throw new \RuntimeException('The clean definition batch is not ready with three create candidates.');
+}
+$ncApply('a stale mapping hash is refused for the definition batch', $ncABundle, $ncA,
+    ['mappingHash' => str_repeat('0', 64)], $ncADefs, 1, 409);
+$ncApply('custom fields A: the confirmed definition batch applies', $ncABundle, $ncA, $ncAReview, $ncADefs, 1, 200,
+    static fn(array $v): bool => $v['created'] === 3 && $v['complete'] === true);
+$ncApply('custom fields A: the definition batch replays without duplicates', $ncABundle, $ncA, $ncAReview, $ncADefs, 1, 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 3 && $v['complete'] === true);
+$ncAValues = $ncPlan('custom fields A: the value batch plans ready', $ncABundle, $ncA, $ncAReview, 2);
+if ($ncAValues['plan']['ready'] !== true) {
+    throw new \RuntimeException('The value batch is not ready after its definitions were applied.');
+}
+// Interruption and resume: one value per step; the resumed run repeats nothing.
+$ncApply('custom fields A: the first value step stops after one record', $ncABundle, $ncA, $ncAReview, $ncAValues, 2, 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === false && $v['nextOffset'] === 1,
+    ['limit' => 1]);
+$ncApply('custom fields A: the interrupted run resumes at its offset', $ncABundle, $ncA, $ncAReview, $ncAValues, 2, 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true, ['offset' => 1]);
+$ncApply('custom fields A: the completed value batch replays without writes', $ncABundle, $ncA, $ncAReview, $ncAValues, 2, 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 3 && $v['complete'] === true);
+$ncFieldsA = $ncFields();
+$t->check('typed values keep their exact types and strings', $a, 'GET',
+    $nbBase . '/contacts?search=' . rawurlencode('Synthetic custom-field customer A'), null, 200,
+    static fn(array $v): bool => count($v['contacts']) === 1
+        && ($v['contacts'][0]['custom_fields'][(string)$ncFieldsA['ncregion']['id']] ?? null) === 'north'
+        && ($v['contacts'][0]['custom_fields'][(string)$ncFieldsA['ncscore']['id']] ?? null) === '10.50'
+        && ($v['contacts'][0]['custom_fields'][(string)$ncFieldsA['ncvip']['id']] ?? null) === true);
+$t->checkModule('the imported definitions keep type, options and required flag', $a, $app, 'GET',
+    $nbBase . '/coverage?sourceCompanyId=' . $ncA, null, 200, static fn(array $v): bool => $v['kinds']['contact']['mapped'] === 1);
+if (($ncFieldsA['ncregion']['type'] ?? null) !== 'select' || ($ncFieldsA['ncregion']['options'] ?? null) !== ['north', 'south']
+    || ($ncFieldsA['ncscore']['type'] ?? null) !== 'number' || ($ncFieldsA['ncvip']['required'] ?? null) !== false) {
+    throw new \RuntimeException('An imported custom-field definition lost its type, options or required flag.');
+}
+
+// Drift after a completed import: a mapped value changed or cleared natively is a conflict, never replayed as unchanged.
+$ncAContactId = 0;
+$t->check('custom fields A: the mapped contact is found for the drift check', $a, 'GET',
+    $nbBase . '/contacts?search=' . rawurlencode('Synthetic custom-field customer A'), null, 200,
+    static function (array $v) use (&$ncAContactId): bool {
+        $ncAContactId = (int)($v['contacts'][0]['id'] ?? 0);
+        return $ncAContactId > 0;
+    });
+$ncAAll = [(string)$ncFieldsA['ncregion']['id'] => 'north', (string)$ncFieldsA['ncscore']['id'] => '10.50',
+    (string)$ncFieldsA['ncvip']['id'] => true];
+foreach (['changed' => [(string)$ncFieldsA['ncregion']['id'] => 'south'] + $ncAAll,
+    'cleared' => [(string)$ncFieldsA['ncregion']['id'] => null] + $ncAAll] as $ncDriftName => $ncDriftFields) {
+    $t->check('custom fields A: a native edit ' . $ncDriftName . ' the mapped value', $a, 'PUT',
+        $nbBase . '/contacts/' . $ncAContactId, ['name' => 'Synthetic custom-field customer A', 'kind' => 'customer',
+            'customFields' => $ncDriftFields], 200);
+    $ncADrift = $ncPlan('custom fields A: the drifted (' . $ncDriftName . ') value batch plans', $ncABundle, $ncA, $ncAReview, 2);
+    $ncADriftReasons = [];
+    foreach ($ncADrift['plan']['records'] as $ncADriftRecord) {
+        foreach ($ncADriftRecord['reasons'] ?? [] as $ncADriftReason) {
+            $ncADriftReasons[] = $ncADriftReason;
+        }
+    }
+    if ($ncADrift['plan']['ready'] !== false || $ncADrift['plan']['counts']['conflict'] < 1
+        || !in_array('custom_field_value_drifted', $ncADriftReasons, true)) {
+        throw new \RuntimeException('A drifted mapped value (' . $ncDriftName . ') was not reported as a conflict.');
+    }
+    $ncApply('custom fields A: a drifted (' . $ncDriftName . ') mapped value is refused, not replayed', $ncABundle, $ncA,
+        $ncAReview, $ncADrift, 2, 409);
+}
+$t->check('custom fields A: the native value is restored after the drift check', $a, 'PUT',
+    $nbBase . '/contacts/' . $ncAContactId, ['name' => 'Synthetic custom-field customer A', 'kind' => 'customer',
+        'customFields' => $ncAAll], 200);
+$ncApply('custom fields A: the restored value batch replays again', $ncABundle, $ncA, $ncAReview,
+    $ncPlan('custom fields A: the restored value batch plans', $ncABundle, $ncA, $ncAReview, 2), 2, 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 3 && $v['complete'] === true);
+
+// Source B: an identical definition is adopted; an existing different value is a conflict, never overwritten.
+$ncB = 'ncb-' . $tag;
+$ncBBundle = $ncBuild($ncB, 'cust-b', 'Synthetic custom-field customer B', [
+    $ncDef('d-region', 'ncregion', 'select', ['north', 'south'])], [$ncVal('v-region', 'cust-b', 'ncregion', 'north')]);
+$ncBReview = $ncSetup('custom fields B', $ncBBundle, $ncB);
+$ncBContact = $ncPlan('custom fields B: the contact batch plans', $ncBBundle, $ncB, $ncBReview, 0);
+$ncBContactResult = $ncApply('custom fields B: the contact batch applies', $ncBBundle, $ncB, $ncBReview, $ncBContact, 0, 200,
+    static fn(array $v): bool => $v['created'] === 1);
+$ncBDefs = $ncPlan('custom fields B: an identical definition plans as an adoption', $ncBBundle, $ncB, $ncBReview, 1);
+if ($ncBDefs['plan']['ready'] !== true) {
+    throw new \RuntimeException('An identical existing definition was not adopted.');
+}
+$ncApply('custom fields B: the identical definition is adopted, not duplicated', $ncBBundle, $ncB, $ncBReview, $ncBDefs, 1, 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['items'][0]['destinationId'] === (int)$ncFieldsA['ncregion']['id']);
+if (array_keys($ncFields()) !== array_keys($ncFieldsA)) {
+    throw new \RuntimeException('Adopting a definition created another one.');
+}
+$ncBContactId = (int)$ncBContactResult['items'][0]['destinationId'];
+$t->check('a native edit sets a different value on the imported contact', $a, 'PUT',
+    $nbBase . '/contacts/' . $ncBContactId, ['name' => 'Synthetic custom-field customer B', 'kind' => 'customer',
+        'customFields' => [(string)$ncFieldsA['ncregion']['id'] => 'south']], 200);
+$ncBValues = $ncPlan('custom fields B: the value batch plans', $ncBBundle, $ncB, $ncBReview, 2);
+if ($ncBValues['plan']['ready'] !== false || $ncBValues['plan']['counts']['conflict'] !== 1
+    || !in_array('custom_field_value_conflict', $ncBValues['plan']['records'][0]['reasons'], true)) {
+    throw new \RuntimeException('A conflicting existing value was not reported as a conflict.');
+}
+$ncApply('custom fields B: a conflicting value is refused', $ncBBundle, $ncB, $ncBReview, $ncBValues, 2, 409);
+$t->check('the existing different value was never overwritten', $a, 'GET',
+    $nbBase . '/contacts?search=' . rawurlencode('Synthetic custom-field customer B'), null, 200,
+    static fn(array $v): bool => ($v['contacts'][0]['custom_fields'][(string)$ncFieldsA['ncregion']['id']] ?? null) === 'south');
+
+// Source C: a conflicting definition, an unsupported type, an unsupported entity and a required-field interaction.
+$ncC = 'ncc-' . $tag;
+$ncCBundle = $ncBuild($ncC, 'cust-c', 'Synthetic custom-field customer C', [
+    $ncDef('d-region', 'ncregion', 'text'), $ncDef('d-ratio', 'ncratio', 'currency'),
+    $ncDef('d-company', 'ncnote', 'text', [], false, 'company'), $ncDef('d-must', 'ncmust', 'text', [], true),
+    $ncDef('d-other', 'ncother', 'text')], [$ncVal('v-ghost', 'ghost', 'ncother', 'x'),
+    $ncVal('v-nodef', 'cust-c', 'ncnone', 'x')]);
+$ncCReview = $ncSetup('custom fields C', $ncCBundle, $ncC);
+$ncCodes = static fn(array $review, string $code): array => array_values(array_map(
+    static fn(array $d): string => $d['resource'] . '/' . $d['recordId'],
+    array_filter($review['diagnostics'], static fn(array $d): bool => $d['code'] === $code)));
+if ($ncCodes($ncCReview, 'custom_field_type_unsupported') !== ['custom_field_definitions/d-ratio']
+    || $ncCodes($ncCReview, 'custom_field_entity_unsupported') !== ['custom_field_definitions/d-company']
+    || $ncCodes($ncCReview, 'custom_field_required_interaction') !== ['custom_field_definitions/d-must']
+    || $ncCodes($ncCReview, 'custom_field_entity_unmapped') !== ['custom_field_values/v-ghost']
+    || $ncCodes($ncCReview, 'custom_field_definition_unmapped') !== ['custom_field_values/v-nodef']) {
+    throw new \RuntimeException('The custom-field diagnostics are not distinct and complete.');
+}
+$ncApply('custom fields C: the contact batch applies', $ncCBundle, $ncC, $ncCReview,
+    $ncPlan('custom fields C: the contact batch plans', $ncCBundle, $ncC, $ncCReview, 0), 0, 200);
+$ncCDefs = $ncPlan('custom fields C: the definition batch plans', $ncCBundle, $ncC, $ncCReview, 1);
+$ncCRegion = array_values(array_filter($ncCDefs['plan']['records'],
+    static fn(array $r): bool => $r['sourceId'] === 'd-region'));
+if ($ncCDefs['plan']['ready'] !== false || count($ncCRegion) !== 1
+    || !in_array('custom_field_definition_conflict', $ncCRegion[0]['reasons'], true)) {
+    throw new \RuntimeException('A same-key definition with another type was not reported as a conflict.');
+}
+$ncApply('custom fields C: a conflicting definition is refused', $ncCBundle, $ncC, $ncCReview, $ncCDefs, 1, 409);
+if (array_keys($ncFields()) !== array_keys($ncFieldsA)
+    || ($ncFields()['ncregion']['type'] ?? null) !== 'select') {
+    throw new \RuntimeException('A conflicting definition changed the existing definition.');
+}
+
+// Database compatibility: the mapping tables hold the source identity; the import left no journal behind.
+foreach (['customField' => 3, 'customValue' => 3] as $ncKind => $ncMapped) {
+    if ($nsCount('lfm_records', ['space_id' => (int)$nbSpace['id']],
+        ['record_kind' => $ncKind, 'source_company_id' => $ncA]) !== $ncMapped) {
+        throw new \RuntimeException('The durable mapping of ' . $ncKind . ' is incomplete.');
+    }
+}
+$t->check('journals after the custom-field import', $a, 'GET', $nbBase . '/journals', null, 200,
+    static fn(array $v): bool => $v === $nbJournalsBefore);
 
 // Success, tampered, viewer, outsider and replay calls left every financial listing unchanged.
 $hrAfter = $hrSnapshot('after the relationship preview');

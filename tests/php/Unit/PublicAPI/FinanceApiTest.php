@@ -79,6 +79,45 @@ class FinanceApiTest extends TestCase {
         self::assertSame('array', (string)$last->getType());
     }
 
+    public function testCustomFieldImportOperationsAreDeniedBeforeAnyCollaboratorIsReached(): void {
+        $api = new class() extends FinanceApi {
+            /** @var list<string> */
+            public array $asked = [];
+
+            public function __construct() {}
+
+            public function requireModuleCapability(int $spaceId, string $moduleId, string $capability): void {
+                $this->asked[] = $capability;
+                throw new DomainException('permission_denied');
+            }
+        };
+        $api = (new ReflectionClass($api))->newInstanceWithoutConstructor();
+        $calls = [
+            'imports.read' => [
+                static fn() => $api->importCustomFieldDefinitions(1, 'librefinance_import', 'contact'),
+                static fn() => $api->importCustomFieldValues(1, 'librefinance_import', 'contact', [1]),
+                static fn() => $api->importCustomFieldEntities(1, 'librefinance_import', 'contact', [1]),
+            ],
+            'imports.apply' => [
+                static fn() => $api->importCustomField(1, 'librefinance_import', 'region', 'Region', 'text',
+                    false, [], 'contact'),
+                static fn() => $api->importCustomValue(1, 'librefinance_import', 'contact', 1, 1, 'north'),
+            ],
+        ];
+        foreach ($calls as $capability => $operations) {
+            foreach ($operations as $operation) {
+                $api->asked = [];
+                try {
+                    $operation();
+                    self::fail('custom-field import operation was not gated');
+                } catch (DomainException $e) {
+                    self::assertSame('permission_denied', $e->getMessage());
+                }
+                self::assertSame([$capability], $api->asked);
+            }
+        }
+    }
+
     public function testBankClosingBalanceAcceptsARealDateAtTheGuard(): void {
         foreach (['2026-02-28', '2024-02-29'] as $date) {
             try {
