@@ -97,15 +97,23 @@ $records['tax_rules'] = [
 ];
 $docFields = ['issue_on' => '2026-03-01', 'due_on' => '2026-03-31', 'status' => 'open', 'country' => 'BR'];
 $docMoney = [$money('total', '990'), $money('subtotal', '900'), $money('tax', '90'), $money('paid', '0')];
+// Original document evidence (#435): exact text (case, inner spacing, markup) kept verbatim and
+// never rewritten into the native number; the order reference counts only when source-verified.
+$markup = '<script>alert("x")</script> & <b>nota</b>';
+$evidenceBill = ['source_number' => 'Orig-Nº 00042/a', 'notes' => $markup,
+    'order_reference' => 'po-9001', 'order_reference_verified' => true];
+$evidenceInvoice = ['source_number' => 'Orig-Inv 7/b', 'notes' => $markup . ' venda',
+    'order_reference' => 'so-7001', 'order_reference_verified' => true];
 $lineFields = ['description' => 'Synthetic two-unit service', 'quantity' => '2', 'tax_evidence' => 'rules'];
 $lineMoney = [$money('unit_price', '500'), $money('discount', '100')];
 $records['bills'] = [
     $record('bills', 'bill-deleted', ['number' => 'STAGED BILL',
         'observed' => ['document_number' => 'STAGED BILL', 'deleted_at' => '2026-04-01 08:30:00']] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney, 'deleted'),
-    $record('bills', 'bill-good', ['number' => 'STAGED BILL'] + $docFields,
+    $record('bills', 'bill-good', ['number' => 'STAGED BILL'] + $evidenceBill + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
-    $record('bills', 'bill-paid', ['number' => 'STAGED BILL PAID', 'status' => 'paid'] + $docFields,
+    $record('bills', 'bill-paid', ['number' => 'STAGED BILL PAID', 'status' => 'paid', 'source_number' => 'Orig PAID/7',
+        'order_reference' => 'po-unverified', 'order_reference_verified' => false] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '990')])),
     $record('bills', 'bill-adjustment', ['number' => 'STAGED ADJUSTMENT'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')],
@@ -143,7 +151,7 @@ $records['invoices'] = [
         [$ref('contacts', 'customer', 'customer')],
         [$money('total', '1700'), $money('subtotal', '2000'), $money('tax', '0'),
             $money('paid', '0'), $money('withheld', '300')]),
-    $record('invoices', 'invoice-good', ['number' => 'STAGED INVOICE'] + $docFields,
+    $record('invoices', 'invoice-good', ['number' => 'STAGED INVOICE'] + $evidenceInvoice + $docFields,
         [$ref('contacts', 'customer', 'customer')], $docMoney),
 ];
 $records['bill_lines'] = [];
@@ -437,6 +445,123 @@ try {
         && (int)($evidence['source_paid_minor'] ?? -1) === 990 && (int)($evidence['outstanding_minor'] ?? -1) === 0
         && ($payable['kind'] ?? null) === 'payable' && ($payable['status'] ?? null) === 'settled'
         && (int)($payable['paid_minor'] ?? -1) === 990 && (int)$settlements === 0, 'no repeated settlement');
+    // Source evidence (#435) through the staged path. Exact-case text is compared as PHP strings,
+    // never through SQL collation, so the assertion count is identical on every supported database.
+    $goodBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED BILL'))[0] ?? [];
+    $goodInvoice = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED INVOICE'))[0] ?? [];
+    $detail = static function (int $invoiceId) use ($invoiceService, $space): array {
+        return $invoiceService->show($space, $invoiceId);
+    };
+    $billDetail = $detail((int)($goodBill['id'] ?? 0));
+    $invoiceDetail = $detail((int)($goodInvoice['id'] ?? 0));
+    $paidDetail = $detail((int)($paidBill['id'] ?? 0));
+    $adjustmentDoc = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED ADJUSTMENT'))[0] ?? [];
+    $adjustmentDetail = $detail((int)($adjustmentDoc['id'] ?? 0));
+    $billEvidence = ['number' => 'Orig-Nº 00042/a', 'notes' => $markup, 'orderReference' => 'po-9001',
+        'status' => 'open', 'reference' => null];
+    $invoiceEvidence = ['number' => 'Orig-Inv 7/b', 'notes' => $markup . ' venda', 'orderReference' => 'so-7001',
+        'status' => 'open', 'reference' => null];
+    $t->record('staged bill carries the exact source evidence and its native number is untouched',
+        $billDetail['sourceEvidence'] === $billEvidence && $billDetail['invoice']['number'] === 'STAGED BILL'
+        && (int)$billDetail['invoice']['total_minor'] === 990 && (int)$billDetail['invoice']['subtotal_minor'] === 900
+        && $billDetail['invoice']['issue_on'] === '2026-03-01' && $billDetail['invoice']['due_on'] === '2026-03-31'
+        && (int)$billDetail['invoice']['remaining_minor'] === 990 && (int)$billDetail['invoice']['paid_minor'] === 0
+        && $billDetail['invoice']['status'] === 'issued', 'staged bill evidence');
+    $t->record('staged sales invoice carries the exact source evidence and its native number is untouched',
+        $invoiceDetail['sourceEvidence'] === $invoiceEvidence && $invoiceDetail['invoice']['number'] === 'STAGED INVOICE'
+        && (int)$invoiceDetail['invoice']['total_minor'] === 990 && (int)$invoiceDetail['invoice']['subtotal_minor'] === 900
+        && $invoiceDetail['invoice']['issue_on'] === '2026-03-01' && $invoiceDetail['invoice']['due_on'] === '2026-03-31'
+        && (int)$invoiceDetail['invoice']['remaining_minor'] === 990 && (int)$invoiceDetail['invoice']['paid_minor'] === 0
+        && $invoiceDetail['invoice']['status'] === 'issued', 'staged invoice evidence');
+    $t->record('markup in notes round-trips as verbatim text',
+        $billDetail['sourceEvidence']['notes'] === $markup && $invoiceDetail['sourceEvidence']['notes'] === $markup . ' venda',
+        'escaped text');
+    $t->record('unverified order reference is dropped while other evidence and the paid state are preserved',
+        $paidDetail['sourceEvidence'] === ['number' => 'Orig PAID/7', 'notes' => null, 'orderReference' => null,
+            'status' => 'paid', 'reference' => null]
+        && $paidDetail['invoice']['status'] === 'paid' && (int)$paidDetail['invoice']['remaining_minor'] === 0
+        && (int)$paidDetail['invoice']['total_minor'] === 990, 'unverified order reference');
+    $t->record('a staged document without source evidence reports null evidence fields',
+        $adjustmentDetail['sourceEvidence'] === ['number' => null, 'notes' => null, 'orderReference' => null,
+            'status' => 'open', 'reference' => null], 'legacy-shaped evidence');
+    $t->checkModule('a user without invoice access cannot read the staged source evidence', 'lfmaintestB',
+        'librefinance_invoicing', 'GET', '/spaces/' . $space . '/invoices/' . (int)($goodBill['id'] ?? 0), null, 404,
+        static fn(array $v): bool => !array_key_exists('sourceEvidence', $v));
+    // Identical replay: the already-applied bills page is a no-op that leaves the evidence untouched.
+    $evidenceSnapshot = [$billDetail['sourceEvidence'], $invoiceDetail['sourceEvidence'], $paidDetail['sourceEvidence']];
+    $afterReplay = [];
+    foreach (['bills', 'invoices'] as $resource) {
+        $after = 0;
+        do {
+            $review = $apply->review($space, $id, $resource, $after);
+            if ($review['mapped'] > 0) {
+                $mh = $review['mappingHash'];
+                $plan = $apply->plan($space, $id, $resource, $after, $mh);
+                $replayResult = $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
+                $afterReplay[] = $replayResult['created'] === 0;
+            }
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+    }
+    $rereadBill = $detail((int)$goodBill['id']);
+    $rereadInvoice = $detail((int)$goodInvoice['id']);
+    $rereadPaid = $detail((int)$paidBill['id']);
+    $t->record('identical staged replay creates nothing and leaves the source evidence unchanged',
+        $afterReplay !== [] && !in_array(false, $afterReplay, true)
+        && [$rereadBill['sourceEvidence'], $rereadInvoice['sourceEvidence'], $rereadPaid['sourceEvidence']] === $evidenceSnapshot
+        && count($destination) === 5, 'idempotent replay');
+    // Conflicting replay: a second capture of the SAME source record with changed evidence is rejected.
+    $conflictRecords = [
+        'contacts' => [$records['contacts'][0]],
+        'bills' => [$record('bills', 'bill-good', ['number' => 'STAGED BILL', 'source_number' => 'OTHER-1',
+            'notes' => 'changed', 'order_reference' => 'po-1', 'order_reference_verified' => true] + $docFields,
+            [$ref('contacts', 'supplier', 'supplier')], $docMoney)],
+        'bill_lines' => [$record('bill_lines', 'bill-good-line', $lineFields,
+            [$ref('bills', 'bill-good', 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney)],
+        'tax_rules' => [$records['tax_rules'][0]],
+    ];
+    $second = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($conflictRecords));
+    $secondId = $second['id'];
+    $sequence2 = 0;
+    $counts2 = [];
+    foreach ($conflictRecords as $resource => $entries) {
+        $counts2[$resource] = count($entries);
+        foreach ($entries as $entry) {
+            $chunkId = 'conflict-' . $sequence2;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            $second = $stage->append($space, $secondId, $sequence2++, ['id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $second = $stage->finishCapture($space, $secondId, $sequence2, $second['chainSha256'], $counts2);
+    while ($second['state'] === 'verifying') $second = $stage->verifyNext($space, $secondId);
+    $secondEvidence = $bindings->inspectCaptureEvidence($space, $secondId);
+    $bindings->confirmCapture($space, $secondId, $secondEvidence['evidenceDigest']);
+    $stage->retain($space, $secondId, $second['chainSha256'], true);
+    $conflictRejected = false;
+    $conflictReview = $apply->review($space, $secondId, 'bills', 0);
+    if ($conflictReview['mapped'] === 0) {
+        $conflictRejected = true;
+    } else {
+        try {
+            $conflictPlan = $apply->plan($space, $secondId, 'bills', 0, $conflictReview['mappingHash']);
+            if (!$conflictPlan['plan']['ready']) {
+                $conflictRejected = true;
+            } else {
+                $apply->apply($space, $secondId, 'bills', 0, $conflictReview['mappingHash'],
+                    $conflictPlan['plan']['planHash'], true);
+            }
+        } catch (DomainException $e) {
+            $conflictRejected = true;
+        }
+    }
+    $afterConflict = $detail((int)$goodBill['id']);
+    $t->record('a conflicting staged replay is rejected and the stored evidence is unchanged',
+        $conflictRejected && $afterConflict['sourceEvidence'] === $billEvidence
+        && (int)$afterConflict['invoice']['total_minor'] === 990 && (int)$afterConflict['invoice']['remaining_minor'] === 990
+        && $afterConflict['invoice']['status'] === 'issued', 'conflicting replay');
     $deletedBills = array_values(array_filter($stage->readRetained($space, $id, 'bills')['records'],
         static fn(array $r): bool => $r['record']->id === 'bill-deleted'));
     $deletedLines = array_values(array_filter($stage->readRetained($space, $id, 'bill_lines')['records'],

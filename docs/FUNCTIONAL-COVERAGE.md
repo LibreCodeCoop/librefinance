@@ -163,7 +163,13 @@ exact text in `lfi_bill_origins` (additive `Version005000Date20261214025248`) an
 shown read-only, as escaped text, in the authorized invoice detail
 (`sourceEvidence`); the native `number`, totals, dates, outstanding balances and
 statuses are untouched and nothing is posted. Legacy rows read `null`; an identical
-replay is a no-op and a changed replay is a conflict
+replay is a no-op and a changed replay is a conflict. The staged
+(`StagedImportService`) path reuses the same mapper and `ImportService` apply, so it
+carries identical evidence; an unverified order reference is dropped
+([staged](../tests/integration/domains/staged-commercial-application.php); assertion
+added for this evidence compare exact text in PHP, not through SQL collation, and add no
+engine-specific branch; any one-assertion count difference on MariaDB comes from
+pre-existing engine-conditional checks elsewhere, not from these assertions)
 ([validator](../tests/php/Unit/Import/Interchange/NeutralRecordLayoutValidatorTest.php),
 [unit](../tests/php/Unit/Service/ImportServiceTest.php),
 [import](../tests/integration/domains/import.php),
