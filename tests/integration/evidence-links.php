@@ -182,13 +182,15 @@ $insertLegacy = static function (array $row) use ($evDb): void {
 };
 $step = new \OCA\LibreFinance\Migration\Version005200Date20261214025255();
 $output = new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class), 'librefinance');
-$wrapper = static fn() => new \OC\DB\SchemaWrapper($evDb);
-$upgrade = static function () use ($step, $output, $wrapper, $evDb): bool {
+// SchemaWrapper and migrateToSchema need the core connection, not the IDBConnection adapter.
+$schemaDb = \OC::$server->get(\OC\DB\Connection::class);
+$wrapper = static fn() => new \OC\DB\SchemaWrapper($schemaDb);
+$upgrade = static function () use ($step, $output, $wrapper, $schemaDb): bool {
     $schema = $step->changeSchema($output, $wrapper, []);
     if ($schema === null) {
         return false;
     }
-    $evDb->migrateToSchema($schema->getWrappedSchema());
+    $schemaDb->migrateToSchema($schema->getWrappedSchema());
     return true;
 };
 $downgraded = false;
@@ -201,7 +203,7 @@ try {
     if ($table->hasColumn('source_origin')) {
         $table->dropColumn('source_origin');
     }
-    $evDb->migrateToSchema($old->getWrappedSchema());
+    $schemaDb->migrateToSchema($old->getWrappedSchema());
     $downgraded = true;
     foreach ([1, 2] as $n) {
         $insertLegacy($legacy[$n]);
