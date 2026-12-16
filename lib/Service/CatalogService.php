@@ -69,9 +69,10 @@ final class CatalogService {
         $taxId = $this->normalizeTaxId($taxId);
         $profileColumns = ContactProfile::patch($profile);
         $uid = $this->access->uid();
-        $this->db->beginTransaction();
-        try {
-            // Inside the transaction and serialized with required-definition creation.
+        $id = $this->inRootTransaction(function () use ($spaceId, $customFields, $name, $kind,
+            $email, $taxId, $profileColumns, $uid): int {
+            // First statement is the workspace lock (inside validateValues), serialized
+            // with required-definition creation.
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'contact', true);
             $this->writer->insert('lf_contacts', [
                 'space_id' => $spaceId, 'name' => $name, 'kind' => $kind,
@@ -82,15 +83,12 @@ final class CatalogService {
             $id = (int)$this->db->lastInsertId('*PREFIX*lf_contacts');
             $this->customFields->saveValues($spaceId, $id, $custom, 'contact');
             $this->audit($spaceId, 'contact.created', 'contact', $id);
-            $this->db->commit();
-            return ['id' => $id, 'name' => $name, 'kind' => $kind,
-                'email' => $email, 'tax_id' => $taxId, 'active' => true,
-                'profile' => ContactProfile::fromRow($profileColumns),
-                'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$id])[$id] ?? []];
-        } catch (\Throwable $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
+            return $id;
+        });
+        return ['id' => $id, 'name' => $name, 'kind' => $kind,
+            'email' => $email, 'tax_id' => $taxId, 'active' => true,
+            'profile' => ContactProfile::fromRow($profileColumns),
+            'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$id])[$id] ?? []];
     }
 
     /** @return array<string,mixed> */
@@ -182,31 +180,70 @@ final class CatalogService {
         $this->pricingKeys($pricing);
         $extra = $this->normalizedPricing($kind, $unitPriceMinor, $pricing);
         $currency = $this->currency($spaceId);
-        $this->db->beginTransaction();
         try {
-            // Inside the transaction and serialized with required-definition creation.
-            $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'item', true);
-            $this->writer->insert('lf_items', [
-                'space_id' => $spaceId, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
-                'description' => $description, 'unit_price_minor' => $unitPriceMinor,
-                'currency' => $currency, 'active' => 1, ...$extra,
-                'created_by' => $this->access->uid(), 'created_at' => time(),
-            ]);
-            $id = (int)$this->db->lastInsertId('*PREFIX*lf_items');
-            $this->customFields->saveValues($spaceId, $id, $custom, 'item');
-            $this->audit($spaceId, 'item.created', 'item', $id);
-            $this->db->commit();
-            return ['id' => $id, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
-                'description' => $description, 'unit_price_minor' => $unitPriceMinor,
-                'currency' => $currency, 'active' => true, ...$extra,
-                'pricing_mapping' => CatalogItemPricing::MAPPING_VERSION,
-                'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'item', [$id])[$id] ?? []];
+            $id = $this->inRootTransaction(function () use ($spaceId, $customFields, $sku, $name, $kind,
+                $description, $unitPriceMinor, $currency, $extra): int {
+                // First statement is the workspace lock (inside validateValues), serialized
+                // with required-definition creation.
+                $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'item', true);
+                $this->writer->insert('lf_items', [
+                    'space_id' => $spaceId, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
+                    'description' => $description, 'unit_price_minor' => $unitPriceMinor,
+                    'currency' => $currency, 'active' => 1, ...$extra,
+                    'created_by' => $this->access->uid(), 'created_at' => time(),
+                ]);
+                $id = (int)$this->db->lastInsertId('*PREFIX*lf_items');
+                $this->customFields->saveValues($spaceId, $id, $custom, 'item');
+                $this->audit($spaceId, 'item.created', 'item', $id);
+                return $id;
+            });
         } catch (\Throwable $e) {
-            $this->db->rollBack();
             if ($e instanceof \OCP\DB\Exception && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 throw new DomainException('sku_conflict', previous: $e);
             }
             throw $e;
+        }
+        return ['id' => $id, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
+            'description' => $description, 'unit_price_minor' => $unitPriceMinor,
+            'currency' => $currency, 'active' => true, ...$extra,
+            'pricing_mapping' => CatalogItemPricing::MAPPING_VERSION,
+            'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'item', [$id])[$id] ?? []];
+    }
+
+    /**
+     * Runs $body in its own root transaction and commits it. A recognized lock failure
+     * (including one raised by COMMIT) rolls the attempt back and is retried a bounded
+     * number of times; exhaustion is a stable retryable 409 concurrent_change. A caller
+     * already inside a transaction is never retried (the outer unit cannot be replayed),
+     * and a failure that is not a recognized lock condition is never retried.
+     * $body must not do work after its last write; the commit is the last step here.
+     *
+     * @template T
+     * @param callable():T $body
+     * @return T
+     */
+    private function inRootTransaction(callable $body): mixed {
+        $root = !$this->db->inTransaction();
+        for ($attempt = 1;; $attempt++) {
+            $this->db->beginTransaction();
+            try {
+                $result = $body();
+                $this->db->commit();
+                return $result;
+            } catch (\Throwable $e) {
+                try {
+                    $this->db->rollBack();
+                } catch (\Throwable) {
+                    // Nothing left to roll back; the original failure decides below.
+                }
+                if (!$root || !AccountReferenceGuard::isRetryableLockFailure($e)) {
+                    throw $e;
+                }
+                if ($attempt >= 3) {
+                    throw new DomainException('concurrent_change', previous: $e);
+                }
+                usleep(25000 * $attempt);
+            }
         }
     }
 

@@ -164,13 +164,17 @@ final class CustomFieldService {
     public function validateValues(int $spaceId, array $submitted, bool $isNew,
         int $entityId = 0, string $entityKind = 'company', bool $serialize = false): array {
         self::entity($entityKind);
+        // $serialize: the caller already passed its own capability check before opening the
+        // transaction. Take the workspace write lock as the FIRST statement of the transaction,
+        // before the capability read, so SQLite never promotes a read snapshot to a writer
+        // ("database is locked"). The lock is a same-value no-op rolled back on any denial.
+        if ($serialize) { $this->lockWorkspace($spaceId); }
         $role = $this->access->requireFinancialCapability($spaceId, 'custom_fields.submit');
         if (count($submitted) > 30) { throw new DomainException('custom_field_limit'); }
         // $serialize: the caller is inside the entity-write transaction. Take the same workspace
         // lock as create() BEFORE reading definitions, and read them as a current read, so a
         // definition committed before this entity commits is always seen, and one that commits
         // later waits for this entity (and is then rejected by the population guard).
-        if ($serialize) { $this->lockWorkspace($spaceId); }
         $fields = $this->definitions($spaceId, $entityKind, $serialize);
         $mapped = [];
         foreach ($fields as $field) { $mapped[$field['id']] = $field; }

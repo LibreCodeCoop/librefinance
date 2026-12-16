@@ -437,7 +437,7 @@ final class InvoiceService {
                 $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION){
                 throw new DomainException('invoice_number_conflict',previous:$e);
             }
-            throw $e;
+            throw $this->asConcurrent($e);
         }
     }
 
