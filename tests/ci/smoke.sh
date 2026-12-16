@@ -219,6 +219,20 @@ trap cleanup EXIT
 rm -f tests/ci/.runtime-config/config.php
 
 compose config --quiet
+# Registry pulls can be throttled; retry only database image pulls, never tests.
+pull_database_images() {
+  local services=(db)
+  if [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
+    services+=("$LF_TEST_DATABASE")
+  fi
+  local attempt
+  for attempt in 1 2 3; do
+    compose pull --quiet "${services[@]}" && return 0
+    sleep $((attempt * 30))
+  done
+  return 1
+}
+pull_database_images
 compose up -d --wait
 compose exec -T --user root nextcloud chown -R www-data:www-data /var/www/html/config /var/www/html/data
 if [ "$LF_TEST_DATABASE" = "pgsql" ]; then
