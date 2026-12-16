@@ -110,6 +110,16 @@ final class InvoicePartySnapshotTest extends TestCase {
         self::assertStringNotContainsString('->insert(', $source);
     }
 
+    public function testIntegrationCoversConflictingIssuanceAndSnapshotReadDenial(): void {
+        $source = self::source('tests/integration/domains/invoicing.php');
+        self::assertStringContainsString("insert('lfi_party_snapshots')", $source);
+        self::assertStringContainsString("'invoice_concurrent_change'", $source);
+        self::assertStringContainsString("'expectedVersion'=>", $source);
+        self::assertStringContainsString('module_disabled', $source);
+        self::assertStringContainsString("'/party-snapshot',null,403", $source);
+        self::assertStringContainsString("'/party-snapshot',null,404", $source);
+    }
+
     public function testRouteResponseTypesAndUiAreWired(): void {
         $controller = self::source('lib/Controller/InvoiceController.php');
         self::assertStringContainsString("url: '/api/spaces/{spaceId}/invoices/{invoiceId}/party-snapshot'", $controller);

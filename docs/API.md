@@ -1553,7 +1553,13 @@ a document issued before snapshots existed and a historical import have
 `status: "unknown"` and `snapshot: null`; nothing is backfilled from the current
 contact. Issuing reads the contact under `contacts.read` (also when archived); a
 conflicting concurrent issue returns 409 `invoice_concurrent_change` and a retry
-of an issued document 409 `invoice_not_draft`, with no second snapshot. Historical
+of an issued document 409 `invoice_not_draft`, with no second snapshot. A stale
+`expectedVersion` or a snapshot row already present for the document also returns
+409 `invoice_concurrent_change`; the draft keeps its status, version and absent
+obligation. Reading the snapshot without `invoice.read` (for example with the
+invoicing module disabled in the workspace) returns 403 `module_disabled` or
+`permission_denied` with no snapshot or identity fields, and a revoked member gets
+404. Historical
 import mapping, fiscal issuance and financial effects are out of scope; amounts
 and status are untouched.
 
