@@ -220,6 +220,55 @@ $t->checkModule('other space cannot read the party snapshot',$b,$app,'GET',
     $base.'/invoices/'.$snapId.'/party-snapshot',null,404);
 $t->checkModule('unknown document has no party snapshot',$a,$app,'GET',
     $base.'/invoices/999999999/party-snapshot',null,404);
+// Conflicting issuance (issue #445): a stale expectedVersion and a pre-existing
+// snapshot row for the same (space, invoice) both roll the whole issue back.
+$conc=$t->checkModule('create disposable draft for conflicting issuance',$a,$app,'POST',$base.'/invoices',
+    array_replace($invoicePayload,['number'=>'CONC-'.$tag,
+        'lines'=>[['description'=>'Conflict item','quantity'=>1,'unitPriceMinor'=>1000,
+            'taxRuleId'=>null]]]),201);
+$concId=(int)$conc['id'];
+$concState=function() use($t,$a,$app,$base,$concId):array{
+    $r=$t->requestModule($a,$app,'GET',$base.'/invoices/'.$concId);
+    return ['code'=>$r['code'],'status'=>$r['body']['invoice']['status']??null,
+        'version'=>$r['body']['invoice']['version']??null,
+        'obligationId'=>$r['body']['obligationId']??null,
+        'obligationKey'=>$r['body']['invoice']['obligation_id']??null];
+};
+$concBefore=$concState();
+$t->record('disposable draft is a draft without obligation',
+    $concBefore['status']==='draft'&&$concBefore['obligationId']===null,'state',$concBefore);
+$t->checkModule('stale expectedVersion issue is a concurrent change',$a,$app,'POST',
+    $base.'/invoices/'.$concId.'/issue',['expectedVersion'=>((int)$concBefore['version'])+7],409,
+    static fn(array $v):bool=>($v['error']??null)==='invoice_concurrent_change');
+$t->record('stale expectedVersion left the draft untouched',$concState()===$concBefore,'state',
+    [$concBefore,$concState()]);
+$psDb=\OC::$server->get(\OCP\IDBConnection::class);
+$psQ=$psDb->getQueryBuilder();
+$psInt=\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+$psInserted=$psQ->insert('lfi_party_snapshots')->values([
+    'space_id'=>$psQ->createNamedParameter($id,$psInt),
+    'invoice_id'=>$psQ->createNamedParameter($concId,$psInt),
+    'contact_id'=>$psQ->createNamedParameter((int)$snapContactId,$psInt),
+    'snapshot_version'=>$psQ->createNamedParameter(1,$psInt),
+    'identity'=>$psQ->createNamedParameter('{}'),
+    'content_hash'=>$psQ->createNamedParameter(str_repeat('0',64)),
+    'created_by'=>$psQ->createNamedParameter('synthetic-collision'),
+    'created_at'=>$psQ->createNamedParameter(time(),$psInt),
+])->executeStatement();
+$t->record('synthetic pre-existing snapshot row injected to force the unique key',$psInserted===1,
+    'inserted rows '.$psInserted);
+$t->checkModule('issue colliding with an existing snapshot is a concurrent change',$a,$app,'POST',
+    $base.'/invoices/'.$concId.'/issue',null,409,
+    static fn(array $v):bool=>($v['error']??null)==='invoice_concurrent_change');
+$t->record('colliding issue rolled back: still a draft, no obligation, same version',
+    $concState()===$concBefore,'state',[$concBefore,$concState()]);
+$psQ=$psDb->getQueryBuilder();
+$psRemoved=$psQ->delete('lfi_party_snapshots')
+    ->where($psQ->expr()->eq('space_id',$psQ->createNamedParameter($id,$psInt)))
+    ->andWhere($psQ->expr()->eq('invoice_id',$psQ->createNamedParameter($concId,$psInt)))
+    ->andWhere($psQ->expr()->eq('created_by',$psQ->createNamedParameter('synthetic-collision')))
+    ->executeStatement();
+$t->record('injected collision row removed',$psRemoved===1,'removed rows '.$psRemoved);
 $payment=$t->check('post synthetic invoice bank deposit',$a,'POST',
     $base.'/journals',['debitId'=>$chart['1000'],'creditId'=>$chart['4000'],
         'amountMinor'=>12000,'date'=>$date,'memo'=>'Synthetic invoice settlement',
@@ -428,8 +477,27 @@ $t->checkModule('viewer cannot replay a keyed allocation',$b,$app,'POST',
 $t->checkModule('viewer cannot create a new keyed allocation',$b,$app,'POST',
     $base.'/invoices/'.$rkId.'/allocations',$allocB+['operationKey'=>'alloc:viewer-'.$tag],403,
     static fn(array $v):bool=>!array_key_exists('id',$v)&&!array_key_exists('replayed',$v));
+// No role below viewer exists, so invoice.read is denied through the module gate.
+$t->check('disable invoicing to deny party snapshot reads',$a,'PUT',$base.'/modules/'.$app,
+    ['enabled'=>false],200);
+$noSnapshotLeak=static fn(array $v):bool=>($v['error']??null)==='module_disabled'
+    &&!array_key_exists('snapshot',$v)&&!array_key_exists('status',$v)
+    &&!array_key_exists('contactId',$v)&&!array_key_exists('name',$v)
+    &&!array_key_exists('taxId',$v)&&!array_key_exists('email',$v);
+$t->checkModule('owner denied party snapshot while invoicing is disabled',$a,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,403,$noSnapshotLeak);
+$t->checkModule('viewer denied party snapshot while invoicing is disabled',$b,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,403,$noSnapshotLeak);
+$t->check('reactivate invoicing after party snapshot denial',$a,'PUT',$base.'/modules/'.$app,
+    ['enabled'=>true],200);
+$t->checkModule('party snapshot readable again after reactivation',$b,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,200,
+    static fn(array $v):bool=>($v['status']??null)==='verified');
 $t->check('revoke invoice viewer',$a,'DELETE',$base.'/members/'.$b,null,200);
 $t->checkModule('revoked viewer cannot see invoices',$b,$app,'GET',$base.'/invoices',null,404);
+$t->checkModule('revoked member cannot read the party snapshot',$b,$app,'GET',
+    $base.'/invoices/'.$snapId.'/party-snapshot',null,404,
+    static fn(array $v):bool=>!array_key_exists('snapshot',$v)&&!array_key_exists('status',$v));
 $t->checkModule('revoked member cannot replay a keyed allocation',$b,$app,'POST',
     $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],404,
     static fn(array $v):bool=>!array_key_exists('id',$v)&&!array_key_exists('replayed',$v));
