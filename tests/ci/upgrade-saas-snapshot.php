@@ -432,9 +432,42 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         || $row['source_order_reference'] !== null) {
         throw new RuntimeException('Legacy bill origin did not survive with null evidence');
     }
+    // An imported row that already carries evidence survives a further guarded re-run byte-for-byte
+    // (no new migration; the existing origin columns are reused and nothing is rewritten).
+    $kept = $db->getQueryBuilder();
+    $keptText = '<b>nota</b> & "x" Orig-Nº 00042/a';
+    $kept->insert('lfi_bill_origins')->values([
+        'space_id' => $kept->createNamedParameter(987654, $legacyInt),
+        'invoice_id' => $kept->createNamedParameter(987656, $legacyInt),
+        'obligation_id' => $kept->createNamedParameter(null, $legacyInt),
+        'source_status' => $kept->createNamedParameter('open'),
+        'source_reference' => $kept->createNamedParameter('kept-ref'),
+        'source_number' => $kept->createNamedParameter('Orig-Nº 00042/a'),
+        'source_notes' => $kept->createNamedParameter($keptText),
+        'source_order_reference' => $kept->createNamedParameter('po-9001'),
+        'source_total_minor' => $kept->createNamedParameter(1000, $legacyInt),
+        'source_paid_minor' => $kept->createNamedParameter(0, $legacyInt),
+        'outstanding_minor' => $kept->createNamedParameter(1000, $legacyInt),
+        'created_by' => $kept->createNamedParameter('legacy-user'),
+        'created_at' => $kept->createNamedParameter(1700000000, $legacyInt),
+    ])->executeStatement();
+    $rerun = (new \OCA\LibreFinance\Migration\Version005000Date20261214025248())
+        ->changeSchema($output, static fn() => $migrationWrapper, []);
+    if ($rerun !== null) throw new RuntimeException('Evidence migration is not idempotent on second re-run');
+    $qb = $db->getQueryBuilder();
+    $row = $qb->select('source_number', 'source_notes', 'source_order_reference', 'source_total_minor', 'outstanding_minor')
+        ->from('lfi_bill_origins')
+        ->where($qb->expr()->eq('invoice_id', $qb->createNamedParameter(987656, $legacyInt)))
+        ->executeQuery()->fetchAssociative();
+    if ($row === false || $row['source_number'] !== 'Orig-Nº 00042/a' || $row['source_notes'] !== $keptText
+        || $row['source_order_reference'] !== 'po-9001' || (int)$row['source_total_minor'] !== 1000
+        || (int)$row['outstanding_minor'] !== 1000) {
+        throw new RuntimeException('Imported bill origin evidence did not survive the upgrade re-run exactly');
+    }
     $qb = $db->getQueryBuilder();
     $qb->delete('lfi_bill_origins')
-        ->where($qb->expr()->eq('invoice_id', $qb->createNamedParameter(987655, $legacyInt)))->executeStatement();
+        ->where($qb->expr()->in('invoice_id', $qb->createNamedParameter([987655, 987656],
+            \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY)))->executeStatement();
     // Historical sales invoices (#359) reuse the same evidence table and the same origin identity
     // table: the upgrade never maps a sales document to a source or invents a collected amount.
     $qb = $db->getQueryBuilder();
