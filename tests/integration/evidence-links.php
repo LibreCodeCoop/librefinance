@@ -9,6 +9,7 @@ declare(strict_types=1);
 // cross-workspace refusal, deleted or foreign files, no write on preview and replay without a
 // second link. Real synthetic files through native WebDAV; no binary extraction, no upload by
 // the app and no financial effect. Runs against the same supported databases as the other suites.
+require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 
@@ -144,56 +145,93 @@ $t->checkModule('the original pair still replays as linked', $a, $app, 'POST', $
 $t->record('the replay after the refusal persisted no duplicate', $count() === 1, 'count ' . $count());
 $cleanup();
 
-// Legacy evidence rows (#443): rows written by an older release carry a NULL source_origin. Re-running
-// the idempotent migration step must leave them byte-identical, and the unique (space_id, source_origin)
-// key must treat NULLs as distinct on SQLite, MySQL, MariaDB and PostgreSQL.
-require_once dirname(__DIR__, 4) . '/lib/base.php';
+// Legacy evidence rows (#443): rows written by an older release have no source_origin column at all.
+// The index and column are dropped, the legacy rows are written as that release wrote them, and the
+// real migration step then upgrades the populated table: it must report a schema change, leave the
+// rows byte-identical with a NULL origin and the unique (space_id, source_origin) key must treat
+// NULLs as distinct on SQLite, MySQL, MariaDB and PostgreSQL.
 \OC_App::loadApp('librefinance');
 $evDb = \OC::$server->get(\OCP\IDBConnection::class);
 $legacy = [];
-foreach ([1, 2] as $n) {
+foreach ([1, 2, 3] as $n) {
     $legacy[$n] = ['space_id' => (int)$space['id'], 'evidence_id' => 'legacy-' . $tag . '-' . $n,
         'subject_type' => 'bill', 'subject_id' => 'legacy-bill-' . $n, 'file_id' => 900000 + $n,
         'version_id' => 'legacy-v' . $n, 'sha256' => hash('sha256', 'legacy ' . $tag . $n), 'kind' => 'original',
         'state' => 'active', 'created_by' => $a, 'created_at' => time()];
 }
-$legacyRows = static function () use ($evDb, $space, $tag): array {
+$legacyRows = static function (bool $withOrigin) use ($evDb, $space, $tag): array {
     $q = $evDb->getQueryBuilder();
-    $q->select('evidence_id', 'file_id', 'version_id', 'sha256', 'source_origin')->from('lf_evidence')
+    $cols = ['evidence_id', 'file_id', 'version_id', 'sha256'];
+    if ($withOrigin) {
+        $cols[] = 'source_origin';
+    }
+    $q->select(...$cols)->from('lf_evidence')
         ->where($q->expr()->eq('space_id', $q->createNamedParameter((int)$space['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
         ->andWhere($q->expr()->like('evidence_id', $q->createNamedParameter('legacy-' . $tag . '-%')))
         ->orderBy('evidence_id', 'ASC');
     return $q->executeQuery()->fetchAllAssociative();
 };
-$insertedLegacy = false;
-try {
-    foreach ($legacy as $row) {
-        $q = $evDb->getQueryBuilder();
-        $values = [];
-        foreach ($row as $column => $value) {
-            $values[$column] = $q->createNamedParameter($value,
-                is_int($value) ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR);
-        }
-        $q->insert('lf_evidence')->values($values)->executeStatement();
+$insertLegacy = static function (array $row) use ($evDb): void {
+    $q = $evDb->getQueryBuilder();
+    $values = [];
+    foreach ($row as $column => $value) {
+        $values[$column] = $q->createNamedParameter($value,
+            is_int($value) ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR);
     }
-    $insertedLegacy = true;
-} catch (\Throwable $e) {
-    $t->record('two legacy rows with a NULL origin in the same workspace are accepted (NULLs are distinct)', false,
-        get_class($e) . ': ' . $e->getMessage());
-}
-if ($insertedLegacy) {
-    $before = $legacyRows();
-    $t->record('two legacy rows with a NULL origin in the same workspace are accepted (NULLs are distinct)',
-        count($before) === 2 && $before[0]['source_origin'] === null && $before[1]['source_origin'] === null,
+    $q->insert('lf_evidence')->values($values)->executeStatement();
+};
+$step = new \OCA\LibreFinance\Migration\Version005200Date20261214025255();
+$output = new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class), 'librefinance');
+$wrapper = static fn() => new \OC\DB\SchemaWrapper($evDb);
+$upgrade = static function () use ($step, $output, $wrapper, $evDb): bool {
+    $schema = $step->changeSchema($output, $wrapper, []);
+    if ($schema === null) {
+        return false;
+    }
+    $evDb->migrateToSchema($schema->getWrappedSchema());
+    return true;
+};
+$downgraded = false;
+try {
+    $old = $wrapper();
+    $table = $old->getTable('lf_evidence');
+    if ($table->hasIndex('lf_ev_origin')) {
+        $table->dropIndex('lf_ev_origin');
+    }
+    if ($table->hasColumn('source_origin')) {
+        $table->dropColumn('source_origin');
+    }
+    $evDb->migrateToSchema($old->getWrappedSchema());
+    $downgraded = true;
+    foreach ([1, 2] as $n) {
+        $insertLegacy($legacy[$n]);
+    }
+    $before = $legacyRows(false);
+    $t->record('two legacy rows exist in the table without the origin column', count($before) === 2,
         'rows ' . count($before));
-    $step = new \OCA\LibreFinance\Migration\Version005200Date20261214025255();
-    $rerun = $step->changeSchema(new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class), 'librefinance'), static fn() => new \OC\DB\SchemaWrapper($evDb), []);
-    $after = $legacyRows();
-    $t->record('re-running the migration schema step is idempotent', $rerun === null, 'schema step');
+    $applied = $upgrade();
+    $t->record('the migration step upgrades the populated legacy table', $applied === true, 'schema changed');
+    $after = $legacyRows(true);
     $t->record('legacy rows keep identical evidence, file, version and hash and a NULL origin',
-        $after === $before && $after[0]['source_origin'] === null && $after[1]['source_origin'] === null
+        count($after) === 2 && $after[0]['source_origin'] === null && $after[1]['source_origin'] === null
+        && array_map(static fn(array $r): array => array_diff_key($r, ['source_origin' => 1]), $after) === $before
         && (int)$after[0]['file_id'] === 900001 && $after[0]['sha256'] === $legacy[1]['sha256'],
         'rows ' . count($after));
+    $insertLegacy($legacy[3]);
+    $third = $legacyRows(true);
+    $t->record('a further NULL origin in the same workspace is accepted (NULLs are distinct)',
+        count($third) === 3 && $third[2]['source_origin'] === null, 'rows ' . count($third));
+    $t->record('re-running the migration schema step is idempotent', $upgrade() === false, 'schema step');
+} catch (\Throwable $e) {
+    $t->record('the legacy evidence upgrade checks complete', false, get_class($e) . ': ' . $e->getMessage());
+} finally {
+    if ($downgraded) {
+        try {
+            $upgrade();
+        } catch (\Throwable) {
+            // Best effort: the schema is restored on the next migration run.
+        }
+    }
 }
 $purge = $evDb->getQueryBuilder();
 $purge->delete('lf_evidence')
