@@ -47,15 +47,22 @@ final class NeutralBundleImportService {
     private const BILL_STATUSES = ['open', 'partial', 'paid'];
     private const MAX_DIAGNOSTICS = 2000;
     private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines',
-        'invoices', 'invoice_lines'];
+        'invoices', 'invoice_lines', 'custom_field_definitions', 'custom_field_values'];
     /** Optional collections: their absence is not a coverage gap and leaves earlier bundles unchanged. */
-    private const OPTIONAL = ['tax_rules', 'invoices', 'invoice_lines'];
+    private const OPTIONAL = ['tax_rules', 'invoices', 'invoice_lines', 'custom_field_definitions',
+        'custom_field_values'];
+    /** Native entity kinds a custom field may be imported for (those with a durable source mapping). */
+    private const CUSTOM_ENTITIES = ['contact' => 'contacts', 'item' => 'items', 'bill' => 'bills',
+        'invoice' => 'salesInvoices'];
+    private const MAX_CUSTOM_DEFINITIONS = 30;
     /** Financial-effect layouts: applied only by effectsApply, never through the normalized batches. */
     public const EFFECTS = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'];
     public const EFFECTS_FORMAT = 'librefinance.neutral-effects.v1';
     /** Dependency order of the normalized sections: tax rules always precede bills and sales invoices. */
     private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3,
-        'taxRules' => 4, 'bills' => 5, 'salesInvoices' => 6];
+        'taxRules' => 4, 'bills' => 5, 'salesInvoices' => 6,
+        // Custom fields follow every entity they reference: definitions first, then values.
+        'customFieldDefinitions' => 7, 'customFieldValues' => 8];
     private const TAX_KINDS = ['vat', 'sales', 'withholding', 'other'];
     private const MAX_TAX_RULES_PER_LINE = 10;
     private const KNOWN = [
@@ -74,6 +81,8 @@ final class NeutralBundleImportService {
         'invoice_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
             'valid_from', 'valid_through', 'source_ref'],
+        'custom_field_definitions' => ['key', 'label', 'field_type', 'entity_kind', 'required', 'options'],
+        'custom_field_values' => ['entity_kind', 'entity_id', 'definition_key', 'value'],
     ];
     private const ROLES = [
         'accounts' => ['opening_balance', 'current_balance'],
@@ -83,6 +92,7 @@ final class NeutralBundleImportService {
         'invoices' => ['total', 'subtotal', 'tax', 'paid', 'withheld'],
         'invoice_lines' => ['unit_price', 'discount'],
         'contacts' => [], 'categories' => [], 'tax_rules' => [],
+        'custom_field_definitions' => [], 'custom_field_values' => [],
     ];
 
     public function __construct(
@@ -95,7 +105,13 @@ final class NeutralBundleImportService {
         private ?object $invoices = null,
         private ?object $banking = null,
         private ?\OCP\IDBConnection $db = null,
+        private ?object $evidence = null,
     ) {}
+
+    /** Native evidence service (observeFiles and confirm) of the existing Files evidence contract. */
+    private function evidence(): object {
+        return $this->evidence ??= \OCP\Server::get(EvidenceService::class);
+    }
 
     private function db(): \OCP\IDBConnection {
         return $this->db ??= \OCP\Server::get(\OCP\IDBConnection::class);
@@ -531,10 +547,13 @@ final class NeutralBundleImportService {
             implode("\0", [$b['resource'], $b['recordId'] ?? '', $b['code'], $b['field'] ?? '', $b['detail'] ?? ''])));
 
         $totals = [];
-        $sectionOf = ['tax_rules' => 'taxRules', 'invoices' => 'salesInvoices'];
+        $sectionOf = ['tax_rules' => 'taxRules', 'invoices' => 'salesInvoices',
+            'custom_field_definitions' => 'customFieldDefinitions',
+            'custom_field_values' => 'customFieldValues'];
         foreach (self::SUPPORTED as $resource) {
             $verified = $deliveredCount[$resource] ?? 0;
-            if (in_array($resource, ['invoices', 'invoice_lines'], true) && $verified === 0) {
+            if (in_array($resource, ['invoices', 'invoice_lines', 'custom_field_definitions',
+                'custom_field_values'], true) && $verified === 0) {
                 // Bundles without a sales side keep exactly their previous record totals.
                 continue;
             }
@@ -804,11 +823,12 @@ final class NeutralBundleImportService {
     /** HTTP status of an import domain error; destination-state conflicts are 409, invalid input 422. */
     public static function httpStatus(string $name): int {
         return match ($name) {
-            'space_not_found', 'module_not_found', 'import_source_not_found',
+            'space_not_found', 'module_not_found', 'import_source_not_found', 'file_not_found', 'evidence_not_found',
                 'destination_company_not_found' => 404,
             'module_disabled', 'permission_denied' => 403,
             'authentication_required' => 401,
-            'import_conflict', 'import_preview_changed',
+            'evidence_stale_workspace', 'evidence_stale_revision', 'evidence_ambiguous_selection',
+                'import_conflict', 'import_preview_changed', 'evidence_origin_conflict',
                 'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
                 'company_tax_id_conflict', 'import_mapping_stale',
                 'import_bill_total_mismatch', 'import_bill_status_review',
@@ -870,6 +890,270 @@ final class NeutralBundleImportService {
         // interrupted run leaves nothing half applied and the rerun repeats nothing. The
         // per-effect claims below remain the idempotency guard for exact replays.
         return $this->atomically(fn (): array => $this->runEffects($spaceId, $m, $fx, $effectsHash));
+    }
+
+    public const ATTACHMENTS_FORMAT = 'librefinance.neutral-attachments.v1';
+    private const ATTACHMENT_TOKEN = '/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/D';
+
+    /**
+     * Read-only preview of the neutral `attachments` relationships against the live Nextcloud
+     * Files observation (EvidenceService::observeFiles). Nothing is written. Each record is
+     * verified (size and SHA-256 equal the live observation), missing (no mapped or readable
+     * file), mismatch (size or SHA-256 differ) or unsupported (unqualified record, derivative
+     * role, or a file beyond the limit). A match is never claimed without a live hash.
+     *
+     * @param mixed $mappings list of {recordId, fileId, subjectId}: explicit destination file and subject
+     * @return array<string,mixed>
+     */
+    public function attachmentsPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        mixed $mappings): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $plan = $this->attachmentsPreview($spaceId, $bundleJson, $sourceWorkspaceId, $mappings);
+        unset($plan['_origins']);
+        return $plan;
+    }
+
+    /**
+     * Confirmed linking of the verified attachments only, through EvidenceService::confirm
+     * (stale-revision refusal, role/workspace re-check, idempotent duplicates). The preview
+     * digest and the workspace revision are recomputed and must match, otherwise nothing is
+     * written. A replay reports the same pairs as linked without a second row.
+     *
+     * @param mixed $mappings
+     * @return array<string,mixed>
+     */
+    public function attachmentsLink(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        mixed $mappings, string $digest, string $workspaceRevision, bool $confirmed): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if (!$confirmed) {
+            throw new DomainException('import_confirmation_required');
+        }
+        if (preg_match('/^[0-9a-f]{64}$/D', $digest) !== 1
+            || preg_match('/^w[0-9a-f]{24}$/D', $workspaceRevision) !== 1) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $plan = $this->attachmentsPreview($spaceId, $bundleJson, $sourceWorkspaceId, $mappings);
+        if (!hash_equals($plan['workspaceRevision'], $workspaceRevision)) {
+            throw new DomainException('evidence_stale_workspace');
+        }
+        if (!hash_equals($plan['digest'], $digest)) {
+            throw new DomainException('import_preview_changed');
+        }
+        $items = [];
+        $byFile = [];
+        $skipped = 0;
+        foreach ($plan['entries'] as $entry) {
+            if ($entry['status'] !== 'verified') {
+                $skipped++;
+                continue;
+            }
+            $items[] = ['fileId' => $entry['fileId'], 'subjectType' => $entry['subjectType'],
+                'subjectId' => $entry['subjectId'], 'expectedRevision' => $entry['expectedRevision']];
+            $byFile[$entry['fileId']] = $entry['recordId'];
+        }
+        if ($items === []) {
+            throw new DomainException('no_verified_attachments');
+        }
+        // The durable source identity is bound atomically with the link, inside the per-item write
+        // transaction (never rewritten): a source identity already bound to a different subject,
+        // file or version, or a pair bound to a different origin, is refused with
+        // evidence_origin_conflict and nothing is created or reassigned.
+        $origins = [];
+        foreach ($byFile as $fileId => $recordId) {
+            if (isset($plan['_origins'][$recordId])) {
+                $origins[$fileId] = $plan['_origins'][$recordId];
+            }
+        }
+        $confirmedLinks = $this->evidence()->confirm($spaceId, $workspaceRevision, $items, $origins);
+        $results = [];
+        $linked = 0;
+        foreach ($confirmedLinks['results'] as $r) {
+            $linked += $r['result'] === 'linked' ? 1 : 0;
+            $results[] = ['recordId' => $byFile[$r['fileId']]] + $r;
+        }
+        return ['format' => self::ATTACHMENTS_FORMAT, 'digest' => $digest, 'linked' => $linked,
+            'skipped' => $skipped, 'results' => $results];
+    }
+
+    /**
+     * @param mixed $mappings
+     * @return array<string,array{fileId:int,subjectId:string}> by record ID
+     */
+    private static function attachmentMappings(mixed $mappings): array {
+        if (!is_array($mappings) || !array_is_list($mappings) || count($mappings) > 50) {
+            throw new DomainException('invalid_attachment_mapping');
+        }
+        $out = [];
+        $files = [];
+        foreach ($mappings as $m) {
+            if (!is_array($m) || array_diff(array_keys($m), ['recordId', 'fileId', 'subjectId']) !== []
+                || !is_string($m['recordId'] ?? null) || preg_match('/^[A-Za-z0-9_.:-]{1,80}$/D', $m['recordId']) !== 1
+                || !is_int($m['fileId'] ?? null) || $m['fileId'] < 1
+                || !is_string($m['subjectId'] ?? null) || preg_match(self::ATTACHMENT_TOKEN, $m['subjectId']) !== 1
+                || isset($out[$m['recordId']]) || isset($files[$m['fileId']])) {
+                // A repeated record or file is ambiguous: no pairing is chosen.
+                throw new DomainException('invalid_attachment_mapping');
+            }
+            $out[$m['recordId']] = ['fileId' => $m['fileId'], 'subjectId' => $m['subjectId']];
+            $files[$m['fileId']] = true;
+        }
+        return $out;
+    }
+
+    /**
+     * @param mixed $mappings
+     * @return array<string,mixed>
+     */
+    private function attachmentsPreview(int $spaceId, string $bundleJson, string $workspaceId,
+        mixed $mappings): array {
+        $maps = self::attachmentMappings($mappings);
+        [$manifestText, $chunks, $artifacts] = self::decodeBundle($bundleJson);
+        $report = $this->validator->inspectVerified($manifestText, $chunks, $artifacts);
+        try {
+            $manifest = json_decode($manifestText, true, 32, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        $system = (string)$report['sourceIdentity']['system'];
+        $instance = (string)$report['sourceIdentity']['instanceId'];
+        if ($workspaceId === '') {
+            throw new DomainException('source_workspace_required');
+        }
+        $workspace = null;
+        foreach ($manifest['workspaces'] as $candidate) {
+            if ((string)$candidate['id'] === $workspaceId) {
+                $workspace = $candidate;
+            }
+        }
+        if ($workspace === null) {
+            throw new DomainException('source_workspace_not_found');
+        }
+        if (preg_match('/^[A-Za-z0-9_.:-]{1,64}$/D', $workspaceId) !== 1) {
+            throw new DomainException('invalid_import_source');
+        }
+        $bound = $this->bindings->verifiedInstances($spaceId, $system, [$workspaceId]);
+        return $this->attachmentsFrom($spaceId, $manifestText, $manifest, $report, $workspace,
+            $system, $instance, $bound, $maps);
+    }
+
+    /**
+     * Preview of an already validated bundle: no capability or binding lookup of its own; the
+     * only I/O is the live read-only Files observation of the mapped nodes.
+     *
+     * @param array<string,mixed> $manifest
+     * @param array<string,mixed> $report BundleValidator result
+     * @param array<string,mixed> $workspace
+     * @param array<string,string> $bound Verified instance by source company ID
+     * @param array<string,array{fileId:int,subjectId:string}> $maps
+     * @return array<string,mixed>
+     */
+    private function attachmentsFrom(int $spaceId, string $manifestText, array $manifest, array $report,
+        array $workspace, string $system, string $instance, array $bound, array $maps): array {
+        $workspaceId = (string)$workspace['id'];
+        if (!isset($bound[$workspaceId])) {
+            throw new DomainException('source_binding_required');
+        }
+        if (!hash_equals($bound[$workspaceId], $instance)) {
+            throw new DomainException('source_binding_conflict');
+        }
+        $diag = [];
+        $states = [];
+        $incomplete = [];
+        foreach ($this->coverage($workspace, $manifest, $report, $diag) as $row) {
+            $scope = $workspaceId . '/' . $row['resource'];
+            $states[$scope] = (string)$row['status'];
+            if ($row['state'] === 'unavailable') {
+                $incomplete[$scope] = true;
+            }
+        }
+        $entries = [];
+        foreach ($report['verifiedRecords'] as $record) {
+            $resource = (string)$record['resource'];
+            if ($record['workspaceId'] !== $workspaceId || !in_array($resource, ['attachments', 'bills', 'invoices'], true)) {
+                continue;
+            }
+            $entries[$workspaceId . '/' . $resource . '/' . $record['id']] = [
+                'workspaceId' => $workspaceId, 'resource' => $resource, 'id' => (string)$record['id'],
+                'version' => $record['version'], 'sha256' => $record['sha256'], 'state' => $record['state'],
+                'record' => ['id' => $record['id'], 'version' => $record['version'], 'kind' => $record['kind'],
+                    'state' => $record['state'], 'createdAt' => $record['createdAt'],
+                    'updatedAt' => $record['updatedAt'], 'money' => $record['money'],
+                    'references' => $record['references'], 'artifacts' => [], 'fields' => $record['fields']],
+            ];
+        }
+        $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
+        $records = [];
+        foreach ($qualified['items'] as $item) {
+            if ($item['resource'] === 'attachments') {
+                $records[(string)$item['id']] = $item;
+            }
+        }
+        foreach (array_keys($maps) as $recordId) {
+            if (!isset($records[$recordId])) {
+                throw new DomainException('invalid_attachment_mapping');
+            }
+        }
+        ksort($records, SORT_STRING);
+        $toObserve = [];
+        foreach ($records as $id => $item) {
+            if ($item['qualified'] && $item['values']['role'] === 'original' && isset($maps[$id])) {
+                $toObserve[] = $maps[$id]['fileId'];
+            }
+        }
+        $observed = $this->evidence()->observeFiles($spaceId, $toObserve);
+        $entriesOut = [];
+        $summary = ['verified' => 0, 'missing' => 0, 'mismatch' => 0, 'unsupported' => 0];
+        foreach ($records as $id => $item) {
+            $v = $item['qualified'] ? $item['values'] : null;
+            $map = $maps[$id] ?? null;
+            $entry = ['recordId' => (string)$id, 'originId' => $v['origin_id'] ?? null,
+                'subjectType' => $v['subject_type'] ?? null, 'subjectId' => $map['subjectId'] ?? null,
+                'role' => $v['role'] ?? null, 'fileId' => $map['fileId'] ?? null,
+                'status' => 'unsupported', 'reasons' => array_values($item['reasons']),
+                'size' => $v['size'] ?? null, 'sha256' => $v['sha256'] ?? null,
+                'observedSize' => null, 'observedSha256' => null, 'expectedRevision' => null];
+            if ($v !== null && $v['role'] !== 'original') {
+                $entry['reasons'] = ['role_not_mapped'];
+            } elseif ($v !== null && $map === null) {
+                $entry['status'] = 'missing';
+                $entry['reasons'] = ['file_mapping_absent'];
+            } elseif ($v !== null) {
+                $live = $observed['files'][$map['fileId']];
+                if ($live['status'] === 'too_large') {
+                    $entry['reasons'] = ['file_over_limit'];
+                } elseif ($live['status'] !== 'ok') {
+                    $entry['status'] = 'missing';
+                    $entry['reasons'] = ['file_missing_or_unreadable'];
+                } else {
+                    $entry['observedSize'] = $live['size'];
+                    $entry['observedSha256'] = $live['sha256'];
+                    $reasons = [];
+                    if ($live['size'] !== $v['size']) {
+                        $reasons[] = 'size_mismatch';
+                    }
+                    if (!hash_equals((string)$live['sha256'], $v['sha256'])) {
+                        $reasons[] = 'sha256_mismatch';
+                    }
+                    $entry['status'] = $reasons === [] ? 'verified' : 'mismatch';
+                    $entry['reasons'] = $reasons;
+                    $entry['expectedRevision'] = $reasons === [] ? $live['expectedRevision'] : null;
+                }
+            }
+            $summary[$entry['status']]++;
+            $entriesOut[] = $entry;
+        }
+        $digest = hash('sha256', self::encode(['librefinance.neutral-attachments-binding.v1',
+            hash('sha256', $manifestText), $spaceId, $system, $instance, $workspaceId,
+            $observed['workspaceRevision'], $entriesOut]));
+        return ['format' => self::ATTACHMENTS_FORMAT, 'digest' => $digest,
+            'workspaceRevision' => $observed['workspaceRevision'], 'summary' => $summary,
+            'entries' => $entriesOut, 'writes' => false,
+            // Internal only (removed from the response): the durable source identity per record, a
+            // one-way digest of system, instance, source workspace and origin ID.
+            '_origins' => array_map(static fn(array $e): ?string => $e['originId'] === null ? null
+                : 'o' . hash('sha256', implode("\0", [$system, $instance, $workspaceId, $e['originId']])),
+                array_column($entriesOut, null, 'recordId'))];
     }
 
     /**
@@ -1435,7 +1719,7 @@ final class NeutralBundleImportService {
      */
     private function mapRecords(array $byResource, array $usable, array &$diag, string $workspaceId = ''): array {
         $out = ['accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'taxRules' => [],
-            'bills' => [], 'salesInvoices' => []];
+            'bills' => [], 'salesInvoices' => [], 'customFieldDefinitions' => [], 'customFieldValues' => []];
         $dupes = [];
         foreach (['accounts', 'contacts', 'categories', 'items', 'tax_rules'] as $resource) {
             $section = $resource === 'tax_rules' ? 'taxRules' : $resource;
@@ -1517,6 +1801,7 @@ final class NeutralBundleImportService {
         $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById, $workspaceId);
         $out['salesInvoices'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById,
             $workspaceId, true);
+        [$out['customFieldDefinitions'], $out['customFieldValues']] = $this->mapCustomFields($byResource, $out, $diag);
         return $out;
     }
 
@@ -1613,6 +1898,149 @@ final class NeutralBundleImportService {
         }
         return ['mapped' => $mapped, 'batch' => $batches[0] ?? null, 'diagnostics' => $diag,
             'taxDependencies' => array_values($taxDependencies)];
+    }
+
+    /**
+     * Custom-field definitions and typed values. Each unsupported type, unsupported or unmapped
+     * entity, unmapped definition, required-field interaction, definition-limit overrun and
+     * ambiguous key is a distinct diagnostic and withholds only that record. Values stay exact
+     * strings (a boolean is exactly "true"/"false"); nothing is coerced or defaulted.
+     *
+     * @param array<string,array<string,array<string,mixed>>> $byResource
+     * @param array<string,list<array<string,mixed>>> $mapped Already mapped entity sections
+     * @param list<array<string,mixed>> $diag
+     * @return array{0:list<array<string,mixed>>,1:list<array<string,mixed>>}
+     */
+    private function mapCustomFields(array $byResource, array $mapped, array &$diag): array {
+        $entities = [];
+        foreach (self::CUSTOM_ENTITIES as $kind => $section) {
+            $entities[$kind] = array_flip(array_map(static fn(array $r): string => (string)$r['sourceId'],
+                $mapped[$section] ?? []));
+        }
+        $resource = 'custom_field_definitions';
+        $definitions = [];
+        $byIdentity = [];
+        foreach ($byResource[$resource] ?? [] as $id => $record) {
+            $id = (string)$id;
+            $d = self::reporter($diag, $resource, $id);
+            if (!self::eligible($record, $d)) {
+                continue;
+            }
+            if (!array_key_exists('layout', is_array($record['fields']) ? $record['fields'] : [])) {
+                $d('layout_unqualified', 'layout_missing');
+                continue;
+            }
+            $o = self::observed($record);
+            $kind = (string)($o['entity_kind'] ?? '');
+            $type = (string)($o['field_type'] ?? '');
+            $options = $o['options'] ?? [];
+            $key = (string)($o['key'] ?? '');
+            self::leftovers($record, $resource, $d);
+            if (!isset(self::CUSTOM_ENTITIES[$kind])) {
+                $d('custom_field_entity_unsupported', 'entity_kind', $kind);
+                continue;
+            }
+            if (!in_array($type, CustomFieldService::supportedTypes(), true)) {
+                $d('custom_field_type_unsupported', 'field_type', $type);
+                continue;
+            }
+            if (!is_array($options) || !array_is_list($options)
+                || !is_string($o['label'] ?? null) || !is_bool($o['required'] ?? null)
+                || CustomFieldService::definitionReason($key, $o['label'], $type, $o['required'], $options) !== null) {
+                $d('unqualified_field', 'definition', 'native_rules');
+                continue;
+            }
+            if ($o['required'] && $entities[$kind] !== []) {
+                // Entities of this kind are imported without the field: a required field would
+                // leave every one of them incomplete. Never imported by inference.
+                $d('custom_field_required_interaction', 'required', 'entities_delivered_without_value');
+                continue;
+            }
+            $definitions[$id] = ['sourceId' => $id, 'key' => $key, 'label' => $o['label'], 'type' => $type,
+                'entityKind' => $kind, 'required' => $o['required'], 'options' => $options];
+            $byIdentity[$kind . "\0" . $key][] = $id;
+        }
+        foreach ($byIdentity as $ids) {
+            if (count($ids) < 2) {
+                continue;
+            }
+            foreach ($ids as $id) {
+                unset($definitions[$id]);
+                $diag[] = self::diagnostic('duplicate_destination_key', $resource, $id, 'key', null);
+            }
+        }
+        // Per-entity definition limit (native: 30): the excess, by origin ID, is withheld.
+        ksort($definitions, SORT_STRING);
+        $perKind = [];
+        foreach ($definitions as $id => $row) {
+            $perKind[$row['entityKind']] = ($perKind[$row['entityKind']] ?? 0) + 1;
+            if ($perKind[$row['entityKind']] > self::MAX_CUSTOM_DEFINITIONS) {
+                unset($definitions[$id]);
+                $diag[] = self::diagnostic('custom_field_limit', $resource, (string)$id, 'entity_kind',
+                    $row['entityKind']);
+            }
+        }
+        $identity = [];
+        foreach ($definitions as $row) {
+            $identity[$row['entityKind'] . "\0" . $row['key']] = $row;
+        }
+
+        $resource = 'custom_field_values';
+        $values = [];
+        $targets = [];
+        foreach ($byResource[$resource] ?? [] as $id => $record) {
+            $id = (string)$id;
+            $d = self::reporter($diag, $resource, $id);
+            if (!self::eligible($record, $d)) {
+                continue;
+            }
+            if (!array_key_exists('layout', is_array($record['fields']) ? $record['fields'] : [])) {
+                $d('layout_unqualified', 'layout_missing');
+                continue;
+            }
+            $o = self::observed($record);
+            self::leftovers($record, $resource, $d);
+            $kind = (string)($o['entity_kind'] ?? '');
+            if (!isset(self::CUSTOM_ENTITIES[$kind])) {
+                $d('custom_field_entity_unsupported', 'entity_kind', $kind);
+                continue;
+            }
+            $definition = $identity[$kind . "\0" . (string)($o['definition_key'] ?? '')] ?? null;
+            if ($definition === null) {
+                $d('custom_field_definition_unmapped', 'definition_key', (string)($o['definition_key'] ?? ''));
+                continue;
+            }
+            $entityId = (string)($o['entity_id'] ?? '');
+            if (!isset($entities[$kind][$entityId])) {
+                $d('custom_field_entity_unmapped', 'entity_id', $entityId);
+                continue;
+            }
+            $raw = $o['value'] ?? null;
+            $typed = $raw;
+            if ($definition['type'] === 'boolean') {
+                $typed = $raw === 'true' ? true : ($raw === 'false' ? false : null);
+            }
+            if ($typed === null || !CustomFieldService::acceptsExactly($definition['type'],
+                $definition['options'], $typed)) {
+                $d('unqualified_field', 'value', 'not_exact_for_' . $definition['type']);
+                continue;
+            }
+            $targets[$kind . "\0" . $entityId . "\0" . $definition['sourceId']][] = $id;
+            $values[$id] = ['sourceId' => $id, 'entityKind' => $kind, 'entitySourceId' => $entityId,
+                'definitionSourceId' => $definition['sourceId'], 'type' => $definition['type'],
+                'value' => $typed];
+        }
+        foreach ($targets as $ids) {
+            if (count($ids) < 2) {
+                continue;
+            }
+            foreach ($ids as $id) {
+                unset($values[$id]);
+                $diag[] = self::diagnostic('duplicate_destination_key', $resource, $id, 'definition_key', null);
+            }
+        }
+        ksort($values, SORT_STRING);
+        return [array_values($definitions), array_values($values)];
     }
 
     /**
@@ -2767,13 +3195,15 @@ final class NeutralBundleImportService {
             'source' => ['system' => $system, 'companyId' => $workspaceId]];
         foreach (array_keys(self::SECTIONS) as $section) {
             // An untaxed bundle never emits taxRules: keep the legacy byte budget.
-            if (in_array($section, ['taxRules', 'salesInvoices'], true) && $rows[$section] === []) {
+            if (in_array($section, ['taxRules', 'salesInvoices', 'customFieldDefinitions', 'customFieldValues'], true)
+                && $rows[$section] === []) {
                 continue;
             }
             $skeleton[$section] = [];
         }
         $base = strlen(self::encode($skeleton));
-        foreach (['accounts', 'contacts', 'items', 'taxRules', 'bills', 'salesInvoices'] as $section) {
+        foreach (['accounts', 'contacts', 'items', 'taxRules', 'bills', 'salesInvoices',
+            'customFieldDefinitions', 'customFieldValues'] as $section) {
             usort($rows[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
         }
         $batches = [];
@@ -2804,9 +3234,10 @@ final class NeutralBundleImportService {
             $size = $base;
         };
         foreach (array_keys(self::SECTIONS) as $section) {
-            if (in_array($section, ['bills', 'salesInvoices'], true)) {
+            if (in_array($section, ['bills', 'salesInvoices', 'customFieldDefinitions', 'customFieldValues'], true)) {
                 // The destination plan resolves a bill's supplier (or an invoice's customer) only through
                 // an already applied mapping: they always start a batch after their contacts and tax rules.
+                // A custom value likewise resolves its entity and definition only through applied mappings.
                 $flush();
             }
             foreach ($rows[$section] as $row) {

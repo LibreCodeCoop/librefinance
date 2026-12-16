@@ -166,6 +166,70 @@ $double = static function (string $iface, array $handlers): object {
         . 'private function __lfCall(string $n, array $a): mixed { $f = $this->h[$n] ?? $this->h["*"] ?? null; '
         . 'if ($f === null) { throw new \LogicException("unexpected call " . $n); } return $f($this, $a); } ' . $methods . '};');
 };
+// Use the installed OCP interface and existing fault-injection double to exercise
+// the catalog retry boundary. DBAL can lose its nesting level on failed COMMIT;
+// the driver may still hold a writer lock. A retry requires successful cleanup.
+// These checks prove the service's recovery decisions, not a new DB race.
+$catalogType = new \ReflectionClass(\OCA\LibreFinance\Service\CatalogService::class);
+$catalogDb = $catalogType->getProperty('db');
+$catalogRun = $catalogType->getMethod('inRootTransaction');
+$catalogDb->setAccessible(true);
+$catalogRun->setAccessible(true);
+foreach (['root-reset', 'nested', 'close-fails'] as $mode) {
+    $events = [];
+    $attempt = 0;
+    $dirty = false;
+    $busy = new \PDOException('SQLSTATE[HY000]: General error: 5 database is locked');
+    $fake = $double(\OCP\IDBConnection::class, [
+        'inTransaction' => static fn(): bool => $mode === 'nested',
+        'beginTransaction' => static function () use (&$attempt, &$events, &$dirty): void {
+            $events[] = 'begin';
+            if ($dirty) throw new \LogicException('retry on failed driver transaction');
+            ++$attempt;
+        },
+        'commit' => static function () use (&$attempt, &$events, &$dirty, $busy): void {
+            $events[] = 'commit';
+            if ($attempt === 1) {
+                $dirty = true;
+                throw $busy;
+            }
+        },
+        'rollBack' => static function () use (&$events): void {
+            $events[] = 'rollback';
+            throw new \RuntimeException('DBAL has no active transaction');
+        },
+        'close' => static function () use (&$events, &$dirty, $mode): void {
+            $events[] = 'close';
+            if ($mode === 'close-fails') throw new \RuntimeException('connection reset failed');
+            $dirty = false;
+        },
+    ]);
+    $catalog = $catalogType->newInstanceWithoutConstructor();
+    $catalogDb->setValue($catalog, $fake);
+    $caught = null;
+    $result = null;
+    try {
+        $result = $catalogRun->invoke($catalog, static function () use (&$events): int {
+            $events[] = 'write';
+            return 42;
+        });
+    } catch (\Throwable $e) {
+        $caught = $e;
+    }
+    $expected = ['begin', 'write', 'commit', 'rollback'];
+    if ($mode === 'root-reset') {
+        $expected = [...$expected, 'close', 'begin', 'write', 'commit'];
+        $ok = $caught === null && $result === 42 && !$dirty && $attempt === 2;
+    } elseif ($mode === 'close-fails') {
+        $expected[] = 'close';
+        $ok = $caught === $busy && $attempt === 1;
+    } else {
+        $ok = $caught === $busy && $attempt === 1;
+    }
+    $t->record('catalog COMMIT recovery ' . $mode, $ok && $events === $expected,
+        implode(',', $events));
+}
+
 $builder = static function (callable $exec, ?callable $query = null, ?callable $forUpdate = null) use ($double): object {
     $expr = $double(\OCP\DB\QueryBuilder\IExpressionBuilder::class, ['*' => static fn(): string => '']);
     $h = ['expr' => static fn(): object => $expr, 'createNamedParameter' => static fn(): string => ':p',

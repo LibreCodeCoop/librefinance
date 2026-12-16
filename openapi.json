@@ -9440,6 +9440,222 @@
                     }
                 }
             },
+            "NeutralAttachmentEntry": {
+                "type": "object",
+                "required": [
+                    "recordId",
+                    "originId",
+                    "subjectType",
+                    "subjectId",
+                    "role",
+                    "fileId",
+                    "status",
+                    "reasons",
+                    "size",
+                    "sha256",
+                    "observedSize",
+                    "observedSha256",
+                    "expectedRevision"
+                ],
+                "properties": {
+                    "recordId": {
+                        "type": "string"
+                    },
+                    "originId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "subjectType": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "subjectId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "role": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "verified",
+                            "missing",
+                            "mismatch",
+                            "unsupported"
+                        ]
+                    },
+                    "reasons": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "size": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "observedSize": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "observedSha256": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "expectedRevision": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "NeutralAttachmentLinkResult": {
+                "type": "object",
+                "required": [
+                    "recordId",
+                    "fileId",
+                    "subjectType",
+                    "subjectId",
+                    "result"
+                ],
+                "properties": {
+                    "recordId": {
+                        "type": "string"
+                    },
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "result": {
+                        "type": "string",
+                        "enum": [
+                            "linked",
+                            "refused"
+                        ]
+                    },
+                    "evidence": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Evidence"
+                            },
+                            {
+                                "$ref": "#/components/schemas/EvidenceRedacted"
+                            }
+                        ]
+                    },
+                    "error": {
+                        "type": "string"
+                    }
+                }
+            },
+            "NeutralAttachmentsLinked": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "digest",
+                    "linked",
+                    "skipped",
+                    "results"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "digest": {
+                        "type": "string"
+                    },
+                    "linked": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "skipped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralAttachmentLinkResult"
+                        }
+                    }
+                }
+            },
+            "NeutralAttachmentsPlan": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "digest",
+                    "workspaceRevision",
+                    "summary",
+                    "entries",
+                    "writes"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "digest": {
+                        "type": "string"
+                    },
+                    "workspaceRevision": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "type": "object",
+                        "required": [
+                            "verified",
+                            "missing",
+                            "mismatch",
+                            "unsupported"
+                        ],
+                        "properties": {
+                            "verified": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "missing": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "mismatch": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "unsupported": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralAttachmentEntry"
+                        }
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "NeutralCurrencyInventory": {
                 "type": "object",
                 "required": [
@@ -30180,6 +30396,351 @@
                     },
                     "422": {
                         "description": "Missing confirmation, invalid bundle or plan binding",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/attachments-plan": {
+            "post": {
+                "operationId": "import-attachments-plan",
+                "summary": "Read-only preview of the neutral attachment relationships against the live Nextcloud Files observation (writes nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "mappings": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Explicit destination Files node and subject per attachment record (at most 50)",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "recordId",
+                                                "fileId",
+                                                "subjectId"
+                                            ],
+                                            "properties": {
+                                                "recordId": {
+                                                    "type": "string"
+                                                },
+                                                "fileId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "subjectId": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-record status verified, missing, mismatch or unsupported with the preview digest and workspace revision",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralAttachmentsPlan"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read or evidence.link denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The source binding conflicts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle, source workspace or mapping",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/attachments-link": {
+            "post": {
+                "operationId": "import-attachments-link",
+                "summary": "Link only the verified attachments as Nextcloud Files evidence bound to the preview digest and workspace revision; a replay never adds a second link",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId",
+                                    "digest",
+                                    "workspaceRevision"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "digest": {
+                                        "type": "string",
+                                        "description": "Preview digest returned by the attachments plan"
+                                    },
+                                    "workspaceRevision": {
+                                        "type": "string",
+                                        "description": "Workspace revision returned by the attachments plan"
+                                    },
+                                    "mappings": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Same explicit mappings as the preview (at most 50)",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "recordId",
+                                                "fileId",
+                                                "subjectId"
+                                            ],
+                                            "properties": {
+                                                "recordId": {
+                                                    "type": "string"
+                                                },
+                                                "fileId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "subjectId": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Deliberate confirmation, must be true"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-record linked or refused result. After the first item commits each item commits on its own, so a later failure is reported per item as refused with its error code, earlier links remain and nothing is compensated; inspect each result before retrying. An active exact replay (same pair, version, hash and origin) reports linked without a second row",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralAttachmentsLinked"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.apply, imports.read or evidence.link denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or file not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale preview digest, workspace revision or file version detected in preflight, or a durable source origin conflict (origin held by another pair, including a revoked binding, or pair bound to another origin) before anything was written; nothing was linked. Refreshing a preview does not resolve a durable origin conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing confirmation, invalid bundle, mapping or binding, or no verified attachment",
                         "content": {
                             "application/json": {
                                 "schema": {

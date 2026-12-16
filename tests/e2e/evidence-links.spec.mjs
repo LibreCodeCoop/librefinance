@@ -466,3 +466,113 @@ test('evidence links: a lost confirm answer followed by a failing reload keeps t
     expect.soft(cleanupFailures, 'synthetic cleanup').toEqual([])
   }
 })
+
+test('neutral attachments: live-hash preview, digest-bound link of verified files only, replay and stale digest', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const app = '/index.php/apps/librefinance/api'
+  const token = await page.evaluate(() => OC.requestToken)
+  const headers = { requesttoken: token, 'OCS-APIRequest': 'true' }
+  async function request(method, url, status, data) {
+    const response = await page.request.fetch(url, { method, headers, ...(data === undefined ? {} : { data }) })
+    expect(response.status(), method + ' ' + url).toBe(status)
+    return response.json()
+  }
+  const tag = Date.now().toString(36)
+  const ws = 'att-' + tag
+  const okName = 'lf-attachment-ok-' + tag + '.txt'
+  const badName = 'lf-attachment-bad-' + tag + '.txt'
+  const okBytes = 'synthetic attachment ok ' + tag
+  const badBytes = 'synthetic attachment live ' + tag
+  const created = []
+  try {
+    created.push(okName, badName)
+    const okId = await putSyntheticFile(page, okName, okBytes)
+    const badId = await putSyntheticFile(page, badName, badBytes)
+
+    const ref = (resource, id, role) => ({ workspaceId: ws, resource, id, role, type: 'reference' })
+    const record = (id, fields, refs = [], kind = 'source_only') => ({
+      id, version: 'v1', kind, state: 'active', createdAt: null, updatedAt: null,
+      money: [], references: refs, artifacts: [], fields,
+    })
+    const attachment = (id, size, hash) => record(id, {
+      layout: 'librefinance.neutral.attachment.v1', origin_id: id, subject_type: 'bill',
+      role: 'original', size, sha256: hash,
+    }, [ref('bills', 'bill-1', 'subject')])
+    const groups = {
+      contacts: [record('vendor-1', { observed: { name: 'Synthetic vendor ' + tag, kind: 'vendor' } }, [], 'master_data')],
+      bills: [{
+        ...record('bill-1', { observed: { number: 'ATT-' + tag.toUpperCase(), issue_on: '2026-01-05',
+          due_on: '2026-02-05', status: 'open', country: 'BR' } }, [ref('contacts', 'vendor-1', 'contact')], 'commercial_document'),
+        money: [{ role: 'total', minor: '1000', currency: 'BRL', scale: 2 }, { role: 'paid', minor: '0', currency: 'BRL', scale: 2 }],
+      }],
+      attachments: [
+        attachment('att-ok', Buffer.byteLength(okBytes), sha256(okBytes)),
+        // Declared hash differs from the live bytes of the mapped file.
+        attachment('att-bad', Buffer.byteLength(badBytes), sha256('declared ' + tag)),
+      ],
+    }
+    const chunks = {}
+    const descriptors = []
+    const declared = []
+    for (const [resource, records] of Object.entries(groups)) {
+      const id = 'att-c' + (descriptors.length + 1)
+      const text = JSON.stringify({ format: 'librefinance.interchange.chunk.v1', id, workspaceId: ws, resource, records })
+      chunks[id] = text
+      declared.push({ resource, status: 'complete', count: records.length })
+      descriptors.push({ id, workspaceId: ws, resource, count: records.length,
+        bytes: Buffer.byteLength(text), sha256: sha256(text) })
+    }
+    const manifest = JSON.stringify({ format: 'librefinance.interchange.v1',
+      source: { system: 'generic', instanceId: 'att-inst', version: '1' }, snapshotId: 'att-snap',
+      cutoff: '2026-01-31T00:00:00Z', workspaces: [{ id: ws, resources: declared }], chunks: descriptors, artifacts: [] })
+    const req = { bundleJson: JSON.stringify({ manifest, chunks }), sourceWorkspaceId: ws }
+    const base = app + '/spaces/' + spaceId
+    await request('POST', base + '/source-bindings', 200, { ...req, sourceCompanyId: ws,
+      evidenceDigest: sha256(manifest), expectedRevision: 0 })
+    const evidenceList = base.replace('/spaces/', '/evidence/v1/spaces/') + '/evidence?subjectType=bill&subjectId=bill-dest-1'
+    const count = async () => (await request('GET', evidenceList, 200)).evidence.length
+    const mappings = [
+      { recordId: 'att-ok', fileId: okId, subjectId: 'bill-dest-1' },
+      { recordId: 'att-bad', fileId: badId, subjectId: 'bill-dest-1' },
+    ]
+
+    const plan = await request('POST', base + '/neutral-import/attachments-plan', 200, { ...req, mappings })
+    expect(plan.writes).toBe(false)
+    expect(plan.summary).toEqual({ verified: 1, missing: 0, mismatch: 1, unsupported: 0 })
+    const byId = Object.fromEntries(plan.entries.map(e => [e.recordId, e]))
+    expect(byId['att-ok'].status).toBe('verified')
+    expect(byId['att-ok'].observedSha256).toBe(sha256(okBytes))
+    expect(byId['att-bad'].status).toBe('mismatch')
+    expect(byId['att-bad'].reasons).toEqual(['sha256_mismatch'])
+    expect(JSON.stringify(plan)).not.toContain(okName)
+    expect(await count()).toBe(0)
+
+    const link = { ...req, mappings, digest: plan.digest, workspaceRevision: plan.workspaceRevision, confirmed: true }
+    await request('POST', base + '/neutral-import/attachments-link', 422, { ...link, confirmed: false })
+    await request('POST', base + '/neutral-import/attachments-link', 409, { ...link, digest: '0'.repeat(64) })
+    await request('POST', base + '/neutral-import/attachments-link', 409, { ...link, workspaceRevision: 'w' + '0'.repeat(24) })
+    expect(await count()).toBe(0)
+
+    const linked = await request('POST', base + '/neutral-import/attachments-link', 200, link)
+    expect(linked.linked).toBe(1)
+    expect(linked.skipped).toBe(1)
+    expect(linked.results[0]).toMatchObject({ recordId: 'att-ok', result: 'linked', subjectType: 'bill' })
+    expect(await count()).toBe(1)
+    const replay = await request('POST', base + '/neutral-import/attachments-link', 200, link)
+    expect(replay.results[0].result).toBe('linked')
+    expect(await count()).toBe(1)
+  } finally {
+    const failures = []
+    for (const name of created.reverse()) {
+      try {
+        await deleteSyntheticFile(page, name)
+      } catch (cause) {
+        failures.push('delete ' + name + ': ' + String(cause?.message ?? cause).slice(0, 200))
+      }
+    }
+    expect.soft(failures, 'synthetic cleanup').toEqual([])
+  }
+})

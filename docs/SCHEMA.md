@@ -82,6 +82,7 @@ Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); 
 | lf_member_equity | space_id, posting_id, contact_id, competence_year, competence_month, classification (`capital` ou `reserve`), origin (`production` ou `annual`), evidence_id, created_by, created_at | Atribuição explícita de capital/reserva de associado (#403, migração aditiva `Version004200Date20261212174500`). Índice único (space_id, posting_id): uma atribuição por postagem; índice (space_id, competence_year, contact_id). Nenhuma linha histórica é criada ou reescrita: postagens antigas continuam não atribuídas. |
 | lfb_statement_sources | space_id, bank_account_id, source_id, evidence_id, sha256, format, row_count, kind (`original` ou `correction`), supersedes_source_id, created_by, created_at | Fonte preservada de um extrato importado (migração aditiva `Version002600Date20261206234005`, 0.18.20 → 0.18.21). Guarda somente identificadores, o SHA-256 dos bytes exatos enviados e a referência `lf_evidence`; nenhum byte, caminho ou nome. Chave única (space_id, source_id); correção é uma nova linha que aponta a anterior, o original nunca é reescrito. A contagem total de tabelas do core é mantida pela coordenação do release |
 | lfb_transactions.source_id | nullable, string(64) | Coluna aditiva preenchida somente por importações com `sourceFileId` feitas depois da migração. Linhas históricas permanecem NULL, nunca são preenchidas retroativamente e são reportadas como `source_unpreserved`, jamais como verificadas |
+| lf_evidence.source_origin | nullable, string(96); índice único (space_id, source_origin) `lf_ev_origin` | Identidade de origem durável de um anexo neutro (#443, migração aditiva e idempotente `Version005200Date20261214025255`): `o` + SHA-256 de sistema, instância, empresa de origem e `origin_id`; nunca caminho, nome ou byte. Preenchida somente pelo vínculo confirmado e nunca reescrita; linhas históricas permanecem NULL (o índice único admite vários NULL em todos os bancos suportados). A deduplicação do vínculo continua pela confirmação em lote (assunto, arquivo, versão e hash) |
 
 O isolamento **não** depende de um filtro frontend. Serviço PHP valida ator/empresa antes de acessar entidades. A versão inicial só admite duas pernas de lançamento e uma moeda por espaço; saldo é derivado da soma das postagens em cada conta e nunca editado diretamente. O fechamento de período fiscal é imposto pelo servidor (ver lf_fiscal_periods acima); outras restrições de calendário ainda não estão implementadas.
 
@@ -136,6 +137,11 @@ agora pertencem ao core, preservando nomes e índices físicos.
 importação de catálogo. A migração `Version003100Date20261208154714` apenas
 amplia a coluna para 16 caracteres quando um esquema histórico for mais curto;
 nunca reduz a coluna e não lê, reescreve nem apaga linhas.
+A importação de campos personalizados (#442) guarda a identidade de origem das
+definições (`customField`, alvo `lf_custom_fields.id`) e dos valores
+(`customValue`, alvo `lf_custom_values.id`) nessa mesma tabela e chave única; a
+impressão digital da definição é o `payload_hash`. Nenhuma coluna ou migração
+nova é necessária e nenhum mapeamento é criado para linhas históricas.
 `lfm_source_bindings` (migração `Version003700Date20261210132823`) é uma tabela
 aditiva e separada: uma linha por (`space_id`, `source_system`,
 `source_company_id`), com chave única `lfm_source_binding`, `instance_id`

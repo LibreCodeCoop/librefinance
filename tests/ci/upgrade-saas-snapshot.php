@@ -546,6 +546,31 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
                 throw new RuntimeException('Bank match release column missing or nullable: ' . $column);
             }
         }
+        // Neutral attachment source identity (#443) is additive: lf_evidence gains a nullable
+        // source_origin and a unique (space_id, source_origin) key; no historical evidence row is
+        // given an origin, rewritten or removed.
+        $evidenceTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+            . 'lf_evidence';
+        $evidenceSchema = $db->createSchema();
+        if (!$evidenceSchema->hasTable($evidenceTable)
+            || !$evidenceSchema->getTable($evidenceTable)->hasColumn('source_origin')
+            || $evidenceSchema->getTable($evidenceTable)->getColumn('source_origin')->getNotnull()) {
+            throw new RuntimeException('Missing nullable evidence source_origin column');
+        }
+        $evidenceUnique = [];
+        foreach ($evidenceSchema->getTable($evidenceTable)->getIndexes() as $index) {
+            if ($index->isUnique() && !$index->isPrimary()) $evidenceUnique[] = $index->getColumns();
+        }
+        if (!in_array(['space_id', 'source_origin'], $evidenceUnique, true)
+            || !in_array(['space_id', 'evidence_id'], $evidenceUnique, true)) {
+            throw new RuntimeException('Missing evidence origin unique key or lost the evidence key');
+        }
+        $qb = $db->getQueryBuilder();
+        $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_evidence')
+            ->where($qb->expr()->isNotNull('source_origin'));
+        if ((int)$qb->executeQuery()->fetchOne() !== 0) {
+            throw new RuntimeException('Upgrade invented an evidence source origin');
+        }
     }
     // Posting dimension allocations (#168) are additive: the table exists, no historical posting
     // (categorized or unallocated) is allocated by the upgrade, and its keys and indexes exist.
@@ -783,13 +808,17 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $kinds = $qb->selectDistinct('record_kind')->from('lfm_records')->executeQuery()->fetchFirstColumn();
     foreach ($kinds as $kind) {
+        // The historical fixture contains no custom-field mappings; those kinds are only
+        // exercised by the insert probe below. Reject invented mappings before the probe.
         if (!in_array($kind, ['company', 'contact', 'category', 'account', 'item', 'taxRule', 'transaction', 'transfer'], true)) {
             throw new RuntimeException('Upgrade invented an origin mapping kind: ' . (string)$kind);
         }
     }
     $probe = 'upgrade-synth-' . bin2hex(random_bytes(4));
     try {
-        foreach (['item', 'taxRule'] as $kind) {
+        // The upgraded kind column holds the custom-field kinds too (Version005100 only widens a short
+        // historical column, idempotently), and no custom-field mapping is ever backfilled for a historical row.
+        foreach (['item', 'taxRule', 'customField', 'customValue'] as $kind) {
             $qb = $db->getQueryBuilder();
             $qb->insert('lfm_records')->values([
                 'space_id' => $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
