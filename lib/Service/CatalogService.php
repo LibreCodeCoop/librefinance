@@ -234,7 +234,17 @@ final class CatalogService {
                 try {
                     $this->db->rollBack();
                 } catch (\Throwable) {
-                    // Nothing left to roll back; the original failure decides below.
+                    // A failed COMMIT can leave the driver transaction active even when
+                    // DBAL has reset its nesting level (SQLite DELETE journal mode).
+                    // Never retry on that connection or close a caller's outer transaction.
+                    if ($root) {
+                        try {
+                            $this->db->close();
+                        } catch (\Throwable) {
+                            // Cleanup is uncertain: do not attempt another write.
+                            throw $e;
+                        }
+                    }
                 }
                 if (!$root || !AccountReferenceGuard::isRetryableLockFailure($e)) {
                     throw $e;
