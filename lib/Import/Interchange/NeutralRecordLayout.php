@@ -163,6 +163,10 @@ final class NeutralRecordLayout {
                     'notes' => $text(false, 1000, 'no_control'),
                     'order_reference' => $text(false, 80, 'no_control'),
                     'order_reference_verified' => ['type' => 'bool', 'required' => false],
+                    // A source rounding residue of one minor unit between its line subtotal and its recorded
+                    // total, carried as an explicit sourceless line with this description (subtotal includes it).
+                    'rounding_adjustment_minor' => ['type' => 'int', 'required' => false, 'min' => -1, 'max' => 1],
+                    'rounding_adjustment_description' => $text(false, 255, 'no_control'),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
@@ -203,6 +207,10 @@ final class NeutralRecordLayout {
                     'notes' => $text(false, 1000, 'no_control'),
                     'order_reference' => $text(false, 80, 'no_control'),
                     'order_reference_verified' => ['type' => 'bool', 'required' => false],
+                    // A source rounding residue of one minor unit between its line subtotal and its recorded
+                    // total, carried as an explicit sourceless line with this description (subtotal includes it).
+                    'rounding_adjustment_minor' => ['type' => 'int', 'required' => false, 'min' => -1, 'max' => 1],
+                    'rounding_adjustment_description' => $text(false, 255, 'no_control'),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],

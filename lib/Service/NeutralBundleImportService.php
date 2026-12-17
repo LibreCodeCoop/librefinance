@@ -74,10 +74,12 @@ final class NeutralBundleImportService {
         'categories' => ['code', 'name', 'kind', 'account_code'],
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
-            'source_number', 'notes', 'order_reference', 'order_reference_verified'],
+            'source_number', 'notes', 'order_reference', 'order_reference_verified',
+            'rounding_adjustment_minor', 'rounding_adjustment_description'],
         'bill_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'invoices' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
-            'source_number', 'notes', 'order_reference', 'order_reference_verified'],
+            'source_number', 'notes', 'order_reference', 'order_reference_verified',
+            'rounding_adjustment_minor', 'rounding_adjustment_description'],
         'invoice_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
             'valid_from', 'valid_through', 'source_ref'],
@@ -2541,6 +2543,20 @@ final class NeutralBundleImportService {
                     continue;
                 }
                 $lineRows[] = $row;
+            }
+        }
+        $adjustment = $o['rounding_adjustment_minor'] ?? null;
+        $adjustmentLabel = $o['rounding_adjustment_description'] ?? null;
+        if ($adjustment !== null || $adjustmentLabel !== null) {
+            // A source rounding residue of exactly one minor unit becomes one explicit sourceless line (a
+            // negative one is a historical adjustment: no tax, no discount); the totals below must still agree.
+            $label = is_string($adjustmentLabel) ? self::exactText(trim($adjustmentLabel), 255) : null;
+            if (!in_array($adjustment, [-1, 1], true) || $label === null || $label === '' || count($lineRows) >= 20) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'rounding_adjustment_minor', 'invalid_rounding_adjustment');
+            } elseif ($lineRows !== []) {
+                $lineRows[] = ['sourceId' => null, 'description' => $label, 'quantity' => $adjustment,
+                    'unitPriceMinor' => 1, 'discountMinor' => 0, 'taxRuleSourceIds' => []];
             }
         }
         if ($issue !== null && $due !== null && $due < $issue) {

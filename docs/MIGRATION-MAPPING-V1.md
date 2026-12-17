@@ -193,6 +193,15 @@ outstanding balances, statuses and journals are unchanged and no posting is
 created. The evidence is shown read-only in the authorized invoice detail
 (`sourceEvidence`) as escaped text.
 
+Rounding residue (bills and sales invoices): when the source recorded a total
+that differs from its line subtotal (minus recorded withholdings) by exactly one
+minor unit, the optional neutral fields `rounding_adjustment_minor` (`-1` or `1`)
+and `rounding_adjustment_description` (required with it, up to 255 characters,
+no control characters) add one explicit sourceless line of that amount (a negative
+one is a historical adjustment: no tax, no discount). The neutral `subtotal`
+includes that line and every total check still applies exactly; any other value
+withholds the document (`invalid_rounding_adjustment`). Nothing is rounded silently.
+
 ### Custom-field definitions and values (`customFieldDefinitions`, `customFieldValues`)
 
 Two OPTIONAL neutral layouts (`custom_field_definitions`, `custom_field_values`,

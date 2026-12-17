@@ -482,6 +482,31 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame('po-9001', $bill['orderReference']);
     }
 
+    public function testRoundingAdjustmentBecomesOneSourcelessLineAndInvalidOnesWithholdTheBill(): void {
+        $resources = self::company('co-a');
+        $base = json_decode($this->buildCompany(['co-a' => $resources])['batches'][1]['json'], true)['bills'][0];
+        $label = 'Ajuste de arredondamento (Akaunting)';
+        foreach ([1, -1] as $adjust) {
+            $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', (string)(30000 + $adjust), 'vendor-1', [
+                'rounding_adjustment_minor' => $adjust, 'rounding_adjustment_description' => $label]);
+            $bill = json_decode($this->buildCompany(['co-a' => $resources])['batches'][1]['json'], true)['bills'][0];
+            self::assertSame('b1', $bill['sourceId']);
+            self::assertSame(30000 + $adjust, $bill['totalMinor']);
+            self::assertSame($base['lines'], array_slice($bill['lines'], 0, count($base['lines'])),
+                'source lines are unchanged');
+            self::assertSame(['sourceId' => null, 'description' => $label, 'quantity' => $adjust,
+                'unitPriceMinor' => 1, 'discountMinor' => 0, 'taxRuleSourceIds' => []], end($bill['lines']));
+        }
+        foreach ([[2, $label], [1, null], [0, $label], [1, '']] as [$adjust, $text]) {
+            $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30001', 'vendor-1', array_filter([
+                'rounding_adjustment_minor' => $adjust, 'rounding_adjustment_description' => $text],
+                static fn($v): bool => $v !== null));
+            $mapped = $this->buildCompany(['co-a' => $resources]);
+            $bills = json_decode($mapped['batches'][1]['json'] ?? '{"bills":[]}', true)['bills'] ?? [];
+            self::assertNotContains('b1', array_column($bills, 'sourceId'), json_encode([$adjust, $text]));
+        }
+    }
+
     public function testUnverifiedOrderReferenceIsNotStoredAndInvalidEvidenceWithholdsTheBill(): void {
         $resources = self::company('co-a');
         $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', [
