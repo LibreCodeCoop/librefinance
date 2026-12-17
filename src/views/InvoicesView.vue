@@ -876,9 +876,10 @@ function openLinkedObligation() {
           <thead><tr>
             <th v-for="col in [
               {key:'number',label:t('librefinance', 'Number')}, {key:'kind',label:t('librefinance', 'Type')},
-              {key:'status',label:t('librefinance', 'Status')}, {key:'category',label:t('librefinance', 'Category')},
+              {key:'status',label:t('librefinance', 'Status')},
               {key:'due_on',label:t('librefinance', 'Due date')},
-              {key:'total_minor',label:t('librefinance', 'Total')}, {key:'paid_minor',label:t('librefinance', 'Settled')}]"
+              {key:'total_minor',label:t('librefinance', 'Total')}, {key:'paid_minor',label:t('librefinance', 'Settled')},
+              {key:'category',label:t('librefinance', 'Category')}]"
               :key="col.key" :class="{'lf-numeric':['total_minor','paid_minor'].includes(col.key)}"
               :aria-sort="localSort.ariaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
@@ -891,10 +892,10 @@ function openLinkedObligation() {
             <td class="lf-code">{{invoice.number}}</td>
             <td>{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</td>
             <td><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></td>
-            <td>{{categoryLabel(invoice.category_id)||'—'}}</td>
             <td><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></td>
             <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}</td>
             <td class="lf-numeric">{{money(invoice.paid_minor, invoice)}}</td>
+            <td>{{categoryLabel(invoice.category_id)||'—'}}</td>
             <td><NcButton size="small" variant="tertiary" @click="showInvoice(invoice.id)">
               {{ t('librefinance', 'Details') }}
             </NcButton></td>
