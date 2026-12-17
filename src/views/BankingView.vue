@@ -922,6 +922,14 @@ async function recordTransfer() {
     description: transferDescription.value.trim(), confirmed: true,
   }
   const fingerprint = JSON.stringify([Number(activeId.value), payload])
+  // While an attempt's result is unknown, an edited payload would mint a new key and could record
+  // the same transfer twice: only the unchanged retry or an explicit different transfer is allowed.
+  const unresolved = unresolvedTransfers.get(Number(activeId.value))
+  if (unresolved && unresolved.fingerprint !== fingerprint) {
+    transferError.value = t('librefinance', 'The previous attempt has an unknown result. Confirm it unchanged, or choose "Start a different transfer" first.')
+    transferBusy.value = false
+    return
+  }
   if (!transferAttempt || transferAttempt.fingerprint !== fingerprint) {
     transferAttempt = {
       fingerprint, key: newTransferKey(), spaceId: Number(activeId.value),
@@ -951,6 +959,7 @@ async function recordTransfer() {
       if (unresolvedTransfers.get(attempt.spaceId) === attempt) unresolvedTransfers.delete(attempt.spaceId)
     } else if (transferAttempt === attempt) {
       unresolvedTransfers.set(attempt.spaceId, attempt)
+      transferPending.value = true
     }
     transferError.value = transferErrors[code]
       || (status ? financeError(e) : t('librefinance', 'The result is unknown. Press confirm again to retry safely: the same attempt is never recorded twice.'))

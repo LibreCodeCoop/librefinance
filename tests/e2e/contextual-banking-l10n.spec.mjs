@@ -281,6 +281,13 @@ test('native transfer: an unknown outcome keeps the key and the retry replays in
   await expect(dialog.locator('#lf-transfer-description')).toHaveValue('Synthetic retry transfer ' + tag)
   await confirmTransfer(dialog)
 
+  // An edited payload would mint a new key: it is refused locally until the operator starts a different transfer.
+  await dialog.locator('#lf-transfer-description').fill('Synthetic edited retry ' + tag)
+  await submit.click()
+  await expect(dialog.getByText(/The previous attempt has an unknown result\. Confirm it unchanged/)).toBeVisible()
+  expect(keys).toHaveLength(1)
+  await dialog.locator('#lf-transfer-description').fill('Synthetic retry transfer ' + tag)
+
   const replayed = page.waitForResponse(r => r.request().method() === 'POST' && /\/transfers$/.test(r.url()))
   await submit.click()
   const response = await replayed
