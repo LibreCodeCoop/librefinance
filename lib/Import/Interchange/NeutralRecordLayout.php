@@ -166,7 +166,9 @@ final class NeutralRecordLayout {
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
-                'references' => ['supplier' => $ref('contacts', 'reference', 1, 1)],
+                'references' => ['supplier' => $ref('contacts', 'reference', 1, 1),
+                    // Optional classification: an expense category the bill is filed under.
+                    'category' => $ref('categories', 'reference', 0, 1)],
             ],
             'bill_lines' => [
                 'id' => 'librefinance.neutral.bill_line.v1', 'kind' => 'commercial_document',
@@ -204,7 +206,9 @@ final class NeutralRecordLayout {
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
-                'references' => ['customer' => $ref('contacts', 'reference', 1, 1)],
+                'references' => ['customer' => $ref('contacts', 'reference', 1, 1),
+                    // Optional classification: an income category the invoice is filed under.
+                    'category' => $ref('categories', 'reference', 0, 1)],
             ],
             'invoice_lines' => [
                 'id' => 'librefinance.neutral.invoice_line.v1', 'kind' => 'commercial_document',

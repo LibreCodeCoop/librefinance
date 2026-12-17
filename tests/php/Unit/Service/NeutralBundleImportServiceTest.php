@@ -822,6 +822,53 @@ final class NeutralBundleImportServiceTest extends TestCase {
         return $ids;
     }
 
+    public function testDocumentCategoryIsCarriedOnlyForAnImportedLeafOfTheDocumentKind(): void {
+        $resources = self::company('co-a');
+        $resources['categories'][] = self::rec('income-1', 'master_data',
+            ['code' => 'INCOME', 'name' => 'Income', 'kind' => 'income']);
+        $classified = [
+            'b1' => 'a-child',   // expense leaf: carried
+            'b2' => 'z-parent',  // parent of a-child: never classifies a document
+        ];
+        foreach ($resources['bills'] as $i => $bill) {
+            $resources['bills'][$i]['references'][] = self::ref('co-a', 'categories', $classified[$bill['id']], 'category');
+        }
+        $resources['bills'][] = self::bill('co-a', 'b3', 'nb-3', '500', 'vendor-1');
+        $resources['bills'][2]['references'][] = self::ref('co-a', 'categories', 'income-1', 'category');
+        $resources['bills'][] = self::bill('co-a', 'b4', 'nb-4', '700', 'vendor-1');
+        // A delivered but withheld category (its code is not a native key) never classifies a bill.
+        $resources['categories'][] = self::rec('withheld-1', 'master_data',
+            ['code' => 'x', 'name' => 'Withheld', 'kind' => 'expense']);
+        $resources['bills'][3]['references'][] = self::ref('co-a', 'categories', 'withheld-1', 'category');
+        $resources['bills'][] = self::bill('co-a', 'b5', 'nb-5', '900', 'vendor-1');
+        $resources['bill_lines'][] = self::line('co-a', 'l4', 'b3', '500');
+        $resources['bill_lines'][] = self::line('co-a', 'l5', 'b4', '700');
+        $resources['bill_lines'][] = self::line('co-a', 'l6', 'b5', '900');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $bills = [];
+        foreach ($mapped['batches'] as $batch) {
+            foreach (json_decode($batch['json'], true)['bills'] ?? [] as $row) {
+                $bills[$row['sourceId']] = $row;
+            }
+        }
+        // Every bill keeps its financial evidence; only an importable leaf of the right kind classifies it.
+        self::assertSame(['b1', 'b2', 'b3', 'b4', 'b5'], (static function (array $k): array { sort($k); return $k; })(array_keys($bills)));
+        self::assertSame('a-child', $bills['b1']['categorySourceId'] ?? null);
+        foreach (['b2', 'b3', 'b4', 'b5'] as $id) {
+            self::assertArrayNotHasKey('categorySourceId', $bills[$id], $id);
+        }
+        $reasons = [];
+        foreach ($mapped['diagnostics'] as $d) {
+            if (($d['field'] ?? null) === 'category') {
+                $reasons[$d['recordId']] = $d['detail'] ?? null;
+            }
+        }
+        ksort($reasons);
+        self::assertSame(['b2' => 'category_not_leaf', 'b3' => 'category_kind_mismatch',
+            'b4' => 'target_unavailable_or_withheld'], $reasons);
+    }
+
     public function testSeveralSupplierOrParentReferencesAreWithheldNeverPicked(): void {
         $resources = self::company('co-a');
         $resources['contacts'][] = self::contact('vendor-2');

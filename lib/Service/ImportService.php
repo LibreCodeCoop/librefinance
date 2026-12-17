@@ -427,7 +427,8 @@ final class ImportService {
         $missingRelation = ['parent_not_imported', 'account_not_found_or_incompatible',
             'parent_target_missing', 'bill_supplier_not_imported',
             'bill_tax_rule_not_imported', 'invoice_customer_not_imported',
-            'invoice_tax_rule_not_imported', 'custom_field_entity_not_imported',
+            'invoice_tax_rule_not_imported', 'bill_category_not_imported',
+            'invoice_category_not_imported', 'custom_field_entity_not_imported',
             'custom_field_definition_not_imported'];
         // Unknown validity, classification or precision needs an explicit
         // operator mapping (a completed export row); it is never inferred.
@@ -1182,7 +1183,10 @@ final class ImportService {
     private function createBillRow(int $spaceId, array $batch, array $row, array $existing): int {
         $supplier = $existing['contact'][$row['supplierSourceId']] ?? null;
         $lines = self::nativeBillLines($row, $existing);
-        if ($supplier === null || $lines === null) {
+        $category = isset($row['categorySourceId'])
+            ? ($existing['category'][$row['categorySourceId']] ?? null) : null;
+        if ($supplier === null || $lines === null
+            || (isset($row['categorySourceId']) && $category === null)) {
             throw new DomainException('import_conflict');
         }
         $target = $this->finance->importBill($spaceId, self::MODULE, $row['number'],
@@ -1192,7 +1196,8 @@ final class ImportService {
             $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
                 'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor'],
                 'withheldMinor' => $row['withheldMinor'] ?? null],
-            (int)$row['paidMinor'], self::sourceEvidence($row));
+            (int)$row['paidMinor'], self::sourceEvidence($row),
+            $category === null ? null : (int)$category['target_id']);
         return (int)$target['id'];
     }
 
@@ -1221,7 +1226,10 @@ final class ImportService {
         array $existing): int {
         $customer = $existing['contact'][$row['customerSourceId']] ?? null;
         $lines = self::nativeBillLines($row, $existing);
-        if ($customer === null || $lines === null) {
+        $category = isset($row['categorySourceId'])
+            ? ($existing['category'][$row['categorySourceId']] ?? null) : null;
+        if ($customer === null || $lines === null
+            || (isset($row['categorySourceId']) && $category === null)) {
             throw new DomainException('import_conflict');
         }
         $target = $this->finance->importSalesInvoice($spaceId, self::MODULE, $row['number'],
@@ -1231,7 +1239,8 @@ final class ImportService {
             $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
                 'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor'],
                 'withheldMinor' => $row['withheldMinor'] ?? null],
-            (int)$row['paidMinor'], self::sourceEvidence($row));
+            (int)$row['paidMinor'], self::sourceEvidence($row),
+            $category === null ? null : (int)$category['target_id']);
         return (int)$target['id'];
     }
 
@@ -2057,9 +2066,12 @@ final class ImportService {
                 || !self::onlyKeys($row, ['sourceId', 'number', 'supplierSourceId', 'issueOn',
                     'dueOn', 'reference', 'currency', 'currencyScale', 'status', 'totalMinor',
                     'subtotalMinor', 'taxMinor', 'paidMinor', 'withheldMinor', 'country', 'region',
-                    'unmappedFields', 'lines', 'sourceNumber', 'notes', 'orderReference'])
+                    'unmappedFields', 'lines', 'sourceNumber', 'notes', 'orderReference',
+                    'categorySourceId'])
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !self::identifier($row['supplierSourceId'] ?? null, 80)
+                || (array_key_exists('categorySourceId', $row)
+                    && !self::identifier($row['categorySourceId'], 80))
                 || !is_string($row['number'] ?? null)
                 || !is_string($row['currency'] ?? null)
                 || !is_int($row['currencyScale'] ?? null)
@@ -2207,6 +2219,8 @@ final class ImportService {
                 'country' => $country, 'region' => $region,
                 'unmappedFields' => $unmapped, 'lines' => $lines,
             ] + (isset($row['withheldMinor']) ? ['withheldMinor' => $row['withheldMinor']] : [])
+                // Optional classification; absent keeps the row (and its payload hash) unchanged.
+                + (isset($row['categorySourceId']) ? ['categorySourceId' => $row['categorySourceId']] : [])
                 + array_filter($evidence, static fn(mixed $v): bool => $v !== null);
         }
         return $out;
@@ -2552,6 +2566,8 @@ final class ImportService {
                 foreach (($batch[$docField] ?? []) as $bill) {
                     if ($kind === 'contact') {
                         $ids[] = $bill[$partyField];
+                    } elseif ($kind === 'category' && isset($bill['categorySourceId'])) {
+                        $ids[] = $bill['categorySourceId'];
                     } elseif ($kind === 'taxRule') {
                         foreach ($bill['lines'] as $line) {
                             array_push($ids, ...$line['taxRuleSourceIds']);
@@ -3049,6 +3065,11 @@ final class ImportService {
                         $reasons[] = 'bill_supplier_not_imported';
                     }
                     $relationsMissing = false;
+                    if (isset($row['categorySourceId'])
+                        && !isset($existing['category'][$row['categorySourceId']])) {
+                        $reasons[] = 'bill_category_not_imported';
+                        $relationsMissing = true;
+                    }
                     foreach ($row['lines'] as $line) {
                         foreach ($line['taxRuleSourceIds'] as $taxSourceId) {
                             if (!isset($existing['taxRule'][$taxSourceId])) {
