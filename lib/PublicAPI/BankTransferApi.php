@@ -244,8 +244,8 @@ final class BankTransferApi {
      *   bookingDate:string,amountMinor:int,currency:string,description:string}> $rows
      * @return array<string,array<string,int|string>>
      */
-    public function inspect(int $spaceId, array $rows): array {
-        $this->validate($spaceId, $rows);
+    public function inspect(int $spaceId, array $rows, bool $historicalInactive = false): array {
+        $this->validate($spaceId, $rows, $historicalInactive);
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'external_id', 'from_account_id', 'to_account_id',
                 'booking_date', 'amount_minor', 'currency', 'description', 'status')
@@ -278,16 +278,16 @@ final class BankTransferApi {
      *   bookingDate:string,amountMinor:int,currency:string,description:string}> $rows
      * @return array<string,int>
      */
-    public function appendPending(int $spaceId, array $rows): array {
-        $this->validate($spaceId, $rows);
+    public function appendPending(int $spaceId, array $rows, bool $historicalInactive = false): array {
+        $this->validate($spaceId, $rows, $historicalInactive);
         $this->policies->requireWorkspaceEnabled($spaceId, 'imports.enabled');
         $ids = [];
         foreach ($rows as $row) {
             $ids[] = $row['fromAccountId'];
             $ids[] = $row['toAccountId'];
         }
-        $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, $ids);
-        if ($this->inspect($spaceId, $rows) !== []) {
+        $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, $ids, $historicalInactive);
+        if ($this->inspect($spaceId, $rows, $historicalInactive) !== []) {
             throw new DomainException('transfer_import_collision');
         }
         $uid = $this->session->getUser()?->getUID();
@@ -352,7 +352,7 @@ final class BankTransferApi {
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private function validate(int $spaceId, array $rows): void {
+    private function validate(int $spaceId, array $rows, bool $historicalInactive = false): void {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
         if ($rows === [] || !array_is_list($rows) || count($rows) > 50) {
             throw new DomainException('invalid_transfer_batch');
@@ -387,7 +387,7 @@ final class BankTransferApi {
             $ids[$row['toAccountId']] = true;
         }
         $currencies = $this->finance->requireBankImportAccounts(
-            $spaceId, self::MODULE, array_keys($ids));
+            $spaceId, self::MODULE, array_keys($ids), $historicalInactive);
         foreach ($rows as $row) {
             if ($currencies[$row['fromAccountId']] !== $row['currency']
                 || $currencies[$row['toAccountId']] !== $row['currency']) {

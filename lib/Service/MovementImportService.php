@@ -45,17 +45,17 @@ final class MovementImportService {
     }
 
     /** @return array<string,mixed> */
-    public function preview(int $spaceId, string $exportJson): array {
+    public function preview(int $spaceId, string $exportJson, bool $historicalInactive = false): array {
         $this->requireModules($spaceId);
         $batch = $this->parse($exportJson);
-        $out = $this->inspect($spaceId, $batch);
+        $out = $this->inspect($spaceId, $batch, $historicalInactive);
         unset($out['_newEntries'], $out['_newRows']);
         return $out;
     }
 
     /** @return array<string,mixed> */
     public function apply(int $spaceId, string $exportJson,
-        string $previewHash, bool $confirmed): array {
+        string $previewHash, bool $confirmed, bool $historicalInactive = false): array {
         $this->requireModules($spaceId);
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -67,14 +67,14 @@ final class MovementImportService {
         }
         $this->db->beginTransaction();
         try {
-            $result = $this->inspect($spaceId, $batch);
+            $result = $this->inspect($spaceId, $batch, $historicalInactive);
             if (!$result['ready']) {
                 throw new DomainException('import_conflict');
             }
             $created = 0;
             $new = $result['_newEntries'];
             if ($new !== []) {
-                $ids = $this->banking()->appendPending($spaceId, $new);
+                $ids = $this->banking()->appendPending($spaceId, $new, $historicalInactive);
                 foreach ($result['_newRows'] as $entry) {
                     $targetId = $ids[$entry['externalId']] ?? null;
                     if (!is_int($targetId) || $targetId < 1) {
@@ -318,7 +318,7 @@ final class MovementImportService {
     }
 
     /** @return array<string,mixed> */
-    private function inspect(int $spaceId, array $batch): array {
+    private function inspect(int $spaceId, array $batch, bool $historicalInactive = false): array {
         $source = $batch['source'];
         $accountSourceIds = array_values(array_unique(array_column(
             $batch['transactions'], 'accountSourceId')));
@@ -339,7 +339,8 @@ final class MovementImportService {
             if ($mapping === null || $mapping['snapshot_id'] === null
                 || $mapping['code'] === null) {
                 $reason = 'source_bank_account_not_imported';
-            } elseif (!(bool)$mapping['is_bank'] || !(bool)$mapping['active']) {
+            } elseif (!(bool)$mapping['is_bank'] || (!$historicalInactive && !(bool)$mapping['active'])) {
+                // Historical source evidence may target an account archived at the source.
                 $reason = 'source_bank_account_inactive';
             } elseif ($mapping['currency'] !== $row['currency']) {
                 $reason = 'currency_mismatch';
@@ -370,7 +371,7 @@ final class MovementImportService {
                 'accountSourceId' => $row['accountSourceId'],
                 'status' => $status];
         }
-        $found = $entries === [] ? [] : $this->banking()->inspect($spaceId, $entries);
+        $found = $entries === [] ? [] : $this->banking()->inspect($spaceId, $entries, $historicalInactive);
         $newEntries = [];
         $newRows = [];
         foreach ($entries as $entry) {

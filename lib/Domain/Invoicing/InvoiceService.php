@@ -541,6 +541,10 @@ final class InvoiceService {
                 'direction'=>(string)$r['direction'],'amountMinor'=>(int)$r['amount_minor'],
                 'currency'=>(string)$r['currency'],'scale'=>(int)$r['scale'],'accountId'=>(int)$r['account_id']];
         }
+        // Same byte order as the proven rows: database collations (e.g. PostgreSQL locales) may
+        // order source IDs differently, which would turn an exact replay into a false conflict.
+        usort($out,static fn(array $a,array $b):int=>strcmp($a['bookingDate']."\0".$a['sourceId'],
+            $b['bookingDate']."\0".$b['sourceId']));
         return $out;
     }
 

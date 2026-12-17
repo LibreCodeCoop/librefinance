@@ -33,8 +33,8 @@ final class BankImportApi {
      * @param list<array{externalId:string,accountId:int,bookingDate:string,amountMinor:int,description:string,currency:string}> $entries
      * @return array<string,array{id:int,accountId:int,bookingDate:string,amountMinor:int,description:string}>
      */
-    public function inspect(int $spaceId, array $entries): array {
-        $this->validate($spaceId, $entries);
+    public function inspect(int $spaceId, array $entries, bool $historicalInactive = false): array {
+        $this->validate($spaceId, $entries, $historicalInactive);
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'external_id', 'bank_account_id', 'booking_date',
                 'amount_minor', 'description')
@@ -63,12 +63,12 @@ final class BankImportApi {
      * @param list<array{externalId:string,accountId:int,bookingDate:string,amountMinor:int,description:string,currency:string}> $entries
      * @return array<string,int> external ID => banking transaction ID
      */
-    public function appendPending(int $spaceId, array $entries): array {
-        $this->validate($spaceId, $entries);
+    public function appendPending(int $spaceId, array $entries, bool $historicalInactive = false): array {
+        $this->validate($spaceId, $entries, $historicalInactive);
         $this->policies->requireWorkspaceEnabled($spaceId, 'imports.enabled');
         $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE,
-            array_column($entries, 'accountId'));
-        if ($this->inspect($spaceId, $entries) !== []) {
+            array_column($entries, 'accountId'), $historicalInactive);
+        if ($this->inspect($spaceId, $entries, $historicalInactive) !== []) {
             throw new DomainException('import_bank_entry_collision');
         }
         $user = $this->session->getUser()?->getUID();
@@ -103,7 +103,7 @@ final class BankImportApi {
     }
 
     /** @param list<array<string,mixed>> $entries */
-    private function validate(int $spaceId, array $entries): void {
+    private function validate(int $spaceId, array $entries, bool $historicalInactive = false): void {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
         if ($entries === [] || count($entries) > 100 || !array_is_list($entries)) {
             throw new DomainException('invalid_import_batch');
@@ -132,7 +132,7 @@ final class BankImportApi {
             $unique[$entry['externalId']] = true;
         }
         $accounts = $this->finance->requireBankImportAccounts($spaceId, self::MODULE,
-            array_column($entries, 'accountId'));
+            array_column($entries, 'accountId'), $historicalInactive);
         foreach ($entries as $entry) {
             if ($accounts[$entry['accountId']] !== $entry['currency']) {
                 throw new DomainException('import_currency_mismatch');

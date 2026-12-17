@@ -1336,13 +1336,16 @@ final class NeutralBundleImportService {
             if ($a === null || $a['snapshot_id'] === null || $a['code'] === null) {
                 return 'target_missing';
             }
-            if (!$a['is_bank'] || !$a['active']) {
+            // Statement evidence is historical: an account archived at the source still
+            // receives its own movements and transfer legs, without being reactivated.
+            if (!$a['is_bank']) {
                 return 'account_inactive';
             }
             return $a['currency'] !== $currency ? 'currency_mismatch' : null;
         };
         $movementRows = [];
         $withheld = [];
+        $inactiveEvidence = [];
         foreach ($fx['movements'] as $row) {
             $reason = $accountReason($known[$row['accountSourceId']] ?? null, (string)$row['currency']);
             if ($reason !== null) {
@@ -1350,12 +1353,16 @@ final class NeutralBundleImportService {
                 $withheld[(string)$row['sourceId']] = true;
                 continue;
             }
+            if (!($known[$row['accountSourceId']]['active'] ?? false)) {
+                // Kept as historical evidence only: an inactive account takes no new match.
+                $inactiveEvidence[(string)$row['sourceId']] = true;
+            }
             $movementRows[] = $row;
         }
         foreach ($this->effectBatches($movementRows, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',
             'transactions', $source) as $json) {
-            $hash = (string)$this->movements()->preview($spaceId, $json)['previewHash'];
-            $r = $this->movements()->apply($spaceId, $json, $hash, true);
+            $hash = (string)$this->movements()->preview($spaceId, $json, true)['previewHash'];
+            $r = $this->movements()->apply($spaceId, $json, $hash, true, true);
             $result['movements']['created'] += (int)$r['created'];
             $result['movements']['skipped'] += (int)$r['skipped'];
         }
@@ -1393,8 +1400,8 @@ final class NeutralBundleImportService {
         }
         foreach ($this->effectBatches($transferRows, self::TRANSFER_BATCH_RECORDS, 'librefinance.transfers.v1',
             'transfers', $source) as $json) {
-            $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
-            $r = $this->transfers()->apply($spaceId, $json, $hash, true, $activeLegs);
+            $hash = (string)$this->transfers()->preview($spaceId, $json, true)['previewHash'];
+            $r = $this->transfers()->apply($spaceId, $json, $hash, true, $activeLegs, true);
             $result['transfers']['created'] += (int)$r['created'];
             $result['transfers']['skipped'] += (int)$r['skipped'];
         }
@@ -1517,6 +1524,12 @@ final class NeutralBundleImportService {
                 // The confirmed movement was withheld in this run: an older row with the same
                 // source ID is not the evidence the reconciliation was confirmed against.
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'movement_unresolved'];
+                continue;
+            }
+            if (isset($inactiveEvidence[(string)$rec['movementSourceId']])) {
+                // The movement is historical evidence of an inactive account: it stays pending and
+                // the reconciliation is left unresolved before claiming its origin, never failing the run.
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'account_inactive'];
                 continue;
             }
             if ($txId === null) {

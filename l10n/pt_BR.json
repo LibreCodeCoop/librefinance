@@ -875,6 +875,7 @@
     "An account is busy. Try again in a moment; nothing was duplicated." : "Uma conta está ocupada. Tente novamente em instantes; nada foi duplicado.",
     "You do not have permission to record transfers." : "Você não tem permissão para registrar transferências.",
     "The result is unknown. Press confirm again to retry safely: the same attempt is never recorded twice." : "O resultado é desconhecido. Confirme novamente para tentar com segurança: a mesma tentativa nunca é registrada duas vezes.",
+    "The previous attempt has an unknown result. Confirm it unchanged, or choose \"Start a different transfer\" first." : "A tentativa anterior tem resultado desconhecido. Confirme-a sem alterações ou escolha \"Iniciar outra transferência\" antes.",
     "The previous attempt of this transfer has an unknown result. Confirm it unchanged to retry safely: it is never recorded twice." : "A tentativa anterior desta transferência tem resultado desconhecido. Confirme-a sem alterações para tentar com segurança: ela nunca é registrada duas vezes.",
     "Start a different transfer" : "Iniciar outra transferência",
     "This transfer was already recorded. Nothing was duplicated." : "Esta transferência já havia sido registrada. Nada foi duplicado.",

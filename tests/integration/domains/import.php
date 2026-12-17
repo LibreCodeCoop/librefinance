@@ -4721,6 +4721,12 @@ $naGroups = [
             [$neBrl('amount', '4000')], [$naRef('accounts', 'off', 'account')]),
     ],
     'transfer_legs' => [$naLeg('tl-out', 'cash', 'tl-in', 'out'), $naLeg('tl-in', 'off', 'tl-out', 'in')],
+    // A reconciliation with an explicit journal on the inactive account's movement must stay
+    // unresolved before any match: reaching the live-account check would roll back the whole run.
+    'reconciliations' => [$neRec('r-off', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r-off', 'date' => '2026-01-12', 'posted_journal_id' => 2000000000,
+            'evidence' => 'Synthetic statement line'], [$neBrl('amount', '4000')],
+        [$naRef('movements', 'mv2', 'movement')])],
 ];
 $naResources = [];
 $naDescriptors = [];
@@ -4757,16 +4763,26 @@ $naPlan = $t->checkModule('the inactive-account effects are planned', $a, $app, 
     $naBase . '/neutral-import/effects-plan', $naBind, 200,
     static fn(array $v): bool => $v['effects'] !== null && count($v['effects']['movements']) === 2
         && count($v['effects']['transfers']) === 1);
-$t->checkModule('a disabled account leaves its movement and transfer unresolved without blocking the valid peer',
+// Statement evidence is historical: the account disabled at the source still receives its own movement
+// and transfer leg as pending evidence, next to the valid peer, and is never reactivated. The direct
+// movement and transfer imports keep refusing inactive accounts (source_*_account_inactive above).
+$t->checkModule('a disabled account keeps its historical movement and transfer as pending evidence',
     $a, $app, 'POST', $naBase . '/neutral-import/effects-apply', $naBind + ['effectsHash' => $naPlan['effectsHash'],
         'confirmed' => true], 200,
-    static fn(array $v): bool => $v['result']['movements']['created'] === 1
-        && count($v['result']['movements']['unresolved']) === 1
-        && $v['result']['movements']['unresolved'][0]['sourceId'] === 'mv2'
-        && $v['result']['movements']['unresolved'][0]['reason'] === 'account_inactive'
-        && $v['result']['transfers']['created'] === 0
-        && count($v['result']['transfers']['unresolved']) === 1
-        && $v['result']['transfers']['unresolved'][0]['reason'] === 'account_inactive');
+    static fn(array $v): bool => $v['result']['movements']['created'] === 2
+        && $v['result']['movements']['unresolved'] === []
+        && $v['result']['transfers']['created'] === 1
+        && $v['result']['transfers']['unresolved'] === []
+        && $v['result']['reconciliations']['applied'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'account_inactive');
+$naQ = $scaleDb->getQueryBuilder();
+$naQ->select('active')->from('lf_accounts')
+    ->where($naQ->expr()->eq('space_id', $naQ->createNamedParameter((int)$naSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($naQ->expr()->eq('code', $naQ->createNamedParameter('OFF')));
+$naOffActive = $naQ->executeQuery()->fetchAllAssociative();
+$t->record('the disabled account is not reactivated by its historical evidence',
+    count($naOffActive) === 1 && !(bool)$naOffActive[0]['active'], json_encode($naOffActive));
 
 // Source-only payments (#401): no posted_journal_id, so the import itself posts the payment journal after
 // the confirmation. Hand-set values: bills b1 7000 and b2 3000. Negative controls: a payment dated
