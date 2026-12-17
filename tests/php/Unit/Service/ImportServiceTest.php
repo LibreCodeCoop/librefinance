@@ -671,9 +671,17 @@ final class ImportServiceTest extends TestCase {
         }
         // Staged context (verified instance, tax dependencies) uses dedicated entries.
         foreach (['stagedMappingPlan', 'stagedApply'] as $name) {
-            $names = array_map(static fn($p) => $p->getName(),
-                (new \ReflectionMethod(ImportService::class, $name))->getParameters());
+            $parameters = (new \ReflectionMethod(ImportService::class, $name))->getParameters();
+            $names = array_map(static fn($p) => $p->getName(), $parameters);
             self::assertContains('binding', $names);
+            if ($name === 'stagedApply') {
+                // Only the staged apply takes the in-transaction hook, after the stage context.
+                $hook = array_pop($parameters);
+                self::assertSame('beforeCommit', $hook->getName());
+                self::assertTrue($hook->isOptional());
+                self::assertNull($hook->getDefaultValue());
+                array_pop($names);
+            }
             self::assertSame('stage', end($names));
         }
     }
