@@ -2398,6 +2398,17 @@ OC.L10N.register(
     "This recurrence no longer exists." : "Esta recorrência não existe mais.",
     "The chosen day does not exist in every month. Use the last day of the month or pick another day." : "O dia escolhido não existe em todos os meses. Use o último dia do mês ou escolha outro dia.",
     "Check the start date, number of occurrences and interval." : "Confira a data inicial, o número de ocorrências e o intervalo.",
-    "Check the lines: every line needs a description, quantity and price." : "Confira as linhas: cada linha precisa de descrição, quantidade e preço."
+    "Check the lines: every line needs a description, quantity and price." : "Confira as linhas: cada linha precisa de descrição, quantidade e preço.",
+    "This category is in use. Deactivate it instead, or choose a category that nothing uses." : "Esta categoria está em uso. Desative-a ou escolha uma categoria que nada use.",
+    "A category cannot be placed below itself or one of its subcategories." : "Uma categoria não pode ficar abaixo de si mesma nem de uma de suas subcategorias.",
+    "The parent category must be active and have the same nature." : "A categoria pai precisa estar ativa e ter a mesma natureza.",
+    "Another category already uses this code." : "Outra categoria já usa este código.",
+    "The category hierarchy is too deep." : "A hierarquia de categorias está profunda demais.",
+    "Only categories without subcategories classify entries and documents. The nature changes only while nothing uses the category, and a category in use cannot receive subcategories." : "Somente categorias sem subcategorias classificam lançamentos e documentos. A natureza só muda enquanto nada usa a categoria, e uma categoria em uso não recebe subcategorias.",
+    "Delete this category permanently? Categories in use cannot be deleted; deactivate them instead." : "Excluir esta categoria definitivamente? Categorias em uso não podem ser excluídas; desative-as.",
+    "Confirm deletion" : "Confirmar exclusão",
+    "Delete category" : "Excluir categoria",
+    "Choose a category without subcategories." : "Escolha uma categoria sem subcategorias.",
+    "This document changed meanwhile. Review the latest details and try again." : "Este documento mudou nesse meio-tempo. Revise os dados mais recentes e tente novamente."
 },
 "nplurals=2; plural=(n > 1);");

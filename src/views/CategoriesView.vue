@@ -11,7 +11,7 @@ import NcPopover from '@nextcloud/vue/components/NcPopover'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiPencilOutline, mdiFilterVariant } from '@mdi/js'
+import { mdiPlus, mdiPencilOutline, mdiFilterVariant, mdiDeleteOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
@@ -28,7 +28,33 @@ const dialog = ref(false)
 const editDialog = ref(false)
 const editWorking = ref(false)
 const editProblem = ref('')
-const editForm = ref({ id: 0, name: '', color: '#64748B', active: true })
+const editForm = ref({ id: 0, code: '', name: '', kind: 'income', parentId: 0, accountId: 0,
+  color: '#64748B', active: true })
+const confirmDelete = ref(false)
+const kindOptions = [
+  {value:'income',label:t('librefinance', 'Revenue')},
+  {value:'expense',label:t('librefinance', 'Expense')},
+]
+// A category cannot move below itself or below one of its own descendants (that would be a cycle).
+const editDescendants = computed(() => {
+  const out = new Set([editForm.value.id])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const c of categoryRecords.value) {
+      if (c.parent_id !== null && out.has(c.parent_id) && !out.has(c.id)) { out.add(c.id); grew = true }
+    }
+  }
+  return out
+})
+const editParents = computed(() => [{value:0,label:t('librefinance', 'No parent category')},
+  ...categoryRecords.value.filter(c => c.kind===editForm.value.kind
+    && (c.active || c.id===editForm.value.parentId) && !editDescendants.value.has(c.id))
+    .map(c=>({value:c.id,label:c.code+' · '+c.name}))])
+const editAccounts = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
+  ...accounts.value.filter(a=>(a.active || a.id===editForm.value.accountId) && a.kind !== 'group' &&
+    a.class===(editForm.value.kind==='income'?'revenue':'expense'))
+    .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
 const filter = ref('all')
 const localSort = useLoadedSort('code')
 const categoryFilters = [
@@ -53,9 +79,23 @@ const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inheri
 watch(accountsForKind, options => {
   if (!options.some(option => String(option.value) === String(categoryAccountId.value))) categoryAccountId.value = null
 }, { immediate: true })
+// Closed set of category rule codes with actionable messages; anything else stays generic.
+function categoryError(e) {
+  const code = e?.response?.data?.error
+  const messages = {
+    category_in_use: t('librefinance', 'This category is in use. Deactivate it instead, or choose a category that nothing uses.'),
+    category_cycle: t('librefinance', 'A category cannot be placed below itself or one of its subcategories.'),
+    category_parent_incompatible: t('librefinance', 'The parent category must be active and have the same nature.'),
+    category_code_conflict: t('librefinance', 'Another category already uses this code.'),
+    category_depth_exceeded: t('librefinance', 'The category hierarchy is too deep.'),
+  }
+  return messages[code] || financeError(e)
+}
 function edit(category) {
   editProblem.value = ''
-  editForm.value = { id: category.id, name: category.name,
+  confirmDelete.value = false
+  editForm.value = { id: category.id, code: category.code, name: category.name, kind: category.kind,
+    parentId: category.parent_id ?? 0, accountId: category.account_id ?? 0,
     color: category.color || '#64748B', active: category.active }
   editDialog.value = true
 }
@@ -66,12 +106,33 @@ async function saveEdit() {
   try {
     await financeApi('librefinance', Number(activeId.value), '/categories/' + editForm.value.id,
       'PUT', { name: editForm.value.name, color: editForm.value.color,
-        active: editForm.value.active })
+        active: editForm.value.active, code: editForm.value.code, kind: editForm.value.kind,
+        // 0 = root category / inherited account
+        parentId: Number(editForm.value.parentId) || 0, accountId: Number(editForm.value.accountId) || 0 })
     await refreshCurrent()
     editDialog.value = false
-  } catch (e) { editProblem.value = financeError(e) }
+  } catch (e) { editProblem.value = categoryError(e) }
   finally { editWorking.value = false }
 }
+async function deleteCategory() {
+  if (editWorking.value) return
+  if (!confirmDelete.value) { confirmDelete.value = true; return }
+  editWorking.value = true
+  editProblem.value = ''
+  try {
+    await financeApi('librefinance', Number(activeId.value), '/categories/' + editForm.value.id, 'DELETE')
+    await refreshCurrent()
+    editDialog.value = false
+  } catch (e) {
+    editProblem.value = categoryError(e)
+    confirmDelete.value = false
+  } finally { editWorking.value = false }
+}
+// Changing the kind invalidates a parent or account of the other kind.
+watch(() => editForm.value.kind, () => {
+  if (!editParents.value.some(o => o.value === Number(editForm.value.parentId))) editForm.value.parentId = 0
+  if (!editAccounts.value.some(o => o.value === Number(editForm.value.accountId))) editForm.value.accountId = 0
+})
 async function save() {
   if (!categoryCode.value.trim() || !categoryName.value.trim() || categoryAccountId.value === null || categoryAccountId.value === '') return
   // The selected account must still be one of the current options at submit time.
@@ -573,7 +634,14 @@ const toggleDimensionArchive = value => dimRun(async () => {
       :name="t('librefinance', 'Edit category')" @update:open="editDialog=$event">
       <form class="lf-dialog-form" @submit.prevent="saveEdit">
         <NcNoteCard v-if="editProblem" type="error" role="alert">{{ editProblem }}</NcNoteCard>
+        <NcTextField v-model="editForm.code" :label="t('librefinance', 'Code')" required maxlength="40" />
         <NcTextField v-model="editForm.name" :label="t('librefinance', 'Category name')" required maxlength="150" />
+        <LfSelect id="lf-category-edit-kind" v-model="editForm.kind" :label="t('librefinance', 'Account nature')"
+          :options="kindOptions" />
+        <LfSelect id="lf-category-edit-parent" v-model="editForm.parentId" :label="t('librefinance', 'Parent category')"
+          :options="editParents" />
+        <LfSelect id="lf-category-edit-account" v-model="editForm.accountId" :label="t('librefinance', 'Ledger account')"
+          :options="editAccounts" />
         <div class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Category color') }}</span>
           <NcColorPicker v-model="editForm.color">
             <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose new category color')">
@@ -583,8 +651,14 @@ const toggleDimensionArchive = value => dimRun(async () => {
           </NcColorPicker>
         </div>
         <NcCheckboxRadioSwitch v-model="editForm.active" type="checkbox">{{ t('librefinance', 'Active category') }}</NcCheckboxRadioSwitch>
-        <NcNoteCard type="info">{{ t('librefinance', 'The code, accounting nature and hierarchy remain unchanged to protect previous entries.') }}</NcNoteCard>
-        <div class="lf-form-actions"><NcButton variant="tertiary" @click="editDialog=false">{{ t('librefinance', 'Cancel') }}</NcButton>
+        <NcNoteCard type="info">{{ t('librefinance', 'Only categories without subcategories classify entries and documents. The nature changes only while nothing uses the category, and a category in use cannot receive subcategories.') }}</NcNoteCard>
+        <NcNoteCard v-if="confirmDelete" type="warning" role="alert">{{ t('librefinance', 'Delete this category permanently? Categories in use cannot be deleted; deactivate them instead.') }}</NcNoteCard>
+        <div class="lf-form-actions">
+          <NcButton id="lf-category-delete" variant="error" :disabled="editWorking" @click="deleteCategory">
+            <template #icon><NcIconSvgWrapper :path="mdiDeleteOutline" :size="20" /></template>
+            {{ confirmDelete ? t('librefinance', 'Confirm deletion') : t('librefinance', 'Delete category') }}
+          </NcButton>
+          <NcButton variant="tertiary" @click="editDialog=false">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton variant="primary" type="submit" :disabled="editWorking">{{ t('librefinance', 'Save changes') }}</NcButton></div>
       </form>
     </NcDialog>

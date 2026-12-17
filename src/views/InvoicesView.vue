@@ -110,7 +110,46 @@ const showInvoiceFilters=computed(() => invoices.value.length > 0 || !!invoiceNe
   || hasOtherDocs.value || hasListedInvoices.value || !!invoiceStatus.value
   || hasPeriod.value || invalidPeriod.value || !!issueFromDraft.value || !!issueThroughDraft.value)
 const localSort=useLoadedSort('')
-const orderedInvoices=computed(()=>localSort.order(invoices.value))
+const orderedInvoices=computed(()=>localSort.order(invoices.value,{category:row=>categoryLabel(row.category_id)}))
+// Document classification: only leaf categories (without subcategories) of the document's nature.
+const categoryRecords=w.categoryRecords
+function categoryLabel(id){
+  if(id===null||id===undefined)return ''
+  const category=categoryRecords.value.find(c=>c.id===Number(id))
+  return category?category.name:'#'+id
+}
+const chosenCategoryId=ref(0)
+const categorySaving=ref(false)
+const categoryProblem=ref('')
+const chosenCategoryOptions=computed(()=>{
+  if(!chosen.value)return []
+  const kind=chosen.value.kind==='invoice'?'income':'expense'
+  const parents=new Set(categoryRecords.value.filter(c=>c.parent_id!==null).map(c=>c.parent_id))
+  const stored=chosen.value.category_id??null
+  return [{value:0,label:t('librefinance', 'No category')},
+    ...categoryRecords.value.filter(c=>c.kind===kind&&!parents.has(c.id)&&(c.active||c.id===stored))
+      .map(c=>({value:c.id,label:c.code+' · '+c.name})),
+    ...(stored!==null&&!categoryRecords.value.some(c=>c.id===stored)?[{value:stored,label:'#'+stored}]:[])]
+})
+async function saveCategory(){
+  if(!chosen.value||categorySaving.value)return
+  const id=chosen.value.id
+  const spaceId=Number(activeId.value)
+  categorySaving.value=true
+  categoryProblem.value=''
+  try{
+    await financeApi(current,spaceId,'/invoices/'+id+'/category','PUT',
+      {categoryId:Number(chosenCategoryId.value)||null,expectedVersion:Number(chosen.value.version)})
+    if(spaceId===Number(activeId.value)&&chosen.value?.id===id)await showInvoice(id,true)
+  }catch(e){
+    const code=e?.response?.data?.error
+    categoryProblem.value=code==='category_not_leaf'
+      ?t('librefinance', 'Choose a category without subcategories.')
+      :code==='invoice_concurrent_change'
+        ?t('librefinance', 'This document changed meanwhile. Review the latest details and try again.')
+        :financeError(e)
+  }finally{categorySaving.value=false}
+}
 const taxes=ref([])
 const invoiceNext=ref(null)
 const taxNext=ref(null)
@@ -140,6 +179,11 @@ const success=ref('')
 const newInvoice=ref(false)
 const newRule=ref(false)
 const chosen=ref(null)
+// The category selector follows the shown document (and its stored classification).
+watch(()=>chosen.value?.id+':'+chosen.value?.category_id,()=>{
+  chosenCategoryId.value=Number(chosen.value?.category_id)||0
+  categoryProblem.value=''
+})
 const detailLoading=ref(false)
 const detailConflict=ref('')
 const cashTarget=ref(null)
@@ -831,7 +875,8 @@ function openLinkedObligation() {
           <thead><tr>
             <th v-for="col in [
               {key:'number',label:t('librefinance', 'Number')}, {key:'kind',label:t('librefinance', 'Type')},
-              {key:'status',label:t('librefinance', 'Status')}, {key:'due_on',label:t('librefinance', 'Due date')},
+              {key:'status',label:t('librefinance', 'Status')}, {key:'category',label:t('librefinance', 'Category')},
+              {key:'due_on',label:t('librefinance', 'Due date')},
               {key:'total_minor',label:t('librefinance', 'Total')}, {key:'paid_minor',label:t('librefinance', 'Settled')}]"
               :key="col.key" :class="{'lf-numeric':['total_minor','paid_minor'].includes(col.key)}"
               :aria-sort="localSort.ariaSort(col.key)">
@@ -845,6 +890,7 @@ function openLinkedObligation() {
             <td class="lf-code">{{invoice.number}}</td>
             <td>{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</td>
             <td><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></td>
+            <td>{{categoryLabel(invoice.category_id)||'—'}}</td>
             <td><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></td>
             <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}</td>
             <td class="lf-numeric">{{money(invoice.paid_minor, invoice)}}</td>
@@ -1087,7 +1133,19 @@ function openLinkedObligation() {
           <dd>{{chosen.issue_on}}</dd>
           <dt>{{ t('librefinance', 'Due date') }}</dt>
           <dd>{{chosen.due_on}}</dd>
+          <dt>{{ t('librefinance', 'Category') }}</dt>
+          <dd data-testid="invoice-category">{{categoryLabel(chosen.category_id)||t('librefinance', 'No category')}}</dd>
         </dl>
+        <form v-if="writable&&chosen.status!=='removed'" class="lf-category-form" data-testid="invoice-category-form"
+          @submit.prevent="saveCategory">
+          <NcNoteCard v-if="categoryProblem" type="error" role="alert">{{categoryProblem}}</NcNoteCard>
+          <LfSelect id="lf-invoice-category" v-model="chosenCategoryId" :label="t('librefinance', 'Category')"
+            :options="chosenCategoryOptions" />
+          <NcButton type="submit" variant="secondary"
+            :disabled="categorySaving||detailLoading||Number(chosenCategoryId)===(Number(chosen.category_id)||0)">
+            {{ t('librefinance', 'Save category') }}
+          </NcButton>
+        </form>
         <section v-if="chosenSourceEvidence" class="lf-muted" data-testid="invoice-source-evidence">
           <h4>{{ t('librefinance', 'Original source evidence') }}</h4>
           <dl>
