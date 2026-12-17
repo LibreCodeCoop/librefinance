@@ -576,8 +576,11 @@ class FinanceApi {
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
                     $sourceEvidence, $categoryId);
         } catch (DomainException $e) {
+            // A mapped category that changed since the plan (now a parent, other kind or gone)
+            // is a conflict of the approved batch, like a changed number or origin.
             if (in_array($e->getMessage(), ['invoice_number_conflict',
-                'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
+                'origin_identity_conflict', 'invoice_concurrent_change', 'category_not_leaf',
+                'category_kind_mismatch', 'category_not_found'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;
@@ -607,8 +610,11 @@ class FinanceApi {
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
                     $sourceEvidence, $categoryId);
         } catch (DomainException $e) {
+            // A mapped category that changed since the plan (now a parent, other kind or gone)
+            // is a conflict of the approved batch, like a changed number or origin.
             if (in_array($e->getMessage(), ['invoice_number_conflict',
-                'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
+                'origin_identity_conflict', 'invoice_concurrent_change', 'category_not_leaf',
+                'category_kind_mismatch', 'category_not_found'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;
@@ -869,8 +875,11 @@ class FinanceApi {
             $lock->update('lf_categories')
                 ->set('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
                 ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($lock->expr()->eq('id', $lock->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
+                ->andWhere($lock->expr()->eq('id', $lock->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+            // Matched rows (Nextcloud enables MYSQL_ATTR_FOUND_ROWS): 0 means it was deleted meanwhile.
+            if ($lock->executeStatement() !== 1) {
+                throw new DomainException('category_not_found');
+            }
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'kind', 'active')->from('lf_categories')

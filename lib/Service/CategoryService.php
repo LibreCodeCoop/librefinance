@@ -87,8 +87,8 @@ final class CategoryService {
     }
 
     /**
-     * Resolve a category to its immutable account classification.
-     * Historical journals retain the category ID; no mutable reparenting.
+     * Resolve a leaf category to its effective account for a new posting.
+     * Posted journals keep their category ID and the account they were posted to.
      */
     public function resolveForPosting(int $spaceId, int $categoryId): int {
         $this->access->requireFinancialCapability($spaceId, 'categories.use');
@@ -133,6 +133,7 @@ final class CategoryService {
                 if ($parent === null || $parent['kind'] !== $kind || !(bool)$parent['active']) {
                     throw new DomainException('category_parent_incompatible');
                 }
+                $this->validateAncestors($spaceId, $parent);
                 // Only leaves classify journals and documents: a used category never gets children.
                 if ($this->usage($spaceId, $parentId, false) !== []) {
                     throw new DomainException('category_in_use');
@@ -200,6 +201,13 @@ final class CategoryService {
         }
         $this->db->beginTransaction();
         try {
+            // A parent or kind change locks every category of the workspace as the first statement:
+            // one global lock order (no deadlock with a concurrent move) and a fresh snapshot for the
+            // usage and hierarchy checks below, also under MySQL/MariaDB REPEATABLE READ.
+            $structural = $parentId !== null || $kind !== null;
+            if ($structural) {
+                $this->lockWorkspace($spaceId);
+            }
             $this->lockRow($spaceId, $categoryId);
             $existing = $this->findFull($spaceId, $categoryId);
             if ($existing === null) { throw new DomainException('category_not_found'); }
@@ -212,7 +220,8 @@ final class CategoryService {
             $changed = [];
             if ($newKind !== $existing['kind']) {
                 // Journals and documents were classified under the old kind: never reinterpret them.
-                if ($this->usage($spaceId, $categoryId, false) !== []) {
+                // Children share their parent's kind, so a category with children keeps its kind too.
+                if ($this->usage($spaceId, $categoryId, false) !== [] || $this->hasChildren($spaceId, $categoryId)) {
                     throw new DomainException('category_in_use');
                 }
                 $changed[] = 'kind';
@@ -338,13 +347,7 @@ final class CategoryService {
      * concurrent moves are serialized and cannot combine into a cycle.
      */
     private function checkHierarchy(int $spaceId, int $categoryId, ?int $parentId, string $kind, bool $moved): void {
-        if ($moved) {
-            $lock = $this->db->getQueryBuilder();
-            $lock->update('lf_categories')
-                ->set('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
-                ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
-        }
+        // The caller (update) already holds the workspace category lock taken first in its transaction.
         if ($parentId === null) {
             return;
         }
@@ -383,6 +386,15 @@ final class CategoryService {
                 $cursor = $parents[$cursor] ?? null;
             }
         }
+    }
+
+    /** Same-value write on every category of the workspace: serializes hierarchy changes. */
+    private function lockWorkspace(int $spaceId): void {
+        $lock = $this->db->getQueryBuilder();
+        $lock->update('lf_categories')
+            ->set('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
+            ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
     }
 
     private function hasChildren(int $spaceId, int $categoryId): bool {

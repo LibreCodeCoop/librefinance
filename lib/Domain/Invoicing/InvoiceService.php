@@ -1294,12 +1294,17 @@ final class InvoiceService {
         if($categoryId!==null && $categoryId<1){throw new DomainException('category_not_found');}
         $this->db->beginTransaction();
         try{
+            $kind=null;
+            if($categoryId!==null){
+                // Lock and validate the category first, so its checks read a fresh snapshot
+                // (MySQL/MariaDB REPEATABLE READ) and a concurrent delete cannot orphan the reference.
+                $kind=$this->documentKind($spaceId,$invoiceId);
+                $this->finance->requireDocumentCategory($spaceId,self::MODULE,$categoryId,$kind);
+            }
             $invoice=$this->find($spaceId,$invoiceId);
             if(!$invoice||$invoice['status']===self::REMOVED){throw new DomainException('invoice_not_found');}
             if((int)$invoice['version']!==$expectedVersion){throw new DomainException('invoice_concurrent_change');}
-            if($categoryId!==null){
-                $this->finance->requireDocumentCategory($spaceId,self::MODULE,$categoryId,(string)$invoice['kind']);
-            }
+            if($kind!==null&&$kind!==(string)$invoice['kind']){throw new DomainException('invoice_concurrent_change');}
             $current=$invoice['category_id']!==null?(int)$invoice['category_id']:null;
             if($current===$categoryId){
                 $this->commitTransaction();
@@ -1607,6 +1612,21 @@ final class InvoiceService {
             ->andWhere($q->expr()->eq('version',$q->createNamedParameter($version,IQueryBuilder::PARAM_INT)))
             ->executeStatement();
         return $affected===1;
+    }
+
+    /**
+     * The immutable kind of a document, read with a row lock (latest committed row, no
+     * consistent-read snapshot on MySQL/MariaDB) so later checks in the transaction stay fresh.
+     */
+    private function documentKind(int $spaceId,int $invoiceId):string {
+        $q=$this->db->getQueryBuilder();
+        $q->select('kind')->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        if($this->db->getDatabaseProvider()!==\OCP\IDBConnection::PLATFORM_SQLITE){$q->forUpdate();}
+        $kind=$q->executeQuery()->fetchOne();
+        if($kind===false){throw new DomainException('invoice_not_found');}
+        return (string)$kind;
     }
 
     private function find(int $spaceId,int $invoiceId):?array {

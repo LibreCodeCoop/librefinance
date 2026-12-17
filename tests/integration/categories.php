@@ -84,6 +84,9 @@ $t->check('move a category below another of the same nature',$a,'PUT',$base.'/ca
     ['name'=>'Expense item','color'=>'#112233','parentId'=>(int)$e1['id']],200,
     static fn(array $v):bool=>($v['parent_id']??null)===(int)$e1['id']
         && ($v['effective_account_id']??null)===$byCode['5000']);
+$t->check('a category with children keeps its nature',$a,'PUT',$base.'/categories/'.(int)$e1['id'],
+    ['name'=>'Expense group','color'=>'#112233','kind'=>'income','accountId'=>0],409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
 $t->check('a move that would create a cycle is rejected',$a,'PUT',$base.'/categories/'.(int)$e1['id'],
     ['name'=>'Expense group','color'=>'#112233','parentId'=>(int)$e2['id']],422,
     static fn(array $v):bool=>($v['error']??null)==='category_cycle');
