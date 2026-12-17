@@ -654,6 +654,10 @@ final class ImportService {
         if (count($accounts) !== count($accountIds)) {
             throw new DomainException('historical_payment_account_unmapped');
         }
+        $categorySourceIds = array_values(array_unique(array_filter(array_column($rows, 'categorySourceId'),
+            static fn($v): bool => is_string($v))));
+        // A payment's cash-basis category is optional: an unmapped one only leaves its journal unposted.
+        $categories = $categorySourceIds === [] ? [] : $lookup('category', $categorySourceIds);
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'currency')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -673,7 +677,11 @@ final class ImportService {
                 || $precision !== $row['scale']) {
                 throw new DomainException('historical_payment_currency_mismatch');
             }
-            unset($row['accountSourceId']);
+            $category = $row['categorySourceId'] ?? null;
+            unset($row['accountSourceId'], $row['categorySourceId']);
+            $row['categoryId'] = is_string($category) && isset($categories[$category])
+                ? (int)$categories[$category]['target_id'] : null;
+            $row['categoryUnmapped'] = is_string($category) && !isset($categories[$category]);
             $out[] = $row + ['accountId' => $accountId];
         }
         $invoiceId = 0;

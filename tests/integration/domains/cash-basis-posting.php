@@ -1,0 +1,210 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+// Cash-basis ledger posting of a staged capture's history (synthetic only): every movement is one journal
+// on its own date against its category's account and is matched to its statement row; every transfer pair
+// is one journal bound to the pair; an inactive (archived) bank account receives its history without being
+// reactivated; an uncategorized movement keeps its evidence and is reported; a re-apply only replays.
+
+if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
+    fwrite(STDERR, "BLOCKED: requires the disposable integration lab\n");
+    exit(2);
+}
+require_once dirname(__DIR__, 5) . '/lib/base.php';
+require_once dirname(__DIR__) . '/TestHarness.php';
+
+use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
+use OCA\LibreFinance\Service\SourceInstanceBindingService;
+use OCA\LibreFinance\Service\StagedImportService;
+use OCA\LibreFinance\Service\StagedSnapshotService;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Server;
+
+$t = new TestHarness();
+$a = 'lfmaintestA';
+$space = (int)$t->check('create cash-basis workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic cash basis', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$base = '/spaces/' . $space;
+$revenue = (int)$t->check('create imported revenue account', $a, 'POST', $base . '/accounts',
+    ['code' => 'AKA-RECEITAS', 'name' => 'Synthetic imported revenue', 'class' => 'revenue', 'isBank' => false], 201)['id'];
+$expense = (int)$t->check('create imported expense account', $a, 'POST', $base . '/accounts',
+    ['code' => 'AKA-DESPESAS', 'name' => 'Synthetic imported expense', 'class' => 'expense', 'isBank' => false], 201)['id'];
+$session = Server::get(IUserSession::class);
+$users = Server::get(IUserManager::class);
+$previous = $session->getUser();
+$session->setUser($users->get($a));
+$stage = Server::get(StagedSnapshotService::class);
+$bindings = Server::get(SourceInstanceBindingService::class);
+$apply = Server::get(StagedImportService::class);
+$db = Server::get(IDBConnection::class);
+$cutoff = '2026-12-01T00:00:00Z';
+$ws = 'synthetic-cash-basis:1';
+
+$scalar = static function (string $sql, array $params = []) use ($db): mixed {
+    $r = $db->executeQuery($sql, $params);
+    try { return $r->fetchOne(); } finally { $r->closeCursor(); }
+};
+$balance = static fn(int $account): int => (int)$scalar('SELECT COALESCE(SUM(p.amount_minor), 0) FROM *PREFIX*lf_postings p'
+    . ' JOIN *PREFIX*lf_journals j ON j.id = p.journal_id AND j.space_id = p.space_id'
+    . ' WHERE p.space_id = ? AND p.account_id = ? AND j.status = ?', [$space, $account, 'posted']);
+$journals = static fn(string $prefix): int => (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals'
+    . ' WHERE space_id = ? AND external_key LIKE ?', [$space, $prefix . '%']);
+$target = static fn(string $kind, string $id): int => (int)$scalar('SELECT target_id FROM *PREFIX*lfm_records'
+    . ' WHERE space_id = ? AND source_company_id = ? AND record_kind = ? AND source_record_id = ?',
+    [$space, $ws, $kind, $id]);
+
+$money = static fn(string $role, string $minor): array =>
+    ['role' => $role, 'minor' => $minor, 'currency' => 'BRL', 'scale' => 2];
+$ref = static fn(string $resource, string $rid, string $role): array =>
+    ['workspaceId' => $ws, 'resource' => $resource, 'id' => $rid, 'role' => $role, 'type' => 'reference'];
+$record = static function (string $resource, string $rid, array $fields, array $refs = [], array $m = []): array {
+    $layout = NeutralRecordLayout::forResource($resource);
+    return ['id' => $rid, 'version' => 'v1', 'kind' => $layout['kind'], 'state' => 'active',
+        'createdAt' => null, 'updatedAt' => null, 'money' => $m, 'references' => $refs, 'artifacts' => [],
+        'fields' => ['layout' => $layout['id']] + $fields];
+};
+$account = static fn(string $rid, string $code, bool $enabled): array => $record('accounts', $rid,
+    ['code' => $code, 'name' => 'Synthetic bank ' . $rid, 'account_kind' => 'bank', 'enabled' => $enabled,
+        'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', '0'), $money('current_balance', '0')]);
+$movement = static fn(string $rid, string $direction, string $minor, string $bank, ?string $category): array =>
+    $record('movements', $rid, ['origin_id' => $rid, 'date' => '2026-03-0' . (strlen($rid) % 9 + 1),
+        'direction' => $direction, 'description' => 'Synthetic cash movement ' . $rid],
+        array_merge([$ref('accounts', $bank, 'account')], $category === null ? [] : [$ref('categories', $category, 'category')]),
+        [$money('amount', $minor)]);
+$leg = static fn(string $rid, string $direction, string $bank, string $peer, string $minor): array =>
+    $record('transfer_legs', $rid, ['origin_id' => $rid, 'date' => '2026-03-05', 'direction' => $direction,
+        'description' => 'Synthetic cash transfer'], [$ref('accounts', $bank, 'account'),
+        $ref('transfer_legs', $peer, 'counterpart')], [$money('amount', $minor)]);
+$records = [
+    'accounts' => [$account('bank-a', 'CASH-A', true), $account('bank-z', 'CASH-Z', false)],
+    'categories' => [
+        $record('categories', 'inc-root', ['code' => 'CASH-INC', 'name' => 'Synthetic income',
+            'category_kind' => 'income', 'account_code' => 'AKA-RECEITAS']),
+        $record('categories', 'inc-child', ['code' => 'CASH-INC-SUB', 'name' => 'Synthetic income child',
+            'category_kind' => 'income'], [$ref('categories', 'inc-root', 'parent_category')]),
+        $record('categories', 'exp-root', ['code' => 'CASH-EXP', 'name' => 'Synthetic expense',
+            'category_kind' => 'expense', 'account_code' => 'AKA-DESPESAS']),
+    ],
+    'movements' => [
+        $movement('mv1', 'in', '1000', 'bank-a', 'inc-child'),
+        $movement('mv2', 'out', '250', 'bank-a', 'exp-root'),
+        // History of an account archived at the source.
+        $movement('mv3', 'out', '40', 'bank-z', 'exp-root'),
+        // A refund: an outflow on an income category debits the revenue account.
+        $movement('mv4', 'out', '15', 'bank-a', 'inc-root'),
+        $movement('mv5', 'in', '70', 'bank-a', null),
+    ],
+    'transfer_legs' => [$leg('t-out', 'out', 'bank-a', 't-in', '100'), $leg('t-in', 'in', 'bank-z', 't-out', '100')],
+];
+$id = null;
+try {
+    $run = $stage->start($space, 'akaunting', 'synthetic-cash-basis', $ws, $cutoff, array_keys($records));
+    $id = $run['id'];
+    $seq = 0;
+    $counts = [];
+    foreach ($records as $resource => $entries) {
+        $counts[$resource] = count($entries);
+        foreach ($entries as $entry) {
+            $chunk = 'page-' . $seq;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunk, 'workspaceId' => $ws,
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            $run = $stage->append($space, $id, $seq++, ['id' => $chunk, 'workspaceId' => $ws, 'resource' => $resource,
+                'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $run = $stage->finishCapture($space, $id, $seq, $run['chainSha256'], $counts);
+    while ($run['state'] === 'verifying') $run = $stage->verifyNext($space, $id);
+    $t->record('cash-basis capture seals', $run['state'] === 'sealed', $run['state']);
+    $bindings->confirmCapture($space, $id, $bindings->inspectCaptureEvidence($space, $id)['evidenceDigest']);
+    $stage->retain($space, $id, $run['chainSha256'], true);
+    foreach (['accounts', 'categories'] as $resource) {
+        $review = $apply->review($space, $id, $resource, 0);
+        $plan = $apply->plan($space, $id, $resource, 0, $review['mappingHash']);
+        $apply->apply($space, $id, $resource, 0, $review['mappingHash'], $plan['plan']['planHash'], true);
+    }
+    $bankA = $target('account', 'bank-a');
+    $bankZ = $target('account', 'bank-z');
+    $t->record('imported categories point at the cash counter accounts',
+        (int)$scalar('SELECT account_id FROM *PREFIX*lf_categories WHERE space_id = ? AND id = ?',
+            [$space, $target('category', 'exp-root')]) === $expense
+        && $bankA > 0 && $bankZ > 0, 'categories');
+
+    $effects = static function (string $resource) use ($apply, $space, &$id): array {
+        $review = $apply->effectsReview($space, $id, $resource, 0);
+        $plan = $apply->effectsPlan($space, $id, $resource, 0, $review['mappingHash']);
+        return $apply->effectsApply($space, $id, $resource, 0, $review['mappingHash'], $plan['plan']['effectsHash'], true);
+    };
+    $m1 = $effects('movements');
+    $t1 = $effects('transfer_legs');
+    $ledger = $m1['result']['ledger'] ?? [];
+    $t->record('each categorized movement posts one journal; the uncategorized one keeps its evidence',
+        $m1['result']['movements']['created'] === 5 && ($ledger['posted'] ?? null) === 4
+        && ($ledger['replayed'] ?? null) === 0
+        && array_column($ledger['unresolved'] ?? [], 'reason', 'sourceId') === ['mv5' => 'category_missing']
+        && ($t1['result']['ledger']['posted'] ?? null) === 1 && ($t1['result']['ledger']['unresolved'] ?? null) === []
+        && $journals('hctx:') === 4 && $journals('hctr:') === 1, json_encode([$ledger, $t1['result']['ledger'] ?? null]));
+    $t->record('bank balances follow the source cash history, including the archived account',
+        $balance($bankA) === 1000 - 250 - 15 - 100 && $balance($bankZ) === -40 + 100
+        && $balance($revenue) === -1000 + 15 && $balance($expense) === 250 + 40,
+        json_encode([$balance($bankA), $balance($bankZ), $balance($revenue), $balance($expense)]));
+    $t->record('the archived bank account is never reactivated',
+        !(bool)$scalar('SELECT active FROM *PREFIX*lf_accounts WHERE space_id = ? AND id = ?', [$space, $bankZ]), 'inactive');
+    $t->record('each journal keeps the source category and date',
+        (int)$scalar('SELECT category_id FROM *PREFIX*lf_journals WHERE space_id = ? AND id = ('
+            . 'SELECT matched_journal_id FROM *PREFIX*lfb_transactions WHERE space_id = ? AND id = ?)',
+            [$space, $space, $target('transaction', 'mv1')]) === $target('category', 'inc-child'), 'category');
+    $statuses = [];
+    foreach (['mv1', 'mv2', 'mv3', 'mv4', 'mv5'] as $mv) {
+        $statuses[$mv] = (string)$scalar('SELECT status FROM *PREFIX*lfb_transactions WHERE space_id = ? AND id = ?',
+            [$space, $target('transaction', $mv)]);
+    }
+    $t->record('posted movements are matched to their journal; the uncategorized one stays pending',
+        $statuses === ['mv1' => 'matched', 'mv2' => 'matched', 'mv3' => 'matched', 'mv4' => 'matched', 'mv5' => 'pending'],
+        json_encode($statuses));
+    $t->record('the transfer pair is bound to its imported journal',
+        (string)$scalar('SELECT status FROM *PREFIX*lfb_transfers WHERE space_id = ? AND id = ?',
+            [$space, $target('transfer', 't-out')]) === 'posted_imported'
+        && $scalar('SELECT journal_id FROM *PREFIX*lfb_transfers WHERE space_id = ? AND id = ?',
+            [$space, $target('transfer', 't-out')]) !== null, 'transfer');
+    $before = (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]);
+    $m2 = $effects('movements');
+    $t2 = $effects('transfer_legs');
+    $t->record('an exact re-apply only replays: no new journal, same balances',
+        ($m2['result']['ledger']['replayed'] ?? null) === 4 && ($m2['result']['ledger']['posted'] ?? null) === 0
+        && ($t2['result']['ledger']['replayed'] ?? null) === 1
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $before
+        && $balance($bankA) === 635 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
+    $list = $t->request($a, 'GET', $base . '/bank-transfers');
+    $t->record('imported pair is listed as imported and booked',
+        $list['code'] !== 200 || (static function (array $rows): bool {
+            foreach ($rows as $row) {
+                if ($row['status'] === 'posted_imported') {
+                    return $row['origin'] === 'imported' && $row['journalId'] !== null && $row['ledgerEntriesPosted'] === 1;
+                }
+            }
+            return false;
+        })($list['body']['transfers'] ?? []), (string)$list['code']);
+} finally {
+    if ($id !== null) {
+        try {
+            if ($stage->status($space, $id)['state'] !== 'retained') {
+                $discard = $stage->discardNext($space, $id);
+                while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $id);
+            }
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'capture_not_found') throw $e;
+        }
+    }
+    $session->setUser($previous);
+}
+$t->finish();

@@ -1112,7 +1112,12 @@ class BankingService {
     }
 
     /** @return array<string,mixed> */
-    public function match(int $spaceId, int $transactionId, int $journalId, bool $idempotent = false): array {
+    /**
+     * $historicalInactive (import only): the movement's bank account may be inactive (archived at the
+     * source) when it is matched to its own imported historical cash journal.
+     */
+    public function match(int $spaceId, int $transactionId, int $journalId, bool $idempotent = false,
+        bool $historicalInactive = false): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.reconcile');
         $this->db->beginTransaction();
         try {
@@ -1157,7 +1162,7 @@ class BankingService {
             }
             $this->finance->journalContainsBankPosting(
                 $spaceId, self::MODULE, (int)$transaction['bank_account_id'],
-                $journalId, (int)$transaction['amount_minor'],
+                $journalId, (int)$transaction['amount_minor'], $historicalInactive,
             );
             $this->finance->claimJournal($spaceId, self::MODULE, $journalId,
                 'bank:' . $transactionId);

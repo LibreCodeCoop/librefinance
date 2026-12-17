@@ -1024,9 +1024,25 @@ class FinanceApi {
         return $result;
     }
 
+    /**
+     * $includeInactive (imported history only): the bank account may be inactive, archived at the source,
+     * when the journal is the imported cash journal of its own historical statement row.
+     */
     public function journalContainsBankPosting(int $spaceId, string $moduleId,
-        int $accountId, int $journalId, int $amountMinor): void {
-        $this->requireBankAccount($spaceId, $moduleId, $accountId);
+        int $accountId, int $journalId, int $amountMinor, bool $includeInactive = false): void {
+        if ($includeInactive) {
+            $this->requireModuleCapability($spaceId, $moduleId, 'bank.use');
+            $a = $this->db->getQueryBuilder();
+            $a->select('id')->from('lf_accounts')
+                ->where($a->expr()->eq('id', $a->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($a->expr()->eq('space_id', $a->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($a->expr()->eq('is_bank', $a->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+            if ($a->executeQuery()->fetchOne() === false) {
+                throw new DomainException('bank_account_not_found');
+            }
+        } else {
+            $this->requireBankAccount($spaceId, $moduleId, $accountId);
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('p.id')->from('lf_postings', 'p')
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')

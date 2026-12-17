@@ -1684,12 +1684,28 @@ final class LedgerService {
     }
 
     /**
+     * Imported historical cash journal (cash-basis posting of one source transaction, transfer or opening
+     * balance). Same boundary as postJournal (ledger.post, period lock, replay by key, balanced legs), with
+     * two narrow history allowances: a bank leg may be on an account that is inactive (archived at the source;
+     * it is never reactivated) and the category may be inactive or a parent (resolveForHistoricalPosting).
+     * Every non-bank leg must still be an active leaf account.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    public function postHistoricalJournal(int $spaceId, string $date, string $memo, string $externalKey,
+        array $legs, ?int $categoryId = null): array {
+        return $this->postJournalGuarded($spaceId, $date, $memo, $externalKey, $legs, $categoryId,
+            [], null, null, [], true);
+    }
+
+    /**
      * @param list<array<string,mixed>> $legs
      * @return array<string,mixed>
      */
     private function postJournalGuarded(int $spaceId, string $date, string $memo, string $externalKey,
         array $legs, ?int $categoryId, array $customFields, ?string $notesMarkdown, ?\Closure $guard,
-        array $allocations = []): array {
+        array $allocations = [], bool $historical = false): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
         $allocations = self::normalizeAllocations($allocations, is_array($legs) ? count($legs) : 0);
         $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
@@ -1752,7 +1768,8 @@ final class LedgerService {
         }
         $hash = hash('sha256', json_encode($fingerprint, JSON_THROW_ON_ERROR));
         return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,
-            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true, $allocations, $guard);
+            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true, $allocations, $guard,
+            $historical);
     }
 
     /**
@@ -2147,7 +2164,7 @@ final class LedgerService {
     private function commitJournal(int $spaceId, string $date, string $memo, string $externalKey, array $legs,
         string $hash, ?string $legacyHash, ?int $categoryId, array $customFields, string $notesMarkdown,
         ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false,
-        array $allocations = [], ?\Closure $guard = null): array {
+        array $allocations = [], ?\Closure $guard = null, bool $historical = false): array {
         $this->db->beginTransaction();
         try {
             $existing = $this->findByKey($spaceId, $externalKey);
@@ -2164,7 +2181,9 @@ final class LedgerService {
             $this->periods->assertPostingAllowed($spaceId, $date);
 
             if ($resolveCategory && $categoryId !== null) {
-                $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
+                $resolvedAccountId = $historical
+                    ? $this->categories->resolveForHistoricalPosting($spaceId, $categoryId)
+                    : $this->categories->resolveForPosting($spaceId, $categoryId);
                 if (!in_array($resolvedAccountId, array_column($legs, 'accountId'), true)) {
                     throw new DomainException('category_account_mismatch');
                 }
@@ -2173,7 +2192,9 @@ final class LedgerService {
             $ids = array_values(array_unique(array_column($legs, 'accountId')));
             sort($ids, SORT_NUMERIC);
             foreach ($ids as $id) {
-                $this->accountGuard->reserve($spaceId, $id);
+                // History only: an inactive account is locked without reactivation; only a bank
+                // account may stay inactive (checked below).
+                $this->accountGuard->reserve($spaceId, $id, false, $historical);
             }
             if ($guard !== null) {
                 // Caller-specific preconditions re-checked under the account reservations.
@@ -2187,7 +2208,7 @@ final class LedgerService {
             $accounts = [];
             foreach ($ids as $id) {
                 $account = $this->findAccount($spaceId, $id);
-                if (!$account || !$account['active']
+                if (!$account || (!$account['active'] && !($historical && (bool)$account['is_bank']))
                     || ($workspaceUnitOnly && $account['currency'] !== $currency)) {
                     throw new DomainException('account_not_found');
                 }
@@ -2725,7 +2746,7 @@ final class LedgerService {
     /** @return array<string,mixed>|null */
     private function findAccount(int $spaceId, int $id): ?array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'active', 'currency', 'kind')->from('lf_accounts')
+        $q->select('id', 'active', 'currency', 'kind', 'is_bank')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
         // Locking read so a concurrent leaf-to-group conversion is never missed

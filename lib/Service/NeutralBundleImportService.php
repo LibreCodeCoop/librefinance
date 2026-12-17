@@ -13,6 +13,7 @@ use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Interchange\NeutralRecordLayoutValidator;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCP\DB\QueryBuilder\IQueryBuilder;
 
 /**
  * Connects a verified librefinance.interchange.v1 bundle to the existing
@@ -662,8 +663,20 @@ final class NeutralBundleImportService {
         $entries = [];
         $any = false;
         $heldBack = [];
+        $cashCategory = [];
         foreach ($report['verifiedRecords'] as $record) {
             $resource = (string)$record['resource'];
+            if ($resource === 'movements' && $record['workspaceId'] === $workspaceId) {
+                // The cash-basis category never decides whether bank evidence is imported: it is detached
+                // here (one categories reference at most) and resolved only by the ledger posting phase.
+                $categories = array_values(array_filter($record['references'], static fn(array $r): bool
+                    => $r['role'] === 'category' && $r['resource'] === 'categories'));
+                if (count($categories) === 1) {
+                    $cashCategory[(string)$record['id']] = (string)$categories[0]['id'];
+                    $record['references'] = array_values(array_filter($record['references'],
+                        static fn(array $r): bool => $r['role'] !== 'category'));
+                }
+            }
             if ($record['workspaceId'] === $workspaceId && in_array($resource, self::EFFECTS, true)
                 && !($usable[$resource] ?? false)) {
                 // A delivered record of an incomplete collection is never applied but stays visible.
@@ -731,7 +744,8 @@ final class NeutralBundleImportService {
             $m = $amount($v);
             $out['movements'][] = ['sourceId' => (string)$id, 'accountSourceId' => (string)$ref($v, 'account'),
                 'type' => $v['direction'] === 'in' ? 'income' : 'expense', 'bookingDate' => $v['date'],
-                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']];
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description'],
+                'categorySourceId' => $cashCategory[(string)$id] ?? null];
         }
         foreach ($good['transfer_legs'] ?? [] as $id => $v) {
             if ($v['direction'] !== 'out') {
@@ -1278,9 +1292,136 @@ final class NeutralBundleImportService {
         if ($effects['settlements'] !== [] || $effects['reconciliations'] !== []) {
             throw new DomainException('invalid_capture_scope');
         }
+        // A staged capture is the complete source history: its effects are also posted to the ledger on a
+        // cash basis (one journal per source transaction or transfer pair), in the same transaction.
         $m = ['system' => $system, 'workspaceId' => $workspaceId, 'instanceId' => $instanceId,
-            'mappingHash' => $mappingHash];
+            'mappingHash' => $mappingHash, 'postCash' => true];
         return $this->atomically(fn (): array => $this->runEffects($spaceId, $m, $effects, $effectsHash));
+    }
+
+    /**
+     * Cash-basis ledger posting of one applied effects page (staged captures only), inside the page
+     * transaction: each movement becomes one journal on its own date (bank account against the effective
+     * account of its source category) matched to its statement row; each transfer pair becomes one journal
+     * (destination against source) bound to the pair. Rows that cannot be posted keep their evidence exactly
+     * as before and are reported under ledger.unresolved; an exact re-apply only replays.
+     *
+     * @param list<array<string,mixed>> $movementRows
+     * @param list<array<string,mixed>> $transferRows
+     * @param array<string,array<string,mixed>> $known account eligibility by source id
+     * @return array{posted:int,replayed:int,unresolved:list<array{sourceId:string,reason:string}>}
+     */
+    private function postCashHistory(int $spaceId, string $system, string $company, array $movementRows,
+        array $transferRows, array $known): array {
+        $out = ['posted' => 0, 'replayed' => 0, 'unresolved' => []];
+        $cash = $this->cash();
+        $count = static function (array $r) use (&$out): void {
+            $out[$r['replayed'] ? 'replayed' : 'posted']++;
+        };
+        if ($movementRows !== []) {
+            $transactions = $this->movements()->targets($spaceId, $system, $company, 'transaction',
+                array_column($movementRows, 'sourceId'));
+            $categories = $this->movements()->targets($spaceId, $system, $company, 'category',
+                array_values(array_filter(array_column($movementRows, 'categorySourceId'),
+                    static fn($v): bool => $v !== null)));
+            foreach ($movementRows as $row) {
+                $sourceId = (string)$row['sourceId'];
+                $txId = $transactions[$sourceId] ?? null;
+                $account = $known[$row['accountSourceId']];
+                $categorySource = $row['categorySourceId'] ?? null;
+                $categoryId = $categorySource === null ? null : ($categories[$categorySource] ?? null);
+                $key = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION, $system,
+                    $company, $sourceId);
+                $reason = $txId === null ? 'target_missing'
+                    : ($categorySource !== null && $categoryId === null ? 'category_unmapped'
+                        : $this->movementMatchReason($spaceId, (int)$txId, $key));
+                if ($reason !== null) {
+                    $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $reason];
+                    continue;
+                }
+                $r = $cash->postTransaction($spaceId, $key, (string)$row['bookingDate'],
+                    HistoricalCashPostingService::memo((string)$row['description'], 'Movement ' . $sourceId),
+                    (int)$account['target_id'], (int)$row['amountMinor'], $row['type'] === 'income', $categoryId);
+                if ($r['reason'] !== null) {
+                    $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $r['reason']];
+                    continue;
+                }
+                $count($r);
+                $this->banking()->match($spaceId, (int)$txId, (int)$r['journalId'], true,
+                    !(bool)$account['active']);
+            }
+        }
+        if ($transferRows !== []) {
+            $pairs = $this->movements()->targets($spaceId, $system, $company, 'transfer',
+                array_column($transferRows, 'sourceId'));
+            $api = \OCP\Server::get(\OCA\LibreFinance\PublicAPI\BankTransferApi::class);
+            foreach ($transferRows as $row) {
+                $sourceId = (string)$row['sourceId'];
+                $pairId = $pairs[$sourceId] ?? null;
+                $reason = $pairId === null ? 'target_missing' : $this->transferBindReason($spaceId, (int)$pairId,
+                    HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSFER, $system, $company,
+                        $sourceId));
+                if ($reason !== null) {
+                    $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $reason];
+                    continue;
+                }
+                $r = $cash->postTransfer($spaceId, HistoricalCashPostingService::key(
+                    HistoricalCashPostingService::TRANSFER, $system, $company, $sourceId),
+                    (string)$row['bookingDate'],
+                    HistoricalCashPostingService::memo((string)$row['description'], 'Transfer ' . $sourceId),
+                    (int)$known[$row['fromAccountSourceId']]['target_id'],
+                    (int)$known[$row['toAccountSourceId']]['target_id'], (int)$row['amountMinor']);
+                if ($r['reason'] !== null) {
+                    $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $r['reason']];
+                    continue;
+                }
+                $count($r);
+                $api->bindImportedJournal($spaceId, (int)$pairId, (int)$r['journalId']);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Read-only preflight of the statement match: the movement must still be pending, or already matched to
+     * this very journal (replay). A movement an operator matched elsewhere is never re-matched or posted.
+     */
+    private function movementMatchReason(int $spaceId, int $transactionId, string $key): ?string {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('t.status', 'j.external_key')->from('lfb_transactions', 't')
+            ->leftJoin('t', 'lf_journals', 'j', 'j.id = t.matched_journal_id AND j.space_id = t.space_id')
+            ->where($q->expr()->eq('t.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('t.id', $q->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            return 'target_missing';
+        }
+        if ((string)$row['status'] === 'pending' || ($row['external_key'] ?? null) === $key) {
+            return null;
+        }
+        return 'bank_transaction_matched';
+    }
+
+    /** Read-only preflight of the pair binding: pending and unbooked, or already bound to this journal. */
+    private function transferBindReason(int $spaceId, int $transferId, string $key): ?string {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('t.status', 't.journal_id', 'j.external_key')->from('lfb_transfers', 't')
+            ->leftJoin('t', 'lf_journals', 'j', 'j.id = t.journal_id AND j.space_id = t.space_id')
+            ->where($q->expr()->eq('t.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('t.id', $q->createNamedParameter($transferId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            return 'target_missing';
+        }
+        if (($row['journal_id'] === null && (string)$row['status'] === 'pending_source_match')
+            || ($row['external_key'] ?? null) === $key) {
+            return null;
+        }
+        return 'transfer_journal_conflict';
+    }
+
+    private function cash(): HistoricalCashPostingService {
+        return \OCP\Server::get(HistoricalCashPostingService::class);
     }
 
     /**
@@ -1364,7 +1505,12 @@ final class NeutralBundleImportService {
             }
             $movementRows[] = $row;
         }
-        foreach ($this->effectBatches($movementRows, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',
+        // The cash-basis category is not part of the native movement format (nor of its row hashes).
+        $nativeMovements = array_map(static function (array $row): array {
+            unset($row['categorySourceId']);
+            return $row;
+        }, $movementRows);
+        foreach ($this->effectBatches($nativeMovements, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',
             'transactions', $source) as $json) {
             $hash = (string)$this->movements()->preview($spaceId, $json, true)['previewHash'];
             $r = $this->movements()->apply($spaceId, $json, $hash, true, true);
@@ -1415,6 +1561,10 @@ final class NeutralBundleImportService {
             $this->transfers()->bindInboundLegs($spaceId, $source,
                 array_intersect_key($legs, array_flip($outIds)),
                 $this->movements()->targets($spaceId, $system, $company, 'transfer', $outIds));
+        }
+        if ($m['postCash'] ?? false) {
+            $result['ledger'] = $this->postCashHistory($spaceId, $system, $company, $movementRows, $transferRows,
+                $known);
         }
         $accounts = $this->movements()->targets($spaceId, $system, $company, 'account', array_merge(
             array_column($fx['settlements'], 'accountSourceId')));

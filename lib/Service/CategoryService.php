@@ -110,6 +110,27 @@ final class CategoryService {
     }
 
     /**
+     * Resolve the category of an imported historical cash journal (cash-basis posting of a source
+     * transaction). Unlike resolveForPosting, the category may be inactive (archived at the source) or a
+     * parent (the source linked the transaction to it): the history keeps the source classification. The
+     * effective account rule is unchanged: an active leaf account of the category's class is required.
+     */
+    public function resolveForHistoricalPosting(int $spaceId, int $categoryId): int {
+        $this->access->requireFinancialCapability($spaceId, 'categories.use');
+        if ($this->db->inTransaction()) {
+            $this->lockRow($spaceId, $categoryId);
+        }
+        $category=$this->find($spaceId,$categoryId);
+        if($category===null){
+            throw new DomainException('category_not_found');
+        }
+        $accountId=$this->effectiveAccount($spaceId,$category);
+        if($accountId===null){throw new DomainException('category_account_unresolved');}
+        $this->requireAccount($spaceId,$accountId,(string)$category['kind']);
+        return $accountId;
+    }
+
+    /**
      * Create a category. $historical (imports only) keeps the source's archived state: the category may be
      * created inactive and may hang under an inactive (archived) parent, as the source had it.
      */
