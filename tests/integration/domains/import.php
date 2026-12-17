@@ -3278,6 +3278,12 @@ $t->checkModule('a bill without a mapped supplier is a missing relation', $a, $a
         JSON_THROW_ON_ERROR)], 200,
     static fn(array $v): bool => $v['records'][0]['state'] === 'missing_relation'
         && in_array('bill_supplier_not_imported', $v['records'][0]['reasons'], true));
+$t->checkModule('a bill classified with an unimported category is a missing relation', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('uncategorized', ['categorySourceId' => 'category-404'])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => $v['records'][0]['state'] === 'missing_relation'
+        && in_array('bill_category_not_imported', $v['records'][0]['reasons'], true));
 $t->check('workspace has no bill before the confirmed apply', $a, 'GET',
     $bwBase . '/invoices?kind=bill', null, 200, static fn(array $v): bool => ($v['invoices'] ?? null) === []);
 $bwJson = json_encode($bwFixture(['bills' => [$bwBill('open'), $bwPartial]]), JSON_THROW_ON_ERROR);

@@ -2114,4 +2114,55 @@ $t->record('generation posted no journal and created no obligation', $rcJournals
     && $rcObligations() === $rcBefore['obligations'], 'local assertion', []);
 $t->record('every generated document is an unpaid draft', array_reduce($rcDocuments(''), static fn(bool $ok, array $i): bool =>
     $ok && $i['status'] === 'draft' && (int)$i['paid_minor'] === 0, true), 'local assertion', []);
+// ---- Document category: only a leaf of the document's nature classifies it, bound to the version.
+$catIncomeRoot=$t->check('category: income group',$a,'POST',$base.'/categories',
+    ['code'=>'DCI_'.$tag,'name'=>'Synthetic income group','kind'=>'income','accountId'=>$chart['4000']],201);
+$catIncomeLeaf=$t->check('category: income leaf',$a,'POST',$base.'/categories',
+    ['code'=>'DCL_'.$tag,'name'=>'Synthetic income leaf','kind'=>'income','parentId'=>(int)$catIncomeRoot['id']],201);
+$catExpense=$t->check('category: expense leaf',$a,'POST',$base.'/categories',
+    ['code'=>'DCE_'.$tag,'name'=>'Synthetic expense leaf','kind'=>'expense','accountId'=>$chart['5000']],201);
+$catInvoice=$t->checkModule('category: separate sales draft',$a,$app,'POST',$base.'/invoices',
+    array_replace($invoicePayload,['number'=>'CAT-'.$tag,'lines'=>[['description'=>'Classified service',
+        'quantity'=>1,'unitPriceMinor'=>500,'taxRuleId'=>null]]]),201);
+$catInvoiceId=(int)$catInvoice['id'];
+$catVersion=static function() use($t,$a,$app,$base,$catInvoiceId):int{
+    $r=$t->requestModule($a,$app,'GET',$base.'/invoices/'.$catInvoiceId,null);
+    return (int)($r['body']['invoice']['version']??-1);
+};
+$v0=$catVersion();
+$t->checkModule('category: parent category never classifies a document',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>(int)$catIncomeRoot['id'],'expectedVersion'=>$v0],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_not_leaf');
+$t->checkModule('category: expense category never classifies a sale',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>(int)$catExpense['id'],'expectedVersion'=>$v0],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_kind_mismatch');
+$t->checkModule('category: unknown category is not found',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>999999999,'expectedVersion'=>$v0],404);
+$t->checkModule('category: viewer B cannot classify',$b,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>(int)$catIncomeLeaf['id'],'expectedVersion'=>$v0],404);
+$t->checkModule('category: income leaf classifies the sale and bumps the version',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>(int)$catIncomeLeaf['id'],'expectedVersion'=>$v0],200,
+    static fn(array $v):bool=>($v['category_id']??null)===(int)$catIncomeLeaf['id'] && ($v['version']??null)===$v0+1);
+$t->checkModule('category: stale version conflicts',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>null,'expectedVersion'=>$v0],409,
+    static fn(array $v):bool=>($v['error']??null)==='invoice_concurrent_change');
+$t->checkModule('category: detail and list carry the classification',$a,$app,'GET',
+    $base.'/invoices?kind=invoice&status=draft',null,200,
+    static fn(array $v):bool=>count(array_filter($v['invoices']??[],static fn(array $r):bool=>
+        (int)$r['id']===$catInvoiceId && ($r['category_id']??null)===(int)$catIncomeLeaf['id']))===1);
+$t->check('category: a used category cannot receive subcategories',$a,'POST',$base.'/categories',
+    ['code'=>'DCS_'.$tag,'name'=>'Too late','kind'=>'income','parentId'=>(int)$catIncomeLeaf['id']],409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
+$t->check('category: a used category cannot be deleted',$a,'DELETE',$base.'/categories/'.(int)$catIncomeLeaf['id'],null,409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
+$t->check('category: a used category cannot change its nature',$a,'PUT',$base.'/categories/'.(int)$catIncomeLeaf['id'],
+    ['name'=>'Synthetic income leaf','color'=>'#123456','kind'=>'expense'],409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
+$t->checkModule('category: clearing the classification',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>null,'expectedVersion'=>$v0+1],200,
+    static fn(array $v):bool=>array_key_exists('category_id',$v) && $v['category_id']===null && ($v['version']??null)===$v0+2);
+$t->check('category: once unused it can be deleted',$a,'DELETE',$base.'/categories/'.(int)$catIncomeLeaf['id'],null,200,
+    static fn(array $v):bool=>($v['deleted']??null)===true);
+$t->checkModule('category: a deleted category no longer classifies',$a,$app,'PUT',
+    $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>(int)$catIncomeLeaf['id'],'expectedVersion'=>$v0+2],404);
 $t->finish();

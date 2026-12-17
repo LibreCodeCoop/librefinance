@@ -1861,12 +1861,13 @@ final class NeutralBundleImportService {
             foreach ($byResource[$resource] ?? [] as $id => $record) {
                 $id = (string)$id;
                 $d = self::reporter($diag, $resource, $id);
-                // Contacts, bank/cash accounts and items may be archived: they are imported
+                // Contacts, bank/cash accounts, items and categories may be archived: they are imported
                 // inactive (history only, never reactivated). Deleted stays withheld.
-                if (!self::eligible($record, $d, in_array($resource, ['contacts', 'accounts', 'items'], true))) {
+                if (!self::eligible($record, $d, in_array($resource, ['contacts', 'accounts', 'items', 'categories'], true))) {
                     continue;
                 }
-                if ($record['state'] === 'archived' && $resource !== 'contacts'
+                // A category layout has no enabled flag: its archived state alone makes it inactive.
+                if ($record['state'] === 'archived' && !in_array($resource, ['contacts', 'categories'], true)
                     && (self::observed($record)['enabled'] ?? null) !== false) {
                     // An archived record must not arrive enabled: its explicit status contradicts its state.
                     $d('unqualified_field', 'enabled', 'archived_record_enabled');
@@ -1945,9 +1946,10 @@ final class NeutralBundleImportService {
         $out['items'] = array_values($out['items']);
         $taxById = $out['taxRules'];
         $out['taxRules'] = array_values($out['taxRules']);
-        $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById, $workspaceId);
+        $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById, $workspaceId,
+            false, $out['categories']);
         $out['salesInvoices'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById,
-            $workspaceId, true);
+            $workspaceId, true, $out['categories']);
         [$out['customFieldDefinitions'], $out['customFieldValues']] = $this->mapCustomFields($byResource, $out, $diag);
         return $out;
     }
@@ -2279,7 +2281,7 @@ final class NeutralBundleImportService {
      * @return list<array<string,mixed>>
      */
     private function mapBills(array $byResource, array $usable, array $contacts, array &$diag,
-        array $taxRules = [], string $workspaceId = '', bool $sales = false): array {
+        array $taxRules = [], string $workspaceId = '', bool $sales = false, array $categories = []): array {
         // Purchase bills and sales invoices share one evidence contract and one code path.
         $docRes = $sales ? 'invoices' : 'bills';
         $lineRes = $sales ? 'invoice_lines' : 'bill_lines';
@@ -2289,6 +2291,13 @@ final class NeutralBundleImportService {
         foreach ($contacts as $contact) {
             $known[$contact['sourceId']] = (string)$contact['kind'];
         }
+        // Only categories that this bundle itself carries into the plan can classify a document.
+        $knownCategories = [];
+        foreach ($categories as $category) {
+            $knownCategories[(string)$category['sourceId']] = (string)$category['kind'];
+        }
+        // A historical document keeps the category the source gave it, a parent category included: only native
+        // classification (new documents, reclassification) is restricted to leaves.
         $linesOf = [];
         $ambiguous = [];
         foreach ($byResource[$lineRes] ?? [] as $id => $record) {
@@ -2329,7 +2338,8 @@ final class NeutralBundleImportService {
                 $d($code, $lineRes, 'ambiguous_line_parent');
                 continue;
             }
-            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag, $taxRules, $workspaceId, $sales);
+            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag, $taxRules, $workspaceId, $sales,
+                $knownCategories);
             if ($row === null) {
                 continue;
             }
@@ -2374,7 +2384,7 @@ final class NeutralBundleImportService {
      * @return array<string,mixed>|null
      */
     private static function bill(array $record, array $lines, array $contacts, array &$diag,
-        array $taxRules = [], string $workspaceId = '', bool $sales = false): ?array {
+        array $taxRules = [], string $workspaceId = '', bool $sales = false, array $categories = []): ?array {
         $docRes = $sales ? 'invoices' : 'bills';
         $d = self::reporter($diag, $docRes, (string)$record['id'], $sales);
         $o = self::observed($record);
@@ -2453,9 +2463,12 @@ final class NeutralBundleImportService {
         }
         $supplier = null;
         $suppliers = [];
+        $categoryRefs = [];
         foreach ($record['references'] as $ref) {
             if ($ref['type'] === 'reference' && $ref['role'] === 'contact' && $ref['resource'] === 'contacts') {
                 $suppliers[] = (string)$ref['id'];
+            } elseif ($ref['type'] === 'reference' && $ref['role'] === 'category' && $ref['resource'] === 'categories') {
+                $categoryRefs[] = (string)$ref['id'];
             } else {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
@@ -2481,6 +2494,21 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unresolved_reference', 'contact', 'contact_not_customer');
             $supplier = null;
+        }
+        // The category only classifies the document: an unresolvable one is reported and left out,
+        // never guessed, and never withholds the financial evidence (it can be set natively later).
+        $category = null;
+        if (count($categoryRefs) > 1) {
+            $d('ambiguous_reference', 'category', 'several_category_references');
+        } elseif ($categoryRefs !== []) {
+            $wanted = $sales ? 'income' : 'expense';
+            if (!isset($categories[$categoryRefs[0]])) {
+                $d('unresolved_reference', 'category', 'target_unavailable_or_withheld');
+            } elseif ($categories[$categoryRefs[0]] !== $wanted) {
+                $d('unresolved_reference', 'category', 'category_kind_mismatch');
+            } else {
+                $category = $categoryRefs[0];
+            }
         }
         $money = self::money($record, $docRes, $d, true);
         if ($money === null) {
@@ -2669,7 +2697,8 @@ final class NeutralBundleImportService {
             // Legacy payloads without the evidence keep the exact previous row shape.
         ] + (isset($money['withheld']) ? ['withheldMinor' => $money['withheld']] : [])
             + array_filter(['sourceNumber' => $sourceNumber, 'notes' => $sourceNotes,
-            'orderReference' => $orderReference], static fn(?string $v): bool => $v !== null);
+            'orderReference' => $orderReference, 'categorySourceId' => $category],
+            static fn(?string $v): bool => $v !== null);
     }
 
     /**
@@ -3094,7 +3123,9 @@ final class NeutralBundleImportService {
             return null;
         }
         return ['sourceId' => (string)$r['id'], 'code' => $code, 'name' => $name, 'kind' => $kind,
-            'parentSourceId' => $parent, 'accountCode' => $accountCode];
+            'parentSourceId' => $parent, 'accountCode' => $accountCode,
+            // Archived at the source: imported inactive (history only), never reactivated.
+            ...(($r['state'] ?? 'active') === 'archived' ? ['active' => false] : [])];
     }
 
     /**

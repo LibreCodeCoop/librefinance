@@ -149,7 +149,15 @@ one record never blocks its batch: a line discount above `quantity * unit_price`
 whose scale differs from the currency's registered precision
 (`currency_scale_mismatch`), a category whose bundled parent has a different kind
 (`incompatible_parent_kind`) and a category chain beyond 47 ancestors (48 with an
-account code, `category_depth_exceeded`); descendants are withheld too. The
+account code, `category_depth_exceeded`); descendants are withheld too. A bill
+or invoice may carry one optional `category` reference (role `category`, resource
+`categories`). It is carried as `categorySourceId` only when the bundle maps that
+category and its kind matches the document (expense for bills, income for
+invoices). A historical document keeps the category the source gave it, a parent
+category included; only native classification is restricted to leaves. Otherwise
+the document is still mapped without a category and the reason stays visible per
+record (`unresolved_reference` `category` with `target_unavailable_or_withheld` or
+`category_kind_mismatch`); a classification never withholds financial evidence. The
 canonical `accounts` and `items` layouts require an explicit boolean `enabled`
 (`true` or `false`); it is never derived from `state`. The review counts every hash-verified record delivered for a
 supported resource as `verified`, including those of an unavailable collection

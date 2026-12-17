@@ -192,6 +192,35 @@ final class InvoiceController extends Controller {
         });
     }
     /**
+     * Classify an invoice or bill with a category of its kind, or clear it (classification only)
+     *
+     * Income categories classify sales invoices and expense categories classify
+     * bills. No amount, status, obligation, allocation or journal changes. Any
+     * status except a removed draft; bound to the revision the caller reviewed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Document identifier
+     * @param int $expectedVersion Document revision the caller reviewed (required; validated from the raw request)
+     * @param int|null $categoryId Active category of the document's kind, or null to clear
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceCategoryUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Category set or cleared
+     * 401: Authentication required
+     * 403: Capability invoice.manage or categories.read denied
+     * 404: Workspace, document or category not found
+     * 409: invoice_concurrent_change for a stale revision
+     * 422: Invalid expectedVersion or category of the other kind
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/category')]
+    public function setCategory(int $spaceId,int $invoiceId,?int $expectedVersion,?int $categoryId=null):JSONResponse {
+        return $this->respond(function() use($spaceId,$invoiceId,$categoryId){
+            return $this->service->setCategory($spaceId,$invoiceId,$categoryId,
+                (int)$this->rawExpectedVersion(false));
+        });
+    }
+    /**
      * Remove a draft from the active worklist (audited tombstone, never a physical delete)
      *
      * @param int $spaceId Workspace identifier
@@ -550,7 +579,7 @@ final class InvoiceController extends Controller {
                 'invoice_not_found','space_not_found','module_not_found',
                 'contact_not_found','tax_rule_not_found','bank_account_not_found',
                 'journal_posting_not_found','origin_identity_not_found',
-                'recurring_template_not_found'=>404,
+                'recurring_template_not_found','category_not_found'=>404,
                 'permission_denied','module_disabled'=>403,
                 'invoice_not_draft','invoice_concurrent_change','invoice_overpayment',
                 'invoice_not_issued','invoice_number_conflict','journal_already_allocated',

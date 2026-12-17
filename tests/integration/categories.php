@@ -65,6 +65,56 @@ $t->check('reversal retains immutable category classification',$a,'GET',$base.'/
     static fn(array $v):bool=>count($v['journals']??[])===2
         && ($v['journals'][0]['category_id']??null)===(int)$grandchild['id']
         && ($v['journals'][1]['category_id']??null)===(int)$grandchild['id']);
+// ---- Only leaf categories classify; editing and deleting follow the use of the category.
+$t->check('parent category never classifies a journal',$a,'POST',$base.'/journals',
+    ['debitId'=>$byCode['1000'],'creditId'=>$byCode['4000'],'amountMinor'=>100,'date'=>'2026-11-20',
+        'memo'=>'Parent category','externalKey'=>'category:parent:'.$tag,'categoryId'=>$p],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_not_leaf');
+$t->check('a category used by journals receives no subcategory',$a,'POST',$base.'/categories',
+    ['code'=>'UNDER_'.$tag,'name'=>'Below used','kind'=>'income','parentId'=>(int)$grandchild['id']],409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
+$t->check('a category with subcategories cannot be deleted',$a,'DELETE',$base.'/categories/'.$p,null,409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
+$t->check('a category used by journals cannot be deleted',$a,'DELETE',$base.'/categories/'.(int)$grandchild['id'],null,409);
+$e1=$t->check('expense group',$a,'POST',$base.'/categories',
+    ['code'=>'EG_'.$tag,'name'=>'Expense group','kind'=>'expense','accountId'=>$byCode['5000']],201);
+$e2=$t->check('expense item',$a,'POST',$base.'/categories',
+    ['code'=>'EI_'.$tag,'name'=>'Expense item','kind'=>'expense'],201);
+$t->check('move a category below another of the same nature',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Expense item','color'=>'#112233','parentId'=>(int)$e1['id']],200,
+    static fn(array $v):bool=>($v['parent_id']??null)===(int)$e1['id']
+        && ($v['effective_account_id']??null)===$byCode['5000']);
+$t->check('a category with children keeps its nature',$a,'PUT',$base.'/categories/'.(int)$e1['id'],
+    ['name'=>'Expense group','color'=>'#112233','kind'=>'income','accountId'=>0],409,
+    static fn(array $v):bool=>($v['error']??null)==='category_in_use');
+$t->check('a move that would create a cycle is rejected',$a,'PUT',$base.'/categories/'.(int)$e1['id'],
+    ['name'=>'Expense group','color'=>'#112233','parentId'=>(int)$e2['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_cycle');
+$t->check('a category is never its own parent',$a,'PUT',$base.'/categories/'.(int)$e1['id'],
+    ['name'=>'Expense group','color'=>'#112233','parentId'=>(int)$e1['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_cycle');
+$t->check('a move below the other nature is rejected',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Expense item','color'=>'#112233','parentId'=>$p],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_parent_incompatible');
+$t->check('omitted fields keep the parent; code and name change',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Renamed item','color'=>'#445566','code'=>'ren_'.$tag],200,
+    static fn(array $v):bool=>($v['parent_id']??null)===(int)$e1['id'] && ($v['code']??null)===strtoupper('ren_'.$tag)
+        && ($v['name']??null)==='Renamed item');
+$t->check('a renamed code still must be unique',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Renamed item','color'=>'#445566','code'=>'SALES_'.$tag],409);
+$t->check('parent 0 makes it a root category again',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Renamed item','color'=>'#445566','parentId'=>0],200,
+    static fn(array $v):bool=>array_key_exists('parent_id',$v) && $v['parent_id']===null);
+$t->check('an unused root can change its nature with a compatible account',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Renamed item','color'=>'#445566','kind'=>'income','accountId'=>$byCode['4000']],200,
+    static fn(array $v):bool=>($v['kind']??null)==='income' && ($v['account_id']??null)===$byCode['4000']);
+$t->check('a nature change keeps the account compatible',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
+    ['name'=>'Renamed item','color'=>'#445566','kind'=>'expense'],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_account_incompatible');
+$t->check('an unused category is deleted',$a,'DELETE',$base.'/categories/'.(int)$e2['id'],null,200,
+    static fn(array $v):bool=>($v['deleted']??null)===true);
+$t->check('a deleted category is gone',$a,'DELETE',$base.'/categories/'.(int)$e2['id'],null,404);
+$t->check('a non-member cannot delete categories',$b,'DELETE',$base.'/categories/'.(int)$e1['id'],null,404);
 
 // ---- Financial dimensions (service level; synthetic data only) ----
 // Exercise the real installed DimensionService and database through the

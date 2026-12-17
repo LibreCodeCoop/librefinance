@@ -153,6 +153,22 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lfi_invoices') {
+            // Additive nullable document category (Version005500): historical
+            // documents keep NULL; a category is never inferred or backfilled. The
+            // reviewed SaaS intermediate (0.18.38) predates the column, so only a
+            // snapshot taken on an intermediate-phase run may lack it.
+            $categoryMayBeAbsent = getenv('LF_UPGRADE_INTERMEDIATE_PHASE') === 'yes';
+            if (getenv('LF_UPGRADE_PHASE') === 'after'
+                && ((!$categoryMayBeAbsent && !array_key_exists('category_id', $row))
+                    || ($row['category_id'] ?? null) !== null)) {
+                throw new RuntimeException('Missing or invented historical document category');
+            }
+            if (array_key_exists('category_id', $row) && $row['category_id'] !== null) {
+                throw new RuntimeException('Unexpected populated document category in legacy fixture');
+            }
+            unset($row['category_id']);
+        }
         if ($table === 'lfi_allocations') {
             // Additive nullable idempotency columns (issue #378): historical
             // allocations keep NULL; no key or hash is ever backfilled.

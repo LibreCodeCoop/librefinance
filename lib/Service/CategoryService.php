@@ -13,8 +13,15 @@ use OCP\IDBConnection;
 
 /**
  * Category taxonomy independent from the chart of accounts.
- * Parent/child structure is immutable after creation to avoid cyclic races.
  * Child inherits accounting account only if its own account is NULL.
+ * Every field may be edited. A parent change locks the workspace's categories
+ * so two concurrent moves can never build a cycle. The kind changes only while
+ * the category is unused, and deletion is allowed only for an unused category.
+ * Every writer that references a category (journal posting, document
+ * classification, child creation) first locks its row, so a delete never
+ * leaves a dangling reference.
+ * Only leaf categories (without children) classify journals and documents:
+ * a category that is already used never receives children.
  */
 final class CategoryService {
     public function __construct(private IDBConnection $db, private AccessService $access, private WriteService $write,
@@ -80,14 +87,21 @@ final class CategoryService {
     }
 
     /**
-     * Resolve a category to its immutable account classification.
-     * Historical journals retain the category ID; no mutable reparenting.
+     * Resolve a leaf category to its effective account for a new posting.
+     * Posted journals keep their category ID and the account they were posted to.
      */
     public function resolveForPosting(int $spaceId, int $categoryId): int {
         $this->access->requireFinancialCapability($spaceId, 'categories.use');
+        if ($this->db->inTransaction()) {
+            // The journal will reference the category: block a concurrent delete.
+            $this->lockRow($spaceId, $categoryId);
+        }
         $category=$this->find($spaceId,$categoryId);
         if($category===null || !(bool)$category['active']){
             throw new DomainException('category_not_found');
+        }
+        if($this->hasChildren($spaceId,$categoryId)){
+            throw new DomainException('category_not_leaf');
         }
         $accountId=$this->effectiveAccount($spaceId,$category);
         if($accountId===null){throw new DomainException('category_account_unresolved');}
@@ -95,8 +109,13 @@ final class CategoryService {
         return $accountId;
     }
 
+    /**
+     * Create a category. $historical (imports only) keeps the source's archived state: the category may be
+     * created inactive and may hang under an inactive (archived) parent, as the source had it.
+     */
     public function create(int $spaceId, string $code, string $name, string $kind,
-        ?int $parentId = null, ?int $accountId = null, string $color = '#64748B'): array {
+        ?int $parentId = null, ?int $accountId = null, string $color = '#64748B',
+        bool $active = true, bool $historical = false): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
         $code=strtoupper(trim($code));
         $name=trim($name);
@@ -106,12 +125,26 @@ final class CategoryService {
         if ($parentId !== null) {
             $parent=$this->find($spaceId,$parentId);
             if ($parent===null) {throw new DomainException('category_parent_not_found');}
-            if ($parent['kind']!==$kind || !(bool)$parent['active']) {throw new DomainException('category_parent_incompatible');}
+            if ($parent['kind']!==$kind || (!$historical && !(bool)$parent['active'])) {throw new DomainException('category_parent_incompatible');}
             $this->validateAncestors($spaceId,$parent);
         }
         $color = self::validColor($color);
         $this->db->beginTransaction();
         try {
+            if ($parentId !== null) {
+                // The new child references its parent: block a concurrent delete or move.
+                $this->lockRow($spaceId, $parentId);
+                $parent = $this->find($spaceId, $parentId);
+                if ($parent === null || $parent['kind'] !== $kind || (!$historical && !(bool)$parent['active'])) {
+                    throw new DomainException('category_parent_incompatible');
+                }
+                $this->validateAncestors($spaceId, $parent);
+                // Only leaves classify natively: a used leaf never gets children. A parent that already has
+                // children (and keeps historical documents imported on it) may still receive more.
+                if (!$this->hasChildren($spaceId, $parentId) && $this->usage($spaceId, $parentId, false) !== []) {
+                    throw new DomainException('category_in_use');
+                }
+            }
             if ($accountId !== null) {
                 try {
                     $this->accountGuard->reserve($spaceId, $accountId);
@@ -131,7 +164,7 @@ final class CategoryService {
                 'kind'=>$q->createNamedParameter($kind),
                 'parent_id'=>$q->createNamedParameter($parentId,IQueryBuilder::PARAM_INT),
                 'account_id'=>$q->createNamedParameter($accountId,IQueryBuilder::PARAM_INT),
-                'active'=>$q->createNamedParameter(1,IQueryBuilder::PARAM_INT),
+                'active'=>$q->createNamedParameter($active ? 1 : 0,IQueryBuilder::PARAM_INT),
                 'color'=>$q->createNamedParameter($color),
                 'created_at'=>$q->createNamedParameter(time(),IQueryBuilder::PARAM_INT),
             ])->executeStatement();
@@ -139,7 +172,7 @@ final class CategoryService {
             $this->db->commit();
             return ['id'=>$id,'code'=>$code,'name'=>$name,'kind'=>$kind,'parent_id'=>$parentId,
                 'account_id'=>$accountId,'effective_account_id'=>$accountId??($parentId!==null?$this->resolveParent($spaceId,$parentId):null),
-                'active'=>true,'color'=>$color];
+                'active'=>$active,'color'=>$color];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             if ($e instanceof \OCP\DB\Exception && $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
@@ -149,30 +182,250 @@ final class CategoryService {
         }
     }
 
+    /**
+     * Edit a category. Null keeps the current value; for $parentId and
+     * $accountId the value 0 clears it (root category / inherited account).
+     */
     public function update(int $spaceId, int $categoryId, string $name,
-        string $color, bool $active = true): array {
+        string $color, bool $active = true, ?string $code = null, ?string $kind = null,
+        ?int $parentId = null, ?int $accountId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
         $name = trim($name);
         $color = self::validColor($color);
         if ($name === '' || mb_strlen($name) > 150) {
             throw new DomainException('invalid_category_name');
         }
+        if ($code !== null) {
+            $code = strtoupper(trim($code));
+            if (!preg_match('/^[A-Z0-9_-]{2,40}$/', $code)) { throw new DomainException('invalid_category_code'); }
+        }
+        if ($kind !== null && !in_array($kind, ['income', 'expense'], true)) {
+            throw new DomainException('invalid_category_kind');
+        }
+        if (($parentId !== null && $parentId < 0) || ($accountId !== null && $accountId < 0)) {
+            throw new DomainException($parentId !== null && $parentId < 0 ? 'category_parent_not_found' : 'category_account_incompatible');
+        }
         $this->db->beginTransaction();
         try {
-            $existing = $this->find($spaceId, $categoryId);
+            // A parent or kind change locks every category of the workspace as the first statement:
+            // one global lock order (no deadlock with a concurrent move) and a fresh snapshot for the
+            // usage and hierarchy checks below, also under MySQL/MariaDB REPEATABLE READ.
+            $structural = $parentId !== null || $kind !== null;
+            if ($structural) {
+                $this->lockWorkspace($spaceId);
+            }
+            $this->lockRow($spaceId, $categoryId);
+            $existing = $this->findFull($spaceId, $categoryId);
             if ($existing === null) { throw new DomainException('category_not_found'); }
-            // Never change the posting classification or parent of a category.
-            $this->write->update('lf_categories', ['name' => $name, 'color' => $color,
-                'active' => $active ? 1 : 0], ['space_id' => $spaceId, 'id' => $categoryId]);
+            $newCode = $code ?? (string)$existing['code'];
+            $newKind = $kind ?? (string)$existing['kind'];
+            $oldParent = $existing['parent_id'] !== null ? (int)$existing['parent_id'] : null;
+            $newParent = $parentId === null ? $oldParent : ($parentId === 0 ? null : $parentId);
+            $oldAccount = $existing['account_id'] !== null ? (int)$existing['account_id'] : null;
+            $newAccount = $accountId === null ? $oldAccount : ($accountId === 0 ? null : $accountId);
+            $changed = [];
+            if ($newKind !== $existing['kind']) {
+                // Journals and documents were classified under the old kind: never reinterpret them.
+                // Children share their parent's kind, so a category with children keeps its kind too.
+                if ($this->usage($spaceId, $categoryId, false) !== [] || $this->hasChildren($spaceId, $categoryId)) {
+                    throw new DomainException('category_in_use');
+                }
+                $changed[] = 'kind';
+            }
+            if ($newParent !== $oldParent || ($newParent !== null && $newKind !== $existing['kind'])) {
+                $this->checkHierarchy($spaceId, $categoryId, $newParent, $newKind, $newParent !== $oldParent);
+                if ($newParent !== $oldParent) { $changed[] = 'parent'; }
+            }
+            if ($newAccount !== $oldAccount || ($newAccount !== null && $newKind !== $existing['kind'])) {
+                if ($newAccount !== null) {
+                    try {
+                        $this->accountGuard->reserve($spaceId, $newAccount);
+                    } catch (DomainException $e) {
+                        if ($e->getMessage() === 'account_reference_busy') {
+                            throw $e;
+                        }
+                        throw new DomainException('category_account_incompatible', previous: $e);
+                    }
+                    $this->requireAccount($spaceId, $newAccount, $newKind, true);
+                }
+                if ($newAccount !== $oldAccount) { $changed[] = 'account'; }
+            }
+            if ($newCode !== $existing['code']) { $changed[] = 'code'; }
+            $this->write->update('lf_categories', ['code' => $newCode, 'kind' => $newKind, 'name' => $name,
+                'color' => $color, 'active' => $active ? 1 : 0, 'parent_id' => $newParent,
+                'account_id' => $newAccount], ['space_id' => $spaceId, 'id' => $categoryId]);
             $this->write->insert('lf_audit', ['space_id' => $spaceId, 'actor_uid' => $this->access->uid(),
-                'action' => 'category.updated', 'entity' => 'category',
+                'action' => $changed === [] ? 'category.updated' : 'category.updated:' . implode(',', $changed),
+                'entity' => 'category', 'entity_id' => $categoryId, 'occurred_at' => time()]);
+            $effective = $newAccount ?? ($newParent !== null ? $this->resolveParent($spaceId, $newParent) : null);
+            $this->db->commit();
+            return ['id' => $categoryId, 'code' => $newCode, 'name' => $name, 'kind' => $newKind,
+                'parent_id' => $newParent, 'account_id' => $newAccount, 'effective_account_id' => $effective,
+                'color' => $color, 'active' => $active];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            if ($e instanceof \OCP\DB\Exception && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                throw new DomainException('category_code_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Physically delete a category that nothing references: no child category,
+     * journal, document or import mapping. A used category is archived instead
+     * (active = false), which keeps its history readable.
+     */
+    public function delete(int $spaceId, int $categoryId): array {
+        $this->access->requireFinancialCapability($spaceId, 'categories.manage');
+        $this->db->beginTransaction();
+        try {
+            $this->lockRow($spaceId, $categoryId);
+            if ($this->usage($spaceId, $categoryId, true) !== []) {
+                throw new DomainException('category_in_use');
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->delete('lf_categories')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+            if ($q->executeStatement() !== 1) { throw new DomainException('category_not_found'); }
+            $this->write->insert('lf_audit', ['space_id' => $spaceId, 'actor_uid' => $this->access->uid(),
+                'action' => 'category.deleted', 'entity' => 'category',
                 'entity_id' => $categoryId, 'occurred_at' => time()]);
             $this->db->commit();
-            return ['id' => $categoryId, 'name' => $name, 'color' => $color, 'active' => $active];
+            return ['id' => $categoryId, 'deleted' => true];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Lock a category row for the rest of the caller's transaction (same-value
+     * write, portable to SQLite/PostgreSQL/MariaDB/MySQL). Writers that store a
+     * category reference call it first, so a concurrent delete cannot slip in.
+     */
+    public function lockRow(int $spaceId, int $categoryId): void {
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('category_lock_requires_transaction');
+        }
+        if ($categoryId < 1) { throw new DomainException('category_not_found'); }
+        $q = $this->db->getQueryBuilder();
+        $q->update('lf_categories')
+            ->set('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+        if ($q->executeStatement() !== 1) { throw new DomainException('category_not_found'); }
+    }
+
+    /** @return list<string> what still references the category */
+    private function usage(int $spaceId, int $categoryId, bool $forDelete): array {
+        $checks = [['lf_journals', 'category_id', 'journals'], ['lfi_invoices', 'category_id', 'documents']];
+        if ($forDelete) {
+            $checks[] = ['lf_categories', 'parent_id', 'children'];
+        }
+        $found = [];
+        foreach ($checks as [$table, $column, $label]) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from($table)
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq($column, $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(1);
+            if ($q->executeQuery()->fetchOne() !== false) { $found[] = $label; }
+        }
+        if ($forDelete) {
+            // An imported category keeps its source mapping: deleting it would orphan the provenance.
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('category')))
+                ->andWhere($q->expr()->eq('target_id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(1);
+            if ($q->executeQuery()->fetchOne() !== false) { $found[] = 'import_mappings'; }
+        }
+        return $found;
+    }
+
+    /**
+     * Validate a new parent: it exists, has the same kind, and the move keeps the
+     * tree acyclic and at most 48 levels deep for the whole moved subtree. A real
+     * move first locks every category of the workspace (same-value write), so
+     * concurrent moves are serialized and cannot combine into a cycle.
+     */
+    private function checkHierarchy(int $spaceId, int $categoryId, ?int $parentId, string $kind, bool $moved): void {
+        // The caller (update) already holds the workspace category lock taken first in its transaction.
+        if ($parentId === null) {
+            return;
+        }
+        if ($parentId === $categoryId) { throw new DomainException('category_cycle'); }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'parent_id', 'kind', 'active')->from('lf_categories')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $parents = [];
+        $rows = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $rows[(int)$row['id']] = $row;
+            $parents[(int)$row['id']] = $row['parent_id'] !== null ? (int)$row['parent_id'] : null;
+        }
+        if (!isset($rows[$parentId])) { throw new DomainException('category_parent_not_found'); }
+        $parentHasOtherChildren = false;
+        foreach ($parents as $id => $parent) {
+            if ($parent === $parentId && $id !== $categoryId) {
+                $parentHasOtherChildren = true;
+                break;
+            }
+        }
+        if ($moved && !$parentHasOtherChildren && $this->usage($spaceId, $parentId, false) !== []) {
+            // Only leaves classify natively: a used leaf never becomes a parent. A parent that already has
+            // children (and keeps historical documents imported on it) may still receive more.
+            throw new DomainException('category_in_use');
+        }
+        if ($rows[$parentId]['kind'] !== $kind || ($moved && !(bool)$rows[$parentId]['active'])) {
+            throw new DomainException('category_parent_incompatible');
+        }
+        // The children of a category share its kind.
+        foreach ($parents as $id => $parent) {
+            if ($parent === $categoryId && $rows[$id]['kind'] !== $kind) {
+                throw new DomainException('category_parent_incompatible');
+            }
+        }
+        $parents[$categoryId] = $parentId;
+        foreach (array_keys($parents) as $start) {
+            $seen = [];
+            $cursor = $start;
+            for ($depth = 0; $cursor !== null; ++$depth) {
+                if (isset($seen[$cursor])) { throw new DomainException('category_cycle'); }
+                if ($depth >= 48) { throw new DomainException('category_depth_exceeded'); }
+                $seen[$cursor] = true;
+                $cursor = $parents[$cursor] ?? null;
+            }
+        }
+    }
+
+    /** Same-value write on every category of the workspace: serializes hierarchy changes. */
+    private function lockWorkspace(int $spaceId): void {
+        $lock = $this->db->getQueryBuilder();
+        $lock->update('lf_categories')
+            ->set('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
+            ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    }
+
+    private function hasChildren(int $spaceId, int $categoryId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_categories')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('parent_id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    private function findFull(int $spaceId, int $categoryId): ?array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('id','code','kind','parent_id','account_id','active')->from('lf_categories')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id',$q->createNamedParameter($categoryId,IQueryBuilder::PARAM_INT)));
+        return $q->executeQuery()->fetchAssociative() ?: null;
     }
 
     private static function validColor(string $color): string {

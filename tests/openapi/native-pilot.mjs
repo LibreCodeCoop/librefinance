@@ -1617,7 +1617,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 96)
+  assert.equal(routes.length, 97)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -1646,7 +1646,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.category.index': ['200', std, 'categories,nextAfterId', 'spaceId,afterId?', null],
     'librefinance.category.create': ['201', conflict, 'id,code,name,kind,parent_id,account_id,effective_account_id,active,color',
       'spaceId', 'code,name,kind,parentId?,accountId?,color?'],
-    'librefinance.category.update': ['200', std, 'id,name,color,active', 'spaceId,categoryId', 'name,color,active?'],
+    'librefinance.category.update': ['200', conflict, 'id,code,name,kind,parent_id,account_id,effective_account_id,color,active',
+      'spaceId,categoryId', 'name,color,active?,code?,kind?,parentId?,accountId?'],
+    'librefinance.category.destroy': ['200', '401,403,404,409', 'id,deleted', 'spaceId,categoryId', null],
     'librefinance.company.index': ['200', std, 'companies,nextAfterId', 'spaceId,afterId?,search?', null],
     'librefinance.company.create': ['201', conflict, 'id,legal_name,trade_name,country,tax_id,municipal_registration,state_registration,brand_color,active,custom_fields,logo_version,created_at,updated_at',
       'spaceId', 'legalName,country?,taxId?,tradeName?,municipalRegistration?,stateRegistration?,customFields?,profile?'],
@@ -2098,7 +2100,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || recurringInvoicePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 37)
+  assert.equal(routes.length, 38)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2130,6 +2132,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.invoice.cancel': ['200', write,
       ['id', 'number', 'kind', 'status', 'version', 'obligationId', 'obligationStatus', 'obligationVersion', 'reason', 'fiscalCancellation'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
+    'librefinance.invoice.setcategory': ['200', write, ['id', 'category_id', 'version'],
+      [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['categoryId', false]]],
     'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation', 'sourceEvidence'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,

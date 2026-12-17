@@ -264,10 +264,12 @@ class FinanceApi {
     }
 
     public function importCategory(int $spaceId, string $moduleId, string $code,
-        string $name, string $kind, ?int $parentId, ?int $accountId): array {
+        string $name, string $kind, ?int $parentId, ?int $accountId, bool $active = true): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
-            return $this->categories->create($spaceId, $code, $name, $kind, $parentId, $accountId);
+            // Imported history keeps the source's archived state (inactive, possibly under an archived parent).
+            return $this->categories->create($spaceId, $code, $name, $kind, $parentId, $accountId,
+                '#64748B', $active, true);
         } catch (DomainException $e) {
             // The import preview only accepts active, same-class leaf targets. A rejection here means
             // the target changed (for example became a group) after inspection: a concurrent change
@@ -567,17 +569,20 @@ class FinanceApi {
         string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
         string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
         string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor,
-        array $sourceEvidence = []): array {
+        array $sourceEvidence = [], ?int $categoryId = null): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalBill($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
-                    $sourceEvidence);
+                    $sourceEvidence, $categoryId);
         } catch (DomainException $e) {
+            // A mapped category that changed since the plan (now a parent, other kind or gone)
+            // is a conflict of the approved batch, like a changed number or origin.
             if (in_array($e->getMessage(), ['invoice_number_conflict',
-                'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
+                'origin_identity_conflict', 'invoice_concurrent_change', 'category_not_leaf',
+                'category_kind_mismatch', 'category_not_found'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;
@@ -598,17 +603,20 @@ class FinanceApi {
         string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
         string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
         string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor,
-        array $sourceEvidence = []): array {
+        array $sourceEvidence = [], ?int $categoryId = null): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalInvoice($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
-                    $sourceEvidence);
+                    $sourceEvidence, $categoryId);
         } catch (DomainException $e) {
+            // A mapped category that changed since the plan (now a parent, other kind or gone)
+            // is a conflict of the approved batch, like a changed number or origin.
             if (in_array($e->getMessage(), ['invoice_number_conflict',
-                'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
+                'origin_identity_conflict', 'invoice_concurrent_change', 'category_not_leaf',
+                'category_kind_mismatch', 'category_not_found'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;
@@ -844,6 +852,70 @@ class FinanceApi {
         }
         if ($documentKind === 'invoice' && ($contact['kind'] ?? null) === 'payee') {
             throw new DomainException('contact_not_customer');
+        }
+    }
+
+    /**
+     * Category of this space that may classify a document of the given kind:
+     * income categories classify sales invoices ('invoice'), expense
+     * categories classify bills ('bill'). A live classification needs an
+     * active category; the historical import path ($historical) also accepts
+     * an inactive one, which is never reactivated. A missing category, one of
+     * another space or of the other kind is rejected.
+     */
+    public function requireDocumentCategory(int $spaceId, string $moduleId, int $categoryId,
+        string $documentKind, bool $historical = false): void {
+        $this->requireModuleCapability($spaceId, $moduleId, 'categories.read');
+        $expected = match ($documentKind) {
+            'invoice' => 'income', 'bill' => 'expense',
+            default => throw new DomainException('invalid_invoice_kind'),
+        };
+        if ($this->db->inTransaction()) {
+            // The caller is about to store the reference: lock the row (same-value write) so a
+            // concurrent category delete waits for this transaction and then sees the reference.
+            $lock = $this->db->getQueryBuilder();
+            $lock->update('lf_categories')
+                ->set('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
+                ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lock->expr()->eq('id', $lock->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+            // Matched rows (Nextcloud enables MYSQL_ATTR_FOUND_ROWS): 0 means it was deleted meanwhile.
+            if ($lock->executeStatement() !== 1) {
+                throw new DomainException('category_not_found');
+            }
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'kind', 'active')->from('lf_categories')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+        // Inside a transaction read the latest committed rows (locking reads): on MySQL/MariaDB
+        // REPEATABLE READ a plain SELECT could reuse a snapshot taken before the lock above.
+        $locking = $this->db->inTransaction()
+            && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE;
+        if ($locking) {
+            $q->forUpdate();
+        }
+        $category = $q->executeQuery()->fetchAssociative();
+        if ($category === false || (!$historical && !(bool)$category['active'])) {
+            throw new DomainException('category_not_found');
+        }
+        if ($category['kind'] !== $expected) {
+            throw new DomainException('category_kind_mismatch');
+        }
+        // Only leaf categories classify documents natively (a parent only groups its children). A historical
+        // import keeps the source's category, a parent included, as it was.
+        if ($historical) {
+            return;
+        }
+        $children = $this->db->getQueryBuilder();
+        $children->select('id')->from('lf_categories')
+            ->where($children->expr()->eq('space_id', $children->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($children->expr()->eq('parent_id', $children->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        if ($locking) {
+            $children->forUpdate();
+        }
+        if ($children->executeQuery()->fetchOne() !== false) {
+            throw new DomainException('category_not_leaf');
         }
     }
 

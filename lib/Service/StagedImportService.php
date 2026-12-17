@@ -310,6 +310,8 @@ final class StagedImportService {
             [$groups, $blocked, $groupDiagnostics, $history] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts'], $run);
             foreach ($groups as $kind => $entries) {
                 if ($kind === 'contacts' || in_array($kind, ['bill_lines', 'invoice_lines'], true) || $entries === []) continue;
+                // A document's category chain is checked too: a category withheld on its own page for a duplicate
+                // destination key is rejected here as well, so the document is kept without it (never withheld).
                 foreach ($this->staging->mappingConflicts($spaceId, $captureId, $kind, $entries) as $conflict) {
                     $blocked[$kind][$conflict] = 'duplicate_destination_key';
                 }
@@ -362,7 +364,9 @@ final class StagedImportService {
         }
         $entry = $primary[0];
         $id = $entry['record']->id;
-        if (!isset($entry['record']->fields->layout) || $entry['record']->state !== 'active') {
+        // An archived category is imported inactive and still needs its ancestor chain.
+        $states = $resource === 'categories' ? ['active', 'archived'] : ['active'];
+        if (!isset($entry['record']->fields->layout) || !in_array($entry['record']->state, $states, true)) {
             return [$groups, $blocked, $diagnostics, $history];
         }
         $bytes = 0;
@@ -409,6 +413,38 @@ final class StagedImportService {
                     if ($ref->role === $partyRole && $ref->resource === 'contacts') $parties[] = $ref->id;
                 }
                 foreach ($this->lookupGroup($space, $capture, 'contacts', $parties) as $party) $add('contacts', $party);
+                // The document's category and its complete ancestor chain, so the reference validates; categories
+                // have their own earlier pages, so only their durable origin mappings are used, never re-created.
+                if (array_key_exists('categories', $coverage)) {
+                    $groups['categories'] = [];
+                    foreach ($entry['record']->references as $ref) {
+                        if ($ref->role !== 'category' || $ref->resource !== 'categories') continue;
+                        $categoryId = $ref->id;
+                        $walk = [];
+                        while ($categoryId !== null) {
+                            // A chain the categories page withholds (cycle, depth, ambiguous parent) only rejects
+                            // the category here: the document is kept without it, never withheld for it.
+                            $broken = isset($walk[$categoryId]) ? 'capture_mapping_parent_cycle'
+                                : (count($walk) >= 49 ? 'capture_mapping_parent_depth' : null);
+                            if ($broken !== null) {
+                                $blocked['categories'][$ref->id] = $broken;
+                                break;
+                            }
+                            $walk[$categoryId] = true;
+                            if (isset($seen['categories'][$categoryId])) break;
+                            $category = $this->staging->lookup($space, $capture, 'categories', [$categoryId])[$categoryId] ?? null;
+                            if ($category === null) throw new DomainException('capture_content_integrity');
+                            $add('categories', $category);
+                            $parents = array_values(array_filter($category['record']->references,
+                                static fn(object $r): bool => $r->resource === 'categories' && $r->role === 'parent_category'));
+                            if (count($parents) > 1) {
+                                $blocked['categories'][$ref->id] = 'capture_mapping_parent_ambiguous';
+                                break;
+                            }
+                            $categoryId = $parents[0]->id ?? null;
+                        }
+                    }
+                }
                 $taxIds = [];
                 $after = 0;
                 $inactive = 0;

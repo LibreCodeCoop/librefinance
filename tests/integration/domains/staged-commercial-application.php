@@ -111,12 +111,13 @@ $records['bills'] = [
         'observed' => ['document_number' => 'STAGED BILL', 'deleted_at' => '2026-04-01 08:30:00']] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney, 'deleted'),
     $record('bills', 'bill-good', ['number' => 'STAGED BILL'] + $evidenceBill + $docFields,
-        [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+        [$ref('contacts', 'supplier', 'supplier'), $ref('categories', 'child', 'category')], $docMoney),
     $record('bills', 'bill-paid', ['number' => 'STAGED BILL PAID', 'status' => 'paid', 'source_number' => 'Orig PAID/7',
         'order_reference' => 'po-unverified', 'order_reference_verified' => false] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '990')])),
+    // Its category is withheld on its own page (parent with a duplicate key): the bill is kept without it.
     $record('bills', 'bill-adjustment', ['number' => 'STAGED ADJUSTMENT'] + $docFields,
-        [$ref('contacts', 'supplier', 'supplier')],
+        [$ref('contacts', 'supplier', 'supplier'), $ref('categories', 'blocked-child', 'category')],
         [$money('total', '790'), $money('subtotal', '700'), $money('tax', '90'), $money('paid', '0')]),
     $record('bills', 'bill-bad-paid', ['number' => 'STAGED-BAD-PAID', 'status' => 'paid'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '989')])),
@@ -409,9 +410,27 @@ try {
                 static fn(array $d): bool => $d['detail'] === 'capture_mapping_child_unqualified'), 'recordId'))) === 2,
         'explicit incomplete document');
     $t->record('duplicate numbers and tax periods across the entire capture are not applied',
-        count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) >= 2
+        count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['resource'] === 'bills'
+            && $d['detail'] === 'duplicate_destination_key')) >= 2
         && count(array_filter($diagnostics['tax_rules'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) === 2,
         'global conflicts');
+    $q = $db->getQueryBuilder();
+    $q->select('number', 'category_id')->from('lfi_invoices')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->in('number', $q->createNamedParameter(['STAGED BILL', 'STAGED ADJUSTMENT'], IQueryBuilder::PARAM_STR_ARRAY)));
+    $docCategories = array_column($q->executeQuery()->fetchAllAssociative(), 'category_id', 'number');
+    $q = $db->getQueryBuilder();
+    $q->select('id')->from('lf_categories')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('code', $q->createNamedParameter('STAGED-CHILD')));
+    $childCategory = $q->executeQuery()->fetchOne();
+    $t->record('staged documents carry a mapped category and keep the document when its category was withheld',
+        count($docCategories) === 2 && $childCategory !== false
+        && (int)$docCategories['STAGED BILL'] === (int)$childCategory
+        && $docCategories['STAGED ADJUSTMENT'] === null
+        && in_array('bill-adjustment', array_column(array_filter($diagnostics['bills'],
+            static fn(array $d): bool => ($d['field'] ?? null) === 'category'), 'recordId'), true),
+        json_encode($docCategories, JSON_THROW_ON_ERROR));
     $q = $db->getQueryBuilder();
     $q->select('id', 'number', 'kind', 'status', 'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor')
         ->from('lfi_invoices')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
