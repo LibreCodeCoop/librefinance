@@ -310,6 +310,8 @@ final class StagedImportService {
             [$groups, $blocked, $groupDiagnostics, $history] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts'], $run);
             foreach ($groups as $kind => $entries) {
                 if ($kind === 'contacts' || in_array($kind, ['bill_lines', 'invoice_lines'], true) || $entries === []) continue;
+                // A document only references its category (mapped on the category pages): no new destination key.
+                if ($kind === 'categories' && $resource !== 'categories') continue;
                 foreach ($this->staging->mappingConflicts($spaceId, $captureId, $kind, $entries) as $conflict) {
                     $blocked[$kind][$conflict] = 'duplicate_destination_key';
                 }
@@ -409,6 +411,26 @@ final class StagedImportService {
                     if ($ref->role === $partyRole && $ref->resource === 'contacts') $parties[] = $ref->id;
                 }
                 foreach ($this->lookupGroup($space, $capture, 'contacts', $parties) as $party) $add('contacts', $party);
+                // The document's category and its complete ancestor chain, so the reference validates; categories
+                // have their own earlier pages, so only their durable origin mappings are used, never re-created.
+                if (array_key_exists('categories', $coverage)) {
+                    $groups['categories'] = [];
+                    foreach ($entry['record']->references as $ref) {
+                        if ($ref->role !== 'category' || $ref->resource !== 'categories') continue;
+                        $categoryId = $ref->id;
+                        $depth = 0;
+                        while ($categoryId !== null && !isset($seen['categories'][$categoryId])) {
+                            if (++$depth > 49) throw new DomainException('capture_mapping_parent_depth');
+                            $category = $this->staging->lookup($space, $capture, 'categories', [$categoryId])[$categoryId] ?? null;
+                            if ($category === null) throw new DomainException('capture_content_integrity');
+                            $add('categories', $category);
+                            $parents = array_values(array_filter($category['record']->references,
+                                static fn(object $r): bool => $r->resource === 'categories' && $r->role === 'parent_category'));
+                            if (count($parents) > 1) throw new DomainException('capture_mapping_parent_ambiguous');
+                            $categoryId = $parents[0]->id ?? null;
+                        }
+                    }
+                }
                 $taxIds = [];
                 $after = 0;
                 $inactive = 0;
