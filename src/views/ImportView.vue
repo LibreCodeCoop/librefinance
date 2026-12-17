@@ -630,12 +630,15 @@ async function stagedLoadPlan() {
   stagedBusy.value = true
   stagedError.value = ''
   stagedConfirmed.value = false
-  stagedResult.value = null
+  stagedPlan.value = null
   try {
     const data = await stagedEffectsPlan(activeId.value, {
       captureId: review.captureId, resource: review.resource, after: review.after, mappingHash: review.mappingHash,
     })
-    if (token === stagedGeneration) stagedPlan.value = data
+    if (token === stagedGeneration) {
+      stagedResult.value = null
+      stagedPlan.value = data
+    }
   } catch (cause) {
     if (token === stagedGeneration) stagedError.value = stagedMessage(cause)
   } finally {
