@@ -851,9 +851,22 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame([], self::sourceIds($mapped, 'bills'));
     }
 
+    public function testDraftAndCancelledBillsKeepTheirLifecycleStatus(): void {
+        foreach (['draft', 'cancelled'] as $status) {
+            $resources = self::company('co-a');
+            $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', ['status' => $status]);
+            [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertNotContains('bills/b1/status', self::codes($mapped, 'unqualified_field'), $status);
+            self::assertSame(['b1', 'b2'], self::sourceIds($mapped, 'bills'), $status);
+            $bills = json_decode($mapped['batches'][1]['json'], true)['bills'];
+            self::assertSame([$status, 'open'], array_column($bills, 'status'), $status);
+        }
+    }
+
     public function testUnrecognizedBillStatusIsWithheldWhileOpenStillMaps(): void {
         $resources = self::company('co-a');
-        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', ['status' => 'draft']);
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', ['status' => 'void']);
         [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
         $mapped = $this->build($manifest, $chunks, 'co-a');
         self::assertContains('bills/b1/status', self::codes($mapped, 'unqualified_field'));

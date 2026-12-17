@@ -1284,6 +1284,9 @@ final class ImportService {
                 : ($paid > 0 && $paid < $total ? [] : ['bill_payment_inconsistent']),
             'paid' => $paid === null ? ['bill_payment_evidence_missing']
                 : ($total > 0 && $paid === $total ? [] : ['bill_payment_inconsistent']),
+            // Kept as a native draft, or issued and cancelled natively: never with payment evidence.
+            'draft', 'cancelled' => $paid === null ? ['bill_payment_evidence_missing']
+                : ($total > 0 && $paid === 0 ? [] : ['bill_payment_inconsistent']),
             default => ['bill_status_unknown'],
         };
     }

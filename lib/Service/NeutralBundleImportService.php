@@ -44,7 +44,7 @@ final class NeutralBundleImportService {
     /** Largest scale BundleValidator accepts as verified transport evidence (inventory only). */
     private const MAX_DECLARED_SCALE = 9;
     /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
-    private const BILL_STATUSES = ['open', 'partial', 'paid'];
+    private const BILL_STATUSES = ['open', 'partial', 'paid', 'draft', 'cancelled'];
     private const MAX_DIAGNOSTICS = 2000;
     private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines',
         'invoices', 'invoice_lines', 'custom_field_definitions', 'custom_field_values'];
@@ -2635,6 +2635,7 @@ final class NeutralBundleImportService {
                 'open' => $paid === 0,
                 'partial' => $paid !== null && $paid > 0 && $paid < $total,
                 'paid' => $total > 0 && $paid !== null && $paid === $total,
+                'draft', 'cancelled' => $paid === 0,
                 default => false,
             };
             if (!$consistent) {
