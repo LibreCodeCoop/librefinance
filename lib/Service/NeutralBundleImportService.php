@@ -744,8 +744,9 @@ final class NeutralBundleImportService {
             $m = $amount($v);
             $out['movements'][] = ['sourceId' => (string)$id, 'accountSourceId' => (string)$ref($v, 'account'),
                 'type' => $v['direction'] === 'in' ? 'income' : 'expense', 'bookingDate' => $v['date'],
-                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description'],
-                'categorySourceId' => $cashCategory[(string)$id] ?? null];
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']]
+                // Present only when the source names one, so category-less effects keep their exact shape.
+                + (isset($cashCategory[(string)$id]) ? ['categorySourceId' => $cashCategory[(string)$id]] : []);
         }
         foreach ($good['transfer_legs'] ?? [] as $id => $v) {
             if ($v['direction'] !== 'out') {
