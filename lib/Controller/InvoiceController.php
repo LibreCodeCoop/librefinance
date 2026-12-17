@@ -48,7 +48,7 @@ final class InvoiceController extends Controller {
      * @param int $spaceId Workspace identifier
      * @param int $afterId Cursor: only documents with a greater identifier
      * @param string $kind Optional kind filter: invoice or bill; empty for all
-     * @param string $status Optional status filter: draft, issued, partially_paid, paid, cancelled or attention; empty for all
+     * @param string $status Optional status filter: draft, issued, partially_paid, paid, cancelled, attention or archived (history of documents deleted in the source system, listed only when requested); empty for all live documents
      * @param string $issueFrom Optional inclusive first issue date (YYYY-MM-DD)
      * @param string $issueThrough Optional inclusive last issue date (YYYY-MM-DD)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -208,7 +208,7 @@ final class InvoiceController extends Controller {
      * 401: Authentication required
      * 403: Capability invoice.manage or categories.read denied
      * 404: Workspace, document or category not found
-     * 409: invoice_concurrent_change for a stale revision
+     * 409: invoice_concurrent_change for a stale revision; invoice_archived for read-only archived history
      * 422: Invalid expectedVersion or category of the other kind
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -588,7 +588,7 @@ final class InvoiceController extends Controller {
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
                 'invoice_already_linked','origin_identity_conflict',
                 'invoice_has_dependents','invoice_dependency_unknown',
-                'invoice_not_cancellable','idempotency_conflict',
+                'invoice_not_cancellable','invoice_archived','idempotency_conflict',
                 'fiscal_period_closed','preview_changed','recurrence_stopped' => 409,
                 'authentication_required'=>401,
                 default=>422,

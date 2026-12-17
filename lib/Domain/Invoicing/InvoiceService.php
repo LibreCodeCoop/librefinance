@@ -20,6 +20,11 @@ final class InvoiceService {
     private const REMOVED='removed';
     /** Commercial cancellation of an issued unpaid document; never a fiscal cancellation. */
     private const CANCELLED='cancelled';
+    /**
+     * Imported history of a document deleted in the source system: never issued here, read-only, and
+     * kept apart from live data (no obligation, allocation, journal, bank or report effect).
+     */
+    public const ARCHIVED='archived';
     /** Audited reason of a document imported as cancelled in its source system. */
     public const HISTORICAL_CANCELLATION_REASON='Cancelled in the source system before import';
     public const REASON_MAX_LENGTH=500;
@@ -42,7 +47,7 @@ final class InvoiceService {
         if($kind!=='' && !in_array($kind,['invoice','bill'],true)){
             throw new DomainException('invalid_invoice_kind');
         }
-        if($status!=='' && !in_array($status,['draft','issued','partially_paid','paid','cancelled','attention'],true)){
+        if($status!=='' && !in_array($status,['draft','issued','partially_paid','paid','cancelled','attention',self::ARCHIVED],true)){
             throw new DomainException('invalid_invoice_status');
         }
         $validateDate = static function (string $date): void {
@@ -71,8 +76,12 @@ final class InvoiceService {
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
-        // Removed draft tombstones are never part of the active worklist.
+        // Removed draft tombstones are never part of the active worklist; archived source history is
+        // listed only when explicitly requested (status=archived), never with live documents.
         $q->andWhere($q->expr()->neq('i.status',$q->createNamedParameter(self::REMOVED)));
+        if($status!==self::ARCHIVED){
+            $q->andWhere($q->expr()->neq('i.status',$q->createNamedParameter(self::ARCHIVED)));
+        }
         // Filter before pagination, never after a page is loaded in Vue.
         if($kind!==''){
             $q->andWhere($q->expr()->eq('i.kind',$q->createNamedParameter($kind)));
@@ -261,8 +270,9 @@ final class InvoiceService {
             ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('currency', $q->createNamedParameter($currency)))
             ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-            // Removed draft tombstones are not duplicate candidates (same as list()).
-            ->andWhere($q->expr()->neq('status', $q->createNamedParameter(self::REMOVED)))
+            // Removed draft tombstones and archived source history are not duplicate candidates.
+            ->andWhere($q->expr()->notIn('status', $q->createNamedParameter([self::REMOVED, self::ARCHIVED],
+                IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere(count($matches) === 1 ? $matches[0] : $q->expr()->orX(...$matches));
         if ($knownDocumentId !== null) {
             $q->andWhere($q->expr()->neq('id', $q->createNamedParameter($knownDocumentId, IQueryBuilder::PARAM_INT)));
@@ -357,7 +367,7 @@ final class InvoiceService {
         // remaining payable balance is total - evidence - allocations.
         $historical=$this->historicalPaid($spaceId,$invoiceId);
         $cast['historical_paid_minor']=$historical;
-        $cast['remaining_minor']=$cast['status']===self::CANCELLED?0
+        $cast['remaining_minor']=in_array($cast['status'],[self::CANCELLED,self::ARCHIVED],true)?0
             :max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId),
@@ -574,11 +584,12 @@ final class InvoiceService {
      * Read-only original-document evidence of an imported document; null when the
      * document was not imported. Legacy rows read missing columns as null.
      *
-     * @return array{number:?string,notes:?string,orderReference:?string,status:string,reference:?string}|null
+     * @return array{number:?string,notes:?string,orderReference:?string,status:string,reference:?string,deletedAt:?string}|null
      */
     private function sourceEvidence(int $spaceId,int $invoiceId):?array {
         $q=$this->db->getQueryBuilder();
-        $q->select('source_status','source_reference','source_number','source_notes','source_order_reference')
+        $q->select('source_status','source_reference','source_number','source_notes','source_order_reference',
+            'source_deleted_at')
             ->from('lfi_bill_origins')
             ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
@@ -588,7 +599,8 @@ final class InvoiceService {
             'notes'=>$row['source_notes']!==null?(string)$row['source_notes']:null,
             'orderReference'=>$row['source_order_reference']!==null?(string)$row['source_order_reference']:null,
             'status'=>(string)$row['source_status'],
-            'reference'=>$row['source_reference']!==null?(string)$row['source_reference']:null];
+            'reference'=>$row['source_reference']!==null?(string)$row['source_reference']:null,
+            'deletedAt'=>$row['source_deleted_at']!==null?(string)$row['source_deleted_at']:null];
     }
 
     /**
@@ -1187,6 +1199,17 @@ final class InvoiceService {
             }
             $evidence[$key]=$value;
         }
+        // A document deleted in the source system is imported as archived history: same exact validation of
+        // lines, totals and source status/paid evidence, but never issued, cancelled or settled here.
+        $deletedAt=$sourceEvidence['deletedAt']??null;
+        if($deletedAt!==null){
+            $parsed=is_string($deletedAt)?\DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z',$deletedAt,
+                new \DateTimeZone('UTC')):false;
+            if(!$parsed||$parsed->format('Y-m-d\TH:i:s\Z')!==$deletedAt){
+                throw new DomainException('invalid_source_evidence');
+            }
+        }
+        $archived=$deletedAt!==null;
         $totalMinor=(int)$expected['totalMinor'];
         foreach($lines as $line){
             if(is_array($line) && array_key_exists('recordedWithholdings',$line)
@@ -1235,15 +1258,29 @@ final class InvoiceService {
                     ->andWhere($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
                     ->executeStatement();
             }
-            $outstanding=$unissued?0:$totalMinor-$paidMinor;
-            if($sourceStatus!=='draft'){
+            $outstanding=($unissued||$archived)?0:$totalMinor-$paidMinor;
+            if($archived){
+                // Straight from the import draft to read-only history: no issue (no obligation, no
+                // issued_at, no party snapshot), no cancellation and no paid state.
+                $current=$this->find($spaceId,$invoiceId);
+                $q=$this->db->getQueryBuilder();
+                $moved=$q->update('lfi_invoices')
+                    ->set('status',$q->createNamedParameter(self::ARCHIVED))
+                    ->set('version',$q->createNamedParameter((int)$current['version']+1,IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('status',$q->createNamedParameter('draft')))
+                    ->andWhere($q->expr()->eq('version',$q->createNamedParameter((int)$current['version'],IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
+                if($moved!==1){throw new DomainException('invoice_concurrent_change');}
+            }elseif($sourceStatus!=='draft'){
                 $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null,false);
             }
-            if($sourceStatus==='cancelled'){
+            if($sourceStatus==='cancelled' && !$archived){
                 $current=$this->find($spaceId,$invoiceId);
                 $this->cancel($spaceId,$invoiceId,(int)$current['version'],self::HISTORICAL_CANCELLATION_REASON);
             }
-            if($paidEvidence){
+            if($paidEvidence && !$archived){
                 // Evidence-only paid state: paid_minor stays 0 (no allocation exists);
                 // the historical evidence row below carries the full amount.
                 $current=$this->find($spaceId,$invoiceId);
@@ -1258,19 +1295,20 @@ final class InvoiceService {
                     ->executeStatement();
                 if($moved!==1){throw new DomainException('invoice_concurrent_change');}
             }
-            $obligationId=$sourceStatus==='draft'?null:$this->obligations->linkedObligationId($spaceId,$invoiceId);
-            if($obligationId===null && $sourceStatus!=='draft'){throw new DomainException('invoice_obligation_unlinked');}
+            $obligationId=($sourceStatus==='draft'||$archived)?null:$this->obligations->linkedObligationId($spaceId,$invoiceId);
+            if($obligationId===null && $sourceStatus!=='draft' && !$archived){throw new DomainException('invoice_obligation_unlinked');}
             $this->insert('lfi_bill_origins',[
                 'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'obligation_id'=>$obligationId,
                 'source_status'=>$sourceStatus,'source_reference'=>$sourceReference,
                 'source_number'=>$evidence['number'],'source_notes'=>$evidence['notes'],
                 'source_order_reference'=>$evidence['orderReference'],
                 'source_total_minor'=>$totalMinor,'source_paid_minor'=>$paidMinor,
-                'outstanding_minor'=>$outstanding,'created_by'=>$this->uid(),
+                'outstanding_minor'=>$outstanding,'source_deleted_at'=>$deletedAt,'created_by'=>$this->uid(),
                 'created_at'=>time(),
             ]);
-            $this->audit($spaceId,$invoiceId,$kind==='bill'
-                ?'invoice.historical_bill_imported':'invoice.historical_invoice_imported');
+            $this->audit($spaceId,$invoiceId,$archived
+                ?($kind==='bill'?'invoice.historical_bill_archived':'invoice.historical_invoice_archived')
+                :($kind==='bill'?'invoice.historical_bill_imported':'invoice.historical_invoice_imported'));
             $this->commitTransaction();
             return ['id'=>$invoiceId,'obligationId'=>$obligationId,'totalMinor'=>$totalMinor,
                 'paidEvidenceMinor'=>$paidMinor,'outstandingMinor'=>$outstanding];
@@ -1303,6 +1341,8 @@ final class InvoiceService {
             }
             $invoice=$this->find($spaceId,$invoiceId);
             if(!$invoice||$invoice['status']===self::REMOVED){throw new DomainException('invoice_not_found');}
+            // Archived source history is read-only: it keeps its imported classification.
+            if($invoice['status']===self::ARCHIVED){throw new DomainException('invoice_archived');}
             if((int)$invoice['version']!==$expectedVersion){throw new DomainException('invoice_concurrent_change');}
             if($kind!==null&&$kind!==(string)$invoice['kind']){throw new DomainException('invoice_concurrent_change');}
             $current=$invoice['category_id']!==null?(int)$invoice['category_id']:null;

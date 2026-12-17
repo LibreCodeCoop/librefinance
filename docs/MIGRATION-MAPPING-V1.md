@@ -207,6 +207,19 @@ the document (`invalid_rounding_adjustment`). The generated line is not a source
 record, so it is not counted in `bill_lines`/`invoice_lines` totals. Nothing is
 rounded silently.
 
+Archived history (bills and sales invoices): a document deleted in the source
+system is not live data, but its history is kept. It arrives with `state`
+`archived` (its lines too: a line whose state differs from its document's
+withholds the document, `line_state_mismatch`) and the exact UTC instant of the
+deletion in `source_deleted_at` (`YYYY-MM-DDTHH:MM:SSZ`; required for an archived
+document, refused on a live one). Lines, totals, tax and withholding evidence and
+the source status/paid matrix are validated exactly as for a live document. It is
+written as a native document with `status` `archived`: never issued, cancelled or
+settled here, so it has no obligation, allocation, journal, bank or report effect,
+it is listed only on request (`status=archived`) and it is read-only. A settlement
+naming it stays unresolved (`document_archived`). Live rows keep their exact
+previous shape and payload hash.
+
 ### Custom-field definitions and values (`customFieldDefinitions`, `customFieldValues`)
 
 Two OPTIONAL neutral layouts (`custom_field_definitions`, `custom_field_values`,

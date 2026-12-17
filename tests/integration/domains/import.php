@@ -3435,6 +3435,58 @@ $t->checkModule('identical draft and cancelled replay is a no-op', $a, $app, 'PO
 $t->check('lifecycle imports created no journal entry', $a, 'GET', $bwBase . '/journals', null, 200,
     static fn(array $v): bool => ($v['journals'] ?? null) === []);
 
+// A bill deleted in the source system is archived read-only history: exact lines and totals, its
+// source status and paid evidence, but no payable, journal, live listing or later mutation.
+$bwArchiveJson = json_encode($bwFixture(['bills' => [
+    $bwBill('gone', ['status' => 'paid', 'paidMinor' => 11000, 'sourceDeletedAt' => '2024-05-01T10:20:30Z']),
+    $bwBill('gonedraft', ['status' => 'draft', 'sourceDeletedAt' => '2024-05-02T00:00:00Z'])]]), JSON_THROW_ON_ERROR);
+$bwArchivePlan = $t->checkModule('archived bills plan as create candidates', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => $bwArchiveJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true && $v['counts']['create_candidate'] === 2);
+$bwArchivePreview = $t->checkModule('archived bill preview', $a, $app, 'POST',
+    $bwBase . '/preview', ['exportJson' => $bwArchiveJson], 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 2);
+$t->checkModule('confirmed archived bills are written', $a, $app, 'POST', $bwBase . '/import',
+    ['exportJson' => $bwArchiveJson, 'previewHash' => $bwArchivePreview['previewHash'],
+        'planHash' => $bwArchivePlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$t->check('archived history is not listed with live bills', $a, 'GET', $bwBase . '/invoices?kind=bill', null, 200,
+    static fn(array $v): bool => count(array_filter($v['invoices'], static fn(array $r): bool =>
+        str_starts_with((string)$r['number'], 'HB-GONE'))) === 0);
+$t->check('archived history is not in the attention list', $a, 'GET', $bwBase . '/invoices?status=attention', null, 200,
+    static fn(array $v): bool => count(array_filter($v['invoices'], static fn(array $r): bool =>
+        str_starts_with((string)$r['number'], 'HB-GONE'))) === 0);
+$bwArchived = [];
+foreach ($t->check('archived history is listed on request', $a, 'GET', $bwBase . '/invoices?kind=bill&status=archived',
+    null, 200, static fn(array $v): bool => count($v['invoices']) === 2
+        && array_unique(array_column($v['invoices'], 'status')) === ['archived'])['invoices'] ?? [] as $row) {
+    $bwArchived[strtoupper((string)$row['number'])] = $row;
+}
+$bwGoneId = (int)($bwArchived[strtoupper('HB-GONE-' . $tag)]['id'] ?? 0);
+$bwGone = $t->check('archived detail is read-only history with its deletion instant', $a, 'GET',
+    $bwBase . '/invoices/' . $bwGoneId, null, 200,
+    static fn(array $v): bool => $v['invoice']['status'] === 'archived'
+        && (int)$v['invoice']['total_minor'] === 11000 && (int)$v['invoice']['remaining_minor'] === 0
+        && $v['obligationId'] === null && count($v['lines']) === 1
+        && $v['sourceEvidence']['status'] === 'paid'
+        && $v['sourceEvidence']['deletedAt'] === '2024-05-01T10:20:30Z');
+$t->checkModule('archived bills created no payable', $a, 'librefinance_obligations',
+    'GET', $bwBase . '/obligations?kind=payable', null, 200,
+    static fn(array $v): bool => count($v['obligations']) === 3);
+$t->check('archived bills created no journal entry', $a, 'GET', $bwBase . '/journals', null, 200,
+    static fn(array $v): bool => ($v['journals'] ?? null) === []);
+$t->checkModule('archived history cannot be cancelled', $a, 'librefinance_invoicing', 'POST',
+    $bwBase . '/invoices/' . $bwGoneId . '/cancel',
+    ['expectedVersion' => (int)($bwGone['invoice']['version'] ?? 0), 'reason' => 'Synthetic'], 409);
+$t->checkModule('archived history cannot be reclassified', $a, 'librefinance_invoicing', 'PUT',
+    $bwBase . '/invoices/' . $bwGoneId . '/category',
+    ['expectedVersion' => (int)($bwGone['invoice']['version'] ?? 0), 'categoryId' => null], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_archived');
+$t->checkModule('identical archived replay is a no-op', $a, $app, 'POST', $bwBase . '/import',
+    ['exportJson' => $bwArchiveJson, 'previewHash' => $bwArchivePreview['previewHash'],
+        'planHash' => $bwArchivePlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
+
 // An active required bill custom field cannot be supplied by an export: a new
 // bill is blocked at preview, while an already mapped bill stays replayable.
 $t->check('define an active required bill custom field', $a, 'POST',
@@ -3450,8 +3502,8 @@ $t->checkModule('an already mapped bill stays replayable under the required fiel
     static fn(array $v): bool => ($v['ready'] ?? null) === true);
 $t->checkModule('coverage counts the mapped bills', $a, $app, 'GET',
     $bwBase . '/coverage?sourceCompanyId=' . $bwCo, null, 200,
-    static fn(array $v): bool => $v['kinds']['bill']['mapped'] === 4
-        && $v['kinds']['bill']['targetPresent'] === 4
+    static fn(array $v): bool => $v['kinds']['bill']['mapped'] === 6
+        && $v['kinds']['bill']['targetPresent'] === 6
         && in_array('paymentTransactions', $v['unsupportedSourceFields']['bill'], true));
 
 // Follow-up settlement through the native allocation path: the imported partial
