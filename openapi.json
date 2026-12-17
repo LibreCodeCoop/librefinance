@@ -7133,8 +7133,7 @@
                             "notes",
                             "orderReference",
                             "status",
-                            "reference",
-                            "deletedAt"
+                            "reference"
                         ],
                         "properties": {
                             "number": {
@@ -7157,8 +7156,7 @@
                                 "nullable": true
                             },
                             "deletedAt": {
-                                "type": "string",
-                                "nullable": true
+                                "type": "string"
                             }
                         }
                     },
@@ -33631,7 +33629,7 @@
                         }
                     },
                     "409": {
-                        "description": "invoice_concurrent_change for a stale revision",
+                        "description": "invoice_concurrent_change for a stale revision; invoice_archived for read-only archived history",
                         "content": {
                             "application/json": {
                                 "schema": {

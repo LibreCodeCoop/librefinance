@@ -587,7 +587,7 @@ final class InvoiceService {
      * Read-only original-document evidence of an imported document; null when the
      * document was not imported. Legacy rows read missing columns as null.
      *
-     * @return array{number:?string,notes:?string,orderReference:?string,status:string,reference:?string,deletedAt:?string}|null
+     * @return array{number:?string,notes:?string,orderReference:?string,status:string,reference:?string,deletedAt?:string}|null
      */
     private function sourceEvidence(int $spaceId,int $invoiceId):?array {
         $q=$this->db->getQueryBuilder();
@@ -598,12 +598,14 @@ final class InvoiceService {
             ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
         $row=$q->executeQuery()->fetchAssociative();
         if($row===false){return null;}
-        return ['number'=>$row['source_number']!==null?(string)$row['source_number']:null,
+        $evidence=['number'=>$row['source_number']!==null?(string)$row['source_number']:null,
             'notes'=>$row['source_notes']!==null?(string)$row['source_notes']:null,
             'orderReference'=>$row['source_order_reference']!==null?(string)$row['source_order_reference']:null,
             'status'=>(string)$row['source_status'],
-            'reference'=>$row['source_reference']!==null?(string)$row['source_reference']:null,
-            'deletedAt'=>$row['source_deleted_at']!==null?(string)$row['source_deleted_at']:null];
+            'reference'=>$row['source_reference']!==null?(string)$row['source_reference']:null];
+        // Only archived history carries its deletion instant; live evidence keeps its previous shape.
+        if($row['source_deleted_at']!==null){$evidence['deletedAt']=(string)$row['source_deleted_at'];}
+        return $evidence;
     }
 
     /**

@@ -2926,7 +2926,7 @@ namespace OCA\LibreFinance;
  *     allocations: list<LibreFinanceInvoiceAllocation>,
  *     obligationId: ?int,
  *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
- *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string, deletedAt: ?string},
+ *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string, deletedAt?: string},
  *     historicalPayments?: ?array{source: string, live: bool, totalMinor: int, payments: list<array{sourceId: string, bookingDate: string, direction: string, amountMinor: int, currency: string, scale: int, accountId: int}>},
  * }
  *
