@@ -3248,7 +3248,7 @@ $bwPartial = $bwBill('partial', ['status' => 'partial', 'totalMinor' => 20000,
         'unitPriceMinor' => 20000, 'discountMinor' => 0, 'taxRuleSourceIds' => []]]]);
 $bwReview = [
     $bwBill('paid', ['status' => 'paid', 'paidMinor' => 11000]),
-    $bwBill('unknown', ['status' => 'cancelled', 'paidMinor' => null]),
+    $bwBill('unknown', ['status' => 'void', 'paidMinor' => null]),
     $bwBill('noevidence', ['paidMinor' => null]),
     $bwBill('contradict', ['paidMinor' => 100]),
 ];
@@ -3440,6 +3440,60 @@ $t->checkModule('the partial bill is paid and keeps its historical evidence unch
         && (int)$v['invoice']['historical_paid_minor'] === 5000
         && (int)$v['invoice']['remaining_minor'] === 0);
 $bwRemaining('the settled open bill shows zero remaining', $bwOpenId, 0, 0);
+
+// A source draft stays a native draft with no payable; a source cancellation is issued and then
+// cancelled through the native flow, with an audited reason. Neither may carry payment evidence.
+$t->checkModule('draft or cancelled bills with payment evidence need review', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture(['bills' => [
+        $bwBill('draftpaid', ['status' => 'draft', 'paidMinor' => 100]),
+        $bwBill('cancelpaid', ['status' => 'cancelled', 'paidMinor' => 11000])]]), JSON_THROW_ON_ERROR)], 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false
+            && $by['draftpaid']['reasons'] === ['bill_payment_inconsistent']
+            && $by['cancelpaid']['reasons'] === ['bill_payment_inconsistent'];
+    });
+$bwLifeJson = json_encode($bwFixture(['bills' => [$bwBill('draft', ['status' => 'draft']),
+    $bwBill('voided', ['status' => 'cancelled'])]]), JSON_THROW_ON_ERROR);
+$bwLifePlan = $t->checkModule('draft and cancelled bills plan as create candidates', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => $bwLifeJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true && $v['counts']['create_candidate'] === 2);
+$bwLifePreview = $t->checkModule('draft and cancelled bill preview', $a, $app, 'POST',
+    $bwBase . '/preview', ['exportJson' => $bwLifeJson], 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 2);
+$t->checkModule('confirmed draft and cancelled bills are written', $a, $app, 'POST', $bwBase . '/import',
+    ['exportJson' => $bwLifeJson, 'previewHash' => $bwLifePreview['previewHash'],
+        'planHash' => $bwLifePlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$bwLife = [];
+foreach ($t->check('read the lifecycle bills', $a, 'GET', $bwBase . '/invoices?kind=bill', null, 200)['invoices'] as $row) {
+    $bwLife[(string)$row['number']] = $row;
+}
+$bwDraftRow = $bwLife['HB-DRAFT-' . $tag] ?? [];
+$bwVoidRow = $bwLife['HB-VOIDED-' . $tag] ?? [];
+$t->record('the source draft is a native draft and the cancellation a native cancelled bill',
+    ($bwDraftRow['status'] ?? null) === 'draft' && (int)($bwDraftRow['total_minor'] ?? 0) === 11000
+    && ($bwVoidRow['status'] ?? null) === 'cancelled' && (int)($bwVoidRow['total_minor'] ?? 0) === 11000
+    && (int)($bwVoidRow['paid_minor'] ?? -1) === 0,
+    'draft=' . ($bwDraftRow['status'] ?? 'missing') . ' cancelled=' . ($bwVoidRow['status'] ?? 'missing'));
+$t->checkModule('only the cancellation has a payable, and it is cancelled', $a, 'librefinance_obligations',
+    'GET', $bwBase . '/obligations?kind=payable', null, 200,
+    static fn(array $v): bool => count($v['obligations']) === 3
+        && count(array_filter($v['obligations'], static fn(array $r): bool =>
+            $r['status'] === 'cancelled' && (int)$r['amount_minor'] === 11000)) === 1);
+foreach (['draft' => (int)($bwDraftRow['id'] ?? 0), 'voided' => (int)($bwVoidRow['id'] ?? 0)] as $source => $id) {
+    $t->checkModule('the ' . $source . ' bill carries its verified origin identity', $a, 'librefinance_invoicing',
+        'GET', $bwBase . '/invoice-origin-identities?' . http_build_query(['sourceNamespace' => 'generic',
+            'sourceCompany' => $bwCo, 'resource' => 'bill', 'sourceRecordId' => $source]), null, 200,
+        static fn(array $v): bool => $v['status'] === 'verified' && $v['invoiceId'] === $id && $id > 0);
+}
+$t->checkModule('identical draft and cancelled replay is a no-op', $a, $app, 'POST', $bwBase . '/import',
+    ['exportJson' => $bwLifeJson, 'previewHash' => $bwLifePreview['previewHash'],
+        'planHash' => $bwLifePlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
+$t->check('lifecycle imports created no journal entry', $a, 'GET', $bwBase . '/journals', null, 200,
+    static fn(array $v): bool => count($v['journals'] ?? []) === 3);
 
 // Historical SALES invoices: the same evidence contract as bills, with a
 // customer and a receivable. Balances come only from the evidenced outstanding

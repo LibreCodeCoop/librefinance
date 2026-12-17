@@ -20,6 +20,8 @@ final class InvoiceService {
     private const REMOVED='removed';
     /** Commercial cancellation of an issued unpaid document; never a fiscal cancellation. */
     private const CANCELLED='cancelled';
+    /** Audited reason of a document imported as cancelled in its source system. */
+    public const HISTORICAL_CANCELLATION_REASON='Cancelled in the source system before import';
     public const REASON_MAX_LENGTH=500;
     /** Upper bound of source payments proven or read for one document. */
     public const HISTORICAL_PAYMENT_MAX_ROWS=100;
@@ -1193,7 +1195,14 @@ final class InvoiceService {
         // Historical paid documents with explicit full-payment evidence carry
         // zero outstanding without creating allocations, settlements or journals.
         $paidEvidence=$totalMinor>0 && $sourceStatus==='paid' && $paidMinor===$totalMinor;
-        if(!$paidEvidence && ($paidMinor<0 || $paidMinor>=$totalMinor
+        // A source draft stays a native draft (no issue, no obligation); a source cancellation is
+        // issued and then cancelled through the native flow. Neither may carry payment evidence.
+        $unissued=in_array($sourceStatus,['draft','cancelled'],true);
+        if($unissued){
+            if($paidMinor!==0 || $totalMinor<=0){
+                throw new DomainException('import_bill_status_review');
+            }
+        }elseif(!$paidEvidence && ($paidMinor<0 || $paidMinor>=$totalMinor
             || !in_array($sourceStatus,['open','partial'],true)
             || ($sourceStatus==='open')!==($paidMinor===0))){
             throw new DomainException('import_bill_status_review');
@@ -1211,8 +1220,14 @@ final class InvoiceService {
             $invoiceId=(int)$draft['id'];
             $this->origins->record($spaceId,$invoiceId,$sourceNamespace,$sourceCompany,
                 $kind,$sourceRecordId);
-            $outstanding=$totalMinor-$paidMinor;
-            $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null,false);
+            $outstanding=$unissued?0:$totalMinor-$paidMinor;
+            if($sourceStatus!=='draft'){
+                $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null,false);
+            }
+            if($sourceStatus==='cancelled'){
+                $current=$this->find($spaceId,$invoiceId);
+                $this->cancel($spaceId,$invoiceId,(int)$current['version'],self::HISTORICAL_CANCELLATION_REASON);
+            }
             if($paidEvidence){
                 // Evidence-only paid state: paid_minor stays 0 (no allocation exists);
                 // the historical evidence row below carries the full amount.
@@ -1228,8 +1243,8 @@ final class InvoiceService {
                     ->executeStatement();
                 if($moved!==1){throw new DomainException('invoice_concurrent_change');}
             }
-            $obligationId=$this->obligations->linkedObligationId($spaceId,$invoiceId);
-            if($obligationId===null){throw new DomainException('invoice_obligation_unlinked');}
+            $obligationId=$sourceStatus==='draft'?null:$this->obligations->linkedObligationId($spaceId,$invoiceId);
+            if($obligationId===null && $sourceStatus!=='draft'){throw new DomainException('invoice_obligation_unlinked');}
             $this->insert('lfi_bill_origins',[
                 'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'obligation_id'=>$obligationId,
                 'source_status'=>$sourceStatus,'source_reference'=>$sourceReference,

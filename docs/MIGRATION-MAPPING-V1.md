@@ -126,7 +126,12 @@ as historical evidence with no settlement row (status `partial`, remaining
 payable `total - paidMinor`); payable ageing therefore reports it as
  `evidence_unavailable` instead of a verified historical balance. A `paid` bill with
 explicit `paidMinor = total > 0` becomes a paid document and a settled payable
-by evidence only, with no outstanding balance and no settlement row. Unknown
+by evidence only, with no outstanding balance and no settlement row. A `draft`
+with explicit `paidMinor = 0` stays a native draft with no payable; a `cancelled`
+document with explicit `paidMinor = 0` is issued and then cancelled through the
+native cancellation (payable `cancelled`, audit reason "Cancelled in the source
+system before import"). Both keep the origin identity and `lfi_bill_origins`
+evidence (`outstanding_minor = 0`; no obligation for a draft). Unknown
 status, missing `paidMinor` and contradictory evidence are `unavailable` with
 `bill_status_unknown`,
 `bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
