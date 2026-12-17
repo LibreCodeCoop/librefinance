@@ -957,6 +957,8 @@ async function recordTransfer() {
     if (status && status < 500 && status !== 408 && status !== 429 && code !== 'account_reference_busy' && transferAttempt === attempt) {
       transferAttempt = null
       if (unresolvedTransfers.get(attempt.spaceId) === attempt) unresolvedTransfers.delete(attempt.spaceId)
+      // A definitive refusal resolves the attempt: the unknown-result warning no longer applies.
+      transferPending.value = false
     } else if (transferAttempt === attempt) {
       unresolvedTransfers.set(attempt.spaceId, attempt)
       transferPending.value = true
