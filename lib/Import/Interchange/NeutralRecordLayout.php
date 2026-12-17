@@ -34,6 +34,7 @@ final class NeutralRecordLayout {
     public const MAX_BILL_LINES = 20;
     public const MAX_SOURCE_ID = 80;
     public const RELATIONSHIPS = ['attachments'];
+    public const HISTORICAL_PAYMENT_LAYOUT = 'librefinance.neutral.historical_payment.v1';
 
     /**
      * Resources the normalized importer or the bill workflow cannot accept as a
@@ -79,7 +80,7 @@ final class NeutralRecordLayout {
                 'destination' => 'normalized contacts[]', 'states' => ['active', 'archived'],
                 'fields' => [
                     'name' => $text(true, 150),
-                    'contact_kind' => $enum(['customer', 'vendor', 'both']),
+                    'contact_kind' => $enum(['customer', 'vendor', 'both', 'payee']),
                     'email' => $text(false, 190, 'email'),
                     'tax_id' => $text(false, 40, '~^[A-Za-z0-9./-]+$~D'),
                     // Optional contact profile; validated again by ContactProfile::patch at import.
@@ -158,7 +159,7 @@ final class NeutralRecordLayout {
                     'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
                     'reference' => $text(false, 80),
                     // Original document evidence: exact text, never rewritten into `number`.
-                    'source_number' => $text(false, 80, 'no_control'),
+                    'source_number' => $text(false, 80, 'exact_no_control'),
                     'notes' => $text(false, 1000, 'no_control'),
                     'order_reference' => $text(false, 80, 'no_control'),
                     'order_reference_verified' => ['type' => 'bool', 'required' => false],
@@ -196,7 +197,7 @@ final class NeutralRecordLayout {
                     'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
                     'reference' => $text(false, 80),
                     // Original document evidence: exact text, never rewritten into `number`.
-                    'source_number' => $text(false, 80, 'no_control'),
+                    'source_number' => $text(false, 80, 'exact_no_control'),
                     'notes' => $text(false, 1000, 'no_control'),
                     'order_reference' => $text(false, 80, 'no_control'),
                     'order_reference_verified' => ['type' => 'bool', 'required' => false],
@@ -267,6 +268,21 @@ final class NeutralRecordLayout {
                 ],
                 'money' => ['amount' => $amount(true, false, true)],
                 'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
+            ],
+            // Derived, read-only source payment history of an imported document. Never a live
+            // posting: it is not a settlement or payment and must not be applied as one. Exactly
+            // one of the `bill` / `invoice` references is required (explicit group check in the
+            // validator); the direction must be out for a bill and in for a sales invoice.
+            'historical_payments' => [
+                'id' => self::HISTORICAL_PAYMENT_LAYOUT, 'kind' => 'settlement',
+                'destination' => 'read-only document payment history', 'states' => ['active'],
+                'fields' => ['origin_id' => $origin, 'date' => $date(true), 'direction' => $enum(['in', 'out'])],
+                'money' => ['amount' => $amount(true, false, true)],
+                'references' => [
+                    'account' => $ref('accounts', 'reference', 1, 1),
+                    'bill' => $ref('bills', 'reference', 0, 1),
+                    'invoice' => $ref('invoices', 'reference', 0, 1),
+                ],
             ],
             'reconciliations' => [
                 'id' => 'librefinance.neutral.reconciliation.v1', 'kind' => 'bank_evidence',

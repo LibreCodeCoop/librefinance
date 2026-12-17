@@ -14,7 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, previewImportSource } from '../services/api.js'
+import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, previewImportSource, stagedEffectsApply, stagedEffectsPlan, stagedEffectsReview } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -557,6 +557,126 @@ function neutralBundleChanged() {
   resetNeutral()
   neutralWorkspace.value = ''
 }
+// Staged capture effects: one retained capture, one resource and one cursor page at a time.
+// Retained captures are not listed here (listing needs audit.read), so the operator enters a known
+// capture identifier. The server recomputes every hash; changing the capture, resource, cursor or
+// workspace discards the review, the plan and the confirmation. Nothing is applied automatically.
+const stagedCaptureId = ref('')
+const stagedResource = ref('movements')
+const stagedAfter = ref(0)
+const stagedReview = ref(null)
+const stagedPlan = ref(null)
+const stagedConfirmed = ref(false)
+const stagedResult = ref(null)
+const stagedError = ref('')
+const stagedBusy = ref(false)
+let stagedGeneration = 0
+const stagedCaptureValid = computed(() => /^[a-f0-9]{32}$/.test(stagedCaptureId.value.trim()))
+onBeforeUnmount(() => { ++stagedGeneration })
+function resetStaged({ keepCursor = false } = {}) {
+  ++stagedGeneration
+  stagedReview.value = null
+  stagedPlan.value = null
+  stagedConfirmed.value = false
+  stagedResult.value = null
+  stagedError.value = ''
+  stagedBusy.value = false
+  if (!keepCursor) stagedAfter.value = 0
+}
+watch([stagedCaptureId, stagedResource], () => resetStaged())
+watch(activeId, () => { stagedCaptureId.value = ''; resetStaged() })
+watch(stagedConfirmed, () => { stagedError.value = '' })
+function stagedMessage(cause) {
+  const code = cause?.response?.data?.error
+  const known = {
+    capture_not_found: t('librefinance', 'No capture with this identifier was found in this workspace for your account.'),
+    capture_retention_required: t('librefinance', 'The capture must be retained before its effects can be applied. Nothing was applied.'),
+    import_mapping_stale: t('librefinance', 'The capture, mapping or destination changed. The confirmation was cleared; review again.'),
+    source_binding_required: t('librefinance', 'Confirm the source instance of this company before applying its staged effects.'),
+    source_binding_conflict: t('librefinance', 'Another source instance is confirmed for this company. Nothing was applied.'),
+    capture_mapping_resource_unsupported: t('librefinance', 'Only movements and transfer legs can be reviewed here.'),
+    capture_mapping_resource_unavailable: t('librefinance', 'This capture does not declare the selected resource.'),
+    import_confirmation_required: t('librefinance', 'Confirm the reviewed effects before applying.'),
+    permission_denied: t('librefinance', 'Your account lacks the import permission needed for this step.'),
+  }
+  return known[code] || financeError(cause)
+}
+async function stagedLoadReview(after = 0) {
+  if (!stagedCaptureValid.value || stagedBusy.value) return
+  const token = ++stagedGeneration
+  stagedReview.value = null
+  stagedPlan.value = null
+  stagedConfirmed.value = false
+  stagedResult.value = null
+  stagedError.value = ''
+  stagedBusy.value = true
+  try {
+    const data = await stagedEffectsReview(activeId.value, {
+      captureId: stagedCaptureId.value.trim(), resource: stagedResource.value, after,
+    })
+    if (token !== stagedGeneration) return
+    stagedAfter.value = after
+    stagedReview.value = data
+  } catch (cause) {
+    if (token === stagedGeneration) stagedError.value = stagedMessage(cause)
+  } finally {
+    if (token === stagedGeneration) stagedBusy.value = false
+  }
+}
+async function stagedLoadPlan() {
+  const review = stagedReview.value
+  if (!review || stagedBusy.value) return
+  const token = ++stagedGeneration
+  stagedBusy.value = true
+  stagedError.value = ''
+  stagedConfirmed.value = false
+  stagedResult.value = null
+  try {
+    const data = await stagedEffectsPlan(activeId.value, {
+      captureId: review.captureId, resource: review.resource, after: review.after, mappingHash: review.mappingHash,
+    })
+    if (token === stagedGeneration) stagedPlan.value = data
+  } catch (cause) {
+    if (token === stagedGeneration) stagedError.value = stagedMessage(cause)
+  } finally {
+    if (token === stagedGeneration) stagedBusy.value = false
+  }
+}
+async function stagedRun() {
+  const review = stagedReview.value
+  const planned = stagedPlan.value
+  if (!review || !planned?.plan?.ready || !stagedConfirmed.value || stagedBusy.value) return
+  const token = ++stagedGeneration
+  stagedBusy.value = true
+  stagedError.value = ''
+  try {
+    const data = await stagedEffectsApply(activeId.value, {
+      captureId: review.captureId, resource: review.resource, after: review.after,
+      mappingHash: review.mappingHash, effectsHash: planned.plan.effectsHash,
+    })
+    if (token === stagedGeneration) {
+      stagedResult.value = data
+      stagedConfirmed.value = false
+    }
+  } catch (cause) {
+    if (token === stagedGeneration) {
+      stagedConfirmed.value = false
+      stagedError.value = stagedMessage(cause)
+      if (cause?.response?.data?.error === 'import_mapping_stale') {
+        stagedReview.value = null
+        stagedPlan.value = null
+      }
+    }
+  } finally {
+    if (token === stagedGeneration) stagedBusy.value = false
+  }
+}
+const stagedUnresolvedApplied = computed(() => {
+  const result = stagedResult.value?.result
+  if (!result) return []
+  return ['movements', 'transfers'].flatMap(kind =>
+    (result[kind]?.unresolved || []).map(item => ({ kind, sourceId: item.sourceId, reason: item.reason })))
+})
 async function neutralInspect() {
   if (!neutralBundle.value.trim() || neutralBusy.value) return
   resetNeutral()
@@ -1019,6 +1139,118 @@ function neutralStateLabel(state) {
           {{ t('librefinance', 'Some effects stayed unresolved because their destination account, bill or bank entry is missing. Import or map the targets, then plan and apply again.') }}
           <ul>
             <li v-for="item in effectsUnresolved" :key="item.kind + ':' + item.sourceId">
+              {{ item.kind }} {{ item.sourceId }}: {{ item.reason }}
+            </li>
+          </ul>
+        </NcNoteCard>
+      </div>
+    </section>
+    <section class="lf-surface" data-testid="lf-staged-effects" aria-labelledby="lf-staged-effects-title">
+      <div class="lf-section-heading">
+        <div><h2 id="lf-staged-effects-title">{{ t('librefinance', 'Staged capture effects') }}</h2>
+          <p>{{ t('librefinance', 'Review, plan and apply the movements and transfer legs of a retained capture, one page at a time. Applying stores pending bank evidence only: no journal entry is posted, no payment is made and nothing is settled or reconciled. Nothing is applied automatically.') }}</p></div>
+        <span class="lf-state">{{ t('librefinance', 'Retained capture') }}</span>
+      </div>
+      <NcNoteCard v-if="stagedError" type="error" role="alert" data-testid="lf-staged-error">{{stagedError}}</NcNoteCard>
+      <div class="lf-import-actions">
+        <NcTextField v-model="stagedCaptureId" :disabled="stagedBusy" data-testid="lf-staged-capture"
+          :label="t('librefinance', 'Capture identifier (32 hexadecimal characters)')" />
+        <label class="lf-field">
+          <span>{{ t('librefinance', 'Resource') }}</span>
+          <select v-model="stagedResource" class="lf-select" :disabled="stagedBusy" data-testid="lf-staged-resource">
+            <option value="movements">{{ t('librefinance', 'Movements') }}</option>
+            <option value="transfer_legs">{{ t('librefinance', 'Transfer legs') }}</option>
+          </select>
+        </label>
+      </div>
+      <p v-if="stagedCaptureId.trim() && !stagedCaptureValid" class="lf-muted" data-testid="lf-staged-capture-invalid">
+        {{ t('librefinance', 'The capture identifier must have 32 lowercase hexadecimal characters.') }}
+      </p>
+      <p class="lf-muted">{{ t('librefinance', 'Retained captures are not listed here; enter the identifier of a capture already retained for this workspace.') }}</p>
+      <div class="lf-form-actions">
+        <NcButton variant="secondary" data-testid="lf-staged-review"
+          :disabled="stagedBusy || !stagedCaptureValid" @click="stagedLoadReview(0)">
+          {{ t('librefinance', 'Review first page') }}
+        </NcButton>
+      </div>
+      <div v-if="stagedReview" role="region" :aria-label="t('librefinance', 'Staged effects review')" data-testid="lf-staged-review-result">
+        <p class="lf-muted" data-testid="lf-staged-cursor">
+          {{ t('librefinance', 'Capture {capture} · resource {resource} · cursor {after} · next cursor {next}', {
+            capture: stagedReview.captureId, resource: stagedReview.resource, after: stagedReview.after,
+            next: stagedReview.nextAfter === null ? t('librefinance', 'none (last page)') : stagedReview.nextAfter }, { escape: false, sanitize: false }) }}
+        </p>
+        <p class="lf-muted" data-testid="lf-staged-counts">
+          {{ t('librefinance', '{verified} verified, {mapped} mapped, {withheld} withheld; {movements} movements, {transfers} transfers and {unresolved} unresolved records planned.', {
+            verified: stagedReview.verified, mapped: stagedReview.mapped, withheld: stagedReview.withheld,
+            movements: stagedReview.counts.movements, transfers: stagedReview.counts.transfers,
+            unresolved: stagedReview.counts.unresolved }) }}
+        </p>
+        <NcNoteCard type="info" data-testid="lf-staged-evidence-note">
+          {{ t('librefinance', 'These are stored pending bank evidence from the capture, not postings. The ledger changes only through the separate journal flows. The capture is not attested complete by the source.') }}
+        </NcNoteCard>
+        <ul v-if="stagedReview.effects.unresolved.length" class="lf-muted" data-testid="lf-staged-unresolved">
+          <li v-for="item in stagedReview.effects.unresolved" :key="item.resource + ':' + item.recordId">
+            <span class="lf-code">{{item.recordId}}</span> — {{item.reasons.join(', ')}}
+          </li>
+        </ul>
+        <ul v-if="stagedReview.diagnostics.length" class="lf-muted" data-testid="lf-staged-diagnostics">
+          <li v-for="(item, index) in stagedReview.diagnostics" :key="index">
+            {{item.code}} · {{item.resource}}<span v-if="item.recordId"> · {{item.recordId}}</span><span v-if="item.detail"> — {{item.detail}}</span>
+          </li>
+        </ul>
+        <table v-if="stagedReview.effects.movements.length" class="lf-table" data-testid="lf-staged-movements">
+          <thead><tr><th>{{ t('librefinance', 'Source id') }}</th><th>{{ t('librefinance', 'Account') }}</th><th>{{ t('librefinance', 'Date') }}</th><th>{{ t('librefinance', 'Amount (minor units)') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="row in stagedReview.effects.movements" :key="row.sourceId">
+              <td class="lf-code">{{row.sourceId}}</td><td>{{row.accountSourceId}}</td><td>{{row.bookingDate}}</td><td>{{row.type}} {{row.amountMinor}} {{row.currency}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <table v-if="stagedReview.effects.transfers.length" class="lf-table" data-testid="lf-staged-transfers">
+          <thead><tr><th>{{ t('librefinance', 'Source id') }}</th><th>{{ t('librefinance', 'From account') }}</th><th>{{ t('librefinance', 'To account') }}</th><th>{{ t('librefinance', 'Amount (minor units)') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="row in stagedReview.effects.transfers" :key="row.sourceId">
+              <td class="lf-code">{{row.sourceId}}</td><td>{{row.fromAccountSourceId}}</td><td>{{row.toAccountSourceId}}</td><td>{{row.amountMinor}} {{row.currency}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="lf-form-actions">
+          <NcButton variant="secondary" data-testid="lf-staged-plan"
+            :disabled="stagedBusy || (stagedReview.counts.movements + stagedReview.counts.transfers) === 0" @click="stagedLoadPlan">
+            {{ t('librefinance', 'Plan this page') }}
+          </NcButton>
+          <NcButton data-testid="lf-staged-next"
+            :disabled="stagedBusy || stagedReview.nextAfter === null" @click="stagedLoadReview(stagedReview.nextAfter)">
+            {{ t('librefinance', 'Review next page') }}
+          </NcButton>
+        </div>
+        <div v-if="stagedPlan" data-testid="lf-staged-plan-result">
+          <p class="lf-muted">
+            {{ t('librefinance', 'Plan ready: {movements} movements and {transfers} transfers; {unresolved} unresolved records are not applied.', {
+              movements: stagedPlan.plan.movements, transfers: stagedPlan.plan.transfers, unresolved: stagedPlan.plan.unresolved }) }}
+          </p>
+          <NcCheckboxRadioSwitch v-if="!stagedResult" v-model="stagedConfirmed" type="checkbox" :disabled="stagedBusy">
+            {{ t('librefinance', 'I confirm this capture, resource and page. Unresolved records are preserved and not applied, only pending bank evidence is stored, and a replay never repeats an effect.') }}
+          </NcCheckboxRadioSwitch>
+          <div v-if="!stagedResult" class="lf-form-actions">
+            <NcButton variant="primary" data-testid="lf-staged-apply"
+              :disabled="stagedBusy || !stagedConfirmed || !stagedPlan.plan.ready" @click="stagedRun">
+              {{ t('librefinance', 'Apply confirmed page') }}
+            </NcButton>
+          </div>
+        </div>
+        <NcNoteCard v-if="stagedResult" type="success" role="status" data-testid="lf-staged-done">
+          {{ t('librefinance', 'Page applied: {created} pending bank evidence entries stored, {replayed} already present. No journal entry was posted.', {
+            created: stagedResult.result.movements.created + stagedResult.result.transfers.created,
+            replayed: stagedResult.result.movements.skipped + stagedResult.result.transfers.skipped }) }}
+          <span v-if="!stagedResult.complete" data-testid="lf-staged-incomplete">
+            {{ t('librefinance', 'The page is not complete: withheld or unresolved records remain.') }}
+          </span>
+        </NcNoteCard>
+        <NcNoteCard v-if="stagedResult && stagedUnresolvedApplied.length > 0" type="warning" role="status" data-testid="lf-staged-applied-unresolved">
+          {{ t('librefinance', 'Some effects stayed unresolved at application time. Import or map the targets, then review, plan and apply again.') }}
+          <ul>
+            <li v-for="item in stagedUnresolvedApplied" :key="item.kind + ':' + item.sourceId">
               {{ item.kind }} {{ item.sourceId }}: {{ item.reason }}
             </li>
           </ul>

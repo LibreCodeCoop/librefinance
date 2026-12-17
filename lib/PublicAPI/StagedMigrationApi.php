@@ -98,4 +98,24 @@ final class StagedMigrationApi {
         string $mappingHash, string $planHash, bool $confirmed): array {
         return $this->imports->apply($spaceId, $captureId, $resource, $after, $mappingHash, $planHash, $confirmed);
     }
+
+    /**
+     * Staged financial effects: resources `movements` and `transfer_legs` only. The same
+     * capabilities, source binding and retention gates as the entity pages; settlements,
+     * payments and reconciliations are not available here.
+     */
+    public function effectsReview(int $spaceId, string $captureId, string $resource, int $after = 0): array {
+        return $this->imports->effectsReview($spaceId, $captureId, $resource, $after);
+    }
+
+    public function effectsPlan(int $spaceId, string $captureId, string $resource, int $after,
+        string $mappingHash): array {
+        return $this->imports->effectsPlan($spaceId, $captureId, $resource, $after, $mappingHash);
+    }
+
+    public function effectsApply(int $spaceId, string $captureId, string $resource, int $after,
+        string $mappingHash, string $effectsHash, bool $confirmed): array {
+        return $this->imports->effectsApply($spaceId, $captureId, $resource, $after, $mappingHash,
+            $effectsHash, $confirmed);
+    }
 }

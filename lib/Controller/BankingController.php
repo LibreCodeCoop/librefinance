@@ -33,6 +33,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankSyncStatus from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankSyncRun from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransactionList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankTransfer from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransferList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportResult from ResponseDefinitions
@@ -112,6 +113,49 @@ final class BankingController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/transfers')]
     public function transfers(int $spaceId, int $afterId = 0): JSONResponse {
         return $this->respond(fn() => $this->transfers->listForSpace($spaceId, $afterId));
+    }
+
+    /**
+     * Record a confirmed internal transfer between two liquid accounts (local record only, no bank initiation)
+     *
+     * Posts one balanced journal (destination debited, source credited) and a distinct transfer
+     * record with an audit row, atomically. It never moves money at a bank, creates no statement
+     * leg and does not reconcile anything: the transfer stays posted_unreconciled. An exact retry
+     * with the same idempotencyKey returns the original event (replayed=true); a different payload
+     * under the same key is a conflict. Mixed currencies are not supported.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param mixed $fromAccountId Source liquid account identifier
+     * @psalm-param int $fromAccountId
+     * @param mixed $toAccountId Destination liquid account identifier
+     * @psalm-param int $toAccountId
+     * @param mixed $bookingDate Effective date (YYYY-MM-DD)
+     * @psalm-param string $bookingDate
+     * @param mixed $amountMinor Positive exact amount in minor units of the shared account currency (integers only)
+     * @psalm-param int $amountMinor
+     * @param mixed $description Description (1-255 characters, no control characters, no surrounding space)
+     * @psalm-param string $description
+     * @param mixed $idempotencyKey Client key (12-64 characters of A-Z a-z 0-9 _ . : -) that makes retries safe
+     * @psalm-param string $idempotencyKey
+     * @param mixed $confirmed Must be the boolean true: explicit operator confirmation
+     * @psalm-param bool $confirmed
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankTransfer, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Transfer recorded (or an exact retry replayed; see replayed)
+     * 401: Authentication required
+     * 403: Capability bank.manage, bank.use or ledger.post denied, or module disabled
+     * 404: Workspace or liquid account not found
+     * 409: Idempotency key reused with a different payload, closed fiscal period or account busy
+     * 422: Missing confirmation, invalid key, account, amount, date or description, or unsupported/mixed currency
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transfers')]
+    public function recordTransfer(int $spaceId, mixed $fromAccountId = null, mixed $toAccountId = null,
+        mixed $bookingDate = null, mixed $amountMinor = null, mixed $description = null,
+        mixed $idempotencyKey = null, mixed $confirmed = null): JSONResponse {
+        return $this->respond(fn() => $this->transfers->recordNative($spaceId, $fromAccountId,
+            $toAccountId, $bookingDate, $amountMinor, $description, $idempotencyKey, $confirmed), 201);
     }
 
     /**
@@ -527,7 +571,7 @@ final class BankingController extends Controller {
                 'bank_import_conflict', 'bank_import_preview_changed', 'journal_already_matched', 'bank_transaction_matched',
                 'journal_already_claimed', 'journal_not_available',
                 'not_matched', 'journal_claim_owner_mismatch',
-                'account_reference_busy', 'fiscal_period_closed',
+                'account_reference_busy', 'fiscal_period_closed', 'idempotency_conflict',
                 'connection_duplicate_active', 'connection_version_conflict',
                 'connection_state_conflict', 'sync_lease_held', 'sync_lease_stale',
                 'sync_connection_inactive', 'sync_evidence_conflict' => 409,

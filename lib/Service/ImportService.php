@@ -609,6 +609,89 @@ final class ImportService {
             $cutoff, $limit, 0, $binding, $stage);
     }
 
+    /**
+     * Resolve the exact destination document and accounts of a verified staged
+     * source-payment history group. Read-only. Document and accounts are found
+     * only through lfm_records of the same source system, company and verified
+     * instance (kind bill/salesInvoice/account); a missing, legacy (NULL
+     * instance) or foreign mapping fails closed. Account currency and native
+     * currency precision must equal each row; nothing is guessed. With
+     * $documentRequired false only the accounts are resolved (pre-flight before
+     * the document exists).
+     *
+     * @param array{system:string,companyId:string,instanceId:string} $source
+     * @param list<array<string,mixed>> $rows rows carrying accountSourceId
+     * @return array{invoiceId:int,rows:list<array<string,mixed>>}
+     */
+    public function stagedHistoryTargets(int $spaceId, array $source, string $docKind,
+        string $docSourceId, array $rows, bool $documentRequired): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if (!in_array($docKind, ['bill', 'salesInvoice'], true) || $rows === []
+            || !self::identifier($docSourceId, 128)) {
+            throw new DomainException('historical_payment_invalid');
+        }
+        $batch = ['source' => ['system' => $source['system'], 'companyId' => $source['companyId']]];
+        $lookup = function (string $kind, array $ids) use ($spaceId, $source, $batch): array {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'target_id', 'source_instance_id')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter($kind)))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            $found = [];
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $found[$row['source_record_id']] = $row;
+            }
+            $this->assertOriginsProven($spaceId, $batch, [$found], $source['instanceId']);
+            return $found;
+        };
+        $accountIds = array_values(array_unique(array_column($rows, 'accountSourceId')));
+        $accounts = $lookup('account', $accountIds);
+        if (count($accounts) !== count($accountIds)) {
+            throw new DomainException('historical_payment_account_unmapped');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'currency')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('id', $q->createNamedParameter(
+                array_values(array_map(static fn(array $a): int => (int)$a['target_id'], $accounts)),
+                IQueryBuilder::PARAM_INT_ARRAY)));
+        $currencies = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $currencies[(int)$row['id']] = (string)$row['currency'];
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            $accountId = (int)$accounts[$row['accountSourceId']]['target_id'];
+            $precision = \OCA\LibreFinance\Domain\Currency\CurrencyMetadata::readMetadata(
+                (string)$row['currency'])['currencyPrecision'];
+            if (($currencies[$accountId] ?? null) !== $row['currency'] || $precision === null
+                || $precision !== $row['scale']) {
+                throw new DomainException('historical_payment_currency_mismatch');
+            }
+            unset($row['accountSourceId']);
+            $out[] = $row + ['accountId' => $accountId];
+        }
+        $invoiceId = 0;
+        if ($documentRequired) {
+            $document = $lookup($docKind, [$docSourceId])[$docSourceId] ?? null;
+            if ($document === null) {
+                throw new DomainException('historical_payment_document_unmapped');
+            }
+            $invoiceId = (int)$document['target_id'];
+            $q = $this->db->getQueryBuilder();
+            $q->select('kind')->from('lfi_invoices')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
+            if ($q->executeQuery()->fetchOne() !== ($docKind === 'bill' ? 'bill' : 'invoice')) {
+                throw new DomainException('historical_payment_document_unmapped');
+            }
+        }
+        return ['invoiceId' => $invoiceId, 'rows' => $out];
+    }
+
     /** @return array<string,mixed> */
     private function applyInternal(int $spaceId, string $exportJson, string $previewHash,
         bool $confirmed, string $planHash, int $destinationCompanyId, string $cutoff,
@@ -711,7 +794,7 @@ final class ImportService {
                 }
                 $target = $this->finance->importContact($spaceId, self::MODULE,
                     $row['name'], $row['kind'], $row['email'], $row['taxId'],
-                    $row['profile'] ?? []);
+                    $row['profile'] ?? [], ($row['active'] ?? true) !== false);
                 $this->record($spaceId, $batch, 'contact', $row, (int)$target['id']);
                 ++$created;
             }
@@ -927,7 +1010,7 @@ final class ImportService {
                 } elseif ($kind === 'contact') {
                     $target = $this->finance->importContact($spaceId, self::MODULE,
                         $row['name'], $row['kind'], $row['email'], $row['taxId'],
-                        $row['profile'] ?? []);
+                        $row['profile'] ?? [], ($row['active'] ?? true) !== false);
                     $id = (int)$target['id'];
                 } elseif ($kind === 'item') {
                     $id = $this->createItemRow($spaceId, $row);
@@ -1705,12 +1788,14 @@ final class ImportService {
         $codes = [];
         foreach ($contacts as $row) {
             if (!is_array($row) || array_is_list($row)
-                || !self::onlyKeys($row, ['sourceId', 'name', 'kind', 'email', 'taxId',
+                || !self::onlyKeys($row, ['sourceId', 'name', 'kind', 'email', 'taxId', 'active',
                     ...ContactProfile::keys()])
+                // Only an explicit false (archived) is meaningful; true is the default.
+                || (array_key_exists('active', $row) && !is_bool($row['active']))
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !is_string($row['name'] ?? null)
                 || trim($row['name']) === '' || mb_strlen(trim($row['name'])) > 150
-                || !in_array($row['kind'] ?? null, ['customer', 'vendor', 'both'], true)) {
+                || !in_array($row['kind'] ?? null, ['customer', 'vendor', 'both', 'payee'], true)) {
                 throw new DomainException('invalid_import_contact');
             }
             $id = $row['sourceId'];
@@ -1735,6 +1820,8 @@ final class ImportService {
                 'kind' => $row['kind'], 'email' => $email, 'taxId' => $taxId,
                 // Present only with data, so legacy batches keep their replay hash.
                 ...($profile === [] ? [] : ['profile' => $profile]),
+                // Present only when archived, so legacy batches keep their replay hash.
+                ...(($row['active'] ?? true) === false ? ['active' => false] : []),
             ];
         }
         foreach ($categories as $row) {
@@ -2914,9 +3001,10 @@ final class ImportService {
                 ->where($supplierQ->expr()->eq('space_id',
                     $supplierQ->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($supplierQ->expr()->in('id', $supplierQ->createNamedParameter(
-                    $supplierTargets, IQueryBuilder::PARAM_INT_ARRAY)))
-                ->andWhere($supplierQ->expr()->eq('active',
-                    $supplierQ->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+                    $supplierTargets, IQueryBuilder::PARAM_INT_ARRAY)));
+            // Historical documents verify the party in THIS workspace whether
+            // it is active or archived (never reactivated); live drafts keep
+            // requiring an active contact in InvoiceService.
             foreach ($supplierQ->executeQuery()->fetchAllAssociative() as $live) {
                 $liveSuppliers[(int)$live['id']] = true;
             }
@@ -3071,7 +3159,8 @@ final class ImportService {
                 }
                 ++$counts[$status];
                 $records[] = ['kind' => $kind, 'sourceId' => $sourceId, 'status' => $status,
-                    ...($kind === 'contact' && isset($row['profile']) ? ['profile' => $row['profile']] : [])];
+                    ...($kind === 'contact' && isset($row['profile']) ? ['profile' => $row['profile']] : []),
+                    ...($kind === 'contact' && ($row['active'] ?? true) === false ? ['active' => false] : [])];
             }
         }
 

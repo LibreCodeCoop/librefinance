@@ -158,6 +158,8 @@ async function onCashPaid(result) {
 const chosenObligationId=ref(null)
 const chosenCancellation=ref(null)
 const chosenSourceEvidence=ref(null)
+// Read-only dated source-payment history (never a live payment or allocation).
+const chosenHistoricalPayments=ref([])
 const chosenLines=ref([])
 const allocated=ref(false)
 const form=ref({
@@ -243,6 +245,7 @@ function closeDetails(open) {
   chosenObligationId.value=null
   chosenCancellation.value=null
   chosenSourceEvidence.value=null
+  chosenHistoricalPayments.value=[]
   chosenLines.value=[]
   allocated.value=false
 }
@@ -389,6 +392,9 @@ async function showInvoice(id, refresh=false) {
       chosenLines.value=response.lines||[]
       chosenCancellation.value=response.cancellation||null
       chosenSourceEvidence.value=invoiceSourceEvidence(response)
+      chosenHistoricalPayments.value=Array.isArray(response?.historicalPayments?.payments)
+        ?response.historicalPayments.payments.filter(p=>p&&typeof p.sourceId==='string'
+          &&typeof p.bookingDate==='string'&&Number.isSafeInteger(p.amountMinor)):[]
       allocation.value={bankAccountId:0,journalId:0,
         amount:w.amountInput(Number(response.invoice.remaining_minor
           ??(Number(response.invoice.total_minor)-Number(response.invoice.paid_minor))), response.invoice)}
@@ -1114,6 +1120,16 @@ function openLinkedObligation() {
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
         </p>
+        <section v-if="chosenHistoricalPayments.length" class="lf-muted" data-testid="invoice-historical-payments">
+          <h4>{{ t('librefinance', 'Source payment history (imported)') }}</h4>
+          <p>{{ t('librefinance', 'Dated payments recorded in the original system. This is read-only history: it is not a payment made here, and it does not change the outstanding amount or any balance.') }}</p>
+          <ul>
+            <li v-for="p in chosenHistoricalPayments" :key="p.sourceId" data-testid="invoice-historical-payment">
+              {{p.bookingDate}} — {{p.direction==='out'?t('librefinance', 'Disbursement'):t('librefinance', 'Receipt')}}:
+              {{money(p.amountMinor, chosen)}}
+            </li>
+          </ul>
+        </section>
         <InvoicePartySnapshot :invoice-id="Number(chosen.id)" :status="String(chosen.status)"
           :key="'party-' + activeId + ':' + chosen.id + ':' + chosen.status" />
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />

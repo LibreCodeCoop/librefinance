@@ -31,6 +31,7 @@ import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, chan
   listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
+import { parseContextMoney } from '../money.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
 const navigate=inject('lfNavigate')
@@ -798,8 +799,135 @@ async function synchronizeConnection(connection) {
 }
 watch(connections,()=>{loadSyncStatuses()})
 watch(activeId,()=>{connectionProvider.value='';connectionAccount.value=0;loadConnections()})
+// A transfer draft belongs to one workspace: switching discards it and its retry key (stale context).
+watch(activeId,()=>{
+  if (transferBusy.value) return
+  transferDialog.value=false
+  transferAttempt=null
+})
+// Native manual transfer: a LOCAL record of an internal transfer that already happened (or that
+// the operator confirms). It never instructs, initiates or contacts a bank and reconciles nothing.
+const transferDialog=ref(false)
+const transferFrom=ref(0)
+const transferTo=ref(0)
+const transferDate=ref('')
+const transferAmount=ref('')
+const transferDescription=ref('')
+const transferConfirmed=ref(false)
+const transferError=ref('')
+const transferBusy=ref(false)
+// One key per immutable attempt: kept after an unknown outcome so an unchanged retry replays,
+// renewed after a definitive answer or any edited field.
+let transferAttempt=null
+const canRecordTransfer=computed(()=>Number(activeId.value) > 0
+  && Number(w.space.value?.id) === Number(activeId.value)
+  && writable.value && banks.value.length > 1)
+const transferFromAccount=computed(()=>banks.value.find(a=>a.id===Number(transferFrom.value)))
+const transferToAccount=computed(()=>banks.value.find(a=>a.id===Number(transferTo.value)))
+const transferAmountMinor=computed(()=>{
+  if (!transferFromAccount.value || !transferToAccount.value) return null
+  try {
+    return parseContextMoney(transferAmount.value, w.space.value,
+      [transferFromAccount.value, transferToAccount.value])
+  } catch { return null }
+})
+const transferProblem=computed(()=>{
+  if (!transferFromAccount.value || !transferToAccount.value) return ''
+  if (transferFromAccount.value.id === transferToAccount.value.id) {
+    return t('librefinance', 'Choose two different accounts.')
+  }
+  if (transferFromAccount.value.currency !== transferToAccount.value.currency
+    || transferFromAccount.value.currency !== w.space.value?.currency) {
+    return t('librefinance', 'Transfers between different currencies are not supported.')
+  }
+  if (transferAmount.value.trim() !== '' && transferAmountMinor.value === null) {
+    return t('librefinance', 'Enter a valid amount with up to two decimal places.')
+  }
+  return ''
+})
+const transferReady=computed(()=>Boolean(transferFromAccount.value && transferToAccount.value
+  && transferProblem.value === '' && transferAmountMinor.value !== null
+  && /^\d{4}-\d{2}-\d{2}$/.test(transferDate.value)
+  && transferDescription.value.trim() !== '' && transferDescription.value.trim().length <= 255
+  && transferConfirmed.value))
+function newTransferKey() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  return 'xfer:' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+function todayIso() {
+  const d = new Date()
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+}
+function openTransferDialog() {
+  if (!canRecordTransfer.value) return
+  transferFrom.value = 0
+  transferTo.value = 0
+  transferDate.value = todayIso()
+  transferAmount.value = ''
+  transferDescription.value = ''
+  transferConfirmed.value = false
+  transferError.value = ''
+  transferAttempt = null
+  transferDialog.value = true
+}
+function closeTransferDialog() {
+  if (transferBusy.value) return
+  transferDialog.value = false
+}
+const transferErrors = {
+  confirmation_required: t('librefinance', 'Confirm the transfer to record it.'),
+  invalid_transfer: t('librefinance', 'Choose two different liquid accounts.'),
+  invalid_amount: t('librefinance', 'Enter a valid positive amount.'),
+  invalid_date: t('librefinance', 'Enter a valid date.'),
+  invalid_memo: t('librefinance', 'Enter a description of up to 255 characters.'),
+  bank_account_not_found: t('librefinance', 'An account is not an active bank or cash account of this workspace.'),
+  transfer_currency_mismatch: t('librefinance', 'Transfers between different currencies are not supported.'),
+  transfer_currency_unsupported: t('librefinance', 'Only transfers in the workspace currency are supported.'),
+  fiscal_period_closed: t('librefinance', 'The fiscal period of this date is closed. Choose another date.'),
+  idempotency_conflict: t('librefinance', 'This attempt conflicts with an earlier one. Close the dialog and try again.'),
+  account_reference_busy: t('librefinance', 'An account is busy. Try again in a moment; nothing was duplicated.'),
+  permission_denied: t('librefinance', 'You do not have permission to record transfers.'),
+}
+async function recordTransfer() {
+  if (transferBusy.value || !transferReady.value) return
+  transferBusy.value = true
+  transferError.value = ''
+  const payload = {
+    fromAccountId: Number(transferFrom.value), toAccountId: Number(transferTo.value),
+    bookingDate: transferDate.value, amountMinor: transferAmountMinor.value,
+    description: transferDescription.value.trim(), confirmed: true,
+  }
+  const fingerprint = JSON.stringify([Number(activeId.value), payload])
+  if (!transferAttempt || transferAttempt.fingerprint !== fingerprint) {
+    transferAttempt = { fingerprint, key: newTransferKey() }
+  }
+  const attempt = transferAttempt
+  try {
+    const result = await financeApi('librefinance_banking', activeId.value, '/transfers', 'POST',
+      { ...payload, idempotencyKey: attempt.key })
+    if (transferAttempt === attempt) transferAttempt = null
+    transferDialog.value = false
+    success.value = result.replayed
+      ? t('librefinance', 'This transfer was already recorded. Nothing was duplicated.')
+      : t('librefinance', 'Transfer recorded in the ledger. It stays unreconciled until a statement movement is linked. No bank was contacted.')
+    await load()
+  } catch (e) {
+    const status = e?.response?.status
+    // A definitive answer (4xx other than a transient 409 busy/429) renews the key; an unknown outcome keeps it.
+    const code = e?.response?.data?.error
+    if (status && status < 500 && status !== 408 && status !== 429 && code !== 'account_reference_busy' && transferAttempt === attempt) {
+      transferAttempt = null
+    }
+    transferError.value = transferErrors[code]
+      || (status ? financeError(e) : t('librefinance', 'The result is unknown. Press confirm again to retry safely: the same attempt is never recorded twice.'))
+  } finally { transferBusy.value = false }
+}
+const transferSections = computed(() => [
+  { key: 'native', rows: orderedTransfers.value.filter(item => item.origin === 'native') },
+  { key: 'imported', rows: orderedTransfers.value.filter(item => item.origin !== 'native') },
+].filter(section => section.rows.length))
 // The embedded toolbar uses the same resolved authority as this dialog.
-defineExpose({ canImport, openImportDialog })
+defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog })
 onMounted(() => { load(); loadConnections() })
 onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
 </script>
@@ -826,6 +954,11 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
       <summary>{{ t('librefinance', 'How does reconciliation work?') }}</summary>
       <p>{{ t('librefinance', 'Imported movements do not change the ledger balance until they are reconciled. 1. Import a CSV or OFX statement for review. 2. Find a pending movement. 3. Link it to a journal entry with the same account and amount. Review both sides of historical transfers. Real-time bank synchronization is not supported here.') }}</p>
     </details>
+    <div v-if="canRecordTransfer" class="lf-form-actions">
+      <NcButton id="lf-record-transfer-open" variant="secondary" :disabled="busy || transferBusy" @click="openTransferDialog">
+        {{ t('librefinance', 'Record transfer') }}
+      </NcButton>
+    </div>
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
     <NcNoteCard v-if="success" type="success" role="status">{{success}}</NcNoteCard>
     <section class="lf-surface">
@@ -1020,32 +1153,41 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           </tr></tbody>
         </table>
       </div>
-      <details v-if="transfers.length" class="lf-finance-explanation lf-transfer-history">
-        <summary>{{ t('librefinance', 'Transfers between accounts ({count})', { count: transferCursor ? transfers.length + '+' : transfers.length }, { escape: false, sanitize: false }) }}</summary>
-        <p class="lf-muted">{{ t('librefinance', 'Review both sides in the statements. Transfers between your own accounts do not represent income or expenses.') }}</p>
-        <div class="lf-table-scroll"><table class="lf-data-table">
-          <thead><tr>
-            <th v-for="col in [
-              {key:'booking_date',label:t('librefinance', 'Date')}, {key:'fromAccountId',label:t('librefinance', 'Source account')},
-              {key:'toAccountId',label:t('librefinance', 'Destination account')}, {key:'amount_minor',label:t('librefinance', 'Amount')}]"
-              :key="col.key" :class="{'lf-numeric':col.key==='amount_minor'}"
-              :aria-sort="transferSort.ariaSort(col.key)">
-              <LfSortableHeader :label="col.label" :column="col.key"
-                :active-column="transferSort.column.value" :direction="transferSort.direction.value"
-                scope="loaded" @sort="transferSort.sort" />
-            </th><th>{{ t('librefinance', 'Status') }}</th>
-          </tr></thead>
-          <tbody><tr v-for="item in orderedTransfers" :key="item.id">
-            <td><time :datetime="item.bookingDate">{{ formatLedgerDate(item.bookingDate) }}</time></td><td>{{bankName(item.fromAccountId)}}</td>
-            <td>{{bankName(item.toAccountId)}}</td>
-            <td class="lf-numeric">{{money(item.amountMinor, item)}}</td>
-            <td><span class="lf-state lf-state-warning">{{ t('librefinance', 'Awaiting review') }}</span></td>
-          </tr></tbody>
-        </table></div>
+      <div v-if="transfers.length" class="lf-transfer-history">
+        <details v-for="section in transferSections" :key="section.key"
+          :id="'lf-transfers-' + section.key" :data-transfer-origin="section.key"
+          class="lf-finance-explanation" :open="section.key === 'native' || undefined">
+          <summary v-if="section.key === 'native'">{{ t('librefinance', 'Recorded transfers, posted and not reconciled ({count})', { count: transferCursor ? section.rows.length + '+' : section.rows.length }, { escape: false, sanitize: false }) }}</summary>
+          <summary v-else>{{ t('librefinance', 'Imported historical transfers awaiting review ({count})', { count: transferCursor ? section.rows.length + '+' : section.rows.length }, { escape: false, sanitize: false }) }}</summary>
+          <p v-if="section.key === 'native'" class="lf-muted">{{ t('librefinance', 'These transfers were recorded here and posted to the ledger as one balanced entry. They are not reconciled: no statement movement is linked. No bank was contacted.') }}</p>
+          <p v-else class="lf-muted">{{ t('librefinance', 'Review both sides in the statements. Transfers between your own accounts do not represent income or expenses.') }}</p>
+          <div class="lf-table-scroll"><table class="lf-data-table">
+            <caption class="lf-visually-hidden">{{ section.key === 'native' ? t('librefinance', 'Recorded transfers') : t('librefinance', 'Imported historical transfers') }}</caption>
+            <thead><tr>
+              <th v-for="col in [
+                {key:'booking_date',label:t('librefinance', 'Date')}, {key:'fromAccountId',label:t('librefinance', 'Source account')},
+                {key:'toAccountId',label:t('librefinance', 'Destination account')}, {key:'amount_minor',label:t('librefinance', 'Amount')}]"
+                :key="col.key" :class="{'lf-numeric':col.key==='amount_minor'}"
+                :aria-sort="transferSort.ariaSort(col.key)">
+                <LfSortableHeader :label="col.label" :column="col.key"
+                  :active-column="transferSort.column.value" :direction="transferSort.direction.value"
+                  scope="loaded" @sort="transferSort.sort" />
+              </th><th>{{ t('librefinance', 'Status') }}</th>
+            </tr></thead>
+            <tbody><tr v-for="item in section.rows" :key="item.id" :data-transfer-status="item.status">
+              <td><time :datetime="item.bookingDate">{{ formatLedgerDate(item.bookingDate) }}</time></td><td>{{bankName(item.fromAccountId)}}</td>
+              <td>{{bankName(item.toAccountId)}}</td>
+              <td class="lf-numeric">{{money(item.amountMinor, item)}}</td>
+              <td v-if="section.key === 'native'"><span class="lf-state lf-state-info">{{ t('librefinance', 'Posted, not reconciled') }}</span>
+                <small v-if="item.journalId" class="lf-muted"> · {{ t('librefinance', 'Entry #{id}', { id: item.journalId }, { escape: false, sanitize: false }) }}</small></td>
+              <td v-else><span class="lf-state lf-state-warning">{{ t('librefinance', 'Awaiting review') }}</span></td>
+            </tr></tbody>
+          </table></div>
+        </details>
         <NcButton v-if="transferCursor" :disabled="busy" @click="moreTransfers">
           {{ t('librefinance', 'Load more transfers') }}
         </NcButton>
-      </details>
+      </div>
       <p v-if="localSort.column.value && next" class="lf-muted">
         {{ t('librefinance', 'Sorting applies only to loaded movements.') }}</p>
       <div v-if="next" class="lf-table-footer">
@@ -1147,6 +1289,45 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           <NcButton v-if="importPreview?.ready" variant="primary" type="button"
             :disabled="busy || !canConfirmImport" @click="importStatement">
             {{ t('librefinance', 'Confirm import') }}
+          </NcButton>
+        </div>
+      </form>
+    </NcDialog>
+    <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="transferDialog"
+      :name="t('librefinance', 'Record transfer')" @update:open="!$event && closeTransferDialog()">
+      <form id="lf-transfer-form" class="lf-dialog-form" @submit.prevent="recordTransfer">
+        <p>{{ t('librefinance', 'Record a transfer between two of your own accounts that has already happened. This only writes a balanced ledger entry here: no bank is contacted, no money is moved and nothing is marked as reconciled.') }}</p>
+        <NcNoteCard v-if="transferError" type="error" role="alert">{{ transferError }}</NcNoteCard>
+        <LfSelect id="lf-transfer-from" v-model="transferFrom" :label="t('librefinance', 'Source account')"
+          :options="[{value:0,label:t('librefinance', 'Select an account')},...importChoices]" :disabled="transferBusy" />
+        <LfSelect id="lf-transfer-to" v-model="transferTo" :label="t('librefinance', 'Destination account')"
+          :options="[{value:0,label:t('librefinance', 'Select an account')},...importChoices]" :disabled="transferBusy" />
+        <LfDateField id="lf-transfer-date" v-model="transferDate" :label="t('librefinance', 'Date')" />
+        <NcTextField id="lf-transfer-amount" v-model="transferAmount" inputmode="decimal"
+          :label="t('librefinance', 'Amount')" :error="Boolean(transferProblem)"
+          :helper-text="transferProblem || t('librefinance', 'Exact amount, for example 150.00')" :disabled="transferBusy" />
+        <NcTextField id="lf-transfer-description" v-model="transferDescription" maxlength="255"
+          :label="t('librefinance', 'Description')" :disabled="transferBusy" />
+        <div id="lf-transfer-preview" class="lf-dialog-summary" role="status" aria-live="polite">
+          <template v-if="transferFromAccount && transferToAccount && transferAmountMinor !== null && !transferProblem">
+            <strong>{{ t('librefinance', 'Preview') }}</strong>
+            <p>{{ t('librefinance', 'From {from} to {to}: {amount} on {date}', {
+              from: transferFromAccount.name, to: transferToAccount.name,
+              amount: money(transferAmountMinor, transferFromAccount), date: formatLedgerDate(transferDate),
+            }, { escape: false, sanitize: false }) }}</p>
+            <p class="lf-muted">{{ t('librefinance', '{to} will be debited and {from} credited by the same amount.', {
+              from: transferFromAccount.name, to: transferToAccount.name,
+            }, { escape: false, sanitize: false }) }}</p>
+          </template>
+          <p v-else class="lf-muted">{{ t('librefinance', 'Choose both accounts and enter an amount to preview the transfer.') }}</p>
+        </div>
+        <NcCheckboxRadioSwitch id="lf-transfer-confirm" v-model="transferConfirmed" :disabled="transferBusy">
+          {{ t('librefinance', 'I confirm this transfer already happened and should be recorded in the ledger.') }}
+        </NcCheckboxRadioSwitch>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" type="button" :disabled="transferBusy" @click="closeTransferDialog">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton id="lf-transfer-submit" variant="primary" type="submit" :disabled="transferBusy || !transferReady">
+            {{ transferBusy ? t('librefinance', 'Recording…') : t('librefinance', 'Confirm and record') }}
           </NcButton>
         </div>
       </form>

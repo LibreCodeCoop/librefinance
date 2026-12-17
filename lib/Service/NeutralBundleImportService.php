@@ -1157,6 +1157,128 @@ final class NeutralBundleImportService {
     }
 
     /**
+     * Staged financial effects of one bounded page of the sealed store: standalone movements
+     * and same-currency transfer pairs only. The reader supplies the verified page, the
+     * referenced accounts and the counterpart legs; qualification is the core layout validator.
+     * A leg whose counterpart is absent, blocked or conflicting is withheld as a whole group.
+     *
+     * @param array<string,list<array<string,mixed>>> $groups accounts/movements/transfer_legs entries
+     * @param list<string> $primaryIds source identities of the page
+     * @param array<string,array<string,string>> $blocked reason by resource and source identity
+     * @return array{mapped:int,effects:array<string,mixed>,diagnostics:list<array<string,mixed>>}
+     */
+    public function mapStagedEffects(array $groups, string $resource, array $primaryIds, array $blocked,
+        string $system, string $workspaceId): array {
+        if (!in_array($resource, ['movements', 'transfer_legs'], true) || !array_is_list($primaryIds)
+            || count($primaryIds) > self::MAX_RECORDS) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $records = [];
+        $coverage = [];
+        $diag = [];
+        $total = 0;
+        foreach ($groups as $kind => $entries) {
+            if (!in_array($kind, ['accounts', 'movements', 'transfer_legs'], true) || !array_is_list($entries)) {
+                throw new DomainException('invalid_capture_scope');
+            }
+            $total += count($entries);
+            if ($total > 250) {
+                throw new DomainException('invalid_capture_scope');
+            }
+            $coverage[] = ['resource' => $kind, 'status' => $entries === [] ? 'empty' : 'complete',
+                'state' => $entries === [] ? 'verified_empty' : 'mapped'];
+            $seen = [];
+            foreach ($entries as $entry) {
+                $record = json_decode(self::encode($entry['record']), true, 32, JSON_THROW_ON_ERROR);
+                $id = (string)$record['id'];
+                if (isset($seen[$id])) {
+                    throw new DomainException('capture_content_integrity');
+                }
+                $seen[$id] = true;
+                if (!isset($record['fields']['layout'])) {
+                    $diag[] = self::diagnostic('layout_unqualified', $kind, $id, 'layout_missing', null);
+                    continue;
+                }
+                if (isset($blocked[$kind][$id])) {
+                    $diag[] = self::diagnostic('capture_mapping_conflict', $kind, $id, null, $blocked[$kind][$id]);
+                    continue;
+                }
+                $records[] = $record + ['workspaceId' => $workspaceId, 'resource' => $kind,
+                    'sha256' => $entry['sha256']];
+            }
+        }
+        $fx = $this->mapEffects(['verifiedRecords' => $records], $workspaceId, $coverage, $diag);
+        $primary = array_flip($primaryIds);
+        $effects = ['format' => self::EFFECTS_FORMAT, 'movements' => [], 'transfers' => [], 'settlements' => [],
+            'reconciliations' => [], 'unresolved' => [], 'controls' => [], 'transferLegs' => []];
+        $mapped = [];
+        if ($resource === 'movements') {
+            foreach ($fx['movements'] ?? [] as $row) {
+                if (isset($primary[$row['sourceId']])) {
+                    $effects['movements'][] = $row;
+                    $mapped[$row['sourceId']] = true;
+                }
+            }
+        } else {
+            foreach ($fx['transfers'] ?? [] as $row) {
+                $in = $fx['transferLegs'][$row['sourceId']] ?? null;
+                $outHit = isset($primary[$row['sourceId']]);
+                $inHit = $in !== null && isset($primary[$in]);
+                if (!$outHit && !$inHit) {
+                    continue;
+                }
+                $effects['transfers'][] = $row;
+                $effects['transferLegs'][$row['sourceId']] = $in;
+                $mapped[$row['sourceId']] = $outHit ? true : ($mapped[$row['sourceId']] ?? false);
+                if ($inHit) {
+                    $mapped[$in] = true;
+                }
+            }
+        }
+        $unresolved = [];
+        foreach ($fx['unresolved'] ?? [] as $item) {
+            if ($item['resource'] === $resource && isset($primary[$item['recordId']])) {
+                $unresolved[$item['recordId']] = $item;
+            }
+        }
+        foreach ($primaryIds as $id) {
+            if (!isset($mapped[$id]) && !isset($unresolved[$id])) {
+                $unresolved[$id] = ['resource' => $resource, 'recordId' => $id, 'reasons' => ['effect_unmapped']];
+            }
+        }
+        ksort($unresolved, SORT_STRING);
+        $effects['unresolved'] = array_values($unresolved);
+        foreach (['movements', 'transfers'] as $section) {
+            usort($effects[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
+        }
+        ksort($effects['transferLegs'], SORT_STRING);
+        return ['mapped' => count(array_intersect_key($mapped, $primary)), 'effects' => $effects,
+            'diagnostics' => $diag];
+    }
+
+    /**
+     * Confirmed apply of one staged effects page through the same runner as effectsApply
+     * (movements, then paired transfers); settlements and reconciliations are never part of it.
+     * One transaction: any failure rolls back every effect of the page.
+     *
+     * @param array<string,mixed> $effects Output of mapStagedEffects, recomputed by the caller
+     * @return array<string,mixed>
+     */
+    public function stagedEffectsApply(int $spaceId, array $effects, string $system, string $workspaceId,
+        string $instanceId, string $mappingHash, string $effectsHash): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if ($effects['movements'] === [] && $effects['transfers'] === []) {
+            throw new DomainException('no_financial_effects');
+        }
+        if ($effects['settlements'] !== [] || $effects['reconciliations'] !== []) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $m = ['system' => $system, 'workspaceId' => $workspaceId, 'instanceId' => $instanceId,
+            'mappingHash' => $mappingHash];
+        return $this->atomically(fn (): array => $this->runEffects($spaceId, $m, $effects, $effectsHash));
+    }
+
+    /**
      * All-or-nothing wrapper: commits on success; on any failure rolls back explicitly
      * (only while a transaction is open) and rethrows the original error.
      *
@@ -1726,7 +1848,8 @@ final class NeutralBundleImportService {
             foreach ($byResource[$resource] ?? [] as $id => $record) {
                 $id = (string)$id;
                 $d = self::reporter($diag, $resource, $id);
-                if (!self::eligible($record, $d)) {
+                // Only a contact may be historical-only (archived); deleted stays withheld.
+                if (!self::eligible($record, $d, $resource === 'contacts')) {
                     continue;
                 }
                 $row = match ($resource) {
@@ -1792,7 +1915,11 @@ final class NeutralBundleImportService {
             unset($out['taxRules'][$id]);
             $diag[] = self::diagnostic('duplicate_destination_key', 'tax_rules', (string)$id, 'code', 'tax_period_overlap');
         }
-        $out['categories'] = $this->orderCategories($out['categories'], $diag);
+        $knownCategories = [];
+        foreach (array_keys($byResource['categories'] ?? []) as $knownId) {
+            $knownCategories[(string)$knownId] = true;
+        }
+        $out['categories'] = $this->orderCategories($out['categories'], $diag, $knownCategories);
         $out['accounts'] = array_values($out['accounts']);
         $out['contacts'] = array_values($out['contacts']);
         $out['items'] = array_values($out['items']);
@@ -2050,7 +2177,7 @@ final class NeutralBundleImportService {
      * @param list<array<string,mixed>> $diag
      * @return list<array<string,mixed>>
      */
-    private function orderCategories(array $rows, array &$diag): array {
+    private function orderCategories(array $rows, array &$diag, array $known = []): array {
         $children = [];
         $queue = [];
         $reason = [];
@@ -2061,6 +2188,9 @@ final class NeutralBundleImportService {
             }
             if (!isset($rows[$parent])) {
                 $queue[] = $id;
+                // A parent present in the source but not mapped (invalid native key, unsupported
+                // kind, ambiguous) is distinguished from one absent from the source.
+                $reason[$id] = isset($known[$parent]) ? 'parent_present_but_not_mapped' : 'parent_absent_from_source';
             } else {
                 $children[$parent][] = $id;
                 if ($rows[$parent]['kind'] !== $row['kind']) {
@@ -2823,9 +2953,12 @@ final class NeutralBundleImportService {
             $bad('name');
         }
         $kind = $o['kind'] ?? null;
-        if (!in_array($kind, ['customer', 'vendor', 'both'], true)) {
+        if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
             $bad('kind');
         }
+        // The true inactive state comes only from the sealed record state
+        // ('archived'); 'deleted' never reaches here (withheld by eligible()).
+        $enabled = ($r['state'] ?? 'active') !== 'archived';
         $email = null;
         if (array_key_exists('email', $o) && $o['email'] !== null) {
             $email = self::text($o['email'], 190);
@@ -2871,6 +3004,7 @@ final class NeutralBundleImportService {
         }
         return ['sourceId' => (string)$r['id'], 'name' => $name, 'kind' => $kind,
             'email' => $email, 'taxId' => $taxId,
+            ...($enabled ? [] : ['active' => false]),
             ...($profile === [] ? [] : [
                 'contactPerson' => $profile['contactPerson'] ?? null,
                 'phone' => $profile['phone'] ?? null,
@@ -2894,7 +3028,8 @@ final class NeutralBundleImportService {
         $code = self::text($o['code'] ?? null, 40);
         $code = $code === null ? null : strtoupper($code);
         if ($code === null || preg_match('/^[A-Z0-9_-]{2,40}$/D', $code) !== 1) {
-            $bad('code');
+            // The source code stays in the sealed record; it is never rewritten into a native key.
+            $bad('code', 'source_code_not_native_key');
         }
         $name = self::text($o['name'] ?? null, 150);
         if ($name === null) {
@@ -2902,7 +3037,8 @@ final class NeutralBundleImportService {
         }
         $kind = $o['kind'] ?? null;
         if (!in_array($kind, ['income', 'expense'], true)) {
-            $bad('kind');
+            // Other/unknown kinds are never classified as income or expense implicitly.
+            $bad('kind', 'category_kind_requires_nonfinancial_contract');
         }
         $accountCode = null;
         if (array_key_exists('account_code', $o) && $o['account_code'] !== null) {
@@ -3074,7 +3210,7 @@ final class NeutralBundleImportService {
      *
      * @param array<string,mixed> $record
      */
-    private static function eligible(array $record, callable $d): bool {
+    private static function eligible(array $record, callable $d, bool $archivedAllowed = false): bool {
         if (isset($record['layoutRejected'])) {
             // Already reported once per reason by the layout qualification.
             return false;
@@ -3083,7 +3219,7 @@ final class NeutralBundleImportService {
             $d('record_kind_unsupported', 'kind', 'source_only');
             return false;
         }
-        if ($record['state'] !== 'active') {
+        if ($record['state'] !== 'active' && !($archivedAllowed && $record['state'] === 'archived')) {
             $d('record_state_unsupported', 'state', (string)$record['state']);
             return false;
         }

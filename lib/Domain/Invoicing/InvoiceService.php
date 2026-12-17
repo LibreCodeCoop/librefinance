@@ -21,6 +21,8 @@ final class InvoiceService {
     /** Commercial cancellation of an issued unpaid document; never a fiscal cancellation. */
     private const CANCELLED='cancelled';
     public const REASON_MAX_LENGTH=500;
+    /** Upper bound of source payments proven or read for one document. */
+    public const HISTORICAL_PAYMENT_MAX_ROWS=100;
 
     public function __construct(
         private FinanceApi $finance,
@@ -358,7 +360,199 @@ final class InvoiceService {
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId),
             'cancellation'=>$cast['status']===self::CANCELLED?$this->cancellationEvidence($spaceId,$invoiceId):null,
-            'sourceEvidence'=>$this->sourceEvidence($spaceId,$invoiceId)];
+            'sourceEvidence'=>$this->sourceEvidence($spaceId,$invoiceId),
+            'historicalPayments'=>$this->historicalPaymentDetail($spaceId,$invoiceId,
+                (string)$cast['kind'],(string)$cast['currency'],$historical)];
+    }
+
+    /**
+     * Pure proof of the source-payment history of ONE imported document. It is
+     * accepted only when complete (exact sum equals the immutable
+     * source_paid_minor), each transaction is unique in the group, directions
+     * match the kind (bill = out, invoice = in) and currency/scale are uniform.
+     * It never implies a settlement, allocation or journal.
+     *
+     * @param list<array<string,mixed>> $rows sourceId, bookingDate, direction, amountMinor, currency, scale, accountId
+     * @return list<array{sourceId:string,bookingDate:string,direction:string,amountMinor:int,currency:string,scale:int,accountId:int}>
+     */
+    public static function proveHistoricalPayments(string $kind,int $sourcePaidMinor,string $currency,array $rows):array {
+        if(!in_array($kind,['bill','invoice'],true)||$sourcePaidMinor<0||!preg_match('/^[A-Z]{3}$/D',$currency)){
+            throw new DomainException('historical_payment_invalid');
+        }
+        if($rows===[]){
+            if($sourcePaidMinor!==0){throw new DomainException('historical_payment_incomplete');}
+            return [];
+        }
+        if($sourcePaidMinor===0||!array_is_list($rows)||count($rows)>self::HISTORICAL_PAYMENT_MAX_ROWS){
+            throw new DomainException('historical_payment_invalid');
+        }
+        $direction=$kind==='bill'?'out':'in';
+        $seen=[];$out=[];$sum=0;$scale=null;
+        foreach($rows as $row){
+            if(!is_array($row)){throw new DomainException('historical_payment_invalid');}
+            $id=$row['sourceId']??null;
+            if(!is_string($id)||preg_match('/^[A-Za-z0-9_.:-]{1,80}$/D',$id)!==1){
+                throw new DomainException('historical_payment_invalid');
+            }
+            if(isset($seen[$id])){throw new DomainException('historical_payment_multiply_claimed');}
+            $seen[$id]=true;
+            $date=$row['bookingDate']??null;
+            $parsed=is_string($date)?\DateTimeImmutable::createFromFormat('!Y-m-d',$date):false;
+            if(!$parsed||$parsed->format('Y-m-d')!==$date){throw new DomainException('historical_payment_invalid');}
+            $dir=$row['direction']??null;
+            if($dir!=='in'&&$dir!=='out'){throw new DomainException('historical_payment_invalid');}
+            if($dir!==$direction){throw new DomainException('historical_payment_direction_mismatch');}
+            $amount=$row['amountMinor']??null;
+            if(!is_int($amount)||$amount<=0||$amount>9000000000000){
+                throw new DomainException('historical_payment_invalid');
+            }
+            if(($row['currency']??null)!==$currency){throw new DomainException('historical_payment_currency_mismatch');}
+            $rowScale=$row['scale']??null;
+            if(!is_int($rowScale)||$rowScale<0||$rowScale>8||($scale!==null&&$scale!==$rowScale)){
+                throw new DomainException('historical_payment_invalid');
+            }
+            $scale=$rowScale;
+            $account=$row['accountId']??null;
+            if(!is_int($account)||$account<1){throw new DomainException('historical_payment_invalid');}
+            // Every amount is capped, so the running sum cannot overflow before this check.
+            $sum+=$amount;
+            if($sum>$sourcePaidMinor){throw new DomainException('historical_payment_sum_mismatch');}
+            $out[]=['sourceId'=>$id,'bookingDate'=>$date,'direction'=>$direction,'amountMinor'=>$amount,
+                'currency'=>$currency,'scale'=>$rowScale,'accountId'=>$account];
+        }
+        if($sum!==$sourcePaidMinor){throw new DomainException('historical_payment_sum_mismatch');}
+        usort($out,static fn(array $a,array $b):int=>strcmp($a['bookingDate']."\0".$a['sourceId'],
+            $b['bookingDate']."\0".$b['sourceId']));
+        return $out;
+    }
+
+    /**
+     * Persist the proven source-payment history of an imported document. Source
+     * history only: no allocation, settlement, journal, obligation or balance
+     * is written, and paid_minor/outstanding never change. A second identical
+     * call replays; a different group, or a source transaction already claimed
+     * by another document of the space, is refused.
+     *
+     * The claim is scoped by the verified source namespace (system, company,
+     * instance) and the source transaction ID; equal IDs of different
+     * namespaces never collide.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param array{system:string,companyId:string,instanceId:string} $source
+     * @return array{recorded:int,replayed:bool,totalMinor:int}
+     */
+    public function recordHistoricalPayments(int $spaceId,int $invoiceId,array $rows,array $source):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        foreach(['system','companyId','instanceId'] as $part){
+            if(!is_string($source[$part]??null)||$source[$part]===''||strlen($source[$part])>128){
+                throw new DomainException('historical_payment_namespace_invalid');
+            }
+        }
+        $uid=$this->uid();
+        $this->db->beginTransaction();
+        try{
+            $inv=$this->find($spaceId,$invoiceId);
+            $paid=$inv?$this->originPaid($spaceId,$invoiceId):null;
+            // Only a document with an immutable imported origin can carry source history.
+            if(!$inv||$paid===null||!in_array((string)$inv['kind'],['bill','invoice'],true)){
+                throw new DomainException('historical_payment_origin_missing');
+            }
+            $proven=self::proveHistoricalPayments((string)$inv['kind'],$paid,(string)$inv['currency'],$rows);
+            if($proven===[]){throw new DomainException('historical_payment_incomplete');}
+            $claims=[];
+            foreach($proven as $p){
+                $claims[$p['sourceId']]=hash('sha256',json_encode(['librefinance.historical-claim.v1',
+                    $source['system'],$source['companyId'],$source['instanceId'],$p['sourceId']],
+                    JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE));
+            }
+            // Bounded reverse lookup of every claim on these namespaced source transactions.
+            $q=$this->db->getQueryBuilder();
+            $q->select('invoice_id','source_tx_id')->from('lfi_hist_payments')
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('claim_hash',$q->createNamedParameter(array_values($claims),\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR_ARRAY)))
+                ->setMaxResults(self::HISTORICAL_PAYMENT_MAX_ROWS+1);
+            foreach($q->executeQuery()->fetchAllAssociative() as $claim){
+                if((int)$claim['invoice_id']!==$invoiceId){
+                    throw new DomainException('historical_payment_multiply_claimed');
+                }
+            }
+            $existing=$this->historicalPaymentRows($spaceId,$invoiceId);
+            if($existing!==[]){
+                if($existing!==$proven){throw new DomainException('historical_payment_conflict');}
+                $this->commitTransaction();
+                return ['recorded'=>0,'replayed'=>true,'totalMinor'=>$paid];
+            }
+            $accounts=array_values(array_unique(array_column($proven,'accountId')));
+            $q=$this->db->getQueryBuilder();
+            $q->select('id')->from('lf_accounts')
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('id',$q->createNamedParameter($accounts,IQueryBuilder::PARAM_INT_ARRAY)));
+            if(count($q->executeQuery()->fetchAllAssociative())!==count($accounts)){
+                throw new DomainException('historical_payment_account_unknown');
+            }
+            foreach($proven as $p){
+                $this->insert('lfi_hist_payments',['space_id'=>$spaceId,'invoice_id'=>$invoiceId,
+                    'source_tx_id'=>$p['sourceId'],'booking_date'=>$p['bookingDate'],
+                    'direction'=>$p['direction'],'amount_minor'=>$p['amountMinor'],
+                    'currency'=>$p['currency'],'scale'=>$p['scale'],'account_id'=>$p['accountId'],
+                    'source_system'=>$source['system'],'source_company_id'=>$source['companyId'],
+                    'source_instance_id'=>$source['instanceId'],'claim_hash'=>$claims[$p['sourceId']],
+                    'created_by'=>$uid,'created_at'=>time()]);
+            }
+            $this->audit($spaceId,$invoiceId,'invoice.historical_payments_recorded');
+            $this->commitTransaction();
+            return ['recorded'=>count($proven),'replayed'=>false,'totalMinor'=>$paid];
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
+    /** Immutable source_paid_minor of an imported document; null when it has no origin evidence. */
+    private function originPaid(int $spaceId,int $invoiceId):?int {
+        $q=$this->db->getQueryBuilder();
+        $q->select('source_paid_minor')->from('lfi_bill_origins')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        $paid=$q->executeQuery()->fetchOne();
+        return $paid===false?null:(int)$paid;
+    }
+
+    /** @return list<array{sourceId:string,bookingDate:string,direction:string,amountMinor:int,currency:string,scale:int,accountId:int}> */
+    private function historicalPaymentRows(int $spaceId,int $invoiceId):array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('source_tx_id','booking_date','direction','amount_minor','currency','scale','account_id')
+            ->from('lfi_hist_payments')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->orderBy('booking_date','ASC')->addOrderBy('source_tx_id','ASC')
+            ->setMaxResults(self::HISTORICAL_PAYMENT_MAX_ROWS+1);
+        $out=[];
+        foreach($q->executeQuery()->fetchAllAssociative() as $r){
+            $out[]=['sourceId'=>(string)$r['source_tx_id'],'bookingDate'=>(string)$r['booking_date'],
+                'direction'=>(string)$r['direction'],'amountMinor'=>(int)$r['amount_minor'],
+                'currency'=>(string)$r['currency'],'scale'=>(int)$r['scale'],'accountId'=>(int)$r['account_id']];
+        }
+        return $out;
+    }
+
+    /**
+     * Read-only dated source history of an imported document; null when none is
+     * proven. The stored group is re-proven against the immutable source_paid_minor
+     * on every read, so an incomplete or inconsistent group is never shown. It is
+     * source evidence, not a live payment: it changes no outstanding amount.
+     *
+     * @return array{source:string,live:bool,totalMinor:int,payments:list<array<string,mixed>>}|null
+     */
+    private function historicalPaymentDetail(int $spaceId,int $invoiceId,string $kind,string $currency,int $paid):?array {
+        if($paid<=0){return null;}
+        $rows=$this->historicalPaymentRows($spaceId,$invoiceId);
+        if($rows===[]){return null;}
+        try{
+            $proven=self::proveHistoricalPayments($kind,$paid,$currency,$rows);
+        }catch(DomainException){
+            return null;
+        }
+        return ['source'=>'historical','live'=>false,'totalMinor'=>$paid,'payments'=>$proven];
     }
 
     /**
@@ -783,7 +977,13 @@ final class InvoiceService {
         self::date($issueOn);self::date($dueOn);
         if($dueOn<$issueOn){throw new DomainException('invalid_invoice_period');}
         if($contactId<=0){throw new DomainException('contact_required');}
-        $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId);
+        // Only the historical import may reference an archived contact; live
+        // documents keep requiring an active one.
+        if($historical){
+            $this->finance->requireHistoricalContact($spaceId,self::MODULE,$contactId,$kind);
+        }else{
+            $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId,$kind);
+        }
         ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical);
         $currency=$this->finance->currency($spaceId,self::MODULE);
         $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);

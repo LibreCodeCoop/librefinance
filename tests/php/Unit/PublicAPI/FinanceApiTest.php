@@ -71,12 +71,17 @@ class FinanceApiTest extends TestCase {
 
     public function testImportContactProfileIsAnOptionalTrailingArgumentForOlderCallers(): void {
         $parameters = (new \ReflectionMethod(FinanceApi::class, 'importContact'))->getParameters();
-        self::assertSame(['spaceId', 'moduleId', 'name', 'kind', 'email', 'taxId', 'profile'],
+        self::assertSame(['spaceId', 'moduleId', 'name', 'kind', 'email', 'taxId', 'profile', 'active'],
             array_map(static fn(\ReflectionParameter $p): string => $p->getName(), $parameters));
-        $last = end($parameters);
-        self::assertTrue($last->isOptional());
-        self::assertSame([], $last->getDefaultValue());
-        self::assertSame('array', (string)$last->getType());
+        // Older six- and seven-argument callers still import active contacts.
+        $profile = $parameters[6];
+        self::assertTrue($profile->isOptional());
+        self::assertSame([], $profile->getDefaultValue());
+        self::assertSame('array', (string)$profile->getType());
+        $active = $parameters[7];
+        self::assertTrue($active->isOptional());
+        self::assertTrue($active->getDefaultValue());
+        self::assertSame('bool', (string)$active->getType());
     }
 
     public function testCustomFieldImportOperationsAreDeniedBeforeAnyCollaboratorIsReached(): void {

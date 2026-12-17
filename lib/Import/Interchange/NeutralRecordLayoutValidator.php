@@ -256,6 +256,11 @@ final class NeutralRecordLayoutValidator {
                 $reasons[] = 'field_invalid:subject_type';
             }
         }
+        // Explicit group check: a source payment history row belongs to exactly one document.
+        if ($layout['id'] === NeutralRecordLayout::HISTORICAL_PAYMENT_LAYOUT
+            && count($byRole['bill'] ?? []) + count($byRole['invoice'] ?? []) !== 1) {
+            $reasons[] = 'reference_group_invalid:document';
+        }
         if (isset($values['tax_evidence'])) {
             $taxRules = count($byRole['tax_rule'] ?? []);
             $recorded = isset($values['recorded_withholdings']);
@@ -508,8 +513,16 @@ final class NeutralRecordLayoutValidator {
     private function fieldOk(mixed $v, array $spec): bool {
         switch ($spec['type']) {
             case 'text':
-                if (!is_string($v) || $v === '' || $v !== trim($v) || mb_strlen($v) > $spec['max']) return false;
                 $pattern = $spec['pattern'] ?? null;
+                if ($pattern === 'exact_no_control') {
+                    // Historical source number is evidence, not the native identifier.
+                    // Preserve outer spaces, but reject empty/invisible/control-bearing text.
+                    return is_string($v) && $v !== '' && preg_match('//u', $v) === 1
+                        && mb_strlen($v) <= $spec['max']
+                        && preg_match('/[\p{Cc}]/u', $v) === 0
+                        && preg_match('/[^\p{Z}\p{C}]/u', $v) === 1;
+                }
+                if (!is_string($v) || $v === '' || $v !== trim($v) || mb_strlen($v) > $spec['max']) return false;
                 if ($pattern === null) return true;
                 if ($pattern === 'email') return filter_var($v, FILTER_VALIDATE_EMAIL) !== false;
                 if ($pattern === 'no_control') return preg_match('/[\x00-\x1F\x7F]/', $v) === 0;

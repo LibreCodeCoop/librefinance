@@ -59,10 +59,10 @@ final class CatalogService {
 
     /** @return array<string,mixed> */
     public function createContact(int $spaceId, string $name, string $kind, ?string $email, ?string $taxId,
-        array $customFields = [], array $profile = []): array {
+        array $customFields = [], array $profile = [], bool $active = true): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
-        if (!in_array($kind, ['customer', 'vendor', 'both'], true)) {
+        if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
             throw new DomainException('invalid_contact_kind');
         }
         $email = $this->normalizeEmail($email);
@@ -70,13 +70,13 @@ final class CatalogService {
         $profileColumns = ContactProfile::patch($profile);
         $uid = $this->access->uid();
         $id = $this->inRootTransaction(function () use ($spaceId, $customFields, $name, $kind,
-            $email, $taxId, $profileColumns, $uid): int {
+            $email, $taxId, $profileColumns, $uid, $active): int {
             // First statement is the workspace lock (inside validateValues), serialized
             // with required-definition creation.
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'contact', true);
             $this->writer->insert('lf_contacts', [
                 'space_id' => $spaceId, 'name' => $name, 'kind' => $kind,
-                'email' => $email, 'tax_id' => $taxId, 'active' => 1,
+                'email' => $email, 'tax_id' => $taxId, 'active' => $active ? 1 : 0,
                 ...$profileColumns,
                 'created_by' => $uid, 'created_at' => time(),
             ]);
@@ -86,7 +86,7 @@ final class CatalogService {
             return $id;
         });
         return ['id' => $id, 'name' => $name, 'kind' => $kind,
-            'email' => $email, 'tax_id' => $taxId, 'active' => true,
+            'email' => $email, 'tax_id' => $taxId, 'active' => $active,
             'profile' => ContactProfile::fromRow($profileColumns),
             'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$id])[$id] ?? []];
     }
@@ -96,7 +96,7 @@ final class CatalogService {
         ?bool $active, array $customFields = [], array $profile = []): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
-        if (!in_array($kind, ['customer', 'vendor', 'both'], true)) {
+        if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
             throw new DomainException('invalid_contact_kind');
         }
         $email = $this->normalizeEmail($email);
