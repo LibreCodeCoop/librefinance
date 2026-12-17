@@ -364,11 +364,12 @@ final class StagedImportService {
         }
         $entry = $primary[0];
         $id = $entry['record']->id;
-        // An archived category is imported inactive and still needs its ancestor chain.
-        $states = $resource === 'categories' ? ['active', 'archived'] : ['active'];
-        if (!isset($entry['record']->fields->layout) || !in_array($entry['record']->state, $states, true)) {
+        // An archived category is imported inactive and still needs its ancestor chain; an archived document
+        // (deleted in the source) is read-only history and still needs its own archived lines and parties.
+        if (!isset($entry['record']->fields->layout) || !in_array($entry['record']->state, ['active', 'archived'], true)) {
             return [$groups, $blocked, $diagnostics, $history];
         }
+        $documentState = $entry['record']->state;
         $bytes = 0;
         $records = 0;
         $seen = [];
@@ -456,7 +457,9 @@ final class StagedImportService {
                         min(50, self::GROUP_ROWS - $examined));
                     foreach ($page['records'] as $line) {
                         ++$examined;
-                        if ($line['record']->state !== 'active') {
+                        // A document carries only the lines of its own lifecycle: a live document its active
+                        // lines, archived history its archived lines (deleted with it in the source).
+                        if ($line['record']->state !== $documentState) {
                             ++$inactive;
                             continue;
                         }
@@ -488,7 +491,9 @@ final class StagedImportService {
                         'recordId' => $id, 'field' => $lineRes, 'detail' => (string)$inactive];
                 }
                 foreach ($this->lookupGroup($space, $capture, 'tax_rules', $taxIds) as $tax) $add('tax_rules', $tax);
-                $history = $this->historyGroup($space, $capture, $resource, $entry['record'], $coverage, $run, $diagnostics);
+                // Archived history is read-only: it never records source payments (see recordHistoricalPayments).
+                $history = $documentState === 'archived' ? []
+                    : $this->historyGroup($space, $capture, $resource, $entry['record'], $coverage, $run, $diagnostics);
             }
         } catch (DomainException $e) {
             if (!in_array($e->getMessage(), ['capture_mapping_group_limit', 'capture_mapping_parent_ambiguous',
