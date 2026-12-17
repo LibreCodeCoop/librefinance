@@ -648,6 +648,57 @@ try {
         $conflictRejected && $afterConflict['sourceEvidence'] === $billEvidence
         && (int)$afterConflict['invoice']['total_minor'] === 990 && (int)$afterConflict['invoice']['remaining_minor'] === 990
         && $afterConflict['invoice']['status'] === 'issued', 'conflicting replay');
+    // Atomic page: a NEW bill whose history claims a source payment already held by another
+    // document must leave neither the bill nor any history committed.
+    $claimRecords = [
+        'accounts' => array_values(array_filter($records['accounts'], static fn($r): bool => $r['id'] === 'bank')),
+        'contacts' => [$records['contacts'][0]],
+        'bills' => [$record('bills', 'bill-claim', ['number' => 'STAGED CLAIM BILL', 'status' => 'paid'] + $docFields,
+            [$ref('contacts', 'supplier', 'supplier')], $histMoney)],
+        'bill_lines' => [$record('bill_lines', 'bill-claim-line', $lineFields,
+            [$ref('bills', 'bill-claim', 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney)],
+        'tax_rules' => [$records['tax_rules'][0]],
+        'historical_payments' => [$hist('hp-bill-1', 'bills', 'bill-claim', 'out', '400', '2026-02-01'),
+            $hist('hp-claim-2', 'bills', 'bill-claim', 'out', '590', '2026-03-05')],
+    ];
+    $third = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($claimRecords));
+    $thirdId = $third['id'];
+    $sequence3 = 0;
+    $counts3 = [];
+    foreach ($claimRecords as $resource => $entries) {
+        $counts3[$resource] = count($entries);
+        foreach ($entries as $entry) {
+            $chunkId = 'claim-' . $sequence3;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            $third = $stage->append($space, $thirdId, $sequence3++, ['id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $third = $stage->finishCapture($space, $thirdId, $sequence3, $third['chainSha256'], $counts3);
+    while ($third['state'] === 'verifying') $third = $stage->verifyNext($space, $thirdId);
+    $thirdEvidence = $bindings->inspectCaptureEvidence($space, $thirdId);
+    $bindings->confirmCapture($space, $thirdId, $thirdEvidence['evidenceDigest']);
+    $stage->retain($space, $thirdId, $third['chainSha256'], true);
+    $histBefore = (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_hist_payments` WHERE `space_id` = ?', [$space])->fetchOne();
+    $claimReview = $apply->review($space, $thirdId, 'bills', 0);
+    $claimError = null;
+    if ($claimReview['mapped'] === 1) {
+        $claimPlan = $apply->plan($space, $thirdId, 'bills', 0, $claimReview['mappingHash']);
+        try {
+            $apply->apply($space, $thirdId, 'bills', 0, $claimReview['mappingHash'], $claimPlan['plan']['planHash'], true);
+        } catch (DomainException $e) {
+            $claimError = $e->getMessage();
+        }
+    }
+    $claimDocs = (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_invoices` WHERE `space_id` = ? AND `number` = ?',
+        [$space, 'STAGED CLAIM BILL'])->fetchOne();
+    $histAfter = (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_hist_payments` WHERE `space_id` = ?', [$space])->fetchOne();
+    $t->record('a staged page whose history claim conflicts commits neither the document nor its history',
+        $claimReview['mapped'] === 1 && $claimError === 'historical_payment_multiply_claimed'
+        && $claimDocs === 0 && $histAfter === $histBefore,
+        json_encode([$claimReview['mapped'], $claimError, $claimDocs, $histBefore, $histAfter], JSON_THROW_ON_ERROR));
     $deletedBills = array_values(array_filter($stage->readRetained($space, $id, 'bills')['records'],
         static fn(array $r): bool => $r['record']->id === 'bill-deleted'));
     $deletedLines = array_values(array_filter($stage->readRetained($space, $id, 'bill_lines')['records'],

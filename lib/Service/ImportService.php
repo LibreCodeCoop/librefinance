@@ -603,10 +603,11 @@ final class ImportService {
      * @return array<string,mixed>
      */
     public function stagedApply(int $spaceId, string $exportJson, string $previewHash,
-        string $planHash, string $cutoff, int $limit, string $binding, array $stage): array {
+        string $planHash, string $cutoff, int $limit, string $binding, array $stage,
+        ?\Closure $beforeCommit = null): array {
         self::validateStage($binding, $stage);
         return $this->applyInternal($spaceId, $exportJson, $previewHash, true, $planHash, 0,
-            $cutoff, $limit, 0, $binding, $stage);
+            $cutoff, $limit, 0, $binding, $stage, $beforeCommit);
     }
 
     /**
@@ -695,7 +696,7 @@ final class ImportService {
     /** @return array<string,mixed> */
     private function applyInternal(int $spaceId, string $exportJson, string $previewHash,
         bool $confirmed, string $planHash, int $destinationCompanyId, string $cutoff,
-        int $limit, int $offset, string $binding, array $stage): array {
+        int $limit, int $offset, string $binding, array $stage, ?\Closure $beforeCommit = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -714,7 +715,7 @@ final class ImportService {
         if ($planHash !== '') {
             return $this->applyPlanned($spaceId, $exportJson, $batch, $planHash,
                 $destinationCompanyId, $cutoff, $limit === 0 ? self::DEFAULT_BATCH : $limit,
-                $offset, $binding, $stage);
+                $offset, $binding, $stage, $beforeCommit);
         }
         if (($batch['bills'] ?? []) !== [] || ($batch['salesInvoices'] ?? []) !== []
             || ($batch['customFieldDefinitions'] ?? []) !== []
@@ -910,7 +911,7 @@ final class ImportService {
      */
     private function applyPlanned(int $spaceId, string $exportJson, array $batch,
         string $planHash, int $destinationCompanyId, string $cutoff, int $limit,
-        int $offset, string $binding = '', array $stage = []): array {
+        int $offset, string $binding = '', array $stage = [], ?\Closure $beforeCommit = null): array {
         $instanceId = $stage['instanceId'] ?? null;
         if (preg_match('/^[0-9a-f]{64}$/D', $planHash) !== 1 || $destinationCompanyId < 0
             || $limit < 1 || $limit > self::MAX_BATCH || $offset < 0) {
@@ -1070,8 +1071,12 @@ final class ImportService {
                 'actor_uid' => $this->actor(),
                 'occurred_at' => time(),
             ]);
+            // Dependent writes of the same staged page (source payment history) run inside
+            // this transaction, so a refusal or failure leaves neither the documents nor
+            // their history committed.
+            $dependent = $beforeCommit !== null ? $beforeCommit() : [];
             $this->db->commit();
-            $result = [
+            $result = $dependent + [
                 'created' => $created, 'skipped' => $skipped, 'replayed' => $replayed,
                 'total' => $total, 'sourceSystem' => $batch['source']['system'],
                 'previewHash' => $batch['digest'], 'complete' => $complete,

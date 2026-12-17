@@ -84,24 +84,27 @@ final class StagedImportService {
             $this->import->stagedHistoryTargets($spaceId, $namespace, $history['kind'],
                 $history['sourceId'], $history['rows'], false);
         }
-        $result = $this->import->stagedApply($spaceId, $batch['json'], $preview['previewHash'],
-            $planHash, $mapping['cutoffDay'], $batch['records'], $mapping['binding'], self::stage($mapping));
-        if ($history === []) return $result;
-        // Additive step bound to the confirmed mapping (its hash covers the group) and
-        // to the retained capture, rechecked immediately before the history write. It
-        // changes no allocation, obligation, journal or paid amount, and is a no-op
-        // on an identical replay; a changed group conflicts.
-        $evidence = $this->bindings->inspectCaptureEvidence($spaceId, $captureId);
-        if (!hash_equals($mapping['evidenceDigest'], $evidence['evidenceDigest'])
-            || $this->staging->status($spaceId, $captureId)['state'] !== 'retained') {
-            throw new DomainException('import_mapping_stale');
-        }
-        $target = $this->import->stagedHistoryTargets($spaceId, $namespace, $history['kind'],
-            $history['sourceId'], $history['rows'], true);
-        $recorded = $this->invoices->recordHistoricalPayments($spaceId, $target['invoiceId'],
-            $target['rows'], $namespace);
-        return $result + ['historicalPayments' => ['state' => 'recorded', 'recorded' => $recorded['recorded'],
-            'replayed' => $recorded['replayed'], 'totalMinor' => $recorded['totalMinor']]];
+        // Bound to the confirmed mapping (its hash covers the group) and to the retained
+        // capture, rechecked immediately before the history write. The history is recorded
+        // in the SAME transaction as the documents of this page: a claim conflict or any
+        // later failure leaves neither committed. It changes no allocation, obligation,
+        // journal or paid amount; an identical replay is a no-op and a changed group conflicts.
+        $recordHistory = $history === [] ? null : function () use ($spaceId, $captureId, $mapping, $namespace, $history): array {
+            $evidence = $this->bindings->inspectCaptureEvidence($spaceId, $captureId);
+            if (!hash_equals($mapping['evidenceDigest'], $evidence['evidenceDigest'])
+                || $this->staging->status($spaceId, $captureId)['state'] !== 'retained') {
+                throw new DomainException('import_mapping_stale');
+            }
+            $target = $this->import->stagedHistoryTargets($spaceId, $namespace, $history['kind'],
+                $history['sourceId'], $history['rows'], true);
+            $recorded = $this->invoices->recordHistoricalPayments($spaceId, $target['invoiceId'],
+                $target['rows'], $namespace);
+            return ['historicalPayments' => ['state' => 'recorded', 'recorded' => $recorded['recorded'],
+                'replayed' => $recorded['replayed'], 'totalMinor' => $recorded['totalMinor']]];
+        };
+        return $this->import->stagedApply($spaceId, $batch['json'], $preview['previewHash'],
+            $planHash, $mapping['cutoffDay'], $batch['records'], $mapping['binding'], self::stage($mapping),
+            $recordHistory);
     }
 
     /**
