@@ -310,8 +310,8 @@ final class StagedImportService {
             [$groups, $blocked, $groupDiagnostics, $history] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts'], $run);
             foreach ($groups as $kind => $entries) {
                 if ($kind === 'contacts' || in_array($kind, ['bill_lines', 'invoice_lines'], true) || $entries === []) continue;
-                // A document only references its category (mapped on the category pages): no new destination key.
-                if ($kind === 'categories' && $resource !== 'categories') continue;
+                // A document's category chain is checked too: a category withheld on its own page for a duplicate
+                // destination key is rejected here as well, so the document is kept without it (never withheld).
                 foreach ($this->staging->mappingConflicts($spaceId, $captureId, $kind, $entries) as $conflict) {
                     $blocked[$kind][$conflict] = 'duplicate_destination_key';
                 }
@@ -420,15 +420,27 @@ final class StagedImportService {
                     foreach ($entry['record']->references as $ref) {
                         if ($ref->role !== 'category' || $ref->resource !== 'categories') continue;
                         $categoryId = $ref->id;
-                        $depth = 0;
-                        while ($categoryId !== null && !isset($seen['categories'][$categoryId])) {
-                            if (++$depth > 49) throw new DomainException('capture_mapping_parent_depth');
+                        $walk = [];
+                        while ($categoryId !== null) {
+                            // A chain the categories page withholds (cycle, depth, ambiguous parent) only rejects
+                            // the category here: the document is kept without it, never withheld for it.
+                            $broken = isset($walk[$categoryId]) ? 'capture_mapping_parent_cycle'
+                                : (count($walk) >= 49 ? 'capture_mapping_parent_depth' : null);
+                            if ($broken !== null) {
+                                $blocked['categories'][$ref->id] = $broken;
+                                break;
+                            }
+                            $walk[$categoryId] = true;
+                            if (isset($seen['categories'][$categoryId])) break;
                             $category = $this->staging->lookup($space, $capture, 'categories', [$categoryId])[$categoryId] ?? null;
                             if ($category === null) throw new DomainException('capture_content_integrity');
                             $add('categories', $category);
                             $parents = array_values(array_filter($category['record']->references,
                                 static fn(object $r): bool => $r->resource === 'categories' && $r->role === 'parent_category'));
-                            if (count($parents) > 1) throw new DomainException('capture_mapping_parent_ambiguous');
+                            if (count($parents) > 1) {
+                                $blocked['categories'][$ref->id] = 'capture_mapping_parent_ambiguous';
+                                break;
+                            }
                             $categoryId = $parents[0]->id ?? null;
                         }
                     }
