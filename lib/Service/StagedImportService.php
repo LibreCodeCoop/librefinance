@@ -163,8 +163,11 @@ final class StagedImportService {
         $result = $run['result'];
         $complete = $m['withheld'] === 0 && $result['movements']['unresolved'] === []
             && $result['transfers']['unresolved'] === [] && $m['effects']['unresolved'] === [];
+        // `complete` keeps its meaning (all evidence of the page applied); the ledger outcome is separate.
         return $this->presentEffects($m) + ['result' => ['movements' => $result['movements'],
-            'transfers' => $result['transfers']], 'complete' => $complete];
+            'transfers' => $result['transfers'],
+            'ledger' => $result['ledger'] ?? ['posted' => 0, 'replayed' => 0, 'unresolved' => []]],
+            'complete' => $complete];
     }
 
     private function effectsMapping(int $spaceId, string $captureId, string $resource, int $after): array {

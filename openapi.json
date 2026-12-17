@@ -10360,6 +10360,9 @@
                                         },
                                         "description": {
                                             "type": "string"
+                                        },
+                                        "categorySourceId": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14163,6 +14166,9 @@
                                         },
                                         "description": {
                                             "type": "string"
+                                        },
+                                        "categorySourceId": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14249,7 +14255,8 @@
                         "type": "object",
                         "required": [
                             "movements",
-                            "transfers"
+                            "transfers",
+                            "ledger"
                         ],
                         "properties": {
                             "movements": {
@@ -14301,6 +14308,42 @@
                                         "format": "int64"
                                     },
                                     "skipped": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "ledger": {
+                                "type": "object",
+                                "required": [
+                                    "posted",
+                                    "replayed",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "posted": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "replayed": {
                                         "type": "integer",
                                         "format": "int64"
                                     },
@@ -14441,6 +14484,9 @@
                                             "type": "string"
                                         },
                                         "description": {
+                                            "type": "string"
+                                        },
+                                        "categorySourceId": {
                                             "type": "string"
                                         }
                                     }
@@ -14665,6 +14711,9 @@
                                             "type": "string"
                                         },
                                         "description": {
+                                            "type": "string"
+                                        },
+                                        "categorySourceId": {
                                             "type": "string"
                                         }
                                     }

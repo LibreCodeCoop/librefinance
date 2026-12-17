@@ -1410,7 +1410,7 @@ namespace OCA\LibreFinance;
  *     mappingHash: string,
  *     effectsHash: string,
  *     effects: ?array{
- *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         settlements: list<array{sourceId: string, documentSourceId: string, paymentSourceId: string, accountSourceId: string, journalId: ?int, counteraccount: string, bookingDate: string, amountMinor: int, currency: string, scale: int, paymentDate?: string}>,
  *         reconciliations: list<array{sourceId: string, movementSourceId: string, journalId: ?int, evidence: string, bookingDate: string, amountMinor: int, currency: string, paymentSourceId?: string}>,
@@ -1490,7 +1490,7 @@ namespace OCA\LibreFinance;
  *     evidenceDigest: string,
  *     cutoffDay: string,
  *     effects: array{
- *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *     },
@@ -1514,7 +1514,7 @@ namespace OCA\LibreFinance;
  *     evidenceDigest: string,
  *     cutoffDay: string,
  *     effects: array{
- *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *     },
@@ -1539,7 +1539,7 @@ namespace OCA\LibreFinance;
  *     evidenceDigest: string,
  *     cutoffDay: string,
  *     effects: array{
- *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *     },
@@ -1550,6 +1550,7 @@ namespace OCA\LibreFinance;
  *     result: array{
  *         movements: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         ledger: array{posted: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *     },
  *     complete: bool,
  * }

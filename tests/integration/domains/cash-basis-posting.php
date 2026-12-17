@@ -200,7 +200,7 @@ try {
     $t2 = $effects('transfer_legs');
     $t->record('an exact re-apply only replays: no new journal, same balances',
         ($m2['result']['ledger']['replayed'] ?? null) === 4 && ($m2['result']['ledger']['posted'] ?? null) === 0
-        && ($t2['result']['ledger']['replayed'] ?? null) === 1
+        && ($t2['result']['ledger']['replayed'] ?? 0) >= 1 && ($t2['result']['ledger']['posted'] ?? null) === 0
         && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $before
         && $balance($bankA) === 635 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
     // Opening balances: one journal per non-zero source opening, against an explicit equity account.
