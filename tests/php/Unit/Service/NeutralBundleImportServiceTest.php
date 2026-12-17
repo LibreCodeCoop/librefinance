@@ -489,7 +489,10 @@ final class NeutralBundleImportServiceTest extends TestCase {
         foreach ([1, -1] as $adjust) {
             $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', (string)(30000 + $adjust), 'vendor-1', [
                 'rounding_adjustment_minor' => $adjust, 'rounding_adjustment_description' => $label]);
-            $bill = json_decode($this->buildCompany(['co-a' => $resources])['batches'][1]['json'], true)['bills'][0];
+            $mapped = $this->buildCompany(['co-a' => $resources]);
+            self::assertSame(['verified' => 3, 'mapped' => 3, 'withheld' => 0], $mapped['records']['bill_lines'],
+                'the generated line is not a source record');
+            $bill = json_decode($mapped['batches'][1]['json'], true)['bills'][0];
             self::assertSame('b1', $bill['sourceId']);
             self::assertSame(30000 + $adjust, $bill['totalMinor']);
             self::assertSame($base['lines'], array_slice($bill['lines'], 0, count($base['lines'])),

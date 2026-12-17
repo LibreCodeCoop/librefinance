@@ -559,10 +559,13 @@ final class NeutralBundleImportService {
                 // Bundles without a sales side keep exactly their previous record totals.
                 continue;
             }
+            // Only source-backed lines count: a generated rounding adjustment line has no source record.
+            $sourceLines = static fn(array $b): int => count(array_filter($b['lines'],
+                static fn(array $l): bool => $l['sourceId'] !== null));
             $mapped = $resource === 'bill_lines'
-                ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['bills']))
+                ? array_sum(array_map($sourceLines, $rows['bills']))
                 : ($resource === 'invoice_lines'
-                    ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['salesInvoices']))
+                    ? array_sum(array_map($sourceLines, $rows['salesInvoices']))
                     : count($rows[$sectionOf[$resource] ?? $resource]));
             $totals[$resource] = ['verified' => $verified, 'mapped' => $mapped,
                 'withheld' => $verified - $mapped];

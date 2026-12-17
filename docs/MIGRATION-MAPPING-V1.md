@@ -199,8 +199,13 @@ minor unit, the optional neutral fields `rounding_adjustment_minor` (`-1` or `1`
 and `rounding_adjustment_description` (required with it, up to 255 characters,
 no control characters) add one explicit sourceless line of that amount (a negative
 one is a historical adjustment: no tax, no discount). The neutral `subtotal`
-includes that line and every total check still applies exactly; any other value
-withholds the document (`invalid_rounding_adjustment`). Nothing is rounded silently.
+includes that line and every total check still applies exactly. A value outside
+`-1..1` or an empty or invalid description fails layout validation first
+(`layout_unqualified`, `field_invalid:rounding_adjustment_*`); `0`, a value without
+its description (or the reverse), or a document that already has 20 lines withholds
+the document (`invalid_rounding_adjustment`). The generated line is not a source
+record, so it is not counted in `bill_lines`/`invoice_lines` totals. Nothing is
+rounded silently.
 
 ### Custom-field definitions and values (`customFieldDefinitions`, `customFieldValues`)
 
