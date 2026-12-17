@@ -19,6 +19,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceCategory from ResponseDefinitions
  * @psalm-import-type LibreFinanceCategoryList from ResponseDefinitions
  * @psalm-import-type LibreFinanceCategoryUpdated from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCategoryDeleted from ResponseDefinitions
  */
 final class CategoryController extends ApiController {
     public function __construct(string $appName, IRequest $request, private CategoryService $service) {
@@ -70,26 +71,60 @@ final class CategoryController extends ApiController {
         return $this->respond(fn()=> $this->service->create($spaceId,$code,$name,$kind,$parentId,$accountId,$color),201);
     }
     /**
-     * Rename or recolour a category, or archive/restore it (parent, kind and account never change)
+     * Edit a category: code, name, colour, active flag, kind, parent and account
+     *
+     * Omitted optional fields keep their value. The kind changes only while no
+     * journal or document uses the category. A new parent must have the same
+     * kind, must not be used by journals or documents (only leaf categories
+     * classify them) and must not create a cycle.
      *
      * @param int $spaceId Workspace identifier
      * @param int $categoryId Category identifier
      * @param string $name Category name, 1 to 150 characters
      * @param string $color Colour as #RRGGBB
      * @param bool $active Whether the category stays active
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCategoryUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @param ?string $code New code, 2 to 40 characters (upper-cased by the server)
+     * @param ?string $kind New kind: income or expense
+     * @param ?int $parentId New parent category; 0 makes it a root category
+     * @param ?int $accountId New ledger account; 0 clears it (the parent's account is inherited)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCategoryUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Category updated
      * 401: Authentication required
      * 403: Capability categories.manage denied
-     * 404: Workspace or category not found
-     * 422: Invalid name or colour
+     * 404: Workspace, category or parent category not found
+     * 409: Code already used, or the category or new parent is already in use
+     * 422: Invalid code, name, kind, colour, parent (cycle, depth, kind) or account
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/categories/{categoryId}')]
     public function update(int $spaceId, int $categoryId, string $name, string $color,
-        bool $active=true):JSONResponse {
-        return $this->respond(fn()=> $this->service->update($spaceId,$categoryId,$name,$color,$active));
+        bool $active=true, ?string $code=null, ?string $kind=null, ?int $parentId=null,
+        ?int $accountId=null):JSONResponse {
+        return $this->respond(fn()=> $this->service->update($spaceId,$categoryId,$name,$color,$active,
+            $code,$kind,$parentId,$accountId));
+    }
+    /**
+     * Delete a category that nothing uses
+     *
+     * Allowed only when no child category, journal, document or import mapping
+     * references it; otherwise archive it with active=false.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $categoryId Category identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCategoryDeleted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
+     *
+     * 200: Category deleted
+     * 401: Authentication required
+     * 403: Capability categories.manage denied
+     * 404: Workspace or category not found
+     * 409: Category in use
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/categories/{categoryId}')]
+    public function destroy(int $spaceId, int $categoryId):JSONResponse {
+        return $this->respond(fn()=> $this->service->delete($spaceId,$categoryId));
     }
 }
