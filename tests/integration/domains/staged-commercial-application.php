@@ -883,6 +883,9 @@ $archRecords = [
         $record('contacts', 'live-customer', ['name' => 'Synthetic live customer', 'contact_kind' => 'customer']),
     ],
     'bills' => [
+        // Deleted in the source and re-created with the same number, read first: the live bill keeps the number.
+        array_replace_recursive($archBill('hist-shadowed-bill', 'ARCH PARTY BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
+            ['state' => 'archived', 'fields' => ['source_deleted_at' => '2026-02-01T08:00:00Z']]),
         $archBill('arch-bill', 'ARCH PARTY BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
         // Mismatched role: the counterparty is declared as a customer, never guessed as a supplier.
         $archBill('arch-bill-wrong-role', 'ARCH WRONG ROLE', [$aref('contacts', 'arch-supplier', 'customer')]),
@@ -893,7 +896,7 @@ $archRecords = [
         array_replace_recursive($archBill('hist-deleted-bill', 'HIST DELETED BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
             ['state' => 'archived', 'fields' => ['source_deleted_at' => '2026-04-01T08:30:00Z']]),
     ],
-    'bill_lines' => [$archLine('arch-bill'), $archLine('arch-bill-wrong-role'), $archLine('arch-bill-missing-party'),
+    'bill_lines' => [array_replace($archLine('hist-shadowed-bill'), ['state' => 'archived']), $archLine('arch-bill'), $archLine('arch-bill-wrong-role'), $archLine('arch-bill-missing-party'),
         array_replace($archLine('hist-deleted-bill'), ['state' => 'archived'])],
 ];
 $archRun = $stage->start($space, 'akaunting', 'synthetic-archived-party', $archSource, $cutoff, array_keys($archRecords));
@@ -952,11 +955,15 @@ try {
         $archTotals['contacts']['created'] === 2 && !(bool)($archContact['active'] ?? true)
         && (bool)($archContacts['Synthetic live customer']['active'] ?? false), 'inactive identity preserved');
     $q = $db->getQueryBuilder();
-    $q->select('id', 'number', 'contact_id', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
+    $q->select('id', 'number', 'contact_id', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor', 'status')
         ->from('lfi_invoices')
         ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
         ->andWhere($q->expr()->like('number', $q->createNamedParameter('ARCH %')));
     $archDocs = $q->executeQuery()->fetchAllAssociative();
+    $t->record('archived history never takes the number of a live document, whatever the page order',
+        count($archDocs) === 1 && ($archDocs[0]['status'] ?? null) !== 'archived'
+        && str_contains(json_encode($archTotals['bills']['diagnostics'], JSON_THROW_ON_ERROR), 'archived_number_shadowed'),
+        json_encode([$archDocs, $archTotals['bills']['diagnostics']], JSON_THROW_ON_ERROR));
     $t->record('verified historical purchase references the archived supplier with unchanged exact totals',
         count($archDocs) === 1 && $archDocs[0]['number'] === 'ARCH PARTY BILL'
         && (int)$archDocs[0]['contact_id'] === (int)($archContact['id'] ?? -1) && $archDocs[0]['kind'] === 'bill'

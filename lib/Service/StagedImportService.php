@@ -315,6 +315,10 @@ final class StagedImportService {
                 foreach ($this->staging->mappingConflicts($spaceId, $captureId, $kind, $entries) as $conflict) {
                     $blocked[$kind][$conflict] = 'duplicate_destination_key';
                 }
+                // A live document always keeps its number: archived history using it is withheld.
+                foreach ($this->staging->archivedShadowed($spaceId, $captureId, $kind, $entries) as $shadowed) {
+                    $blocked[$kind][$shadowed] = 'archived_number_shadowed';
+                }
             }
             $primaryIds = array_map(static fn(array $entry): string => $entry['record']->id, $page['records']);
             try {
@@ -463,7 +467,7 @@ final class StagedImportService {
                             ++$inactive;
                             continue;
                         }
-                        // Include all active children. A raw/unqualified child
+                        // Include every child of the same lifecycle. A raw/unqualified child
                         // may name its parent with another role; it must block
                         // the document, not disappear from its line total.
                         $parents = array_values(array_filter($line['record']->references,
