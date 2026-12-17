@@ -127,7 +127,8 @@ const chosenCategoryOptions=computed(()=>{
   const parents=new Set(categoryRecords.value.filter(c=>c.parent_id!==null).map(c=>c.parent_id))
   const stored=chosen.value.category_id??null
   return [{value:0,label:t('librefinance', 'No category')},
-    ...categoryRecords.value.filter(c=>c.kind===kind&&!parents.has(c.id)&&(c.active||c.id===stored))
+    // A historical document may keep its imported parent category: show it, but only leaves can be chosen anew.
+    ...categoryRecords.value.filter(c=>c.id===stored||(c.kind===kind&&!parents.has(c.id)&&c.active))
       .map(c=>({value:c.id,label:c.code+' · '+c.name})),
     ...(stored!==null&&!categoryRecords.value.some(c=>c.id===stored)?[{value:stored,label:'#'+stored}]:[])]
 })
