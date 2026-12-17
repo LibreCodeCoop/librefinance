@@ -14,7 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, previewImportSource, stagedEffectsApply, stagedEffectsPlan, stagedEffectsReview } from '../services/api.js'
+import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, postImportOpeningBalances, previewImportSource, stagedEffectsApply, stagedEffectsPlan, stagedEffectsReview } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -677,9 +677,56 @@ async function stagedRun() {
 const stagedUnresolvedApplied = computed(() => {
   const result = stagedResult.value?.result
   if (!result) return []
-  return ['movements', 'transfers'].flatMap(kind =>
+  return ['movements', 'transfers', 'ledger'].flatMap(kind =>
     (result[kind]?.unresolved || []).map(item => ({ kind, sourceId: item.sourceId, reason: item.reason })))
 })
+// Opening balances of the imported bank accounts (cash basis), after the history is applied.
+const openingSourceCompany = ref('')
+const openingSourceSystem = ref('akaunting')
+const openingEquityId = ref('')
+const openingAccounts = ref([])
+const openingConfirmed = ref(false)
+const openingResult = ref(null)
+const openingError = ref('')
+const openingBusy = ref(false)
+watch(activeId, () => {
+  openingAccounts.value = []
+  openingEquityId.value = ''
+  openingResult.value = null
+  openingError.value = ''
+  openingConfirmed.value = false
+})
+async function openingLoadAccounts() {
+  if (openingBusy.value) return
+  openingBusy.value = true
+  openingError.value = ''
+  try {
+    const data = await financeApi('librefinance', activeId.value, '/accounts', 'GET')
+    openingAccounts.value = (data.accounts || []).filter(account => account.class === 'equity'
+      && account.active !== false && (account.kind || 'leaf') === 'leaf')
+  } catch (cause) {
+    openingError.value = financeError(cause)
+  } finally {
+    openingBusy.value = false
+  }
+}
+async function openingRun() {
+  if (openingBusy.value || !openingConfirmed.value || !openingEquityId.value || !openingSourceCompany.value.trim()) return
+  openingBusy.value = true
+  openingError.value = ''
+  openingResult.value = null
+  try {
+    openingResult.value = await postImportOpeningBalances(activeId.value, {
+      sourceCompanyId: openingSourceCompany.value.trim(), sourceSystem: openingSourceSystem.value,
+      equityAccountId: openingEquityId.value,
+    })
+  } catch (cause) {
+    openingError.value = financeError(cause)
+  } finally {
+    openingConfirmed.value = false
+    openingBusy.value = false
+  }
+}
 async function neutralInspect() {
   if (!neutralBundle.value.trim() || neutralBusy.value) return
   resetNeutral()
@@ -1151,7 +1198,7 @@ function neutralStateLabel(state) {
     <section class="lf-surface" data-testid="lf-staged-effects" aria-labelledby="lf-staged-effects-title">
       <div class="lf-section-heading">
         <div><h2 id="lf-staged-effects-title">{{ t('librefinance', 'Staged capture effects') }}</h2>
-          <p>{{ t('librefinance', 'Review, plan and apply the movements and transfer legs of a retained capture, one page at a time. Applying stores pending bank evidence only: no journal entry is posted, no payment is made and nothing is settled or reconciled. Nothing is applied automatically.') }}</p></div>
+          <p>{{ t('librefinance', 'Review, plan and apply the movements and transfer legs of a retained capture, one page at a time. Applying stores the bank evidence and books each categorized movement and each transfer pair in the ledger on a cash basis, one journal per source transaction. No payment is made and nothing is applied automatically.') }}</p></div>
         <span class="lf-state">{{ t('librefinance', 'Retained capture') }}</span>
       </div>
       <NcNoteCard v-if="stagedError" type="error" role="alert" data-testid="lf-staged-error">{{stagedError}}</NcNoteCard>
@@ -1233,7 +1280,7 @@ function neutralStateLabel(state) {
               movements: stagedPlan.plan.movements, transfers: stagedPlan.plan.transfers, unresolved: stagedPlan.plan.unresolved }) }}
           </p>
           <NcCheckboxRadioSwitch v-if="!stagedResult" v-model="stagedConfirmed" type="checkbox" :disabled="stagedBusy">
-            {{ t('librefinance', 'I confirm this capture, resource and page. Unresolved records are preserved and not applied, only pending bank evidence is stored, and a replay never repeats an effect.') }}
+            {{ t('librefinance', 'I confirm this capture, resource and page. Unresolved records are preserved and not applied, the history is booked on a cash basis, and a replay never repeats an effect.') }}
           </NcCheckboxRadioSwitch>
           <div v-if="!stagedResult" class="lf-form-actions">
             <NcButton variant="primary" data-testid="lf-staged-apply"
@@ -1243,9 +1290,10 @@ function neutralStateLabel(state) {
           </div>
         </div>
         <NcNoteCard v-if="stagedResult" type="success" role="status" data-testid="lf-staged-done">
-          {{ t('librefinance', 'Page applied: {created} pending bank evidence entries stored, {replayed} already present. No journal entry was posted.', {
+          {{ t('librefinance', 'Page applied: {created} bank evidence entries stored, {replayed} already present; {posted} journal entries posted on a cash basis, {booked} already posted.', {
             created: stagedResult.result.movements.created + stagedResult.result.transfers.created,
-            replayed: stagedResult.result.movements.skipped + stagedResult.result.transfers.skipped }) }}
+            replayed: stagedResult.result.movements.skipped + stagedResult.result.transfers.skipped,
+            posted: stagedResult.result.ledger?.posted || 0, booked: stagedResult.result.ledger?.replayed || 0 }) }}
           <span v-if="!stagedResult.complete" data-testid="lf-staged-incomplete">
             {{ t('librefinance', 'The page is not complete: withheld or unresolved records remain.') }}
           </span>
@@ -1259,6 +1307,49 @@ function neutralStateLabel(state) {
           </ul>
         </NcNoteCard>
       </div>
+    </section>
+    <section class="lf-surface" data-testid="lf-opening-balances" aria-labelledby="lf-opening-balances-title">
+      <div class="lf-section-heading">
+        <div><h2 id="lf-opening-balances-title">{{ t('librefinance', 'Opening balances of imported bank accounts') }}</h2>
+          <p>{{ t('librefinance', 'After the history of a source company is applied, post the source opening balance of each imported bank account against an equity account, one journal per account, dated on its first imported entry. A repeat only replays.') }}</p></div>
+      </div>
+      <NcNoteCard v-if="openingError" type="error" role="alert" data-testid="lf-opening-error">{{openingError}}</NcNoteCard>
+      <div class="lf-import-actions">
+        <NcTextField v-model="openingSourceCompany" :disabled="openingBusy" data-testid="lf-opening-company"
+          :label="t('librefinance', 'Source company identifier')" />
+        <select v-model="openingSourceSystem" class="lf-select" :disabled="openingBusy" data-testid="lf-opening-system"
+          :aria-label="t('librefinance', 'Source system')">
+          <option value="akaunting">Akaunting</option>
+          <option value="generic">{{ t('librefinance', 'Generic') }}</option>
+        </select>
+        <NcButton variant="secondary" data-testid="lf-opening-accounts" :disabled="openingBusy" @click="openingLoadAccounts">
+          {{ t('librefinance', 'Load equity accounts') }}
+        </NcButton>
+        <select v-if="openingAccounts.length" v-model="openingEquityId" class="lf-select" :disabled="openingBusy"
+          data-testid="lf-opening-equity" :aria-label="t('librefinance', 'Equity account')">
+          <option value="">{{ t('librefinance', 'Choose the equity account') }}</option>
+          <option v-for="account in openingAccounts" :key="account.id" :value="String(account.id)">
+            {{ account.code }} · {{ account.name }}
+          </option>
+        </select>
+      </div>
+      <NcCheckboxRadioSwitch v-model="openingConfirmed" type="checkbox" :disabled="openingBusy || !openingEquityId">
+        {{ t('librefinance', 'I confirm posting the source opening balances of this company against the chosen equity account.') }}
+      </NcCheckboxRadioSwitch>
+      <div class="lf-form-actions">
+        <NcButton variant="primary" data-testid="lf-opening-post"
+          :disabled="openingBusy || !openingConfirmed || !openingEquityId || !openingSourceCompany.trim()" @click="openingRun">
+          {{ t('librefinance', 'Post opening balances') }}
+        </NcButton>
+      </div>
+      <NcNoteCard v-if="openingResult" :type="openingResult.unresolved.length ? 'warning' : 'success'" role="status" data-testid="lf-opening-done">
+        {{ t('librefinance', 'Opening balances: {posted} posted, {replayed} already posted, {zero} accounts with a zero opening, {unresolved} not posted.', {
+          posted: openingResult.posted, replayed: openingResult.replayed, zero: openingResult.zero,
+          unresolved: openingResult.unresolved.length }) }}
+        <ul v-if="openingResult.unresolved.length">
+          <li v-for="item in openingResult.unresolved" :key="item.accountId">{{ item.accountId }}: {{ item.reason }}</li>
+        </ul>
+      </NcNoteCard>
     </section>
     <section class="lf-surface">
       <div class="lf-section-heading">
