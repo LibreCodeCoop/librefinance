@@ -66,7 +66,7 @@ final class InvoiceService {
         $q=$this->db->getQueryBuilder();
         $fields=['id','number','kind','status','contact_id','currency',
             'issue_on','due_on','country','region','subtotal_minor','tax_minor','withheld_minor',
-            'total_minor','paid_minor','version'];
+            'total_minor','paid_minor','version','category_id'];
         $q->select(...array_map(static fn(string $field):string=>'i.'.$field,$fields))
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
@@ -1139,10 +1139,10 @@ final class InvoiceService {
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
         string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor,
-        array $sourceEvidence=[]):array {
+        array $sourceEvidence=[],?int $categoryId=null):array {
         return $this->importHistorical('bill',$spaceId,$number,$contactId,$issueOn,$dueOn,
             $lines,$country,$region,$sourceNamespace,$sourceCompany,$sourceRecordId,
-            $sourceStatus,$sourceReference,$expected,$paidMinor,$sourceEvidence);
+            $sourceStatus,$sourceReference,$expected,$paidMinor,$sourceEvidence,$categoryId);
     }
 
     /**
@@ -1160,10 +1160,10 @@ final class InvoiceService {
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
         string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor,
-        array $sourceEvidence=[]):array {
+        array $sourceEvidence=[],?int $categoryId=null):array {
         return $this->importHistorical('invoice',$spaceId,$number,$contactId,$issueOn,$dueOn,
             $lines,$country,$region,$sourceNamespace,$sourceCompany,$sourceRecordId,
-            $sourceStatus,$sourceReference,$expected,$paidMinor,$sourceEvidence);
+            $sourceStatus,$sourceReference,$expected,$paidMinor,$sourceEvidence,$categoryId);
     }
 
     /** @return array<string,mixed> */
@@ -1171,8 +1171,12 @@ final class InvoiceService {
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
         string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor,
-        array $sourceEvidence=[]):array {
+        array $sourceEvidence=[],?int $categoryId=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        if($categoryId!==null){
+            // Historical classification: an inactive category is accepted, never reactivated.
+            $this->finance->requireDocumentCategory($spaceId,self::MODULE,$categoryId,$kind,true);
+        }
         // Exact canonical text: no trimming or case-folding; the native number is untouched.
         $evidence=[];
         foreach(['number'=>80,'notes'=>1000,'orderReference'=>80] as $key=>$limit){
@@ -1220,6 +1224,17 @@ final class InvoiceService {
             $invoiceId=(int)$draft['id'];
             $this->origins->record($spaceId,$invoiceId,$sourceNamespace,$sourceCompany,
                 $kind,$sourceRecordId);
+            if($categoryId!==null){
+                // Classification only, written before issue so the document's first issued revision carries it.
+                // Re-checked inside the transaction, which also locks the category against a concurrent delete.
+                $this->finance->requireDocumentCategory($spaceId,self::MODULE,$categoryId,$kind,true);
+                $q=$this->db->getQueryBuilder();
+                $q->update('lfi_invoices')
+                    ->set('category_id',$q->createNamedParameter($categoryId,IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
+            }
             $outstanding=$unissued?0:$totalMinor-$paidMinor;
             if($sourceStatus!=='draft'){
                 $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null,false);
@@ -1259,6 +1274,48 @@ final class InvoiceService {
             $this->commitTransaction();
             return ['id'=>$invoiceId,'obligationId'=>$obligationId,'totalMinor'=>$totalMinor,
                 'paidEvidenceMinor'=>$paidMinor,'outstandingMinor'=>$outstanding];
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
+    /**
+     * Classify a document with a category of its kind (income for a sales
+     * invoice, expense for a bill), or clear it with null. Classification only:
+     * no amount, status, obligation, allocation or journal changes. Allowed in
+     * any status except a removed draft; bound to the revision the caller
+     * reviewed and audited.
+     *
+     * @return array{id:int,category_id:?int,version:int}
+     */
+    public function setCategory(int $spaceId,int $invoiceId,?int $categoryId,int $expectedVersion):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        if($expectedVersion<0){throw new DomainException('invalid_expected_version');}
+        if($categoryId!==null && $categoryId<1){throw new DomainException('category_not_found');}
+        $this->db->beginTransaction();
+        try{
+            $invoice=$this->find($spaceId,$invoiceId);
+            if(!$invoice||$invoice['status']===self::REMOVED){throw new DomainException('invoice_not_found');}
+            if((int)$invoice['version']!==$expectedVersion){throw new DomainException('invoice_concurrent_change');}
+            if($categoryId!==null){
+                $this->finance->requireDocumentCategory($spaceId,self::MODULE,$categoryId,(string)$invoice['kind']);
+            }
+            $current=$invoice['category_id']!==null?(int)$invoice['category_id']:null;
+            if($current===$categoryId){
+                $this->commitTransaction();
+                return ['id'=>$invoiceId,'category_id'=>$current,'version'=>$expectedVersion];
+            }
+            $q=$this->db->getQueryBuilder();
+            $q->update('lfi_invoices')
+                ->set('category_id',$q->createNamedParameter($categoryId,$categoryId===null?IQueryBuilder::PARAM_NULL:IQueryBuilder::PARAM_INT))
+                ->set('version',$q->createNamedParameter($expectedVersion+1,IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)));
+            if($q->executeStatement()!==1){throw new DomainException('invoice_concurrent_change');}
+            $this->audit($spaceId,$invoiceId,'invoice.category_changed');
+            $this->commitTransaction();
+            return ['id'=>$invoiceId,'category_id'=>$categoryId,'version'=>$expectedVersion+1];
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
         }
@@ -1588,6 +1645,9 @@ final class InvoiceService {
             $row[$field]=(int)$row[$field];
         }
         $row['contact_id']=$row['contact_id']!==null?(int)$row['contact_id']:null;
+        if(array_key_exists('category_id',$row)){
+            $row['category_id']=$row['category_id']!==null?(int)$row['category_id']:null;
+        }
         return $row;
     }
 }

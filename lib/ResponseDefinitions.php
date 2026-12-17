@@ -1991,9 +1991,19 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceCategoryUpdated = array{
  *     id: int,
+ *     code: string,
  *     name: string,
+ *     kind: string,
+ *     parent_id: ?int,
+ *     account_id: ?int,
+ *     effective_account_id: ?int,
  *     color: string,
  *     active: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceCategoryDeleted = array{
+ *     id: int,
+ *     deleted: bool,
  * }
  *
  * @psalm-type LibreFinanceDimensionDefinition = array{
@@ -2795,6 +2805,7 @@ namespace OCA\LibreFinance;
  *     total_minor: int,
  *     paid_minor: int,
  *     version: int,
+ *     category_id: ?int,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
  * }
@@ -2877,6 +2888,7 @@ namespace OCA\LibreFinance;
  *     total_minor: int,
  *     paid_minor: int,
  *     version: int,
+ *     category_id: ?int,
  *     created_by: string,
  *     created_at: int|string,
  *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
@@ -3003,6 +3015,12 @@ namespace OCA\LibreFinance;
  *     taxMinor: int,
  *     withheldMinor: int,
  *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceCategoryUpdated = array{
+ *     id: int,
+ *     category_id: ?int,
+ *     version: int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceDraftRemoved = array{

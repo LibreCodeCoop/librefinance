@@ -567,14 +567,14 @@ class FinanceApi {
         string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
         string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
         string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor,
-        array $sourceEvidence = []): array {
+        array $sourceEvidence = [], ?int $categoryId = null): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalBill($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
-                    $sourceEvidence);
+                    $sourceEvidence, $categoryId);
         } catch (DomainException $e) {
             if (in_array($e->getMessage(), ['invoice_number_conflict',
                 'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
@@ -598,14 +598,14 @@ class FinanceApi {
         string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
         string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
         string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor,
-        array $sourceEvidence = []): array {
+        array $sourceEvidence = [], ?int $categoryId = null): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalInvoice($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor,
-                    $sourceEvidence);
+                    $sourceEvidence, $categoryId);
         } catch (DomainException $e) {
             if (in_array($e->getMessage(), ['invoice_number_conflict',
                 'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
@@ -844,6 +844,53 @@ class FinanceApi {
         }
         if ($documentKind === 'invoice' && ($contact['kind'] ?? null) === 'payee') {
             throw new DomainException('contact_not_customer');
+        }
+    }
+
+    /**
+     * Category of this space that may classify a document of the given kind:
+     * income categories classify sales invoices ('invoice'), expense
+     * categories classify bills ('bill'). A live classification needs an
+     * active category; the historical import path ($historical) also accepts
+     * an inactive one, which is never reactivated. A missing category, one of
+     * another space or of the other kind is rejected.
+     */
+    public function requireDocumentCategory(int $spaceId, string $moduleId, int $categoryId,
+        string $documentKind, bool $historical = false): void {
+        $this->requireModuleCapability($spaceId, $moduleId, 'categories.read');
+        $expected = match ($documentKind) {
+            'invoice' => 'income', 'bill' => 'expense',
+            default => throw new DomainException('invalid_invoice_kind'),
+        };
+        if ($this->db->inTransaction()) {
+            // The caller is about to store the reference: lock the row (same-value write) so a
+            // concurrent category delete waits for this transaction and then sees the reference.
+            $lock = $this->db->getQueryBuilder();
+            $lock->update('lf_categories')
+                ->set('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT))
+                ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lock->expr()->eq('id', $lock->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'kind', 'active')->from('lf_categories')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+        $category = $q->executeQuery()->fetchAssociative();
+        if ($category === false || (!$historical && !(bool)$category['active'])) {
+            throw new DomainException('category_not_found');
+        }
+        if ($category['kind'] !== $expected) {
+            throw new DomainException('category_kind_mismatch');
+        }
+        // Only leaf categories classify documents (a parent only groups its children).
+        $children = $this->db->getQueryBuilder();
+        $children->select('id')->from('lf_categories')
+            ->where($children->expr()->eq('space_id', $children->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($children->expr()->eq('parent_id', $children->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        if ($children->executeQuery()->fetchOne() !== false) {
+            throw new DomainException('category_not_leaf');
         }
     }
 

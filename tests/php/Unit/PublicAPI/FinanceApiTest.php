@@ -139,12 +139,17 @@ class FinanceApiTest extends TestCase {
     public function testHistoricalImportsTakeOptionalSourceEvidenceLastAndLegacyCallersStayValid(): void {
         foreach (['importBill', 'importSalesInvoice'] as $method) {
             $parameters = (new \ReflectionMethod(FinanceApi::class, $method))->getParameters();
+            // The optional category classification comes last; legacy callers omit both.
             $last = end($parameters);
-            self::assertSame('sourceEvidence', $last->getName());
+            self::assertSame('categoryId', $last->getName());
             self::assertTrue($last->isOptional());
-            self::assertSame([], $last->getDefaultValue());
-            self::assertSame('paidMinor', $parameters[count($parameters) - 2]->getName());
-            self::assertFalse($parameters[count($parameters) - 2]->isOptional());
+            self::assertNull($last->getDefaultValue());
+            $evidence = $parameters[count($parameters) - 2];
+            self::assertSame('sourceEvidence', $evidence->getName());
+            self::assertTrue($evidence->isOptional());
+            self::assertSame([], $evidence->getDefaultValue());
+            self::assertSame('paidMinor', $parameters[count($parameters) - 3]->getName());
+            self::assertFalse($parameters[count($parameters) - 3]->isOptional());
         }
     }
 }
