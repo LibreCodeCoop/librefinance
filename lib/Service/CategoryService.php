@@ -109,8 +109,13 @@ final class CategoryService {
         return $accountId;
     }
 
+    /**
+     * Create a category. $historical (imports only) keeps the source's archived state: the category may be
+     * created inactive and may hang under an inactive (archived) parent, as the source had it.
+     */
     public function create(int $spaceId, string $code, string $name, string $kind,
-        ?int $parentId = null, ?int $accountId = null, string $color = '#64748B'): array {
+        ?int $parentId = null, ?int $accountId = null, string $color = '#64748B',
+        bool $active = true, bool $historical = false): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
         $code=strtoupper(trim($code));
         $name=trim($name);
@@ -120,7 +125,7 @@ final class CategoryService {
         if ($parentId !== null) {
             $parent=$this->find($spaceId,$parentId);
             if ($parent===null) {throw new DomainException('category_parent_not_found');}
-            if ($parent['kind']!==$kind || !(bool)$parent['active']) {throw new DomainException('category_parent_incompatible');}
+            if ($parent['kind']!==$kind || (!$historical && !(bool)$parent['active'])) {throw new DomainException('category_parent_incompatible');}
             $this->validateAncestors($spaceId,$parent);
         }
         $color = self::validColor($color);
@@ -130,7 +135,7 @@ final class CategoryService {
                 // The new child references its parent: block a concurrent delete or move.
                 $this->lockRow($spaceId, $parentId);
                 $parent = $this->find($spaceId, $parentId);
-                if ($parent === null || $parent['kind'] !== $kind || !(bool)$parent['active']) {
+                if ($parent === null || $parent['kind'] !== $kind || (!$historical && !(bool)$parent['active'])) {
                     throw new DomainException('category_parent_incompatible');
                 }
                 $this->validateAncestors($spaceId, $parent);
@@ -159,7 +164,7 @@ final class CategoryService {
                 'kind'=>$q->createNamedParameter($kind),
                 'parent_id'=>$q->createNamedParameter($parentId,IQueryBuilder::PARAM_INT),
                 'account_id'=>$q->createNamedParameter($accountId,IQueryBuilder::PARAM_INT),
-                'active'=>$q->createNamedParameter(1,IQueryBuilder::PARAM_INT),
+                'active'=>$q->createNamedParameter($active ? 1 : 0,IQueryBuilder::PARAM_INT),
                 'color'=>$q->createNamedParameter($color),
                 'created_at'=>$q->createNamedParameter(time(),IQueryBuilder::PARAM_INT),
             ])->executeStatement();
@@ -167,7 +172,7 @@ final class CategoryService {
             $this->db->commit();
             return ['id'=>$id,'code'=>$code,'name'=>$name,'kind'=>$kind,'parent_id'=>$parentId,
                 'account_id'=>$accountId,'effective_account_id'=>$accountId??($parentId!==null?$this->resolveParent($spaceId,$parentId):null),
-                'active'=>true,'color'=>$color];
+                'active'=>$active,'color'=>$color];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             if ($e instanceof \OCP\DB\Exception && $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {

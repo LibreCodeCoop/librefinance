@@ -364,7 +364,9 @@ final class StagedImportService {
         }
         $entry = $primary[0];
         $id = $entry['record']->id;
-        if (!isset($entry['record']->fields->layout) || $entry['record']->state !== 'active') {
+        // An archived category is imported inactive and still needs its ancestor chain.
+        $states = $resource === 'categories' ? ['active', 'archived'] : ['active'];
+        if (!isset($entry['record']->fields->layout) || !in_array($entry['record']->state, $states, true)) {
             return [$groups, $blocked, $diagnostics, $history];
         }
         $bytes = 0;

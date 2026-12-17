@@ -823,7 +823,8 @@ final class ImportService {
                     $accountId = $row['accountCode'] !== null
                         ? $accounts[$row['accountCode']]['id'] : null;
                     $target = $this->finance->importCategory($spaceId, self::MODULE,
-                        $row['code'], $row['name'], $row['kind'], $parentId, $accountId);
+                        $row['code'], $row['name'], $row['kind'], $parentId, $accountId,
+                        ($row['active'] ?? true) !== false);
                     $mapCategories[$sourceId] = (int)$target['id'];
                     $this->record($spaceId, $batch, 'category', $row, (int)$target['id']);
                     unset($pending[$sourceId]);
@@ -1038,7 +1039,8 @@ final class ImportService {
                     $accountId = $row['accountCode'] !== null
                         ? $accounts[$row['accountCode']]['id'] : null;
                     $target = $this->finance->importCategory($spaceId, self::MODULE,
-                        $row['code'], $row['name'], $row['kind'], $parentId, $accountId);
+                        $row['code'], $row['name'], $row['kind'], $parentId, $accountId,
+                        ($row['active'] ?? true) !== false);
                     $id = (int)$target['id'];
                     $categoryIds[$sourceId] = $id;
                 }
@@ -1844,7 +1846,8 @@ final class ImportService {
         foreach ($categories as $row) {
             if (!is_array($row) || array_is_list($row)
                 || !self::onlyKeys($row, ['sourceId', 'code', 'name', 'kind',
-                    'parentSourceId', 'accountCode'])
+                    'parentSourceId', 'accountCode', 'active'])
+                || (array_key_exists('active', $row) && $row['active'] !== false)
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !is_string($row['code'] ?? null)
                 || !is_string($row['name'] ?? null)
@@ -1879,6 +1882,8 @@ final class ImportService {
                 'sourceId' => $sourceId, 'code' => $code, 'name' => $name,
                 'kind' => $row['kind'], 'parentSourceId' => $parent,
                 'accountCode' => $accountCode,
+                // Present only when archived at the source, so other batches keep their replay hash.
+                ...(($row['active'] ?? true) === false ? ['active' => false] : []),
             ];
         }
         $batch = [
@@ -3242,8 +3247,8 @@ final class ImportService {
             if (isset($existing['category'][$parent])) {
                 $live = $this->liveCategory($spaceId,
                     (int)$existing['category'][$parent]['target_id'], $cache);
-                if ($live !== null && ($live['kind'] !== $category['kind']
-                    || !(bool)$live['active'])) {
+                // An archived (inactive) parent is kept as the source had it: imports are history.
+                if ($live !== null && $live['kind'] !== $category['kind']) {
                     $conflictCategory($category['sourceId'], 'incompatible_parent_kind');
                 }
             }

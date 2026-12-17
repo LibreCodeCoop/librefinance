@@ -1144,13 +1144,23 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertArrayNotHasKey('active', $rows['live']);
         // Deleted is preserved evidence only: never mapped, never guessed archived.
         self::assertContains('contacts/gone/state', self::codes($mapped, 'record_state_unsupported'));
-        // An archived non-contact record stays withheld.
+        // An archived category is history too: imported inactive (its layout has no enabled flag), with an
+        // active child kept under it as the source had it. A deleted category stays withheld.
         [$manifest2, $chunks2] = self::bundle(['co-a' => ['categories' => [
             ['state' => 'archived'] + self::rec('cat', 'master_data',
                 ['code' => 'CAT-A', 'name' => 'Cat', 'kind' => 'income']),
+            ['references' => [self::ref('co-a', 'categories', 'cat', 'parent_category')]]
+                + self::rec('cat-child', 'master_data', ['code' => 'CAT-B', 'name' => 'Child', 'kind' => 'income']),
+            ['state' => 'deleted'] + self::rec('cat-gone', 'master_data',
+                ['code' => 'CAT-C', 'name' => 'Gone', 'kind' => 'income']),
         ]]]);
         $mapped2 = $this->build($manifest2, $chunks2, 'co-a');
-        self::assertContains('categories/cat/state', self::codes($mapped2, 'record_state_unsupported'));
+        $categories = array_column(json_decode($mapped2['batches'][0]['json'], true)['categories'], null, 'sourceId');
+        self::assertSame(['cat', 'cat-child'], (static function (array $k): array { sort($k); return $k; })(array_keys($categories)));
+        self::assertFalse($categories['cat']['active']);
+        self::assertArrayNotHasKey('active', $categories['cat-child']);
+        self::assertSame('cat', $categories['cat-child']['parentSourceId']);
+        self::assertContains('categories/cat-gone/state', self::codes($mapped2, 'record_state_unsupported'));
     }
 
     public function testLayoutAccountsAndItemsCarryTheExplicitEnabledAndNeverInferIt(): void {

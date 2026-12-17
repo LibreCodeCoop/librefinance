@@ -399,8 +399,9 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `unresolved_reference`, `ambiguous_reference`, `layout_unqualified`,
   `tax_rule_not_carried`, `currency_scale_unsupported`, `incompatible_bill_layout`,
   `currency_mismatch`, `duplicate_destination_key`, `record_state_unsupported` e
-  outros). Contatos, contas bancárias/caixa e itens arquivados na origem são
-  mapeados inativos (nunca reativados); conta ou item arquivado que chega com
+  outros). Contatos, contas bancárias/caixa, itens e categorias arquivados na origem são
+  mapeados inativos (nunca reativados); uma categoria ativa sob um pai arquivado
+  é importada sob ele como estava na origem; conta ou item arquivado que chega com
   `enabled: true` fica retido (`unqualified_field` em `enabled`) e registros
   excluídos continuam retidos (`record_state_unsupported`). Seguem controles exatos em unidades menores (por moeda e escala, nunca somados
   entre escalas), `manifestSha256`, `mappingHash` e os lotes

@@ -1861,12 +1861,13 @@ final class NeutralBundleImportService {
             foreach ($byResource[$resource] ?? [] as $id => $record) {
                 $id = (string)$id;
                 $d = self::reporter($diag, $resource, $id);
-                // Contacts, bank/cash accounts and items may be archived: they are imported
+                // Contacts, bank/cash accounts, items and categories may be archived: they are imported
                 // inactive (history only, never reactivated). Deleted stays withheld.
-                if (!self::eligible($record, $d, in_array($resource, ['contacts', 'accounts', 'items'], true))) {
+                if (!self::eligible($record, $d, in_array($resource, ['contacts', 'accounts', 'items', 'categories'], true))) {
                     continue;
                 }
-                if ($record['state'] === 'archived' && $resource !== 'contacts'
+                // A category layout has no enabled flag: its archived state alone makes it inactive.
+                if ($record['state'] === 'archived' && !in_array($resource, ['contacts', 'categories'], true)
                     && (self::observed($record)['enabled'] ?? null) !== false) {
                     // An archived record must not arrive enabled: its explicit status contradicts its state.
                     $d('unqualified_field', 'enabled', 'archived_record_enabled');
@@ -3122,7 +3123,9 @@ final class NeutralBundleImportService {
             return null;
         }
         return ['sourceId' => (string)$r['id'], 'code' => $code, 'name' => $name, 'kind' => $kind,
-            'parentSourceId' => $parent, 'accountCode' => $accountCode];
+            'parentSourceId' => $parent, 'accountCode' => $accountCode,
+            // Archived at the source: imported inactive (history only), never reactivated.
+            ...(($r['state'] ?? 'active') === 'archived' ? ['active' => false] : [])];
     }
 
     /**
