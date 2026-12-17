@@ -1336,7 +1336,9 @@ final class NeutralBundleImportService {
             if ($a === null || $a['snapshot_id'] === null || $a['code'] === null) {
                 return 'target_missing';
             }
-            if (!$a['is_bank'] || !$a['active']) {
+            // Statement evidence is historical: an account archived at the source still
+            // receives its own movements and transfer legs, without being reactivated.
+            if (!$a['is_bank']) {
                 return 'account_inactive';
             }
             return $a['currency'] !== $currency ? 'currency_mismatch' : null;
@@ -1354,8 +1356,8 @@ final class NeutralBundleImportService {
         }
         foreach ($this->effectBatches($movementRows, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',
             'transactions', $source) as $json) {
-            $hash = (string)$this->movements()->preview($spaceId, $json)['previewHash'];
-            $r = $this->movements()->apply($spaceId, $json, $hash, true);
+            $hash = (string)$this->movements()->preview($spaceId, $json, true)['previewHash'];
+            $r = $this->movements()->apply($spaceId, $json, $hash, true, true);
             $result['movements']['created'] += (int)$r['created'];
             $result['movements']['skipped'] += (int)$r['skipped'];
         }
@@ -1393,8 +1395,8 @@ final class NeutralBundleImportService {
         }
         foreach ($this->effectBatches($transferRows, self::TRANSFER_BATCH_RECORDS, 'librefinance.transfers.v1',
             'transfers', $source) as $json) {
-            $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
-            $r = $this->transfers()->apply($spaceId, $json, $hash, true, $activeLegs);
+            $hash = (string)$this->transfers()->preview($spaceId, $json, true)['previewHash'];
+            $r = $this->transfers()->apply($spaceId, $json, $hash, true, $activeLegs, true);
             $result['transfers']['created'] += (int)$r['created'];
             $result['transfers']['skipped'] += (int)$r['skipped'];
         }

@@ -877,7 +877,8 @@ class FinanceApi {
      * @param list<int> $ids
      * @return array<int,string> account ID => currency
      */
-    public function requireBankImportAccounts(int $spaceId, string $moduleId, array $ids): array {
+    public function requireBankImportAccounts(int $spaceId, string $moduleId, array $ids,
+        bool $includeInactive = false): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'bank.manage');
         $ids = array_values(array_unique($ids));
         if ($ids === [] || count($ids) > 100) {
@@ -896,7 +897,8 @@ class FinanceApi {
                 $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
         $accounts = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            if (!(bool)$row['active'] || !(bool)$row['is_bank']) {
+            // An inactive account is accepted only for historical source evidence.
+            if ((!$includeInactive && !(bool)$row['active']) || !(bool)$row['is_bank']) {
                 throw new DomainException('bank_account_not_found');
             }
             $accounts[(int)$row['id']] = (string)$row['currency'];
@@ -929,7 +931,7 @@ class FinanceApi {
      * @return array<int,string> account ID => currency
      */
     public function reserveBankAccountsForWrite(int $spaceId, string $moduleId,
-        array $accountIds): array {
+        array $accountIds, bool $includeInactive = false): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'bank.use');
         if (!$this->db->inTransaction()) {
             throw new \LogicException('bank_reference_guard_requires_transaction');
@@ -944,7 +946,8 @@ class FinanceApi {
             if (!is_int($id) || $id <= 0) {
                 throw new DomainException('bank_account_not_found');
             }
-            $result[$id] = $this->accountGuard->reserve($spaceId, $id, true);
+            // Inactive accounts are locked without reactivation (historical evidence only).
+            $result[$id] = $this->accountGuard->reserve($spaceId, $id, true, $includeInactive);
         }
         return $result;
     }

@@ -45,17 +45,17 @@ final class TransferImportService {
     }
 
     /** @return array<string,mixed> */
-    public function preview(int $spaceId, string $exportJson): array {
+    public function preview(int $spaceId, string $exportJson, bool $historicalInactive = false): array {
         $this->requireModules($spaceId);
         $batch = $this->parse($exportJson);
-        $result = $this->inspect($spaceId, $batch);
+        $result = $this->inspect($spaceId, $batch, $historicalInactive);
         unset($result['_newRows'], $result['_newTransfers']);
         return $result;
     }
 
     /** @return array<string,mixed> */
     public function apply(int $spaceId, string $exportJson,
-        string $previewHash, bool $confirmed, array $legs = []): array {
+        string $previewHash, bool $confirmed, array $legs = [], bool $historicalInactive = false): array {
         $this->requireModules($spaceId);
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -67,7 +67,7 @@ final class TransferImportService {
         }
         $this->db->beginTransaction();
         try {
-            $review = $this->inspect($spaceId, $batch);
+            $review = $this->inspect($spaceId, $batch, $historicalInactive);
             if (!$review['ready']) {
                 throw new DomainException('import_conflict');
             }
@@ -107,7 +107,7 @@ final class TransferImportService {
             $newTargets = [];
             if ($review['_newTransfers'] !== []) {
                 $targets = $this->banking()->appendPending(
-                    $spaceId, $review['_newTransfers']);
+                    $spaceId, $review['_newTransfers'], $historicalInactive);
                 foreach ($review['_newRows'] as $entry) {
                     $targetId = $targets[$entry['externalId']] ?? null;
                     if (!is_int($targetId) || $targetId <= 0) {
@@ -227,7 +227,7 @@ final class TransferImportService {
     }
 
     /** @return array<string,mixed> */
-    private function inspect(int $spaceId, array $batch): array {
+    private function inspect(int $spaceId, array $batch, bool $historicalInactive = false): array {
         $source = $batch['source'];
         $accountIds = [];
         foreach ($batch['transfers'] as $row) {
@@ -261,7 +261,7 @@ final class TransferImportService {
                 || $to['source_snapshot_id'] === null
                 || $from['code'] === null || $to['code'] === null) {
                 $reason = 'source_transfer_account_not_imported';
-            } elseif (!(bool)$from['active'] || !(bool)$to['active']
+            } elseif ((!$historicalInactive && (!(bool)$from['active'] || !(bool)$to['active']))
                 || !(bool)$from['is_bank'] || !(bool)$to['is_bank']) {
                 $reason = 'source_transfer_account_inactive';
             } elseif ($from['currency'] !== $row['currency']
@@ -299,7 +299,7 @@ final class TransferImportService {
                 'fromAccountSourceId' => $row['fromAccountSourceId'],
                 'toAccountSourceId' => $row['toAccountSourceId'], 'status' => 'new'];
         }
-        $found = $proposed === [] ? [] : $this->banking()->inspect($spaceId, $proposed);
+        $found = $proposed === [] ? [] : $this->banking()->inspect($spaceId, $proposed, $historicalInactive);
         $newRows = [];
         $newTransfers = [];
         foreach ($proposed as $row) {
