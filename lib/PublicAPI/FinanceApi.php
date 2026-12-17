@@ -885,6 +885,13 @@ class FinanceApi {
         $q->select('id', 'kind', 'active')->from('lf_categories')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)));
+        // Inside a transaction read the latest committed rows (locking reads): on MySQL/MariaDB
+        // REPEATABLE READ a plain SELECT could reuse a snapshot taken before the lock above.
+        $locking = $this->db->inTransaction()
+            && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE;
+        if ($locking) {
+            $q->forUpdate();
+        }
         $category = $q->executeQuery()->fetchAssociative();
         if ($category === false || (!$historical && !(bool)$category['active'])) {
             throw new DomainException('category_not_found');
@@ -898,6 +905,9 @@ class FinanceApi {
             ->where($children->expr()->eq('space_id', $children->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($children->expr()->eq('parent_id', $children->createNamedParameter($categoryId, IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1);
+        if ($locking) {
+            $children->forUpdate();
+        }
         if ($children->executeQuery()->fetchOne() !== false) {
             throw new DomainException('category_not_leaf');
         }
