@@ -478,6 +478,9 @@ final class InvoiceService {
             if(!$inv||$paid===null||!in_array((string)$inv['kind'],['bill','invoice'],true)){
                 throw new DomainException('historical_payment_origin_missing');
             }
+            // Archived source history is read-only: it carries no payments and claims no
+            // source transaction a live document may need.
+            if((string)$inv['status']===self::ARCHIVED){throw new DomainException('invoice_archived');}
             $proven=self::proveHistoricalPayments((string)$inv['kind'],$paid,(string)$inv['currency'],$rows);
             if($proven===[]){throw new DomainException('historical_payment_incomplete');}
             $claims=[];

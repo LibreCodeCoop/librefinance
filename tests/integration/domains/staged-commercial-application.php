@@ -841,6 +841,16 @@ try {
             $row('hp-bill-2', 'out', 490, '2026-03-05', $bankId)], $namespace), 'historical_payment_conflict');
     $expect('retained history refuses an incomplete group', static fn() => $invoiceService->recordHistoricalPayments(
         $space, $paidId, [$row('part-1', 'out', 400, '2026-02-01', $bankId)], $namespace), 'historical_payment_sum_mismatch');
+    // Archived source history is read-only: any producer's payment group is refused before a claim.
+    $paidStatus = (string)$db->executeQuery('SELECT `status` FROM `*PREFIX*lfi_invoices` WHERE `space_id` = ? AND `id` = ?',
+        [$space, $paidId])->fetchOne();
+    $db->executeStatement('UPDATE `*PREFIX*lfi_invoices` SET `status` = ? WHERE `space_id` = ? AND `id` = ?', ['archived', $space, $paidId]);
+    try {
+        $expect('retained history refuses payments on an archived document', static fn() => $invoiceService->recordHistoricalPayments(
+            $space, $paidId, [$row('arch-1', 'out', 990, '2026-02-01', $bankId)], $namespace), 'invoice_archived');
+    } finally {
+        $db->executeStatement('UPDATE `*PREFIX*lfi_invoices` SET `status` = ? WHERE `space_id` = ? AND `id` = ?', [$paidStatus, $space, $paidId]);
+    }
     $t->record('retained history refusals leave the stored groups untouched',
         $countRows('lfi_hist_payments') === 4 && $countRows('lfi_hist_payments', $paidId) === 0
         && $detail($billId)['historicalPayments'] === $billDetail['historicalPayments'], 'unchanged after refusals');
