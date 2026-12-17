@@ -1885,6 +1885,15 @@ every other success (including applying a movement or transfer import)
 answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
 404, 409 and 422 where the existing error map returns them.
 
+Known limit of native manual transfers (`POST /spaces/{spaceId}/transfers`
+with `confirmed: true` and an `idempotencyKey`): the transfer posts one
+balanced journal with both bank postings and stays `posted_unreconciled`.
+The journal claim model allows one banking claim per journal, so only one of
+the two statement movements can be matched to that journal today; matching
+the second leg answers `journal_already_claimed`. Reconciling both legs of a
+transfer (one claim per bank posting, keeping the same-posting protection)
+is part of the reconciliation work and is not provided by this endpoint.
+
 Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
 an integer and `reversed_journal_id` as an integer for a reversal journal and
 `null` otherwise. The controller normalizes these two fields because the
