@@ -4721,6 +4721,12 @@ $naGroups = [
             [$neBrl('amount', '4000')], [$naRef('accounts', 'off', 'account')]),
     ],
     'transfer_legs' => [$naLeg('tl-out', 'cash', 'tl-in', 'out'), $naLeg('tl-in', 'off', 'tl-out', 'in')],
+    // A reconciliation with an explicit journal on the inactive account's movement must stay
+    // unresolved before any match: reaching the live-account check would roll back the whole run.
+    'reconciliations' => [$neRec('r-off', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r-off', 'date' => '2026-01-12', 'posted_journal_id' => 2000000000,
+            'evidence' => 'Synthetic statement line'], [$neBrl('amount', '4000')],
+        [$naRef('movements', 'mv2', 'movement')])],
 ];
 $naResources = [];
 $naDescriptors = [];
@@ -4766,7 +4772,10 @@ $t->checkModule('a disabled account keeps its historical movement and transfer a
     static fn(array $v): bool => $v['result']['movements']['created'] === 2
         && $v['result']['movements']['unresolved'] === []
         && $v['result']['transfers']['created'] === 1
-        && $v['result']['transfers']['unresolved'] === []);
+        && $v['result']['transfers']['unresolved'] === []
+        && $v['result']['reconciliations']['applied'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'account_inactive');
 $naQ = $scaleDb->getQueryBuilder();
 $naQ->select('active')->from('lf_accounts')
     ->where($naQ->expr()->eq('space_id', $naQ->createNamedParameter((int)$naSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))

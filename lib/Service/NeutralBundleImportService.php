@@ -1345,12 +1345,17 @@ final class NeutralBundleImportService {
         };
         $movementRows = [];
         $withheld = [];
+        $inactiveEvidence = [];
         foreach ($fx['movements'] as $row) {
             $reason = $accountReason($known[$row['accountSourceId']] ?? null, (string)$row['currency']);
             if ($reason !== null) {
                 $result['movements']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
                 $withheld[(string)$row['sourceId']] = true;
                 continue;
+            }
+            if (!($known[$row['accountSourceId']]['active'] ?? false)) {
+                // Kept as historical evidence only: an inactive account takes no new match.
+                $inactiveEvidence[(string)$row['sourceId']] = true;
             }
             $movementRows[] = $row;
         }
@@ -1519,6 +1524,12 @@ final class NeutralBundleImportService {
                 // The confirmed movement was withheld in this run: an older row with the same
                 // source ID is not the evidence the reconciliation was confirmed against.
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'movement_unresolved'];
+                continue;
+            }
+            if (isset($inactiveEvidence[(string)$rec['movementSourceId']])) {
+                // The movement is historical evidence of an inactive account: it stays pending and
+                // the reconciliation is left unresolved before claiming its origin, never failing the run.
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'account_inactive'];
                 continue;
             }
             if ($txId === null) {
