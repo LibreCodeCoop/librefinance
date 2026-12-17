@@ -134,8 +134,9 @@ final class CategoryService {
                     throw new DomainException('category_parent_incompatible');
                 }
                 $this->validateAncestors($spaceId, $parent);
-                // Only leaves classify journals and documents: a used category never gets children.
-                if ($this->usage($spaceId, $parentId, false) !== []) {
+                // Only leaves classify natively: a used leaf never gets children. A parent that already has
+                // children (and keeps historical documents imported on it) may still receive more.
+                if (!$this->hasChildren($spaceId, $parentId) && $this->usage($spaceId, $parentId, false) !== []) {
                     throw new DomainException('category_in_use');
                 }
             }
@@ -362,8 +363,16 @@ final class CategoryService {
             $parents[(int)$row['id']] = $row['parent_id'] !== null ? (int)$row['parent_id'] : null;
         }
         if (!isset($rows[$parentId])) { throw new DomainException('category_parent_not_found'); }
-        if ($moved && $this->usage($spaceId, $parentId, false) !== []) {
-            // Only leaves classify journals and documents: a used category never gets children.
+        $parentHasOtherChildren = false;
+        foreach ($parents as $id => $parent) {
+            if ($parent === $parentId && $id !== $categoryId) {
+                $parentHasOtherChildren = true;
+                break;
+            }
+        }
+        if ($moved && !$parentHasOtherChildren && $this->usage($spaceId, $parentId, false) !== []) {
+            // Only leaves classify natively: a used leaf never becomes a parent. A parent that already has
+            // children (and keeps historical documents imported on it) may still receive more.
             throw new DomainException('category_in_use');
         }
         if ($rows[$parentId]['kind'] !== $kind || ($moved && !(bool)$rows[$parentId]['active'])) {

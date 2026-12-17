@@ -152,10 +152,11 @@ whose scale differs from the currency's registered precision
 account code, `category_depth_exceeded`); descendants are withheld too. A bill
 or invoice may carry one optional `category` reference (role `category`, resource
 `categories`). It is carried as `categorySourceId` only when the bundle maps that
-category, the category is a leaf of the bundle and its kind matches the document
-(expense for bills, income for invoices). Otherwise the document is still mapped
-without a category and the reason stays visible per record (`unresolved_reference`
-`category` with `target_unavailable_or_withheld`, `category_not_leaf` or
+category and its kind matches the document (expense for bills, income for
+invoices). A historical document keeps the category the source gave it, a parent
+category included; only native classification is restricted to leaves. Otherwise
+the document is still mapped without a category and the reason stays visible per
+record (`unresolved_reference` `category` with `target_unavailable_or_withheld` or
 `category_kind_mismatch`); a classification never withholds financial evidence. The
 canonical `accounts` and `items` layouts require an explicit boolean `enabled`
 (`true` or `false`); it is never derived from `state`. The review counts every hash-verified record delivered for a

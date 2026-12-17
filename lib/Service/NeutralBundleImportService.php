@@ -2295,12 +2295,8 @@ final class NeutralBundleImportService {
         foreach ($categories as $category) {
             $knownCategories[(string)$category['sourceId']] = (string)$category['kind'];
         }
-        // Only leaf categories classify documents natively: a parent only groups its children.
-        foreach ($categories as $category) {
-            if ($category['parentSourceId'] !== null && isset($knownCategories[(string)$category['parentSourceId']])) {
-                $knownCategories[(string)$category['parentSourceId']] = 'non_leaf';
-            }
-        }
+        // A historical document keeps the category the source gave it, a parent category included: only native
+        // classification (new documents, reclassification) is restricted to leaves.
         $linesOf = [];
         $ambiguous = [];
         foreach ($byResource[$lineRes] ?? [] as $id => $record) {
@@ -2507,8 +2503,6 @@ final class NeutralBundleImportService {
             $wanted = $sales ? 'income' : 'expense';
             if (!isset($categories[$categoryRefs[0]])) {
                 $d('unresolved_reference', 'category', 'target_unavailable_or_withheld');
-            } elseif ($categories[$categoryRefs[0]] === 'non_leaf') {
-                $d('unresolved_reference', 'category', 'category_not_leaf');
             } elseif ($categories[$categoryRefs[0]] !== $wanted) {
                 $d('unresolved_reference', 'category', 'category_kind_mismatch');
             } else {

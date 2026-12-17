@@ -822,13 +822,13 @@ final class NeutralBundleImportServiceTest extends TestCase {
         return $ids;
     }
 
-    public function testDocumentCategoryIsCarriedOnlyForAnImportedLeafOfTheDocumentKind(): void {
+    public function testDocumentCategoryIsCarriedForAnImportedCategoryOfTheDocumentKind(): void {
         $resources = self::company('co-a');
         $resources['categories'][] = self::rec('income-1', 'master_data',
             ['code' => 'INCOME', 'name' => 'Income', 'kind' => 'income']);
         $classified = [
             'b1' => 'a-child',   // expense leaf: carried
-            'b2' => 'z-parent',  // parent of a-child: never classifies a document
+            'b2' => 'z-parent',  // parent of a-child: a historical document keeps it as the source had it
         ];
         foreach ($resources['bills'] as $i => $bill) {
             $resources['bills'][$i]['references'][] = self::ref('co-a', 'categories', $classified[$bill['id']], 'category');
@@ -852,10 +852,12 @@ final class NeutralBundleImportServiceTest extends TestCase {
                 $bills[$row['sourceId']] = $row;
             }
         }
-        // Every bill keeps its financial evidence; only an importable leaf of the right kind classifies it.
+        // Every bill keeps its financial evidence; an importable category of the right kind, leaf or parent,
+        // classifies it.
         self::assertSame(['b1', 'b2', 'b3', 'b4', 'b5'], (static function (array $k): array { sort($k); return $k; })(array_keys($bills)));
         self::assertSame('a-child', $bills['b1']['categorySourceId'] ?? null);
-        foreach (['b2', 'b3', 'b4', 'b5'] as $id) {
+        self::assertSame('z-parent', $bills['b2']['categorySourceId'] ?? null);
+        foreach (['b3', 'b4', 'b5'] as $id) {
             self::assertArrayNotHasKey('categorySourceId', $bills[$id], $id);
         }
         $reasons = [];
@@ -865,7 +867,7 @@ final class NeutralBundleImportServiceTest extends TestCase {
             }
         }
         ksort($reasons);
-        self::assertSame(['b2' => 'category_not_leaf', 'b3' => 'category_kind_mismatch',
+        self::assertSame(['b3' => 'category_kind_mismatch',
             'b4' => 'target_unavailable_or_withheld'], $reasons);
     }
 

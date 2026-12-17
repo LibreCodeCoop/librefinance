@@ -899,7 +899,11 @@ class FinanceApi {
         if ($category['kind'] !== $expected) {
             throw new DomainException('category_kind_mismatch');
         }
-        // Only leaf categories classify documents (a parent only groups its children).
+        // Only leaf categories classify documents natively (a parent only groups its children). A historical
+        // import keeps the source's category, a parent included, as it was.
+        if ($historical) {
+            return;
+        }
         $children = $this->db->getQueryBuilder();
         $children->select('id')->from('lf_categories')
             ->where($children->expr()->eq('space_id', $children->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
