@@ -799,7 +799,8 @@ async function synchronizeConnection(connection) {
 }
 watch(connections,()=>{loadSyncStatuses()})
 watch(activeId,()=>{connectionProvider.value='';connectionAccount.value=0;loadConnections()})
-// A transfer draft belongs to one workspace: switching discards it and its retry key (stale context).
+// A transfer draft belongs to one workspace: switching closes it. An attempt with an unknown
+// result stays in unresolvedTransfers and is only offered again in its own workspace.
 watch(activeId,()=>{
   if (transferBusy.value) return
   transferDialog.value=false
@@ -858,8 +859,11 @@ function todayIso() {
   const d = new Date()
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
 }
-function openTransferDialog() {
-  if (!canRecordTransfer.value) return
+// An attempt whose outcome is unknown outlives the dialog: reopening restores its draft so the
+// retry replays under the same key, until the operator explicitly starts a distinct transfer.
+const transferPending=ref(false)
+const unresolvedTransfers=new Map()
+function resetTransferDraft() {
   transferFrom.value = 0
   transferTo.value = 0
   transferDate.value = todayIso()
@@ -868,7 +872,27 @@ function openTransferDialog() {
   transferConfirmed.value = false
   transferError.value = ''
   transferAttempt = null
+  transferPending.value = false
+}
+function openTransferDialog() {
+  if (!canRecordTransfer.value) return
+  const pending = unresolvedTransfers.get(Number(activeId.value)) || null
+  resetTransferDraft()
+  if (pending) {
+    transferAttempt = pending
+    transferFrom.value = pending.draft.from
+    transferTo.value = pending.draft.to
+    transferDate.value = pending.draft.date
+    transferAmount.value = pending.draft.amount
+    transferDescription.value = pending.draft.description
+    transferPending.value = true
+  }
   transferDialog.value = true
+}
+function startDistinctTransfer() {
+  if (transferBusy.value) return
+  unresolvedTransfers.delete(Number(activeId.value))
+  resetTransferDraft()
 }
 function closeTransferDialog() {
   if (transferBusy.value) return
@@ -899,13 +923,20 @@ async function recordTransfer() {
   }
   const fingerprint = JSON.stringify([Number(activeId.value), payload])
   if (!transferAttempt || transferAttempt.fingerprint !== fingerprint) {
-    transferAttempt = { fingerprint, key: newTransferKey() }
+    transferAttempt = {
+      fingerprint, key: newTransferKey(), spaceId: Number(activeId.value),
+      draft: { from: transferFrom.value, to: transferTo.value, date: transferDate.value,
+        amount: transferAmount.value, description: transferDescription.value },
+    }
+    transferPending.value = false
   }
   const attempt = transferAttempt
   try {
     const result = await financeApi('librefinance_banking', activeId.value, '/transfers', 'POST',
       { ...payload, idempotencyKey: attempt.key })
     if (transferAttempt === attempt) transferAttempt = null
+    if (unresolvedTransfers.get(attempt.spaceId) === attempt) unresolvedTransfers.delete(attempt.spaceId)
+    transferPending.value = false
     transferDialog.value = false
     success.value = result.replayed
       ? t('librefinance', 'This transfer was already recorded. Nothing was duplicated.')
@@ -917,6 +948,9 @@ async function recordTransfer() {
     const code = e?.response?.data?.error
     if (status && status < 500 && status !== 408 && status !== 429 && code !== 'account_reference_busy' && transferAttempt === attempt) {
       transferAttempt = null
+      if (unresolvedTransfers.get(attempt.spaceId) === attempt) unresolvedTransfers.delete(attempt.spaceId)
+    } else if (transferAttempt === attempt) {
+      unresolvedTransfers.set(attempt.spaceId, attempt)
     }
     transferError.value = transferErrors[code]
       || (status ? financeError(e) : t('librefinance', 'The result is unknown. Press confirm again to retry safely: the same attempt is never recorded twice.'))
@@ -1298,6 +1332,12 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
       <form id="lf-transfer-form" class="lf-dialog-form" @submit.prevent="recordTransfer">
         <p>{{ t('librefinance', 'Record a transfer between two of your own accounts that has already happened. This only writes a balanced ledger entry here: no bank is contacted, no money is moved and nothing is marked as reconciled.') }}</p>
         <NcNoteCard v-if="transferError" type="error" role="alert">{{ transferError }}</NcNoteCard>
+        <NcNoteCard v-if="transferPending" id="lf-transfer-pending" type="warning" role="status">
+          {{ t('librefinance', 'The previous attempt of this transfer has an unknown result. Confirm it unchanged to retry safely: it is never recorded twice.') }}
+          <NcButton id="lf-transfer-distinct" variant="tertiary" type="button" :disabled="transferBusy" @click="startDistinctTransfer">
+            {{ t('librefinance', 'Start a different transfer') }}
+          </NcButton>
+        </NcNoteCard>
         <LfSelect id="lf-transfer-from" v-model="transferFrom" :label="t('librefinance', 'Source account')"
           :options="[{value:0,label:t('librefinance', 'Select an account')},...importChoices]" :disabled="transferBusy" />
         <LfSelect id="lf-transfer-to" v-model="transferTo" :label="t('librefinance', 'Destination account')"

@@ -272,6 +272,15 @@ test('native transfer: an unknown outcome keeps the key and the retry replays in
   await expect(dialog.getByText(/The result is unknown\. Press confirm again/)).toBeVisible()
   await expect(dialog).toBeVisible()
 
+  // Closing and reopening must not discard the unresolved attempt: its draft and key come back.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button', { name: 'Record transfer', exact: true }).click()
+  await expect(dialog.locator('#lf-transfer-pending')).toBeVisible()
+  await expect(dialog.locator('#lf-transfer-amount')).toHaveValue('10.05')
+  await expect(dialog.locator('#lf-transfer-description')).toHaveValue('Synthetic retry transfer ' + tag)
+  await confirmTransfer(dialog)
+
   const replayed = page.waitForResponse(r => r.request().method() === 'POST' && /\/transfers$/.test(r.url()))
   await submit.click()
   const response = await replayed
@@ -283,4 +292,9 @@ test('native transfer: an unknown outcome keeps the key and the retry replays in
   await expect(page.getByText('This transfer was already recorded. Nothing was duplicated.')).toBeVisible()
   expect((await (await page.request.get(api + '/journals', { headers })).json()).journals).toHaveLength(1)
   expect((await (await page.request.get(api + '/transfers', { headers })).json()).transfers).toHaveLength(1)
+
+  // Once resolved, the next dialog starts a fresh draft.
+  await page.getByRole('button', { name: 'Record transfer', exact: true }).click()
+  await expect(dialog.locator('#lf-transfer-pending')).toHaveCount(0)
+  await expect(dialog.locator('#lf-transfer-amount')).toHaveValue('')
 })
