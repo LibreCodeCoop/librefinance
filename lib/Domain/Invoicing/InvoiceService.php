@@ -451,6 +451,15 @@ final class InvoiceService {
         $uid=$this->uid();
         $this->db->beginTransaction();
         try{
+            // Serialize history recording per destination document before any read: a
+            // same-value UPDATE takes the row lock on every supported engine (SQLite becomes
+            // the writer), so two concurrent groups cannot both see an empty history. The
+            // loser then replays an identical group or conflicts on a different one.
+            $lock=$this->db->getQueryBuilder();
+            $lock->update('lfi_invoices')->set('space_id',$lock->createFunction('space_id'))
+                ->where($lock->expr()->eq('space_id',$lock->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($lock->expr()->eq('id',$lock->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+            $lock->executeStatement();
             $inv=$this->find($spaceId,$invoiceId);
             $paid=$inv?$this->originPaid($spaceId,$invoiceId):null;
             // Only a document with an immutable imported origin can carry source history.
