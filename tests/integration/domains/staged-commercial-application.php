@@ -410,7 +410,8 @@ try {
                 static fn(array $d): bool => $d['detail'] === 'capture_mapping_child_unqualified'), 'recordId'))) === 2,
         'explicit incomplete document');
     $t->record('duplicate numbers and tax periods across the entire capture are not applied',
-        count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) >= 2
+        count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['resource'] === 'bills'
+            && $d['detail'] === 'duplicate_destination_key')) >= 2
         && count(array_filter($diagnostics['tax_rules'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) === 2,
         'global conflicts');
     $q = $db->getQueryBuilder();
