@@ -221,6 +221,11 @@
       "route": "librefinance.category.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/categories/{categoryId}",
+      "request": "DELETE",
+      "route": "librefinance.category.destroy"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions",
       "request": "GET",
       "route": "librefinance.dimension.index"
@@ -509,6 +514,11 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/cancel",
       "request": "POST",
       "route": "librefinance.invoice.cancel"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/category",
+      "request": "PUT",
+      "route": "librefinance.invoice.setcategory"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/allocations",
