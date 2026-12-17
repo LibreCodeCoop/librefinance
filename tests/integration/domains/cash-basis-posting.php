@@ -129,9 +129,14 @@ try {
     $stage->retain($space, $id, $run['chainSha256'], true);
     $applied = [];
     foreach (['accounts', 'categories'] as $resource) {
-        $review = $apply->review($space, $id, $resource, 0);
-        $plan = $apply->plan($space, $id, $resource, 0, $review['mappingHash']);
-        $applied[$resource] = $apply->apply($space, $id, $resource, 0, $review['mappingHash'], $plan['plan']['planHash'], true);
+        $after = 0;
+        do {
+            $review = $apply->review($space, $id, $resource, $after);
+            $plan = $apply->plan($space, $id, $resource, $after, $review['mappingHash']);
+            $applied[$resource][] = $apply->apply($space, $id, $resource, $after, $review['mappingHash'],
+                $plan['plan']['planHash'], true);
+            $after = $review['nextAfter'];
+        } while ($after !== null);
     }
     $bankA = $target('account', 'bank-a');
     $bankZ = $target('account', 'bank-z');
@@ -140,10 +145,23 @@ try {
             [$space, $target('category', 'exp-root')]) === $expense
         && $bankA > 0 && $bankZ > 0, substr(json_encode($applied['categories'] ?? null), 0, 1500));
 
+    // Every page of the resource; ledger and counts are summed over the pages.
     $effects = static function (string $resource) use ($apply, $space, &$id): array {
-        $review = $apply->effectsReview($space, $id, $resource, 0);
-        $plan = $apply->effectsPlan($space, $id, $resource, 0, $review['mappingHash']);
-        return $apply->effectsApply($space, $id, $resource, 0, $review['mappingHash'], $plan['plan']['effectsHash'], true);
+        $sum = ['result' => ['movements' => ['created' => 0], 'ledger' => ['posted' => 0, 'replayed' => 0, 'unresolved' => []]]];
+        $after = 0;
+        do {
+            $review = $apply->effectsReview($space, $id, $resource, $after);
+            if ($review['counts']['movements'] + $review['counts']['transfers'] > 0) {
+                $plan = $apply->effectsPlan($space, $id, $resource, $after, $review['mappingHash']);
+                $r = $apply->effectsApply($space, $id, $resource, $after, $review['mappingHash'],
+                    $plan['plan']['effectsHash'], true)['result'];
+                $sum['result']['movements']['created'] += $r['movements']['created'];
+                foreach (['posted', 'replayed'] as $k) $sum['result']['ledger'][$k] += $r['ledger'][$k] ?? 0;
+                array_push($sum['result']['ledger']['unresolved'], ...($r['ledger']['unresolved'] ?? []));
+            }
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+        return $sum;
     };
     $m1 = $effects('movements');
     $t1 = $effects('transfer_legs');
