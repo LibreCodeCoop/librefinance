@@ -132,6 +132,12 @@ const chosenCategoryOptions=computed(()=>{
       .map(c=>({value:c.id,label:c.code+' · '+c.name})),
     ...(stored!==null&&!categoryRecords.value.some(c=>c.id===stored)?[{value:stored,label:'#'+stored}]:[])]
 })
+// The dialog ignores Escape inside a text input, and focus lands on the category selector when a
+// detail action removes the focused button: a closed selector lets Escape close the details as usual.
+function categoryEscape(event){
+  if(event.target?.getAttribute?.('aria-expanded')==='true')return
+  closeDetails(false)
+}
 async function saveCategory(){
   if(!chosen.value||categorySaving.value)return
   const id=chosen.value.id
@@ -1139,7 +1145,7 @@ function openLinkedObligation() {
           <dd data-testid="invoice-category">{{categoryLabel(chosen.category_id)||t('librefinance', 'No category')}}</dd>
         </dl>
         <form v-if="writable&&chosen.status!=='removed'" class="lf-category-form" data-testid="invoice-category-form"
-          @submit.prevent="saveCategory">
+          @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
           <NcNoteCard v-if="categoryProblem" type="error" role="alert">{{categoryProblem}}</NcNoteCard>
           <LfSelect id="lf-invoice-category" v-model="chosenCategoryId" :label="t('librefinance', 'Category')"
             :options="chosenCategoryOptions" />
