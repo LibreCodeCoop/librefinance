@@ -395,7 +395,10 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `unresolved_reference`, `ambiguous_reference`, `layout_unqualified`,
   `tax_rule_not_carried`, `currency_scale_unsupported`, `incompatible_bill_layout`,
   `currency_mismatch`, `duplicate_destination_key`, `record_state_unsupported` e
-  outros), controles exatos em unidades menores (por moeda e escala, nunca somados
+  outros). Contatos, contas bancárias/caixa e itens arquivados na origem são
+  mapeados inativos (nunca reativados); conta ou item arquivado que chega com
+  `enabled: true` fica retido (`unqualified_field` em `enabled`) e registros
+  excluídos continuam retidos (`record_state_unsupported`). Seguem controles exatos em unidades menores (por moeda e escala, nunca somados
   entre escalas), `manifestSha256`, `mappingHash` e os lotes
   (`index`, `sha256`, `records`, `bytes`). Faturas de venda neutras (`invoices` e
   `invoice_lines`) entram na seção `salesInvoices` em lote próprio após contatos e
@@ -535,6 +538,29 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   arquivo exige o acesso nativo do usuário (IRootFolder) além da capacidade no
   workspace. Repetir a confirmação devolve `linked` sem uma segunda linha. Sem
   nenhuma entrada verificada: 422 `no_verified_attachments`.
+- Efeitos financeiros de capturas em estágio (somente `movements` e
+  `transfer_legs`; baixas, pagamentos e conciliações não existem nestas rotas):
+  - `GET /spaces/{spaceId}/staged-captures/{captureId}/effects-review?resource=&after=`
+    (`imports.read`): revisão somente leitura de UMA página limitada. O servidor
+    recalcula o mapeamento e `mappingHash` da captura selada; o cliente nunca envia
+    linhas. A resposta traz `nextAfter` (cursor), `verified`, `mapped`, `withheld`,
+    `counts`, `effects` (com `unresolved` preservado) e `diagnostics`;
+    `writes`, `sourceAttested` e `applyAuthorized` são sempre falsos.
+  - `POST .../staged-captures/{captureId}/effects-plan` (`imports.read`;
+    `resource`, `after`, `mappingHash`): devolve a revisão mais `plan.effectsHash`.
+    `mappingHash` diferente do recalculado resulta em 409 `import_mapping_stale`.
+  - `POST .../staged-captures/{captureId}/effects-apply` (`imports.apply`;
+    `resource`, `after`, `mappingHash`, `effectsHash`, `confirmed`): exige captura
+    retida (409 `capture_retention_required`), `confirmed` verdadeiro (422
+    `import_confirmation_required`) e hashes iguais aos recalculados (409
+    `import_mapping_stale`). Grava somente evidência bancária pendente
+    (`result.movements|transfers.created/skipped/unresolved`); não contabiliza
+    lançamentos no razão. Repetir a chamada é um no-op (`skipped`). `complete` é falso
+    enquanto houver registros retidos ou não resolvidos.
+  - Erros usam o envelope `{error}`: 401/403 (permissão ou módulo), 404
+    (`capture_not_found` para outro ator ou espaço), 409, 422. A listagem de capturas
+    retidas exige `audit.read` e não é exposta aqui: o operador informa o
+    identificador conhecido da captura.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
 (contas, contatos, categorias com pais primeiro, itens, regras de imposto
@@ -1456,6 +1482,8 @@ Both operations require the `invoice.manage` capability in the workspace, only a
 
 `GET /spaces/{spaceId}/invoices/{invoiceId}` (capability `invoice.read`) also returns the read-only `sourceEvidence` (#435): `null` for a document that was not imported, otherwise `{number, notes, orderReference, status, reference}` with the original document number, notes and source-verified order reference exactly as the source supplied them (`number`, `notes` and `orderReference` are `null` for legacy imports). It is evidence only: the native `invoice.number`, totals, dates, `remaining_minor` and statuses are unchanged, no posting is created, and clients must render the values as escaped text. The neutral/normalized import accepts the optional `sourceNumber`, `notes` and `orderReference` (neutral fields `source_number`, `notes`, `order_reference` + `order_reference_verified`) on bills and sales invoices; `FinanceApi::importBill` and `importSalesInvoice` take an optional trailing `sourceEvidence` array (`number`, `notes`, `orderReference`) and reject invalid text with `invalid_source_evidence` (422). A replay with different evidence is a conflict (409) and writes nothing.
 
+The same detail returns the optional read-only `historicalPayments` (#401): `null` unless a proven group exists, otherwise `{source: 'historical', live: false, totalMinor, payments: [{sourceId, bookingDate, direction, amountMinor, currency, scale, accountId}]}` ordered by date. It is dated **source history**, not a live payment: it never changes `paid_minor`, `remaining_minor`, allocations, obligations or any ledger balance, and no re-pay action is offered for it. Rows live in `lfi_hist_payments` (migration `Version005400Date20261215170000`; unique `(space_id, source_tx_id)`). A group is shown only when, on every read, its exact sum equals the immutable `lfi_bill_origins.source_paid_minor`, every direction matches the kind (bill `out`, invoice `in`), currency and scale are uniform and each source transaction is unique. `InvoiceService::recordHistoricalPayments` persists a group (reasons `historical_payment_*`: `incomplete`, `sum_mismatch`, `direction_mismatch`, `currency_mismatch`, `multiply_claimed`, `conflict`, `origin_missing`, `account_unknown`, `invalid`); no route and no neutral-bundle adapter calls it yet.
+
 - Eligible: a document in `issued` status with `paid_minor` 0 whose single linked obligation is `open`, unpaid, and has no settlement, and with no allocation, journal claim or historical paid evidence (`lfi_bill_origins.source_paid_minor`).
 - One transaction updates the document (`status` `cancelled`, `version`+1), the obligation (`status` `cancelled`, `version`+1) and the `lfi_audit` row `invoice.cancelled`, which stores the trimmed reason (nullable `reason` column; plus an `obligation.invoice_cancelled` obligation audit). Lines, totals, tax snapshots, issue date, `issued_at` and the origin identity are kept.
 - The response (200) contains `id`, `number`, `kind`, `status`, `version`, `obligationId`, `obligationStatus`, `obligationVersion`, `reason` and `fiscalCancellation` (always `false`). The detail read then returns `cancellation` (`reason`, `cancelledBy`, `cancelledAt`, `fiscalCancellation`) and `remaining_minor` 0; the list accepts `status=cancelled`.
@@ -1859,6 +1887,15 @@ account creation, journal posting and payment-method creation answer 201,
 every other success (including applying a movement or transfer import)
 answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
 404, 409 and 422 where the existing error map returns them.
+
+Known limit of native manual transfers (`POST /spaces/{spaceId}/transfers`
+with `confirmed: true` and an `idempotencyKey`): the transfer posts one
+balanced journal with both bank postings and stays `posted_unreconciled`.
+The journal claim model allows one banking claim per journal, so only one of
+the two statement movements can be matched to that journal today; matching
+the second leg answers `journal_already_claimed`. Reconciling both legs of a
+transfer (one claim per bank posting, keeping the same-posting protection)
+is part of the reconciliation work and is not provided by this endpoint.
 
 Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
 an integer and `reversed_journal_id` as an integer for a reversal journal and

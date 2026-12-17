@@ -213,6 +213,32 @@ foreach (['invoice-retained', 'invoice-retained-bad', 'invoice-retained-duplicat
             [$ref('invoices', $parent, 'invoice', 'parent')], [$money('unit_price', '1000'), $money('discount', '0')]);
     }
 }
+// Retained source-payment history: derived, read-only records of paid documents. The
+// proven pair (purchase out, sale in) must reach the document; each refused sibling
+// breaks exactly one rule (direction, source namespace, unmapped destination account).
+$histMoney = array_replace($docMoney, [3 => $money('paid', '990')]);
+foreach ([['bills', 'bill-history', 'STAGED HISTORY BILL', 'supplier', 'bill_lines', 'bill'],
+    ['bills', 'bill-history-dir', 'STAGED HISTORY DIR', 'supplier', 'bill_lines', 'bill'],
+    ['bills', 'bill-history-unmapped', 'STAGED HISTORY UNMAPPED', 'supplier', 'bill_lines', 'bill'],
+    ['invoices', 'invoice-history', 'STAGED HISTORY SALE', 'customer', 'invoice_lines', 'invoice']] as [$res, $docId, $number, $party, $lineRes, $role]) {
+    $records[$res][] = $record($res, $docId, ['number' => $number, 'status' => 'paid'] + $docFields,
+        [$ref('contacts', $party, $party)], $histMoney);
+    $records[$lineRes][] = $record($lineRes, $docId . '-line', $lineFields,
+        [$ref($res, $docId, $role, 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney);
+}
+$hist = static fn(string $rid, string $res, string $docId, string $dir, string $minor, string $day,
+    string $account = 'bank', ?string $workspace = null): array => $record('historical_payments', $rid,
+    ['origin_id' => $rid, 'date' => $day, 'direction' => $dir],
+    [array_replace($ref('accounts', $account, 'account'), $workspace === null ? [] : ['workspaceId' => $workspace]),
+        $ref($res, $docId, $res === 'bills' ? 'bill' : 'invoice')], [$money('amount', $minor)]);
+$records['historical_payments'] = [
+    $hist('hp-bill-1', 'bills', 'bill-history', 'out', '400', '2026-02-01'),
+    $hist('hp-bill-2', 'bills', 'bill-history', 'out', '590', '2026-03-05'),
+    $hist('hp-sale-1', 'invoices', 'invoice-history', 'in', '600', '2026-02-02'),
+    $hist('hp-sale-2', 'invoices', 'invoice-history', 'in', '390', '2026-03-06'),
+    $hist('hp-dir-1', 'bills', 'bill-history-dir', 'in', '990', '2026-02-01'),
+    $hist('hp-unmapped-1', 'bills', 'bill-history-unmapped', 'out', '990', '2026-02-01', 'conflict-valid'),
+];
 $validKey = json_decode(json_encode($records['accounts'][1], JSON_THROW_ON_ERROR));
 $wrongKey = json_decode(json_encode($records['accounts'][2], JSON_THROW_ON_ERROR));
 $keyClass = \OCA\LibreFinance\Import\Interchange\NativeMappingKey::class;
@@ -223,6 +249,24 @@ $t->record('old key projection stays reproducible while new index counts malform
 $run = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($records));
 $id = $run['id'];
 try {
+    // A cross-workspace reference is structurally invalid, not a retained mapping diagnostic.
+    // Exercise the real append guard before feeding the otherwise valid capture.
+    $foreign = $hist('hp-foreign-1', 'bills', 'bill-history', 'out', '990', '2026-02-01', 'bank', 'other-source');
+    $foreignBytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => 'foreign-history',
+        'workspaceId' => $source, 'resource' => 'historical_payments', 'records' => [$foreign]], JSON_THROW_ON_ERROR
+        | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+    $scopeDenied = false;
+    try {
+        $stage->append($space, $id, 0, ['id' => 'foreign-history', 'workspaceId' => $source,
+            'resource' => 'historical_payments', 'count' => 1, 'bytes' => strlen($foreignBytes),
+            'sha256' => hash('sha256', $foreignBytes)], $foreignBytes);
+    } catch (DomainException $e) {
+        $scopeDenied = $e->getMessage() === 'interchange_reference_scope_mismatch';
+    }
+    $afterForeign = $stage->status($space, $id);
+    $t->record('foreign history reference is refused at capture boundary without mutation',
+        $scopeDenied && $afterForeign['rowCount'] === 0 && $afterForeign['chainSha256'] === $run['chainSha256'],
+        'cross-source structural denial');
     $sequence = 0;
     $counts = [];
     foreach ($records as $resource => $entries) {
@@ -256,6 +300,8 @@ try {
         && $referenceChildren['records'][0]['record']->id === 'bill-bad-reference-line'
         && $referenceMore['records'][0]['record']->id === 'raw-reference-child', 'type-agnostic child index');
     $e = $bindings->inspectCaptureEvidence($space, $id);
+    $namespace = ['system' => $e['capture']['source']['system'], 'companyId' => $e['capture']['source']['workspaceId'],
+        'instanceId' => $e['capture']['source']['instanceId']];
     $bindings->confirmCapture($space, $id, $e['evidenceDigest']);
     $stage->retain($space, $id, $run['chainSha256'], true);
     $wideReview = $apply->review($space, $id, 'contacts', 0);
@@ -294,6 +340,10 @@ try {
         $t->record('oversized group cannot be planned', $e->getMessage() === 'capture_page_no_mapping', $e->getMessage());
     }
     $before = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
+    $historyPages = [];
+    $historyApplied = [];
+    $historyRefusals = [];
+    $refusedPages = [];
     $totals = [];
     $diagnostics = [];
     foreach (['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'invoices'] as $resource) {
@@ -309,22 +359,45 @@ try {
                 if (!$plan['plan']['ready']) throw new RuntimeException('native plan blocked for ' . $resource
                     . ': ' . json_encode($plan['plan']['records'], JSON_THROW_ON_ERROR));
                 $ph = $plan['plan']['planHash'];
-                $result = $apply->apply($space, $id, $resource, $after, $mh, $ph, true);
-                $totals[$resource]['created'] += $result['created'];
-                $replay = $apply->apply($space, $id, $resource, $after, $mh, $ph, true);
-                $t->record('native ' . $resource . ' page ' . $after . ' applies and replays without duplicates',
-                    $result['complete'] && $replay['complete'] && $replay['created'] === 0, 'native apply');
+                foreach ($plan['plan']['records'] as $planned) {
+                    if (in_array($planned['sourceId'], ['bill-history', 'invoice-history'], true)) {
+                        $historyPages[$planned['sourceId']] = [$resource, $after, $mh, $ph];
+                    }
+                }
+                try {
+                    $result = $apply->apply($space, $id, $resource, $after, $mh, $ph, true);
+                } catch (DomainException $e) {
+                    // The destination account of a history group may be unmapped: refused before any document write.
+                    if (!str_starts_with($e->getMessage(), 'historical_payment_')) throw $e;
+                    $historyRefusals[] = $e->getMessage();
+                    $refusedPages[$resource . ':' . $after] = $e->getMessage();
+                    $result = null;
+                }
+                if ($result !== null) {
+                    $totals[$resource]['created'] += $result['created'];
+                    $replay = $apply->apply($space, $id, $resource, $after, $mh, $ph, true);
+                    foreach (['bill-history', 'invoice-history'] as $historySource) {
+                        if (($historyPages[$historySource][2] ?? null) === $mh) {
+                            $historyApplied[$historySource] = [$result['historicalPayments'] ?? null, $replay['historicalPayments'] ?? null];
+                        }
+                    }
+                    $t->record('native ' . $resource . ' page ' . $after . ' applies and replays without duplicates',
+                        $result['complete'] && $replay['complete'] && $replay['created'] === 0, 'native apply');
+                }
             }
             if ($review['nextAfter'] !== null && $review['nextAfter'] <= $after) throw new RuntimeException('invalid continuation');
             $after = $review['nextAfter'];
         } while ($after !== null);
     }
     $expected = ['accounts' => [3, 1], 'contacts' => [52, 52], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [9, 3], 'invoices' => [6, 2]];
-    foreach ($expected as $resource => [$verified, $mapped]) {
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [12, 5, 4], 'invoices' => [7, 3]];
+    foreach ($expected as $resource => $counted) {
+        [$verified, $mapped] = $counted;
+        // Only the unmapped-account history document is mapped yet refused before any write.
+        $created = $counted[2] ?? $mapped;
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
-                'withheld' => $verified - $mapped, 'created' => $mapped], json_encode($totals[$resource], JSON_THROW_ON_ERROR));
+                'withheld' => $verified - $mapped, 'created' => $created], json_encode($totals[$resource], JSON_THROW_ON_ERROR));
     }
     $t->record('wrong-kind active declaration blocks otherwise valid same-key account',
         in_array('conflict-valid', array_column(array_filter($diagnostics['accounts'],
@@ -344,7 +417,7 @@ try {
         ->from('lfi_invoices')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
         ->orderBy('number', 'ASC');
     $destination = $q->executeQuery()->fetchAllAssociative();
-    $exact = count($destination) === 5;
+    $exact = count($destination) === 7;
     foreach ($destination as $doc) {
         $adjusted = $doc['number'] === 'STAGED ADJUSTMENT';
         $retained = $doc['number'] === 'STAGED RETAINED';
@@ -355,7 +428,8 @@ try {
             && (int)$doc['paid_minor'] === 0;
     }
     $t->record('staged purchase and sales documents preserve independently calculated tax and discount totals',
-        $exact && array_column($destination, 'number') === ['STAGED ADJUSTMENT', 'STAGED BILL', 'STAGED BILL PAID', 'STAGED INVOICE', 'STAGED RETAINED'], 'commercial totals');
+        $exact && array_column($destination, 'number') === ['STAGED ADJUSTMENT', 'STAGED BILL', 'STAGED BILL PAID',
+            'STAGED HISTORY BILL', 'STAGED HISTORY SALE', 'STAGED INVOICE', 'STAGED RETAINED'], 'commercial totals');
     $adjustedBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED ADJUSTMENT'))[0] ?? [];
     $q = $db->getQueryBuilder();
     $signedLine = $q->select('quantity', 'unit_price_minor', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'tax_snapshot')
@@ -497,8 +571,20 @@ try {
             if ($review['mapped'] > 0) {
                 $mh = $review['mappingHash'];
                 $plan = $apply->plan($space, $id, $resource, $after, $mh);
-                $replayResult = $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
-                $afterReplay[] = $replayResult['created'] === 0;
+                $refused = $refusedPages[$resource . ':' . $after] ?? null;
+                if ($refused !== null) {
+                    // A page refused before any write (unmapped history account) must be
+                    // refused again with the same reason, never applied by the replay.
+                    try {
+                        $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
+                        $afterReplay[] = false;
+                    } catch (DomainException $e) {
+                        $afterReplay[] = $e->getMessage() === $refused;
+                    }
+                } else {
+                    $replayResult = $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
+                    $afterReplay[] = $replayResult['created'] === 0;
+                }
             }
             $after = $review['nextAfter'];
         } while ($after !== null);
@@ -509,7 +595,7 @@ try {
     $t->record('identical staged replay creates nothing and leaves the source evidence unchanged',
         $afterReplay !== [] && !in_array(false, $afterReplay, true)
         && [$rereadBill['sourceEvidence'], $rereadInvoice['sourceEvidence'], $rereadPaid['sourceEvidence']] === $evidenceSnapshot
-        && count($destination) === 5, 'idempotent replay');
+        && count($destination) === 7, 'idempotent replay');
     // Conflicting replay: a second capture of the SAME source record with changed evidence is rejected.
     $conflictRecords = [
         'contacts' => [$records['contacts'][0]],
@@ -562,6 +648,57 @@ try {
         $conflictRejected && $afterConflict['sourceEvidence'] === $billEvidence
         && (int)$afterConflict['invoice']['total_minor'] === 990 && (int)$afterConflict['invoice']['remaining_minor'] === 990
         && $afterConflict['invoice']['status'] === 'issued', 'conflicting replay');
+    // Atomic page: a NEW bill whose history claims a source payment already held by another
+    // document must leave neither the bill nor any history committed.
+    $claimRecords = [
+        'accounts' => array_values(array_filter($records['accounts'], static fn($r): bool => $r['id'] === 'bank')),
+        'contacts' => [$records['contacts'][0]],
+        'bills' => [$record('bills', 'bill-claim', ['number' => 'STAGED CLAIM BILL', 'status' => 'paid'] + $docFields,
+            [$ref('contacts', 'supplier', 'supplier')], $histMoney)],
+        'bill_lines' => [$record('bill_lines', 'bill-claim-line', $lineFields,
+            [$ref('bills', 'bill-claim', 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney)],
+        'tax_rules' => [$records['tax_rules'][0]],
+        'historical_payments' => [$hist('hp-bill-1', 'bills', 'bill-claim', 'out', '400', '2026-02-01'),
+            $hist('hp-claim-2', 'bills', 'bill-claim', 'out', '590', '2026-03-05')],
+    ];
+    $third = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($claimRecords));
+    $thirdId = $third['id'];
+    $sequence3 = 0;
+    $counts3 = [];
+    foreach ($claimRecords as $resource => $entries) {
+        $counts3[$resource] = count($entries);
+        foreach ($entries as $entry) {
+            $chunkId = 'claim-' . $sequence3;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            $third = $stage->append($space, $thirdId, $sequence3++, ['id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $third = $stage->finishCapture($space, $thirdId, $sequence3, $third['chainSha256'], $counts3);
+    while ($third['state'] === 'verifying') $third = $stage->verifyNext($space, $thirdId);
+    $thirdEvidence = $bindings->inspectCaptureEvidence($space, $thirdId);
+    $bindings->confirmCapture($space, $thirdId, $thirdEvidence['evidenceDigest']);
+    $stage->retain($space, $thirdId, $third['chainSha256'], true);
+    $histBefore = (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_hist_payments` WHERE `space_id` = ?', [$space])->fetchOne();
+    $claimReview = $apply->review($space, $thirdId, 'bills', 0);
+    $claimError = null;
+    if ($claimReview['mapped'] === 1) {
+        $claimPlan = $apply->plan($space, $thirdId, 'bills', 0, $claimReview['mappingHash']);
+        try {
+            $apply->apply($space, $thirdId, 'bills', 0, $claimReview['mappingHash'], $claimPlan['plan']['planHash'], true);
+        } catch (DomainException $e) {
+            $claimError = $e->getMessage();
+        }
+    }
+    $claimDocs = (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_invoices` WHERE `space_id` = ? AND `number` = ?',
+        [$space, 'STAGED CLAIM BILL'])->fetchOne();
+    $histAfter = (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_hist_payments` WHERE `space_id` = ?', [$space])->fetchOne();
+    $t->record('a staged page whose history claim conflicts commits neither the document nor its history',
+        $claimReview['mapped'] === 1 && $claimError === 'historical_payment_multiply_claimed'
+        && $claimDocs === 0 && $histAfter === $histBefore,
+        json_encode([$claimReview['mapped'], $claimError, $claimDocs, $histBefore, $histAfter], JSON_THROW_ON_ERROR));
     $deletedBills = array_values(array_filter($stage->readRetained($space, $id, 'bills')['records'],
         static fn(array $r): bool => $r['record']->id === 'bill-deleted'));
     $deletedLines = array_values(array_filter($stage->readRetained($space, $id, 'bill_lines')['records'],
@@ -575,16 +712,299 @@ try {
         && $deletedLines[0]['record']->state === 'deleted'
         && $deletedLines[0]['record']->references[0]->id === 'bill-deleted'
         && $deletedLines[0]['record']->fields->observed->deleted_at === '2026-04-01 08:30:00'
-        && count($destination) === 5, 'historical data not reactivated');
+        && count($destination) === 7, 'historical data not reactivated');
     $afterJournals = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
     $t->record('staged commercial import does not invent historical cash postings',
         $before['code'] === 200 && $afterJournals['code'] === 200 && $before['body'] === $afterJournals['body'], 'no cash write');
+    // Retained source-payment history, observed through the real public invoice detail.
+    $docId = static function (string $number) use ($destination): int {
+        foreach ($destination as $doc) if ($doc['number'] === $number) return (int)$doc['id'];
+        return 0;
+    };
+    $detail = static function (int $invoice) use ($t, $a, $space): array {
+        $r = $t->requestModule($a, 'librefinance_invoicing', 'GET', '/spaces/' . $space . '/invoices/' . $invoice, null);
+        return $r['code'] === 200 && is_array($r['body']) ? $r['body'] : [];
+    };
+    $countRows = static function (string $table, ?int $invoice = null) use ($db, $space): int {
+        $q = $db->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)));
+        if ($invoice !== null) $q->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoice, IQueryBuilder::PARAM_INT)));
+        return (int)$q->executeQuery()->fetchOne();
+    };
+    $billId = $docId('STAGED HISTORY BILL');
+    $saleId = $docId('STAGED HISTORY SALE');
+    $billDetail = $detail($billId);
+    $saleDetail = $detail($saleId);
+    $project = static fn(?array $h): array => array_map(static fn(array $p): array => [$p['sourceId'], $p['bookingDate'],
+        $p['direction'], $p['amountMinor'], $p['currency'], $p['scale']], $h['payments'] ?? []);
+    $accountIds = array_unique(array_merge(array_column($billDetail['historicalPayments']['payments'] ?? [], 'accountId'),
+        array_column($saleDetail['historicalPayments']['payments'] ?? [], 'accountId')));
+    $q = $db->getQueryBuilder();
+    $mappedBank = $q->select('target_id')->from('lfm_records')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('account')))
+        ->andWhere($q->expr()->eq('source_record_id', $q->createNamedParameter('bank')))
+        ->andWhere($q->expr()->eq('source_instance_id', $q->createNamedParameter($namespace['instanceId'])))
+        ->executeQuery()->fetchOne();
+    $t->record('retained history apply preserves source payments',
+        $billId > 0 && $saleId > 0
+        && ($billDetail['historicalPayments']['source'] ?? null) === 'historical'
+        && ($billDetail['historicalPayments']['live'] ?? null) === false
+        && ($billDetail['historicalPayments']['totalMinor'] ?? null) === 990
+        && $project($billDetail['historicalPayments'] ?? null) === [['hp-bill-1', '2026-02-01', 'out', 400, 'BRL', 2],
+            ['hp-bill-2', '2026-03-05', 'out', 590, 'BRL', 2]]
+        && ($saleDetail['historicalPayments']['totalMinor'] ?? null) === 990
+        && $project($saleDetail['historicalPayments'] ?? null) === [['hp-sale-1', '2026-02-02', 'in', 600, 'BRL', 2],
+            ['hp-sale-2', '2026-03-06', 'in', 390, 'BRL', 2]]
+        && $accountIds === [(int)$mappedBank]
+        && ($historyApplied['bill-history'][0]['state'] ?? null) === 'recorded'
+        && ($historyApplied['bill-history'][0]['recorded'] ?? null) === 2
+        && ($historyApplied['invoice-history'][0]['recorded'] ?? null) === 2,
+        json_encode([$billDetail['historicalPayments'] ?? null, $saleDetail['historicalPayments'] ?? null, $historyApplied], JSON_THROW_ON_ERROR));
+    $t->record('retained history apply leaves ledger, allocations, settlements and outstanding unchanged',
+        $countRows('lfi_allocations') === 0 && $countRows('lfob_settlements') === 0
+        && (int)($billDetail['invoice']['paid_minor'] ?? -1) === 0 && (int)($saleDetail['invoice']['paid_minor'] ?? -1) === 0
+        && ($billDetail['allocations'] ?? null) === [] && ($saleDetail['allocations'] ?? null) === []
+        && (int)($billDetail['invoice']['historical_paid_minor'] ?? -1) === 990
+        && (int)($billDetail['invoice']['remaining_minor'] ?? -1) === 0
+        && (int)($saleDetail['invoice']['remaining_minor'] ?? -1) === 0
+        && array_key_exists('historicalPayments', $detail($docId('STAGED BILL PAID')))
+        && $detail($docId('STAGED BILL PAID'))['historicalPayments'] === null
+        && $before['body'] === $afterJournals['body'], 'history is evidence only');
+    $replayAgain = [];
+    foreach (['bill-history', 'invoice-history'] as $historySource) {
+        [$hRes, $hAfter, $hMapping, $hPlan] = $historyPages[$historySource];
+        $replayAgain[$historySource] = $apply->apply($space, $id, $hRes, $hAfter, $hMapping, $hPlan, true);
+    }
+    $t->record('retained history replay does not duplicate payments',
+        $countRows('lfi_hist_payments') === 4 && $countRows('lfi_hist_payments', $billId) === 2
+        && $countRows('lfi_hist_payments', $saleId) === 2
+        && ($historyApplied['bill-history'][1]['recorded'] ?? null) === 0
+        && ($historyApplied['bill-history'][1]['replayed'] ?? null) === true
+        && ($historyApplied['invoice-history'][1]['replayed'] ?? null) === true
+        && ($replayAgain['bill-history']['historicalPayments']['recorded'] ?? null) === 0
+        && ($replayAgain['bill-history']['historicalPayments']['replayed'] ?? null) === true
+        && ($replayAgain['invoice-history']['historicalPayments']['replayed'] ?? null) === true
+        && $detail($billId)['historicalPayments'] === $billDetail['historicalPayments']
+        && $countRows('lfi_invoices') === 7, 'replay no-op');
+    // Negative cases: refused groups never reach the document.
+    $billDiagnostics = array_map(static fn(array $d): array => [$d['recordId'], $d['detail']], $diagnostics['bills']);
+    $t->record('retained history refuses wrong direction, cross-source and unmapped account without a write',
+        in_array(['bill-history-dir', 'capture_mapping_history_direction'], $billDiagnostics, true)
+        && $scopeDenied
+        && in_array('historical_payment_account_unmapped', $historyRefusals, true)
+        && $docId('STAGED HISTORY UNMAPPED') === 0 && $docId('STAGED HISTORY DIR') === 0
+        && $countRows('lfi_hist_payments') === 4, json_encode([$billDiagnostics, $historyRefusals], JSON_THROW_ON_ERROR));
+    $t->record('retained history reports absent history instead of fabricating it',
+        count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['code'] === 'capture_history_absent'
+            && $d['recordId'] === 'bill-paid' && $d['detail'] === 'no_rows')) === 1
+        && $countRows('lfi_hist_payments', $docId('STAGED BILL PAID')) === 0, 'absent history');
+    $row = static fn(string $sid, string $dir, int $minor, string $day, int $account): array => ['sourceId' => $sid,
+        'bookingDate' => $day, 'direction' => $dir, 'amountMinor' => $minor, 'currency' => 'BRL', 'scale' => 2, 'accountId' => $account];
+    $bankId = (int)$mappedBank;
+    $paidId = $docId('STAGED BILL PAID');
+    $expect = static function (string $name, callable $call, string $code) use ($t): void {
+        try {
+            $call();
+            $t->record($name, false, 'unexpected acceptance');
+        } catch (DomainException $e) {
+            $t->record($name, $e->getMessage() === $code, $e->getMessage());
+        }
+    };
+    $expect('retained history refuses a direct wrong-direction group', static fn() => $invoiceService->recordHistoricalPayments(
+        $space, $paidId, [$row('wd-1', 'in', 990, '2026-02-01', $bankId)], $namespace), 'historical_payment_direction_mismatch');
+    $expect('retained history refuses a source transaction already claimed by another document',
+        static fn() => $invoiceService->recordHistoricalPayments($space, $paidId, [$row('hp-bill-1', 'out', 400, '2026-02-01', $bankId),
+            $row('hp-bill-2', 'out', 590, '2026-03-05', $bankId)], $namespace), 'historical_payment_multiply_claimed');
+    $expect('retained history refuses a changed group on replay', static fn() => $invoiceService->recordHistoricalPayments(
+        $space, $billId, [$row('hp-bill-1', 'out', 500, '2026-02-01', $bankId),
+            $row('hp-bill-2', 'out', 490, '2026-03-05', $bankId)], $namespace), 'historical_payment_conflict');
+    $expect('retained history refuses an incomplete group', static fn() => $invoiceService->recordHistoricalPayments(
+        $space, $paidId, [$row('part-1', 'out', 400, '2026-02-01', $bankId)], $namespace), 'historical_payment_sum_mismatch');
+    $t->record('retained history refusals leave the stored groups untouched',
+        $countRows('lfi_hist_payments') === 4 && $countRows('lfi_hist_payments', $paidId) === 0
+        && $detail($billId)['historicalPayments'] === $billDetail['historicalPayments'], 'unchanged after refusals');
 } finally {
     if ($stage->status($space, $id)['state'] !== 'retained') {
         $discard = $stage->discardNext($space, $id);
         while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $id);
     }
     // The retained synthetic fixture is removed only with the disposable lab.
+    $session->setUser($previous);
+}
+
+// ---- Archived (inactive) historical supplier: synthetic installed regression ----
+// A separate capture keeps every assertion above unchanged. The archived vendor
+// is mapped inactive, a verified historical purchase references it through the
+// normal staged mapping/apply path, and it is never reactivated.
+$session->setUser(Server::get(IUserManager::class)->get($a));
+$archSource = 'synthetic-archived-party:1';
+$aref = static fn(string $resource, string $id, string $role, string $type = 'reference'): array =>
+    ['workspaceId' => $archSource, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+$archBill = static fn(string $id, string $number, array $refs) => $record('bills', $id,
+    ['number' => $number, 'issue_on' => '2026-03-01', 'due_on' => '2026-03-31', 'status' => 'open', 'country' => 'BR'],
+    $refs, [$money('total', '1000'), $money('subtotal', '1000'), $money('tax', '0'), $money('paid', '0')]);
+$archLine = static fn(string $parent) => $record('bill_lines', $parent . '-line',
+    ['description' => 'Synthetic archived-party service', 'quantity' => '1', 'tax_evidence' => 'none'],
+    [$aref('bills', $parent, 'bill', 'parent')], [$money('unit_price', '1000'), $money('discount', '0')]);
+$archRecords = [
+    'contacts' => [
+        $record('contacts', 'arch-supplier', ['name' => 'Synthetic archived supplier', 'contact_kind' => 'vendor'], [], [], 'archived'),
+        $record('contacts', 'live-customer', ['name' => 'Synthetic live customer', 'contact_kind' => 'customer']),
+    ],
+    'bills' => [
+        $archBill('arch-bill', 'ARCH PARTY BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
+        // Mismatched role: the counterparty is declared as a customer, never guessed as a supplier.
+        $archBill('arch-bill-wrong-role', 'ARCH WRONG ROLE', [$aref('contacts', 'arch-supplier', 'customer')]),
+        // The producer omits unresolved references; a missing supplier must stay withheld.
+        // A dangling reference would fail verification of the entire capture before mapping.
+        $archBill('arch-bill-missing-party', 'ARCH MISSING PARTY', []),
+    ],
+    'bill_lines' => [$archLine('arch-bill'), $archLine('arch-bill-wrong-role'), $archLine('arch-bill-missing-party')],
+];
+$archRun = $stage->start($space, 'akaunting', 'synthetic-archived-party', $archSource, $cutoff, array_keys($archRecords));
+$archId = $archRun['id'];
+try {
+    $sequence = 0;
+    $counts = [];
+    foreach ($archRecords as $resource => $entries) {
+        $counts[$resource] = count($entries);
+        foreach ($entries as $entry) {
+            $chunkId = 'arch-page-' . $sequence;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $archSource,
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            $archRun = $stage->append($space, $archId, $sequence++, ['id' => $chunkId, 'workspaceId' => $archSource,
+                'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $archRun = $stage->finishCapture($space, $archId, $sequence, $archRun['chainSha256'], $counts);
+    while ($archRun['state'] === 'verifying') $archRun = $stage->verifyNext($space, $archId);
+    $e = $bindings->inspectCaptureEvidence($space, $archId);
+    $bindings->confirmCapture($space, $archId, $e['evidenceDigest']);
+    $stage->retain($space, $archId, $archRun['chainSha256'], true);
+    $archTotals = [];
+    foreach (['contacts', 'bills'] as $resource) {
+        $after = 0;
+        $archTotals[$resource] = ['mapped' => 0, 'created' => 0, 'diagnostics' => []];
+        do {
+            $review = $apply->review($space, $archId, $resource, $after);
+            $archTotals[$resource]['mapped'] += $review['mapped'];
+            foreach ($review['diagnostics'] as $finding) $archTotals[$resource]['diagnostics'][] = $finding;
+            if ($review['mapped'] > 0) {
+                $mh = $review['mappingHash'];
+                $plan = $apply->plan($space, $archId, $resource, $after, $mh);
+                if (!$plan['plan']['ready']) throw new RuntimeException('archived-party plan blocked for ' . $resource
+                    . ': ' . json_encode($plan['plan']['records'], JSON_THROW_ON_ERROR));
+                $ph = $plan['plan']['planHash'];
+                $result = $apply->apply($space, $archId, $resource, $after, $mh, $ph, true);
+                $archTotals[$resource]['created'] += $result['created'];
+                $replay = $apply->apply($space, $archId, $resource, $after, $mh, $ph, true);
+                $t->record('archived-party ' . $resource . ' page ' . $after . ' applies and replays exactly',
+                    $result['complete'] && $replay['complete'] && $replay['created'] === 0, 'exact replay');
+            }
+            if ($review['nextAfter'] !== null && $review['nextAfter'] <= $after) throw new RuntimeException('invalid continuation');
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+    }
+    $q = $db->getQueryBuilder();
+    $q->select('id', 'name', 'active')->from('lf_contacts')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->in('name', $q->createNamedParameter(
+            ['Synthetic archived supplier', 'Synthetic live customer'], IQueryBuilder::PARAM_STR_ARRAY)));
+    $archContacts = array_column($q->executeQuery()->fetchAllAssociative(), null, 'name');
+    $archContact = $archContacts['Synthetic archived supplier'] ?? [];
+    $t->record('imported archived supplier stays inactive and the live contact stays active',
+        $archTotals['contacts']['created'] === 2 && !(bool)($archContact['active'] ?? true)
+        && (bool)($archContacts['Synthetic live customer']['active'] ?? false), 'inactive identity preserved');
+    $q = $db->getQueryBuilder();
+    $q->select('id', 'number', 'contact_id', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
+        ->from('lfi_invoices')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->like('number', $q->createNamedParameter('ARCH %')));
+    $archDocs = $q->executeQuery()->fetchAllAssociative();
+    $t->record('verified historical purchase references the archived supplier with unchanged exact totals',
+        count($archDocs) === 1 && $archDocs[0]['number'] === 'ARCH PARTY BILL'
+        && (int)$archDocs[0]['contact_id'] === (int)($archContact['id'] ?? -1) && $archDocs[0]['kind'] === 'bill'
+        && (int)$archDocs[0]['subtotal_minor'] === 1000 && (int)$archDocs[0]['tax_minor'] === 0
+        && (int)$archDocs[0]['total_minor'] === 1000 && (int)$archDocs[0]['paid_minor'] === 0
+        && $archTotals['bills']['created'] === 1, 'historical reference to inactive supplier');
+    $t->record('mismatched-role and missing-party purchases are withheld, never guessed',
+        $archTotals['bills']['mapped'] === 1 && count($archTotals['bills']['diagnostics']) >= 2,
+        json_encode($archTotals['bills']['diagnostics'], JSON_THROW_ON_ERROR));
+    // The replay and later reads never reactivate the contact or change its count.
+    $q = $db->getQueryBuilder();
+    $stillInactive = $q->select('active')->from('lf_contacts')
+        ->where($q->expr()->eq('id', $q->createNamedParameter((int)($archContact['id'] ?? 0), IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+    $t->record('archived supplier is not reactivated by the historical reference', !(bool)$stillInactive, 'never reactivated');
+
+    // Native live draft must still require an active supplier.
+    $invoiceService = Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class);
+    $liveLine = [['description' => 'Live', 'quantity' => 1, 'unitPriceMinor' => 1000]];
+    try {
+        $invoiceService->create($space, 'LIVE ARCH BILL', 'bill', (int)($archContact['id'] ?? 0),
+            '2026-03-01', '2026-03-31', $liveLine, 'BR');
+        $t->record('native live draft with archived supplier fails', false, 'unexpected acceptance');
+    } catch (DomainException $e) {
+        $t->record('native live draft with archived supplier fails', $e->getMessage() === 'contact_not_found', $e->getMessage());
+    }
+    // Wrong workspace: the same contact id is not visible from another workspace.
+    $otherSpace = (int)$t->check('create disposable foreign workspace', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic foreign workspace', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+    try {
+        $invoiceService->create($otherSpace, 'FOREIGN ARCH BILL', 'bill', (int)($archContact['id'] ?? 0),
+            '2026-03-01', '2026-03-31', $liveLine, 'BR');
+        $t->record('contact of another workspace is rejected', false, 'unexpected acceptance');
+    } catch (DomainException $e) {
+        $t->record('contact of another workspace is rejected', $e->getMessage() === 'contact_not_found', $e->getMessage());
+    }
+    try {
+        Server::get(\OCA\LibreFinance\PublicAPI\FinanceApi::class)->requireHistoricalContact(
+            $otherSpace, 'librefinance_invoicing', (int)($archContact['id'] ?? 0));
+        $t->record('historical reference to a contact of another workspace is rejected', false, 'unexpected acceptance');
+    } catch (DomainException $e) {
+        $t->record('historical reference to a contact of another workspace is rejected',
+            $e->getMessage() === 'contact_not_found', $e->getMessage());
+    }
+
+    // Purchase-only payee: accepted for purchases, denied for sales, active and archived.
+    $financeApi = Server::get(\OCA\LibreFinance\PublicAPI\FinanceApi::class);
+    $payeeActive = (int)$t->check('create active payee contact', $a, 'POST', '/spaces/' . $space . '/contacts',
+        ['name' => 'Synthetic active payee', 'kind' => 'payee'], 201)['id'];
+    $payeeArchived = (int)$t->check('create payee contact to archive', $a, 'POST', '/spaces/' . $space . '/contacts',
+        ['name' => 'Synthetic archived payee', 'kind' => 'payee'], 201)['id'];
+    $t->check('archive the payee contact', $a, 'PUT', '/spaces/' . $space . '/contacts/' . $payeeArchived,
+        ['name' => 'Synthetic archived payee', 'kind' => 'payee', 'active' => false], 200);
+    $payeeOutcome = static function (callable $call): string {
+        try {
+            $call();
+            return 'accepted';
+        } catch (DomainException $e) {
+            return $e->getMessage();
+        }
+    };
+    $mod = 'librefinance_invoicing';
+    $t->record('active payee is accepted for a live purchase and denied for a live sale',
+        $payeeOutcome(static fn() => $financeApi->requireActiveContact($space, $mod, $payeeActive, 'bill')) === 'accepted'
+        && $payeeOutcome(static fn() => $financeApi->requireActiveContact($space, $mod, $payeeActive, 'invoice')) === 'contact_not_customer',
+        'active payee');
+    $t->record('archived payee is rejected for live purchase and sale documents',
+        $payeeOutcome(static fn() => $financeApi->requireActiveContact($space, $mod, $payeeArchived, 'bill')) === 'contact_not_found'
+        && $payeeOutcome(static fn() => $financeApi->requireActiveContact($space, $mod, $payeeArchived, 'invoice')) === 'contact_not_found',
+        'archived payee live');
+    $t->record('active and archived payee are accepted as historical purchase parties and denied as historical customers',
+        $payeeOutcome(static fn() => $financeApi->requireHistoricalContact($space, $mod, $payeeActive, 'bill')) === 'accepted'
+        && $payeeOutcome(static fn() => $financeApi->requireHistoricalContact($space, $mod, $payeeArchived, 'bill')) === 'accepted'
+        && $payeeOutcome(static fn() => $financeApi->requireHistoricalContact($space, $mod, $payeeActive, 'invoice')) === 'contact_not_customer'
+        && $payeeOutcome(static fn() => $financeApi->requireHistoricalContact($space, $mod, $payeeArchived, 'invoice')) === 'contact_not_customer',
+        'payee historical');
+} finally {
+    if ($stage->status($space, $archId)['state'] !== 'retained') {
+        $discard = $stage->discardNext($space, $archId);
+        while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $archId);
+    }
     $session->setUser($previous);
 }
 $t->finish();

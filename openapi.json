@@ -2233,7 +2233,9 @@
                     "description",
                     "status",
                     "ledgerEntriesPosted",
-                    "statementLegsCreated"
+                    "statementLegsCreated",
+                    "origin",
+                    "journalId"
                 ],
                 "properties": {
                     "id": {
@@ -2271,6 +2273,17 @@
                     "statementLegsCreated": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "origin": {
+                        "type": "string"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "replayed": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -7076,6 +7089,69 @@
                             "reference": {
                                 "type": "string",
                                 "nullable": true
+                            }
+                        }
+                    },
+                    "historicalPayments": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "source",
+                            "live",
+                            "totalMinor",
+                            "payments"
+                        ],
+                        "properties": {
+                            "source": {
+                                "type": "string"
+                            },
+                            "live": {
+                                "type": "boolean"
+                            },
+                            "totalMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "payments": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "bookingDate",
+                                        "direction",
+                                        "amountMinor",
+                                        "currency",
+                                        "scale",
+                                        "accountId"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "direction": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "scale": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "accountId": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -13853,6 +13929,705 @@
                     }
                 }
             },
+            "StagedEffectsApplied": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "captureId",
+                    "resource",
+                    "after",
+                    "nextAfter",
+                    "verified",
+                    "mapped",
+                    "withheld",
+                    "diagnostics",
+                    "mappingHash",
+                    "evidenceDigest",
+                    "cutoffDay",
+                    "effects",
+                    "counts",
+                    "sourceAttested",
+                    "writes",
+                    "applyAuthorized",
+                    "result",
+                    "complete"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "captureId": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "after": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextAfter": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "verified": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "mapped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "withheld": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "diagnostics": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportDiagnostic"
+                        }
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "evidenceDigest": {
+                        "type": "string"
+                    },
+                    "cutoffDay": {
+                        "type": "string"
+                    },
+                    "effects": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "unresolved"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "accountSourceId",
+                                        "type",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "accountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "transfers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "fromAccountSourceId",
+                                        "toAccountSourceId",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "fromAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "toAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "unresolved": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/NeutralEffectUnresolved"
+                                }
+                            }
+                        }
+                    },
+                    "counts": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "unresolved"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "transfers": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "unresolved": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "sourceAttested": {
+                        "type": "boolean"
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    },
+                    "applyAuthorized": {
+                        "type": "boolean"
+                    },
+                    "result": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "object",
+                                "required": [
+                                    "created",
+                                    "skipped",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "created": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "skipped": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "transfers": {
+                                "type": "object",
+                                "required": [
+                                    "created",
+                                    "skipped",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "created": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "skipped": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "StagedEffectsPlan": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "captureId",
+                    "resource",
+                    "after",
+                    "nextAfter",
+                    "verified",
+                    "mapped",
+                    "withheld",
+                    "diagnostics",
+                    "mappingHash",
+                    "evidenceDigest",
+                    "cutoffDay",
+                    "effects",
+                    "counts",
+                    "sourceAttested",
+                    "writes",
+                    "applyAuthorized",
+                    "plan"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "captureId": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "after": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextAfter": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "verified": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "mapped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "withheld": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "diagnostics": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportDiagnostic"
+                        }
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "evidenceDigest": {
+                        "type": "string"
+                    },
+                    "cutoffDay": {
+                        "type": "string"
+                    },
+                    "effects": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "unresolved"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "accountSourceId",
+                                        "type",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "accountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "transfers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "fromAccountSourceId",
+                                        "toAccountSourceId",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "fromAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "toAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "unresolved": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/NeutralEffectUnresolved"
+                                }
+                            }
+                        }
+                    },
+                    "counts": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "unresolved"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "transfers": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "unresolved": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "sourceAttested": {
+                        "type": "boolean"
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    },
+                    "applyAuthorized": {
+                        "type": "boolean"
+                    },
+                    "plan": {
+                        "type": "object",
+                        "required": [
+                            "effectsHash",
+                            "movements",
+                            "transfers",
+                            "unresolved",
+                            "ready"
+                        ],
+                        "properties": {
+                            "effectsHash": {
+                                "type": "string"
+                            },
+                            "movements": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "transfers": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "unresolved": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "ready": {
+                                "type": "boolean"
+                            }
+                        }
+                    }
+                }
+            },
+            "StagedEffectsReview": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "captureId",
+                    "resource",
+                    "after",
+                    "nextAfter",
+                    "verified",
+                    "mapped",
+                    "withheld",
+                    "diagnostics",
+                    "mappingHash",
+                    "evidenceDigest",
+                    "cutoffDay",
+                    "effects",
+                    "counts",
+                    "sourceAttested",
+                    "writes",
+                    "applyAuthorized"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "captureId": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "after": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextAfter": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "verified": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "mapped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "withheld": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "diagnostics": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportDiagnostic"
+                        }
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "evidenceDigest": {
+                        "type": "string"
+                    },
+                    "cutoffDay": {
+                        "type": "string"
+                    },
+                    "effects": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "unresolved"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "accountSourceId",
+                                        "type",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "accountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "transfers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "fromAccountSourceId",
+                                        "toAccountSourceId",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "fromAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "toAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "unresolved": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/NeutralEffectUnresolved"
+                                }
+                            }
+                        }
+                    },
+                    "counts": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "unresolved"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "transfers": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "unresolved": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "sourceAttested": {
+                        "type": "boolean"
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    },
+                    "applyAuthorized": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "SummaryBreakdown": {
                 "type": "object",
                 "required": [
@@ -17705,6 +18480,171 @@
                     },
                     "422": {
                         "description": "Invalid cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "banking-record-transfer",
+                "summary": "Record a confirmed internal transfer between two liquid accounts (local record only, no bank initiation)",
+                "description": "Posts one balanced journal (destination debited, source credited) and a distinct transfer record with an audit row, atomically. It never moves money at a bank, creates no statement leg and does not reconcile anything: the transfer stays posted_unreconciled. An exact retry with the same idempotencyKey returns the original event (replayed=true); a different payload under the same key is a conflict. Mixed currencies are not supported.",
+                "tags": [
+                    "banking"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "fromAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": null,
+                                        "description": "Source liquid account identifier"
+                                    },
+                                    "toAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": null,
+                                        "description": "Destination liquid account identifier"
+                                    },
+                                    "bookingDate": {
+                                        "type": "string",
+                                        "default": null,
+                                        "description": "Effective date (YYYY-MM-DD)"
+                                    },
+                                    "amountMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": null,
+                                        "description": "Positive exact amount in minor units of the shared account currency (integers only)"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "default": null,
+                                        "description": "Description (1-255 characters, no control characters, no surrounding space)"
+                                    },
+                                    "idempotencyKey": {
+                                        "type": "string",
+                                        "default": null,
+                                        "description": "Client key (12-64 characters of A-Z a-z 0-9 _ . : -) that makes retries safe"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "default": null,
+                                        "description": "Must be the boolean true: explicit operator confirmation"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Transfer recorded (or an exact retry replayed; see replayed)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BankTransfer"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.manage, bank.use or ledger.post denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or liquid account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Idempotency key reused with a different payload, closed fiscal period or account busy",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing confirmation, invalid key, account, amount, date or description, or unsupported/mixed currency",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -30741,6 +31681,470 @@
                     },
                     "422": {
                         "description": "Missing confirmation, invalid bundle, mapping or binding, or no verified attachment",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/staged-captures/{captureId}/effects-review": {
+            "get": {
+                "operationId": "import-staged-effects-review",
+                "summary": "Review one bounded page of staged financial effects of a retained or sealed capture (read-only, writes nothing, posts nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "captureId",
+                        "in": "path",
+                        "description": "Opaque 32-character hexadecimal capture identifier, known to the operator (retained captures are not listed here)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "resource",
+                        "in": "query",
+                        "description": "Capture resource to review: movements or transfer_legs",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "description": "Cursor: only records with a greater capture ordinal (0 for the first page; then the previous nextAfter)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Server-recomputed page with mapping hash, effects, unresolved records and counts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StagedEffectsReview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or capture not found for this actor and workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Capture changed or source binding conflicts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid capture identifier, resource or cursor, or source binding missing",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/staged-captures/{captureId}/effects-plan": {
+            "post": {
+                "operationId": "import-staged-effects-plan",
+                "summary": "Read-only plan of one staged effects page bound to the server-recomputed mapping hash (writes nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "resource",
+                                    "after",
+                                    "mappingHash"
+                                ],
+                                "properties": {
+                                    "resource": {
+                                        "type": "string",
+                                        "description": "Capture resource to plan: movements or transfer_legs"
+                                    },
+                                    "after": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Cursor of the reviewed page"
+                                    },
+                                    "mappingHash": {
+                                        "type": "string",
+                                        "description": "Mapping hash returned by the review (64 lowercase hexadecimal characters)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "captureId",
+                        "in": "path",
+                        "description": "Opaque 32-character hexadecimal capture identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page review plus the effects hash required to apply",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StagedEffectsPlan"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or capture not found for this actor and workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The mapping changed since the review or the source binding conflicts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid capture, resource, cursor or mapping hash, or page without effects",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/staged-captures/{captureId}/effects-apply": {
+            "post": {
+                "operationId": "import-staged-effects-apply",
+                "summary": "Apply one confirmed staged effects page of a retained capture; stores pending bank evidence, never posts the ledger or settles, and an exact replay repeats nothing",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "resource",
+                                    "after",
+                                    "mappingHash",
+                                    "effectsHash"
+                                ],
+                                "properties": {
+                                    "resource": {
+                                        "type": "string",
+                                        "description": "Capture resource to apply: movements or transfer_legs"
+                                    },
+                                    "after": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Cursor of the reviewed page"
+                                    },
+                                    "mappingHash": {
+                                        "type": "string",
+                                        "description": "Mapping hash returned by the review"
+                                    },
+                                    "effectsHash": {
+                                        "type": "string",
+                                        "description": "Effects hash returned by the plan"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Deliberate confirmation, must be true"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "captureId",
+                        "in": "path",
+                        "description": "Opaque 32-character hexadecimal capture identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page review, per-effect counts and unresolved records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StagedEffectsApplied"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.apply denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or capture not found for this actor and workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale mapping or effects hash, capture not retained, conflict or concurrent change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing confirmation or invalid capture, resource, cursor or plan binding",
                         "content": {
                             "application/json": {
                                 "schema": {

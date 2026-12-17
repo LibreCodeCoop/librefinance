@@ -5695,6 +5695,11 @@ $t->checkModule('a vendor-only contact is never guessed into a customer', $a, $a
     static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
         && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
             $d['code'] === 'unresolved_reference' && $d['detail'] === 'contact_not_customer')) === 1);
+$t->checkModule('a purchase-only payee contact is never eligible as a sales customer', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('22000', 'payee')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'unresolved_reference' && $d['detail'] === 'contact_not_customer')) === 1);
 $t->checkModule('a paid status without matching paid evidence is withheld, never inferred', $a, $app, 'POST',
     $nbBase . '/neutral-import/review', $niRequest($niBundle('22000', 'customer', 'paid', '5000')), 200,
     static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0

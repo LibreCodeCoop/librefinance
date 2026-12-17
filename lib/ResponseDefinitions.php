@@ -248,6 +248,9 @@ namespace OCA\LibreFinance;
  *     status: string,
  *     ledgerEntriesPosted: int,
  *     statementLegsCreated: int,
+ *     origin: string,
+ *     journalId: ?int,
+ *     replayed?: bool,
  * }
  *
  * @psalm-type LibreFinanceBankTransferList = array{
@@ -1464,6 +1467,84 @@ namespace OCA\LibreFinance;
  *     linked: int,
  *     skipped: int,
  *     results: list<LibreFinanceNeutralAttachmentLinkResult>,
+ * }
+ *
+ * @psalm-type LibreFinanceStagedEffectsReview = array{
+ *     format: string,
+ *     captureId: string,
+ *     resource: string,
+ *     after: int,
+ *     nextAfter: int|null,
+ *     verified: int,
+ *     mapped: int,
+ *     withheld: int,
+ *     diagnostics: list<LibreFinanceNeutralImportDiagnostic>,
+ *     mappingHash: string,
+ *     evidenceDigest: string,
+ *     cutoffDay: string,
+ *     effects: array{
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *     },
+ *     counts: array{movements: int, transfers: int, unresolved: int},
+ *     sourceAttested: bool,
+ *     writes: bool,
+ *     applyAuthorized: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceStagedEffectsPlan = array{
+ *     format: string,
+ *     captureId: string,
+ *     resource: string,
+ *     after: int,
+ *     nextAfter: int|null,
+ *     verified: int,
+ *     mapped: int,
+ *     withheld: int,
+ *     diagnostics: list<LibreFinanceNeutralImportDiagnostic>,
+ *     mappingHash: string,
+ *     evidenceDigest: string,
+ *     cutoffDay: string,
+ *     effects: array{
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *     },
+ *     counts: array{movements: int, transfers: int, unresolved: int},
+ *     sourceAttested: bool,
+ *     writes: bool,
+ *     applyAuthorized: bool,
+ *     plan: array{effectsHash: string, movements: int, transfers: int, unresolved: int, ready: bool},
+ * }
+ *
+ * @psalm-type LibreFinanceStagedEffectsApplied = array{
+ *     format: string,
+ *     captureId: string,
+ *     resource: string,
+ *     after: int,
+ *     nextAfter: int|null,
+ *     verified: int,
+ *     mapped: int,
+ *     withheld: int,
+ *     diagnostics: list<LibreFinanceNeutralImportDiagnostic>,
+ *     mappingHash: string,
+ *     evidenceDigest: string,
+ *     cutoffDay: string,
+ *     effects: array{
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *     },
+ *     counts: array{movements: int, transfers: int, unresolved: int},
+ *     sourceAttested: bool,
+ *     writes: bool,
+ *     applyAuthorized: bool,
+ *     result: array{
+ *         movements: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *     },
+ *     complete: bool,
  * }
  *
  * @psalm-type LibreFinanceInventoryResource = array{
@@ -2834,6 +2915,7 @@ namespace OCA\LibreFinance;
  *     obligationId: ?int,
  *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
  *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string},
+ *     historicalPayments?: ?array{source: string, live: bool, totalMinor: int, payments: list<array{sourceId: string, bookingDate: string, direction: string, amountMinor: int, currency: string, scale: int, accountId: int}>},
  * }
  *
  * @psalm-type LibreFinanceInvoiceCancelled = array{

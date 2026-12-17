@@ -1643,6 +1643,126 @@ $t->checkModule('a space without invoice access cannot read source evidence', $b
     $base . '/invoices/' . $evDoc, null, 404,
     static fn(array $v): bool => !array_key_exists('sourceEvidence', $v));
 
+// Source-payment history (#401): dated read-only detail bound to the immutable source_paid_minor.
+// Synthetic rows are seeded directly; they must never act as allocations, journals or balances.
+$seedHistory = static function (int $docId, array $doc, string $sourceStatus, int $total, int $paid, array $rows, ?int $rowSpace = null)
+    use ($dbi, $id, $qInt, $tag): void {
+    $o = $dbi->getQueryBuilder();
+    $o->insert('lfi_bill_origins')->values([
+        'space_id' => $o->createNamedParameter($id, $qInt),
+        'invoice_id' => $o->createNamedParameter($docId, $qInt),
+        'obligation_id' => $o->createNamedParameter((int)$doc['obligationId'], $qInt),
+        'source_status' => $o->createNamedParameter($sourceStatus),
+        'source_reference' => $o->createNamedParameter('synthetic:history:' . $tag),
+        'source_total_minor' => $o->createNamedParameter($total, $qInt),
+        'source_paid_minor' => $o->createNamedParameter($paid, $qInt),
+        'outstanding_minor' => $o->createNamedParameter($total - $paid, $qInt),
+        'created_by' => $o->createNamedParameter('lfmaintestA'),
+        'created_at' => $o->createNamedParameter(time(), $qInt),
+    ])->executeStatement();
+    // Mirror ObligationService::linkIssuedInvoice for an imported partial document:
+    // the obligation keeps the total and holds the historical paid portion with no settlement.
+    if ($paid > 0) {
+        $ob = $dbi->getQueryBuilder();
+        $ob->update('lfob_obligations')
+            ->set('paid_minor', $ob->createNamedParameter($paid, $qInt))
+            ->set('status', $ob->createNamedParameter($paid < $total ? 'partial' : 'settled'))
+            ->where($ob->expr()->eq('id', $ob->createNamedParameter((int)$doc['obligationId'], $qInt)))
+            ->andWhere($ob->expr()->eq('space_id', $ob->createNamedParameter($id, $qInt)))
+            ->executeStatement();
+    }
+    foreach ($rows as [$tx, $day, $direction, $amount]) {
+        $h = $dbi->getQueryBuilder();
+        $h->insert('lfi_hist_payments')->values([
+            'space_id' => $h->createNamedParameter($rowSpace ?? $id, $qInt),
+            'invoice_id' => $h->createNamedParameter($docId, $qInt),
+            'source_tx_id' => $h->createNamedParameter($tx . '-' . $tag),
+            'booking_date' => $h->createNamedParameter($day),
+            'direction' => $h->createNamedParameter($direction),
+            'amount_minor' => $h->createNamedParameter($amount, $qInt),
+            'currency' => $h->createNamedParameter((string)$doc['invoice']['currency']),
+            'scale' => $h->createNamedParameter(2, $qInt),
+            'account_id' => $h->createNamedParameter(1, $qInt),
+            'source_system' => $h->createNamedParameter('synthetic'),
+            'source_company_id' => $h->createNamedParameter('synthetic-company'),
+            'source_instance_id' => $h->createNamedParameter('synthetic-instance'),
+            'claim_hash' => $h->createNamedParameter(hash('sha256', 'synthetic-claim|' . $tx . '-' . $tag)),
+            'created_by' => $h->createNamedParameter('lfmaintestA'),
+            'created_at' => $h->createNamedParameter(time(), $qInt),
+        ])->executeStatement();
+    }
+};
+// Purchase, partial: two dated disbursements prove the exact source-paid amount.
+[$hpBill, $hpBillDoc] = $issueDocument('purchase with source payment history', 'bill', 6000);
+$seedHistory($hpBill, $hpBillDoc, 'partial', 6000, 1500,
+    [['hp-b2', '2026-02-10', 'out', 500], ['hp-b1', '2026-01-05', 'out', 1000]]);
+$hpLedger = $ledgerState();
+$t->checkModule('purchase history is dated, ordered, read-only and not live', $a, $app, 'GET', $base . '/invoices/' . $hpBill,
+    null, 200, static fn(array $v): bool => ($v['historicalPayments']['live'] ?? null) === false
+        && $v['historicalPayments']['totalMinor'] === 1500
+        && array_column($v['historicalPayments']['payments'], 'bookingDate') === ['2026-01-05', '2026-02-10']
+        && array_column($v['historicalPayments']['payments'], 'direction') === ['out', 'out']
+        && $v['invoice']['paid_minor'] === 0 && $v['allocations'] === []
+        && $v['invoice']['remaining_minor'] === 4500 && $ledgerState() === $hpLedger);
+// Sale, partial: one receipt; a later live allocation covers only the outstanding amount.
+[$hpInv, $hpInvDoc] = $issueDocument('sale with source receipt history', 'invoice', 4000);
+$seedHistory($hpInv, $hpInvDoc, 'partial', 4000, 1000, [['hp-r1', '2026-03-01', 'in', 1000]]);
+$t->checkModule('sale history shows the dated receipt', $a, $app, 'GET', $base . '/invoices/' . $hpInv, null, 200,
+    static fn(array $v): bool => count($v['historicalPayments']['payments'] ?? []) === 1
+        && $v['historicalPayments']['payments'][0]['direction'] === 'in'
+        && $v['invoice']['remaining_minor'] === 3000);
+$hpJournal = $postDeposit('hp-live', 3000);
+$t->checkModule('live allocation covers only the outstanding amount', $a, $app, 'POST',
+    $base . '/invoices/' . $hpInv . '/allocations',
+    ['journalId' => $hpJournal, 'bankAccountId' => $chart['1000'], 'amountMinor' => 3000], 201);
+$t->checkModule('history is unchanged after the live allocation and is not counted again', $a, $app, 'GET',
+    $base . '/invoices/' . $hpInv, null, 200, static fn(array $v): bool =>
+        $v['invoice']['paid_minor'] === 3000 && count($v['allocations']) === 1
+        && $v['historicalPayments']['totalMinor'] === 1000 && $v['invoice']['remaining_minor'] === 0);
+// Wrong direction: a purchase with an inbound row is never shown.
+[$hpDir, $hpDirDoc] = $issueDocument('purchase with wrong-direction history', 'bill', 3000);
+$seedHistory($hpDir, $hpDirDoc, 'partial', 3000, 500, [['hp-d1', '2026-01-02', 'in', 500]]);
+$t->checkModule('a wrong-direction history group is not exposed', $a, $app, 'GET', $base . '/invoices/' . $hpDir, null, 200,
+    static fn(array $v): bool => array_key_exists('historicalPayments', $v) && $v['historicalPayments'] === null);
+// Sum refusal: an incomplete group (does not equal source_paid_minor) is not exposed.
+[$hpSum, $hpSumDoc] = $issueDocument('purchase with incomplete history', 'bill', 3000);
+$seedHistory($hpSum, $hpSumDoc, 'partial', 3000, 1500, [['hp-s1', '2026-01-02', 'out', 1000]]);
+$t->checkModule('an incomplete history group is not exposed', $a, $app, 'GET', $base . '/invoices/' . $hpSum, null, 200,
+    static fn(array $v): bool => array_key_exists('historicalPayments', $v) && $v['historicalPayments'] === null && $v['invoice']['remaining_minor'] === 1500);
+// Cross-space: rows stored under another space never attach to this document.
+[$hpSpace, $hpSpaceDoc] = $issueDocument('purchase with foreign-space history', 'bill', 3000);
+$seedHistory($hpSpace, $hpSpaceDoc, 'partial', 3000, 500, [['hp-x1', '2026-01-02', 'out', 500]], $id + 1000000);
+$t->checkModule('history stored under another space is not exposed', $a, $app, 'GET', $base . '/invoices/' . $hpSpace, null, 200,
+    static fn(array $v): bool => array_key_exists('historicalPayments', $v) && $v['historicalPayments'] === null);
+$t->checkModule('a space without invoice access cannot read source history', $b, $app, 'GET',
+    $base . '/invoices/' . $hpBill, null, 404, static fn(array $v): bool => !array_key_exists('historicalPayments', $v));
+// Duplicate replay: one source transaction can be claimed by one document of the space only.
+$hpDuplicate = false;
+try {
+    $dup = $dbi->getQueryBuilder();
+    $dup->insert('lfi_hist_payments')->values([
+        'space_id' => $dup->createNamedParameter($id, $qInt),
+        'invoice_id' => $dup->createNamedParameter($hpSpace, $qInt),
+        'source_tx_id' => $dup->createNamedParameter('hp-b1-' . $tag),
+        'booking_date' => $dup->createNamedParameter('2026-01-05'),
+        'direction' => $dup->createNamedParameter('out'),
+        'amount_minor' => $dup->createNamedParameter(500, $qInt),
+        'currency' => $dup->createNamedParameter((string)$hpSpaceDoc['invoice']['currency']),
+        'scale' => $dup->createNamedParameter(2, $qInt),
+        'account_id' => $dup->createNamedParameter(1, $qInt),
+        'source_system' => $dup->createNamedParameter('synthetic'),
+        'source_company_id' => $dup->createNamedParameter('synthetic-company'),
+        'source_instance_id' => $dup->createNamedParameter('synthetic-instance'),
+        'claim_hash' => $dup->createNamedParameter(hash('sha256', 'synthetic-claim|hp-b1-' . $tag)),
+        'created_by' => $dup->createNamedParameter('lfmaintestA'),
+        'created_at' => $dup->createNamedParameter(time(), $qInt),
+    ])->executeStatement();
+} catch (\Throwable) {
+    $hpDuplicate = true;
+}
+$t->record('a source transaction claimed twice in the same space is refused by the unique key', $hpDuplicate,
+    'source_tx_id', ['claimed' => 'hp-b1']);
+
 // Concurrent allocation against the same revision: exactly one writer wins.
 [$cxRace] = $issueDocument('cancel versus allocate race', 'invoice', 4500);
 $raceJournal = $postDeposit('race', 4500);

@@ -381,6 +381,30 @@ export function neutralEffectsApply(spaceId, { bundleJson, sourceWorkspaceId, ma
     { bundleJson, sourceWorkspaceId, mappingHash, effectsHash, confirmed: true })
 }
 
+/**
+ * Staged financial effects of a retained capture (movements and transfer_legs only). The
+ * server recomputes the mapping and effects hashes from the sealed capture; the client
+ * sends identifiers, the cursor and hashes it was shown, never rows. Review is read-only.
+ */
+const stagedEffectsPath = (captureId, action) => '/staged-captures/' + encodeURIComponent(captureId) + '/' + action
+
+export function stagedEffectsReview(spaceId, { captureId, resource, after = 0 }) {
+  const query = new URLSearchParams({ resource, after: String(Number(after)) })
+  return financeApi('librefinance', spaceId, stagedEffectsPath(captureId, 'effects-review') + '?' + query.toString(), 'GET')
+}
+
+/** Read-only plan; returns the effects hash required to apply. */
+export function stagedEffectsPlan(spaceId, { captureId, resource, after = 0, mappingHash }) {
+  return financeApi('librefinance', spaceId, stagedEffectsPath(captureId, 'effects-plan'), 'POST',
+    { resource, after: Number(after), mappingHash })
+}
+
+/** Confirmed apply of one page; an exact replay never repeats an effect. */
+export function stagedEffectsApply(spaceId, { captureId, resource, after = 0, mappingHash, effectsHash }) {
+  return financeApi('librefinance', spaceId, stagedEffectsPath(captureId, 'effects-apply'), 'POST',
+    { resource, after: Number(after), mappingHash, effectsHash, confirmed: true })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,

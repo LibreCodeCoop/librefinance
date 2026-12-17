@@ -168,7 +168,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 62) // includes neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 66) // includes native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -225,6 +225,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['bankAccountId', false], ['status', false], ['afterId', false], ['from', false], ['through', false]], null],
     'librefinance.banking.transfers': ['200', ['401', '403', '404', '422'], ['transfers', 'nextAfterId', 'allTransfersReconciled'],
       [['spaceId', true], ['afterId', false]], null],
+    'librefinance.banking.recordtransfer': ['201', ['401', '403', '404', '409', '422'],
+      ['id', 'fromAccountId', 'toAccountId', 'bookingDate', 'amountMinor', 'currency', 'description', 'status',
+        'ledgerEntriesPosted', 'statementLegsCreated', 'origin', 'journalId'],
+      [['spaceId', true]], [['fromAccountId', false], ['toAccountId', false], ['bookingDate', false],
+        ['amountMinor', false], ['description', false], ['idempotencyKey', false], ['confirmed', false]]],
     'librefinance.banking.previewimport': ['200', ['401', '403', '404', '422'],
       ['contractVersion', 'counts', 'rows', 'fileError', 'ready', 'previewHash', 'postingCreated'],
       [['spaceId', true]], [['bankAccountId', true], ['csv', false], ['format', false], ['ofx', false]]],
@@ -415,6 +420,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['format', 'digest', 'linked', 'skipped', 'results'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['digest', true],
         ['workspaceRevision', true], ['mappings', false], ['confirmed', false]]],
+    // Staged capture effects: bounded review, read-only plan and confirmed, hash-bound apply.
+    'librefinance.import.stagedeffectsreview': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'captureId', 'resource', 'after', 'nextAfter', 'verified', 'mapped', 'withheld', 'diagnostics',
+        'mappingHash', 'evidenceDigest', 'cutoffDay', 'effects', 'counts', 'sourceAttested', 'writes', 'applyAuthorized'],
+      [['spaceId', true], ['captureId', true], ['resource', true], ['after', false]], null],
+    'librefinance.import.stagedeffectsplan': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'captureId', 'resource', 'after', 'nextAfter', 'verified', 'mapped', 'withheld', 'diagnostics',
+        'mappingHash', 'evidenceDigest', 'cutoffDay', 'effects', 'counts', 'sourceAttested', 'writes', 'applyAuthorized',
+        'plan'],
+      [['spaceId', true], ['captureId', true]], [['resource', true], ['after', true], ['mappingHash', true]]],
+    'librefinance.import.stagedeffectsapply': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'captureId', 'resource', 'after', 'nextAfter', 'verified', 'mapped', 'withheld', 'diagnostics',
+        'mappingHash', 'evidenceDigest', 'cutoffDay', 'effects', 'counts', 'sourceAttested', 'writes', 'applyAuthorized',
+        'result', 'complete'],
+      [['spaceId', true], ['captureId', true]], [['resource', true], ['after', true], ['mappingHash', true],
+        ['effectsHash', true], ['confirmed', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -655,6 +676,69 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleStagedBodyOp.responses['200'].content['application/json'].schema.properties.aggregateComplete
   staleStagedBody.set(stagedInventoryKey, staleStagedBodyOp)
   assert.throws(() => assertStagedCurrencyInventory(staleStagedBody), /staged currency inventory response lacks aggregateComplete/)
+
+  // Staged capture effects: bounded review (GET), read-only plan and confirmed apply. The client
+  // sends identifiers, the cursor and hashes only; the server recomputes rows and hashes.
+  const stagedFxKeys = {
+    review: 'GET ' + base + 'staged-captures/{captureId}/effects-review',
+    plan: 'POST ' + base + 'staged-captures/{captureId}/effects-plan',
+    apply: 'POST ' + base + 'staged-captures/{captureId}/effects-apply',
+  }
+  const assertStagedEffects = specOperations => {
+    const review = specOperations.get(stagedFxKeys.review)
+    assert(review, 'staged effects review route')
+    assert.equal(review.requestBody, undefined, 'staged effects review is a bodiless GET')
+    const params = new Map(review.parameters.filter(p => p.in !== 'header').map(p => [p.name, p]))
+    for (const [name, location, required] of [['spaceId', 'path', true], ['captureId', 'path', true],
+      ['resource', 'query', true], ['after', 'query', false]]) {
+      assert(params.get(name), 'staged effects review lacks parameter ' + name)
+      assert.equal(params.get(name).in, location, 'staged effects review ' + name + ' location')
+      assert.equal(Boolean(params.get(name).required), required, 'staged effects review ' + name + ' required')
+    }
+    assert.equal(params.size, 4, 'staged effects review has no undeclared parameter')
+    const reviewBody = review.responses['200'].content['application/json'].schema
+    for (const field of ['format', 'captureId', 'resource', 'after', 'nextAfter', 'verified', 'mapped', 'withheld',
+      'diagnostics', 'mappingHash', 'effects', 'counts', 'sourceAttested', 'writes', 'applyAuthorized']) {
+      assert(reviewBody.properties[field], 'staged effects review response lacks ' + field)
+      assert(reviewBody.required.includes(field), 'staged effects review response requires ' + field)
+    }
+    const plan = specOperations.get(stagedFxKeys.plan)
+    assert(plan, 'staged effects plan route')
+    const planRequest = plan.requestBody.content['application/json'].schema
+    for (const field of ['resource', 'after', 'mappingHash']) {
+      assert(planRequest.properties[field], 'staged effects plan request lacks ' + field)
+      assert((planRequest.required ?? []).includes(field), 'staged effects plan ' + field + ' is required')
+    }
+    const planBody = plan.responses['200'].content['application/json'].schema
+    assert(planBody.properties.plan && planBody.required.includes('plan'), 'staged effects plan response lacks plan')
+    const apply = specOperations.get(stagedFxKeys.apply)
+    assert(apply, 'staged effects apply route')
+    const applyRequest = apply.requestBody.content['application/json'].schema
+    for (const field of ['resource', 'after', 'mappingHash', 'effectsHash']) {
+      assert(applyRequest.properties[field], 'staged effects apply request lacks ' + field)
+      assert((applyRequest.required ?? []).includes(field), 'staged effects apply ' + field + ' is required')
+    }
+    assert(applyRequest.properties.confirmed, 'staged effects apply request lacks confirmed')
+    assert.equal(Object.keys(applyRequest.properties).some(name => ['effects', 'rows', 'movements', 'transfers'].includes(name)),
+      false, 'staged effects apply accepts no client rows')
+    const applyBody = apply.responses['200'].content['application/json'].schema
+    for (const field of ['result', 'complete']) {
+      assert(applyBody.properties[field] && applyBody.required.includes(field), 'staged effects apply response lacks ' + field)
+    }
+    for (const [key, statuses] of [[stagedFxKeys.review, ['401', '403', '404', '409', '422']],
+      [stagedFxKeys.plan, ['401', '403', '404', '409', '422']], [stagedFxKeys.apply, ['401', '403', '404', '409', '422']]]) {
+      for (const status of statuses) assert(specOperations.get(key).responses[status], 'staged effects lacks ' + status)
+    }
+  }
+  assertStagedEffects(operations)
+  const staleStagedFxRoute = new Map(operations)
+  staleStagedFxRoute.delete(stagedFxKeys.plan)
+  assert.throws(() => assertStagedEffects(staleStagedFxRoute), /staged effects plan route/)
+  const staleStagedFxApply = new Map(operations)
+  const staleStagedFxApplyOp = structuredClone(operations.get(stagedFxKeys.apply))
+  delete staleStagedFxApplyOp.requestBody.content['application/json'].schema.properties.effectsHash
+  staleStagedFxApply.set(stagedFxKeys.apply, staleStagedFxApplyOp)
+  assert.throws(() => assertStagedEffects(staleStagedFxApply), /staged effects apply request lacks effectsHash/)
 
   // Neutral financial effects (#401): the apply is bound to the mapping and effects hashes.
   const assertNeutralEffects = specOperations => {

@@ -636,6 +636,36 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('categories/exp-grand/parent_category', $unresolved);
     }
 
+    public function testChildOfUnmappedParentKeepsParentIdentityReasonAndNeverRewritesSourceCodeOrKind(): void {
+        $cat = static fn(string $id, array $o, ?string $parent): array => self::rec($id, 'master_data', $o, [],
+            $parent === null ? [] : [self::ref('co-a', 'categories', $parent, 'parent_category')]);
+        [$manifest, $chunks] = self::bundle(['co-a' => ['categories' => [
+            // Child sorts before its (valid) parent: ordering must still be parent first.
+            $cat('a-ok-child', ['code' => 'OKCHILD', 'name' => 'Ok child', 'kind' => 'expense'], 'z-ok-parent'),
+            $cat('z-ok-parent', ['code' => 'OKPARENT', 'name' => 'Ok parent', 'kind' => 'expense'], null),
+            // Parent present in the source but with a code that is not a native key.
+            $cat('bad-code-parent', ['code' => 'x', 'name' => 'Bad code', 'kind' => 'expense'], null),
+            $cat('child-of-bad-code', ['code' => 'KID1', 'name' => 'Kid 1', 'kind' => 'expense'], 'bad-code-parent'),
+            // Parent whose kind is neither income nor expense: never implicitly classified.
+            $cat('other-parent', ['code' => 'OTHERP', 'name' => 'Other', 'kind' => 'other'], null),
+            $cat('child-of-other', ['code' => 'KID2', 'name' => 'Kid 2', 'kind' => 'expense'], 'other-parent'),
+        ]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['z-ok-parent', 'a-ok-child'], self::sourceIds($mapped, 'categories'));
+        $details = [];
+        foreach ($mapped['diagnostics'] as $d) {
+            if ($d['resource'] === 'categories') {
+                $details[$d['code'] . '/' . $d['recordId'] . '/' . ($d['field'] ?? '-')] = $d['detail'];
+            }
+        }
+        self::assertSame('source_code_not_native_key', $details['unqualified_field/bad-code-parent/code']);
+        self::assertSame('category_kind_requires_nonfinancial_contract', $details['unqualified_field/other-parent/kind']);
+        self::assertSame('parent_present_but_not_mapped',
+            $details['unresolved_reference/child-of-bad-code/parent_category']);
+        self::assertSame('parent_present_but_not_mapped',
+            $details['unresolved_reference/child-of-other/parent_category']);
+    }
+
     public function testDiscountAboveLineGrossAndQuantityAboveNativeLimitWithholdOnlyThatBill(): void {
         $resources = self::company('co-a');
         $resources['bills'][] = self::bill('co-a', 'b6', 'nb-6', '500', 'vendor-1');
@@ -1037,6 +1067,30 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertStringNotContainsString('SECRET-X', json_encode($mapped['diagnostics']));
     }
 
+    public function testArchivedContactIsMappedInactiveAndDeletedStaysWithheld(): void {
+        $archived = ['state' => 'archived'] + self::contact('arch', ['kind' => 'both']);
+        $deleted = ['state' => 'deleted'] + self::contact('gone');
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [
+            $archived, $deleted, self::contact('live'),
+        ]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['arch', 'live'], self::sourceIds($mapped, 'contacts'));
+        $rows = array_column(json_decode($mapped['batches'][0]['json'], true)['contacts'], null, 'sourceId');
+        // True inactive state is explicit; the active default stays absent (legacy replay hash).
+        self::assertFalse($rows['arch']['active']);
+        self::assertSame('both', $rows['arch']['kind']);
+        self::assertArrayNotHasKey('active', $rows['live']);
+        // Deleted is preserved evidence only: never mapped, never guessed archived.
+        self::assertContains('contacts/gone/state', self::codes($mapped, 'record_state_unsupported'));
+        // An archived non-contact record stays withheld.
+        [$manifest2, $chunks2] = self::bundle(['co-a' => ['categories' => [
+            ['state' => 'archived'] + self::rec('cat', 'master_data',
+                ['code' => 'CAT-A', 'name' => 'Cat', 'kind' => 'income']),
+        ]]]);
+        $mapped2 = $this->build($manifest2, $chunks2, 'co-a');
+        self::assertContains('categories/cat/state', self::codes($mapped2, 'record_state_unsupported'));
+    }
+
     public function testLayoutAccountsAndItemsCarryTheExplicitEnabledAndNeverInferIt(): void {
         $acct = static fn(string $id, array $extra): array => ['id' => $id, 'version' => 'v1',
             'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
@@ -1076,6 +1130,45 @@ final class NeutralBundleImportServiceTest extends TestCase {
         }
         self::assertContains('accounts/none', $unqualified);
         self::assertContains('items/inone', $unqualified);
+    }
+
+    public function testArchivedAccountsAndItemsAreMappedInactiveAndNeverReactivated(): void {
+        $acct = static fn(string $id, string $state, array $extra): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => $state, 'createdAt' => null, 'updatedAt' => null,
+            'money' => [self::brl('opening_balance', '100'), self::brl('current_balance', '-5')],
+            'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.account.v1', 'code' => strtoupper($id),
+                'name' => 'Acct ' . $id, 'account_kind' => 'bank', 'balance_as_of' => '2026-01-31'] + $extra];
+        $item = static fn(string $id, string $state, array $extra): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => $state, 'createdAt' => null, 'updatedAt' => null,
+            'money' => [self::brl('unit_price', '1050')], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.item.v1', 'sku' => strtoupper($id),
+                'name' => 'Item ' . $id, 'item_kind' => 'product'] + $extra];
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'accounts' => [$acct('arch', 'archived', ['enabled' => false]),
+                $acct('contra', 'archived', ['enabled' => true]),
+                $acct('gone', 'deleted', ['enabled' => false])],
+            'items' => [$item('iarch', 'archived', ['enabled' => false]),
+                $item('icontra', 'archived', ['enabled' => true])],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['arch'], self::sourceIds($mapped, 'accounts'));
+        self::assertSame(['iarch'], self::sourceIds($mapped, 'items'));
+        $enabled = [];
+        foreach ($mapped['batches'] as $batch) {
+            $json = json_decode($batch['json'], true);
+            foreach (['accounts', 'items'] as $key) {
+                foreach ($json[$key] ?? [] as $row) {
+                    $enabled[$row['sourceId']] = $row['enabled'];
+                }
+            }
+        }
+        self::assertSame(['arch' => false, 'iarch' => false], $enabled);
+        // An archived record that claims to be enabled contradicts its state and stays withheld.
+        $unqualified = self::codes($mapped, 'unqualified_field');
+        self::assertContains('accounts/contra/enabled', $unqualified);
+        self::assertContains('items/icontra/enabled', $unqualified);
+        // The deleted account stays withheld (asserted by the mapped source IDs above).
     }
 
     public function testMoneyOnContactsAndCategoriesIsReportedNeverDropped(): void {
@@ -1385,6 +1478,35 @@ final class NeutralBundleImportServiceTest extends TestCase {
             self::assertSame(1, $mapped['mapped'], json_encode($mapped['diagnostics']));
             self::assertSame((int)$max, json_decode($mapped['batch']['json'], true)['bills'][0]['totalMinor']);
         }
+    }
+
+    public function testPayeeContactMapsWithPurchaseAndReplaysIdentically(): void {
+        $entry = static function (array $record): array { $bytes = self::enc($record); return ['record' => json_decode($bytes), 'sha256' => hash('sha256', $bytes)]; };
+        $party = self::lrec('p', 'master_data', 'librefinance.neutral.contact.v1', ['name' => 'Synthetic payee', 'contact_kind' => 'payee']);
+        $bill = self::lrec('b', 'commercial_document', 'librefinance.neutral.bill.v1', ['number' => 'PAYEE-1', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'], [self::brl('total', '1000'), self::brl('subtotal', '1000'), self::brl('tax', '0'), self::brl('paid', '0')], [self::ref('co-a', 'contacts', 'p', 'supplier')]);
+        $line = self::lrec('l', 'commercial_document', 'librefinance.neutral.bill_line.v1', ['description' => 'Line', 'quantity' => '1', 'tax_evidence' => 'none'], [self::brl('unit_price', '1000'), self::brl('discount', '0')], [self::ref('co-a', 'bills', 'b', 'bill', 'parent')]);
+        $mapper = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        $page = ['contacts' => [$entry($party)], 'bills' => [$entry($bill)], 'bill_lines' => [$entry($line)]];
+        $first = $mapper->mapStagedPage($page, 'bills', ['b'], [], 'akaunting', 'co-a');
+        $second = $mapper->mapStagedPage($page, 'bills', ['b'], [], 'akaunting', 'co-a');
+        self::assertSame(1, $first['mapped'], json_encode($first['diagnostics']));
+        self::assertSame($first['batch']['json'], $second['batch']['json']);
+        // The purchase batch carries only the bill; the payee stays referenced by its origin identity.
+        $batch = json_decode($first['batch']['json'], true);
+        self::assertSame('p', $batch['bills'][0]['supplierSourceId'] ?? null);
+        self::assertSame(1000, $batch['bills'][0]['totalMinor']);
+        // The contact's own page keeps the payee role, never relabelled as vendor, and replays identically.
+        $c1 = $mapper->mapStagedPage(['contacts' => [$entry($party)]], 'contacts', ['p'], [], 'akaunting', 'co-a');
+        $c2 = $mapper->mapStagedPage(['contacts' => [$entry($party)]], 'contacts', ['p'], [], 'akaunting', 'co-a');
+        self::assertSame(1, $c1['mapped'], json_encode($c1['diagnostics']));
+        self::assertSame($c1['batch']['json'], $c2['batch']['json']);
+        self::assertSame('payee', json_decode($c1['batch']['json'], true)['contacts'][0]['kind'] ?? null);
+        // Sales never accept a payee as customer.
+        $invoice = self::lrec('i', 'commercial_document', 'librefinance.neutral.invoice.v1', ['number' => 'PAYEE-S', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'], [self::brl('total', '1000'), self::brl('subtotal', '1000'), self::brl('tax', '0'), self::brl('paid', '0')], [self::ref('co-a', 'contacts', 'p', 'customer')]);
+        $iline = self::lrec('il', 'commercial_document', 'librefinance.neutral.invoice_line.v1', ['description' => 'Line', 'quantity' => '1', 'tax_evidence' => 'none'], [self::brl('unit_price', '1000'), self::brl('discount', '0')], [self::ref('co-a', 'invoices', 'i', 'invoice', 'parent')]);
+        $sales = $mapper->mapStagedPage(['contacts' => [$entry($party)], 'invoices' => [$entry($invoice)], 'invoice_lines' => [$entry($iline)]], 'invoices', ['i'], [], 'akaunting', 'co-a');
+        self::assertSame(0, $sales['mapped']);
+        self::assertContains('contact_not_customer', array_column($sales['diagnostics'], 'detail'));
     }
 
     public function testOversizedSingleStagedDocumentIsWithheldWithoutOfferingPartialBatch(): void {

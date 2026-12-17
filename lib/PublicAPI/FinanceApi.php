@@ -164,9 +164,10 @@ class FinanceApi {
     }
 
     public function importContact(int $spaceId, string $moduleId, string $name,
-        string $kind, ?string $email, ?string $taxId, array $profile = []): array {
+        string $kind, ?string $email, ?string $taxId, array $profile = [], bool $active = true): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
-        return $this->catalog->createContact($spaceId, $name, $kind, $email, $taxId, [], $profile);
+        // The source's true inactive state is imported as is; never reactivated.
+        return $this->catalog->createContact($spaceId, $name, $kind, $email, $taxId, [], $profile, $active);
     }
 
     /**
@@ -804,15 +805,45 @@ class FinanceApi {
         }
     }
 
-    public function requireActiveContact(int $spaceId, string $moduleId, int $contactId): void {
+    /**
+     * @param string|null $documentKind 'invoice' (sales) refuses the purchase-only
+     *        neutral `payee` contact kind; 'bill' and null accept it.
+     */
+    public function requireActiveContact(int $spaceId, string $moduleId, int $contactId,
+        ?string $documentKind = null): void {
         $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'active')->from('lf_contacts')
+        $q->select('id', 'active', 'kind')->from('lf_contacts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
         $contact = $q->executeQuery()->fetchAssociative();
         if ($contact === false || !(bool)$contact['active']) {
             throw new DomainException('contact_not_found');
+        }
+        if ($documentKind === 'invoice' && ($contact['kind'] ?? null) === 'payee') {
+            throw new DomainException('contact_not_customer');
+        }
+    }
+
+    /**
+     * Verified HISTORICAL reference to a contact of this space, active or
+     * archived. Only the historical import path may use it: an archived
+     * contact is never reactivated and never becomes selectable for a new live
+     * document (those keep requireActiveContact()). A missing contact, or one
+     * of another space, is rejected exactly like the live check.
+     */
+    public function requireHistoricalContact(int $spaceId, string $moduleId, int $contactId, ?string $documentKind = null): void {
+        $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'kind')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        $contact = $q->executeQuery()->fetchAssociative();
+        if ($contact === false) {
+            throw new DomainException('contact_not_found');
+        }
+        if ($documentKind === 'invoice' && ($contact['kind'] ?? null) === 'payee') {
+            throw new DomainException('contact_not_customer');
         }
     }
 

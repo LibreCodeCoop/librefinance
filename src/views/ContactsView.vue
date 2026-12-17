@@ -86,10 +86,12 @@ const contactKinds = computed(() => personal.value ? [
   {value:'customer',label:t('librefinance', 'People I receive money from')},
   {value:'vendor',label:t('librefinance', 'People I pay')},
   {value:'both',label:t('librefinance', 'Pay and receive')},
+  {value:'payee',label:t('librefinance', 'Payee (purchases only)')},
 ] : [
   {value:'customer',label:t('librefinance', 'Customer')},
   {value:'vendor',label:t('librefinance', 'Supplier')},
   {value:'both',label:t('librefinance', 'Customer and supplier')},
+  {value:'payee',label:t('librefinance', 'Payee (purchases only)')},
 ])
 const itemKinds = [{value:'service',label:t('librefinance', 'Service')},{value:'product',label:t('librefinance', 'Product')}]
 const search = ref(new URLSearchParams(window.location.search).get('search') || '')

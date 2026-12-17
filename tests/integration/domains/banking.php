@@ -986,6 +986,155 @@ $t->record('non-BRL transfer staging posts no journal or balance',
     $ledgerSnapshot() === $scaleLedgerBefore && $balanceSnapshot() === $scaleBalancesBefore,
     'exact journals and balances unchanged');
 
+// ---- Native confirmed internal transfer over real HTTP (local record only, no bank initiation) ----
+$ntSpace = $t->check('native transfer workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic native transfer ' . $tag, 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$ntId = (int)$ntSpace['id'];
+$ntBase = '/spaces/' . $ntId;
+$ntCodes = array_column($t->check('native transfer accounts', $a, 'GET', $ntBase . '/accounts', null, 200)['accounts'],
+    'id', 'code');
+$ntFrom = (int)$ntCodes['1000'];
+$ntTo = (int)$t->check('native transfer second liquid account', $a, 'POST', $ntBase . '/accounts',
+    ['code' => '1098', 'name' => 'Synthetic native transfer destination', 'class' => 'asset', 'isBank' => true], 201)['id'];
+$ntPath = $ntBase . '/transfers';
+$ntKey = 'nt-' . $tag . '-one';
+$ntBody = ['fromAccountId' => $ntFrom, 'toAccountId' => $ntTo, 'bookingDate' => '2026-11-20',
+    'amountMinor' => 123456, 'description' => 'Synthetic native transfer', 'idempotencyKey' => $ntKey,
+    'confirmed' => true];
+$ntCount = static function (string $table) use ($scaleDb, $ntId): int {
+    $q = $scaleDb->getQueryBuilder();
+    return (int)$q->select($q->func()->count('*'))->from($table)
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($ntId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+};
+$ntState = static function () use ($t, $a, $ntBase, $ntCount): array {
+    $journals = $t->check('native transfer journal state', $a, 'GET', $ntBase . '/journals', null, 200)['journals'];
+    return ['journals' => count($journals), 'transfers' => $ntCount('lfb_transfers'),
+        'audits' => $ntCount('lfb_transfer_audit'), 'postings' => $ntCount('lf_postings')];
+};
+$ntZero = $ntState();
+$t->record('native transfer workspace starts empty', $ntZero['journals'] === 0 && $ntZero['transfers'] === 0
+    && $ntZero['audits'] === 0, 'no journal, transfer or audit row', $ntZero);
+$t->checkModule('transfer without confirmation is refused', $a, $app, 'POST', $ntPath,
+    array_diff_key($ntBody, ['confirmed' => true]), 422, static fn(array $v): bool => $v['error'] === 'confirmation_required');
+$t->checkModule('transfer with string confirmation is refused', $a, $app, 'POST', $ntPath,
+    array_replace($ntBody, ['confirmed' => 'true']), 422, static fn(array $v): bool => $v['error'] === 'confirmation_required');
+$t->checkModule('outsider cannot record a transfer', $b, $app, 'POST', $ntPath, $ntBody, 404);
+$t->check('grant B viewer for native transfer', $a, 'POST', $ntBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('member without bank.manage cannot record a transfer', $b, $app, 'POST', $ntPath, $ntBody, 403);
+$t->check('revoke B from native transfer workspace', $a, 'DELETE', $ntBase . '/members/' . $b, null, 200);
+$t->record('refused transfers write nothing', $ntState() === $ntZero, 'unchanged', $ntState());
+$ntCreated = $t->checkModule('confirmed transfer posts exact debit and credit', $a, $app, 'POST', $ntPath, $ntBody, 201,
+    static fn(array $v): bool => $v['amountMinor'] === 123456 && $v['currency'] === 'BRL'
+        && $v['status'] === 'posted_unreconciled' && $v['ledgerEntriesPosted'] === 1
+        && $v['statementLegsCreated'] === 0 && $v['origin'] === 'native' && $v['replayed'] === false
+        && $v['fromAccountId'] === $ntFrom && $v['toAccountId'] === $ntTo && is_int($v['journalId']));
+$ntAfterOne = $ntState();
+$t->record('one transfer, one journal with two postings and one audit row',
+    $ntAfterOne === ['journals' => 1, 'transfers' => 1, 'audits' => 1, 'postings' => 2], 'exact counts', $ntAfterOne);
+$ntJournals = $t->check('native transfer journals', $a, 'GET', $ntBase . '/journals', null, 200)['journals'];
+$ntPostings = $ntJournals[0]['postings'] ?? [];
+usort($ntPostings, static fn(array $l, array $r): int => $l['amountMinor'] <=> $r['amountMinor']);
+$t->record('destination is debited and source credited by the exact amount',
+    $ntJournals[0]['id'] === $ntCreated['journalId'] && count($ntPostings) === 2
+    && $ntPostings[0] === ['accountId' => $ntFrom, 'amountMinor' => -123456]
+    && $ntPostings[1] === ['accountId' => $ntTo, 'amountMinor' => 123456], 'exact postings', $ntJournals);
+foreach ([$ntFrom, $ntTo] as $ntAccount) {
+    $t->checkModule('transfer creates no statement leg on account ' . $ntAccount, $a, $app, 'GET',
+        $ntBase . '/transactions?bankAccountId=' . $ntAccount, null, 200,
+        static fn(array $v): bool => $v['transactions'] === []);
+}
+$t->checkModule('transfer is listed as posted and unreconciled', $a, $app, 'GET', $ntPath, null, 200,
+    static fn(array $v): bool => count($v['transfers']) === 1 && $v['transfers'][0]['id'] === $ntCreated['id']
+        && $v['transfers'][0]['status'] === 'posted_unreconciled' && $v['transfers'][0]['amountMinor'] === 123456);
+$t->checkModule('exact retry replays the original event', $a, $app, 'POST', $ntPath, $ntBody, 201,
+    static fn(array $v): bool => $v['replayed'] === true && $v['id'] === $ntCreated['id']
+        && $v['journalId'] === $ntCreated['journalId'] && $v['amountMinor'] === 123456);
+$t->record('replay posts nothing more', $ntState() === $ntAfterOne, 'unchanged', $ntState());
+foreach (['amount' => ['amountMinor' => 123457], 'date' => ['bookingDate' => '2026-11-21'],
+    'memo' => ['description' => 'Synthetic other memo'], 'direction' => ['fromAccountId' => $ntTo, 'toAccountId' => $ntFrom]] as $what => $change) {
+    $t->checkModule('same key with changed ' . $what . ' is a conflict', $a, $app, 'POST', $ntPath,
+        array_replace($ntBody, $change), 409, static fn(array $v): bool => $v['error'] === 'idempotency_conflict');
+}
+$t->record('conflicting retries write nothing', $ntState() === $ntAfterOne, 'unchanged', $ntState());
+
+// Concurrent identical retries: exactly one posts, the other resolves to the winner.
+$ntRaceBody = array_replace($ntBody, ['idempotencyKey' => 'nt-' . $tag . '-race', 'amountMinor' => 777]);
+if (function_exists('pcntl_fork') && function_exists('posix_kill') && function_exists('stream_socket_pair')) {
+    $ntChildren = [];
+    for ($i = 0; $i < 2; ++$i) {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            fclose($pair[0]);
+            $reply = ['code' => 0, 'body' => []];
+            try {
+                $reply = $t->requestModule($a, $app, 'POST', $ntPath, $ntRaceBody);
+            } catch (\Throwable) {
+                // reported as code 0
+            }
+            fwrite($pair[1], json_encode($reply));
+            fclose($pair[1]);
+            posix_kill(posix_getpid(), 9);
+        }
+        fclose($pair[1]);
+        $ntChildren[] = [$pid, $pair[0]];
+    }
+    $ntReplies = [];
+    foreach ($ntChildren as [$pid, $stream]) {
+        $ntReplies[] = json_decode((string)stream_get_contents($stream), true) ?? ['code' => 0, 'body' => []];
+        fclose($stream);
+        pcntl_waitpid($pid, $status);
+    }
+    $ntReplayFlags = array_map(static fn(array $r): mixed => $r['body']['replayed'] ?? null, $ntReplies);
+    sort($ntReplayFlags);
+    $t->record('concurrent identical retries both succeed, one fresh and one replayed',
+        array_column($ntReplies, 'code') === [201, 201] && $ntReplayFlags === [false, true]
+        && $ntReplies[0]['body']['id'] === $ntReplies[1]['body']['id'], 'one winner', $ntReplies);
+    $t->record('concurrent retries post exactly once',
+        $ntState() === ['journals' => 2, 'transfers' => 2, 'audits' => 2, 'postings' => 4], 'exact counts', $ntState());
+    $ntAfterOne = $ntState();
+}
+
+// Fiscal period: a new transfer into a closed period is denied; a replay of a recorded one is not.
+$ntYear = $t->check('native transfer fiscal year', $a, 'POST', $ntBase . '/fiscal-years',
+    ['key' => 'fy-2027-nt', 'label' => 'Synthetic transfer FY 2027', 'startsOn' => '2027-01-01', 'endsOn' => '2027-12-31'], 201)['year'];
+$ntYear = $t->check('native transfer fiscal period', $a, 'POST', $ntBase . '/fiscal-years/' . $ntYear['id'] . '/periods',
+    ['key' => 'fy-2027-nt-p', 'label' => 'Synthetic transfer 2027', 'startsOn' => '2027-01-01', 'endsOn' => '2027-12-31',
+        'expectedRevision' => $ntYear['revision']], 201)['year'];
+$ntYear = $t->check('prepare native transfer year', $a, 'POST', $ntBase . '/fiscal-years/' . $ntYear['id'] . '/prepare',
+    ['expectedRevision' => $ntYear['revision']], 200)['year'];
+$ntClosedBody = array_replace($ntBody, ['idempotencyKey' => 'nt-' . $tag . '-closed', 'bookingDate' => '2027-03-01']);
+$t->checkModule('transfer in an open period is recorded', $a, $app, 'POST', $ntPath, $ntClosedBody, 201,
+    static fn(array $v): bool => $v['replayed'] === false && $v['bookingDate'] === '2027-03-01');
+$ntBeforeClose = $ntState();
+$ntPeriod = $ntYear['periods'][0];
+$t->check('close the native transfer period', $a, 'POST', $ntBase . '/fiscal-periods/' . $ntPeriod['id'] . '/close',
+    ['expectedRevision' => $ntPeriod['revision'], 'reason' => 'Synthetic transfer close'], 200);
+$t->checkModule('new transfer into a closed period is denied with 409', $a, $app, 'POST', $ntPath,
+    array_replace($ntClosedBody, ['idempotencyKey' => 'nt-' . $tag . '-closed2']), 409,
+    static fn(array $v): bool => $v['error'] === 'fiscal_period_closed');
+$t->checkModule('replay of a recorded transfer is not denied by the later closure', $a, $app, 'POST', $ntPath,
+    $ntClosedBody, 201, static fn(array $v): bool => $v['replayed'] === true);
+$t->record('closed period denial and replay write nothing', $ntState() === $ntBeforeClose, 'unchanged', $ntState());
+
+// Currency: only one shared functional currency is supported; no FX and no mixed currencies.
+$ntMkBank = static function (string $code) use ($scaleWriter, $scaleDb, $ntId): int {
+    $scaleWriter->insert('lf_accounts', ['space_id' => $ntId, 'code' => $code,
+        'name' => 'Synthetic JPY bank ' . $code, 'class' => 'asset',
+        'currency' => 'JPY', 'is_bank' => 1, 'active' => 1]);
+    return (int)$scaleDb->lastInsertId('*PREFIX*lf_accounts');
+};
+$ntJpy = [$ntMkBank('NJ1'), $ntMkBank('NJ2')];
+$ntBrlFor = static fn(int $other): array => array_replace($ntBody,
+    ['idempotencyKey' => 'nt-' . $tag . '-fx' . $other, 'toAccountId' => $other]);
+$t->checkModule('mismatched currencies are refused with 422', $a, $app, 'POST', $ntPath,
+    $ntBrlFor($ntJpy[0]), 422, static fn(array $v): bool => $v['error'] === 'transfer_currency_mismatch');
+$t->checkModule('a non-functional shared currency is refused with 422', $a, $app, 'POST', $ntPath,
+    array_replace($ntBody, ['idempotencyKey' => 'nt-' . $tag . '-jpy', 'fromAccountId' => $ntJpy[0],
+        'toAccountId' => $ntJpy[1]]), 422, static fn(array $v): bool => $v['error'] === 'transfer_currency_unsupported');
+$t->record('currency refusals write nothing', $ntState() === $ntBeforeClose, 'unchanged', $ntState());
+
 // ---- Preserved statement sources, corrections and verified derived export (#190) ----
 $srcSpace = $t->check('source space', $a, 'POST', '/spaces',
     ['name' => 'Synthetic source space', 'kind' => 'personal', 'currency' => 'BRL'], 201);

@@ -14,6 +14,7 @@ use OCA\LibreFinance\Service\HistoricalRelationshipPreviewService;
 use OCA\LibreFinance\Service\ImportService;
 use OCA\LibreFinance\Service\NeutralBundleImportService;
 use OCA\LibreFinance\Service\SourceInstanceBindingService;
+use OCA\LibreFinance\Service\StagedImportService;
 use OCA\LibreFinance\Service\StagedSnapshotService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
@@ -44,6 +45,9 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceNeutralEffectsApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralAttachmentsPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralAttachmentsLinked from ResponseDefinitions
+ * @psalm-import-type LibreFinanceStagedEffectsReview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceStagedEffectsPlan from ResponseDefinitions
+ * @psalm-import-type LibreFinanceStagedEffectsApplied from ResponseDefinitions
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
@@ -51,7 +55,8 @@ final class ImportController extends Controller {
         private HistoricalRelationshipPreviewService $relationships,
         private SourceInstanceBindingService $bindings,
         private NeutralBundleImportService $neutral,
-        private StagedSnapshotService $captures) {
+        private StagedSnapshotService $captures,
+        private StagedImportService $staged) {
         parent::__construct($appName, $request);
     }
 
@@ -559,6 +564,100 @@ final class ImportController extends Controller {
         string $digest, string $workspaceRevision, array $mappings = [], bool $confirmed = false): JSONResponse {
         return $this->respond(fn(): array => $this->neutral->attachmentsLink($spaceId, $bundleJson,
             $sourceWorkspaceId, $mappings, $digest, $workspaceRevision, $confirmed));
+    }
+
+    /**
+     * Review one bounded page of staged financial effects of a retained or sealed capture (read-only, writes nothing, posts nothing)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $captureId Opaque 32-character hexadecimal capture identifier, known to the operator (retained captures are not listed here)
+     * @param string $resource Capture resource to review: movements or transfer_legs
+     * @param int $after Cursor: only records with a greater capture ordinal (0 for the first page; then the previous nextAfter)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStagedEffectsReview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Server-recomputed page with mapping hash, effects, unresolved records and counts
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace, module or capture not found for this actor and workspace
+     * 409: Capture changed or source binding conflicts
+     * 422: Invalid capture identifier, resource or cursor, or source binding missing
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/staged-captures/{captureId}/effects-review')]
+    public function stagedEffectsReview(int $spaceId, string $captureId, string $resource,
+        int $after = 0): JSONResponse {
+        return $this->respondStaged(fn(): array =>
+            $this->staged->effectsReview($spaceId, $captureId, $resource, $after));
+    }
+
+    /**
+     * Read-only plan of one staged effects page bound to the server-recomputed mapping hash (writes nothing)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $captureId Opaque 32-character hexadecimal capture identifier
+     * @param string $resource Capture resource to plan: movements or transfer_legs
+     * @param int $after Cursor of the reviewed page
+     * @param string $mappingHash Mapping hash returned by the review (64 lowercase hexadecimal characters)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStagedEffectsPlan, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page review plus the effects hash required to apply
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace, module or capture not found for this actor and workspace
+     * 409: The mapping changed since the review or the source binding conflicts
+     * 422: Invalid capture, resource, cursor or mapping hash, or page without effects
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/staged-captures/{captureId}/effects-plan')]
+    public function stagedEffectsPlan(int $spaceId, string $captureId, string $resource,
+        int $after, string $mappingHash): JSONResponse {
+        return $this->respondStaged(fn(): array =>
+            $this->staged->effectsPlan($spaceId, $captureId, $resource, $after, $mappingHash));
+    }
+
+    /**
+     * Apply one confirmed staged effects page of a retained capture; stores pending bank evidence, never posts the ledger or settles, and an exact replay repeats nothing
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $captureId Opaque 32-character hexadecimal capture identifier
+     * @param string $resource Capture resource to apply: movements or transfer_legs
+     * @param int $after Cursor of the reviewed page
+     * @param string $mappingHash Mapping hash returned by the review
+     * @param string $effectsHash Effects hash returned by the plan
+     * @param bool $confirmed Deliberate confirmation, must be true
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStagedEffectsApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page review, per-effect counts and unresolved records
+     * 401: Authentication required
+     * 403: Capability imports.apply denied or module disabled
+     * 404: Workspace, module or capture not found for this actor and workspace
+     * 409: Stale mapping or effects hash, capture not retained, conflict or concurrent change
+     * 422: Missing confirmation or invalid capture, resource, cursor or plan binding
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/staged-captures/{captureId}/effects-apply')]
+    public function stagedEffectsApply(int $spaceId, string $captureId, string $resource,
+        int $after, string $mappingHash, string $effectsHash, bool $confirmed = false): JSONResponse {
+        return $this->respondStaged(fn(): array => $this->staged->effectsApply($spaceId, $captureId,
+            $resource, $after, $mappingHash, $effectsHash, $confirmed));
+    }
+
+    private function respondStaged(callable $work): JSONResponse {
+        try {
+            return new JSONResponse($work(), 200);
+        } catch (DomainException $e) {
+            $name = $e->getMessage();
+            $status = match ($name) {
+                'capture_not_found' => 404,
+                'capture_state_conflict', 'capture_content_integrity', 'capture_retention_evidence_mismatch',
+                    'capture_retention_required' => 409,
+                default => NeutralBundleImportService::httpStatus($name),
+            };
+            return new JSONResponse(['error' => $name], $status);
+        }
     }
 
     private function respond(callable $work): JSONResponse {

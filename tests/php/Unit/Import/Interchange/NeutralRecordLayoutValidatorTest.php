@@ -257,12 +257,22 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
             $r['A']['bills'][0]['fields']->{$field} = str_repeat('x', $length);
             self::assertSame(['field_invalid:' . $field], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
         }
-        // No trimming: padded text and control characters are unqualified, never normalized.
+        // The original source number is exact evidence, distinct from the native number.
         $r = self::resources();
-        $r['A']['bills'][0]['fields']->source_number = ' padded';
+        $r['A']['bills'][0]['fields']->source_number = ' Nb 30 ';
+        $item = self::item(self::go($r), 'A/bills/bill-1');
+        self::assertTrue($item['qualified']);
+        self::assertSame(' Nb 30 ', $item['values']['source_number']);
         $r['A']['bills'][0]['fields']->notes = "line\nbreak";
-        self::assertSame(['field_invalid:notes', 'field_invalid:source_number'],
-            self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        self::assertSame(['field_invalid:notes'], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        foreach (["\0bad", '   '] as $invalid) {
+            $r = self::resources();
+            $r['A']['bills'][0]['fields']->source_number = $invalid;
+            self::assertSame(['field_invalid:source_number'], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        }
+        $r = self::resources();
+        $r['A']['bills'][0]['fields']->number = ' NB 30 ';
+        self::assertSame(['field_invalid:number'], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
         // A verification mark without an order reference is contradictory.
         $r = self::resources();
         $r['A']['bills'][0]['fields']->order_reference_verified = true;
@@ -409,7 +419,8 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
             array_slice(NeutralRecordLayout::resources(), 0, 7));
         // Issue #401 appends the financial-effect layouts, so the original "everything after the
         // seven master/bill layouts" check is applied to the resources without those effect layouts.
-        $effects = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'];
+        // The optional derived historical_payments resource sits between payments and reconciliations.
+        $effects = ['movements', 'transfer_legs', 'settlements', 'payments', 'historical_payments', 'reconciliations'];
         $withoutEffects = array_values(array_diff(NeutralRecordLayout::resources(), $effects));
         self::assertSame(['invoices', 'invoice_lines'], array_slice($withoutEffects, 7));
         self::assertSame($effects, array_slice(NeutralRecordLayout::resources(), 9));
@@ -422,8 +433,10 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $custom = ['custom_field_definitions', 'custom_field_values'];
         self::assertSame($custom, NeutralRecordLayout::CUSTOM_FIELD_RESOURCES);
         self::assertSame([], array_intersect($custom, NeutralRecordLayout::resources()));
-        self::assertSame($custom, array_slice(NeutralRecordLayout::allResources(), 14));
-        self::assertSame(NeutralRecordLayout::resources(), array_slice(NeutralRecordLayout::allResources(), 0, 14));
+        $coreCount = count(NeutralRecordLayout::resources());
+        self::assertSame(15, $coreCount);
+        self::assertSame($custom, array_slice(NeutralRecordLayout::allResources(), $coreCount));
+        self::assertSame(NeutralRecordLayout::resources(), array_slice(NeutralRecordLayout::allResources(), 0, $coreCount));
         self::assertSame([], array_intersect(NeutralRecordLayout::UNSUPPORTED, $custom));
         // invoices/invoice_lines left UNSUPPORTED on purpose (issue #400); every other listed resource stays unsupported.
         self::assertNotContains('invoices', NeutralRecordLayout::UNSUPPORTED);

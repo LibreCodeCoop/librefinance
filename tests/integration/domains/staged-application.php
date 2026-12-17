@@ -604,4 +604,233 @@ try {
     }
     $session->setUser($previous);
 }
+
+// Staged financial effects: qualified movements and same-currency transfer pairs (synthetic only).
+$session->setUser($users->get($a));
+$fxSource = 'synthetic-effects-stage:1';
+$fxCount = static function (string $table) use ($db, $space): int {
+    $q = $db->getQueryBuilder();
+    $q->selectAlias($q->func()->count('*'), 'n')->from($table)
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)));
+    $r = $q->executeQuery();
+    try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+};
+$fxOrigins = static function (string $kind) use ($db, $space, $fxSource): int {
+    $q = $db->getQueryBuilder();
+    $q->selectAlias($q->func()->count('*'), 'n')->from('lfm_records')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($fxSource)))
+        ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter($kind)));
+    $r = $q->executeQuery();
+    try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+};
+$fxMoney = static fn(string $role, string $minor, string $currency = 'BRL'): array =>
+    ['role' => $role, 'minor' => $minor, 'currency' => $currency, 'scale' => 2];
+$fxRef = static fn(string $resource, string $rid, string $role): array =>
+    ['workspaceId' => $fxSource, 'resource' => $resource, 'id' => $rid, 'role' => $role, 'type' => 'reference'];
+$fxRecord = static function (string $resource, string $rid, array $fields, array $refs = [], array $money = []): array {
+    $layout = \OCA\LibreFinance\Import\Interchange\NeutralRecordLayout::forResource($resource);
+    return ['id' => $rid, 'version' => 'v1', 'kind' => $layout['kind'], 'state' => 'active',
+        'createdAt' => null, 'updatedAt' => null, 'money' => $money, 'references' => $refs, 'artifacts' => [],
+        'fields' => ['layout' => $layout['id']] + $fields];
+};
+$fxLeg = static fn(string $rid, string $direction, string $account, string $peer, string $minor): array =>
+    $fxRecord('transfer_legs', $rid, ['origin_id' => $rid, 'date' => '2026-03-01', 'direction' => $direction,
+        'description' => 'Synthetic transfer leg'], [$fxRef('accounts', $account, 'account'),
+        $fxRef('transfer_legs', $peer, 'counterpart')], [$fxMoney('amount', $minor)]);
+$fxMovement = static fn(string $rid, string $direction, string $minor, string $currency = 'BRL'): array =>
+    $fxRecord('movements', $rid, ['origin_id' => $rid, 'date' => '2026-03-02', 'direction' => $direction,
+        'description' => 'Synthetic movement'], [$fxRef('accounts', 'bank-a', 'account')],
+        [$fxMoney('amount', $minor, $currency)]);
+$fxAccount = ['account_kind' => 'bank', 'enabled' => true, 'balance_as_of' => '2026-12-01'];
+$fxRecords = ['accounts' => [
+    $fxRecord('accounts', 'bank-a', ['code' => 'EFFECT-A', 'name' => 'Synthetic effects A'] + $fxAccount, [],
+        [$fxMoney('opening_balance', '0'), $fxMoney('current_balance', '0')]),
+    $fxRecord('accounts', 'bank-b', ['code' => 'EFFECT-B', 'name' => 'Synthetic effects B'] + $fxAccount, [],
+        [$fxMoney('opening_balance', '0'), $fxMoney('current_balance', '0')]),
+], 'movements' => [$fxMovement('mv-in', 'in', '1000'), $fxMovement('mv-out', 'out', '250'),
+    $fxMovement('mv-usd', 'in', '300', 'USD')], 'transfer_legs' => []];
+// Leg ordinals 1..20 end with f9-out and t1-out: their counterparts open the second review page.
+for ($n = 0; $n < 9; ++$n) {
+    $fxRecords['transfer_legs'][] = $fxLeg("f$n-out", 'out', 'bank-a', "f$n-in", (string)(100 + $n));
+    $fxRecords['transfer_legs'][] = $fxLeg("f$n-in", 'in', 'bank-b', "f$n-out", (string)(100 + $n));
+}
+$fxRecords['transfer_legs'][] = $fxLeg('f9-out', 'out', 'bank-a', 'f9-in', '109');
+$fxRecords['transfer_legs'][] = $fxLeg('t1-out', 'out', 'bank-a', 't1-in', '500');
+$fxRecords['transfer_legs'][] = $fxLeg('t1-in', 'in', 'bank-b', 't1-out', '500');
+$fxRecords['transfer_legs'][] = $fxLeg('f9-in', 'in', 'bank-b', 'f9-out', '109');
+// Reciprocal legs with different amounts; and an inbound leg also claimed by a third leg.
+$fxRecords['transfer_legs'][] = $fxLeg('bad-out', 'out', 'bank-a', 'bad-in', '700');
+$fxRecords['transfer_legs'][] = $fxLeg('bad-in', 'in', 'bank-b', 'bad-out', '701');
+$fxRecords['transfer_legs'][] = $fxLeg('dup-out', 'out', 'bank-a', 'dup-in', '800');
+$fxRecords['transfer_legs'][] = $fxLeg('dup-in', 'in', 'bank-b', 'dup-out', '800');
+$fxRecords['transfer_legs'][] = $fxLeg('thief-out', 'out', 'bank-a', 'dup-in', '800');
+$fxId = null;
+try {
+    $fxRun = $stage->start($space, 'akaunting', 'synthetic-effects-stage', $fxSource, $cutoff, array_keys($fxRecords));
+    $fxId = $fxRun['id'];
+    $fxSeq = 0;
+    $fxCounts = [];
+    foreach ($fxRecords as $fxResource => $fxEntries) {
+        $fxCounts[$fxResource] = count($fxEntries);
+        foreach ($fxEntries as $fxEntry) {
+            $chunk = 'page-' . $fxSeq;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunk, 'workspaceId' => $fxSource,
+                'resource' => $fxResource, 'records' => [$fxEntry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            $fxRun = $stage->append($space, $fxId, $fxSeq++, ['id' => $chunk, 'workspaceId' => $fxSource,
+                'resource' => $fxResource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $fxRun = $stage->finishCapture($space, $fxId, $fxSeq, $fxRun['chainSha256'], $fxCounts);
+    while ($fxRun['state'] === 'verifying') $fxRun = $stage->verifyNext($space, $fxId);
+    $t->record('synthetic effects capture seals', $fxRun['state'] === 'sealed', $fxRun['state']);
+    $reject('unbound source cannot be reviewed for effects', 'source_binding_required',
+        fn() => $apply->effectsReview($space, $fxId, 'movements'));
+    $bindings->confirmCapture($space, $fxId, $bindings->inspectCaptureEvidence($space, $fxId)['evidenceDigest']);
+    $reject('unsupported effect resources are refused', 'capture_mapping_resource_unsupported',
+        fn() => $apply->effectsReview($space, $fxId, 'settlements'));
+    $reject('negative effects cursor is refused', 'capture_mapping_resource_unsupported',
+        fn() => $apply->effectsReview($space, $fxId, 'movements', -1));
+    $session->setUser($users->get($b));
+    $reject('another workspace cannot read the capture effects', 'capture_not_found',
+        fn() => $apply->effectsReview($other, $fxId, 'movements'));
+    $session->setUser($users->get($a));
+    $reject('effects apply requires durable retention', 'capture_retention_required',
+        fn() => $apply->effectsApply($space, $fxId, 'movements', 0, str_repeat('a', 64), str_repeat('b', 64), true));
+    $stage->retain($space, $fxId, $fxRun['chainSha256'], true);
+    // Accounts go through the existing entity pages first.
+    $fxAcc = $apply->review($space, $fxId, 'accounts', 0);
+    $fxAccPlan = $apply->plan($space, $fxId, 'accounts', 0, $fxAcc['mappingHash']);
+    $apply->apply($space, $fxId, 'accounts', 0, $fxAcc['mappingHash'], $fxAccPlan['plan']['planHash'], true);
+
+    $txBefore = $fxCount('lfb_transactions');
+    $mv = $apply->effectsReview($space, $fxId, 'movements', 0);
+    $t->record('movement review is bounded, read-only and counts qualified effects',
+        $mv['verified'] === 3 && $mv['mapped'] === 3 && $mv['withheld'] === 0 && $mv['counts']['movements'] === 3
+        && $mv['nextAfter'] === null && !$mv['writes'] && !$mv['applyAuthorized'] && !$mv['sourceAttested']
+        && $fxCount('lfb_transactions') === $txBefore && $fxOrigins('transaction') === 0
+        && $mv === $apply->effectsReview($space, $fxId, 'movements', 0), 'movement review');
+    $reject('effects plan requires the exact mapping hash', 'import_mapping_stale',
+        fn() => $apply->effectsPlan($space, $fxId, 'movements', 0, str_repeat('0', 64)));
+    $reject('effects plan refuses a malformed binding', 'invalid_import_plan_binding',
+        fn() => $apply->effectsPlan($space, $fxId, 'movements', 0, 'nope'));
+    $mp = $apply->effectsPlan($space, $fxId, 'movements', 0, $mv['mappingHash']);
+    $reject('effects apply requires explicit confirmation', 'import_confirmation_required',
+        fn() => $apply->effectsApply($space, $fxId, 'movements', 0, $mv['mappingHash'], $mp['plan']['effectsHash'], false));
+    $reject('stale effects hash cannot authorize the page', 'import_mapping_stale',
+        fn() => $apply->effectsApply($space, $fxId, 'movements', 0, $mv['mappingHash'], str_repeat('0', 64), true));
+    $t->record('refused movement applies wrote nothing',
+        $fxCount('lfb_transactions') === $txBefore && $fxOrigins('transaction') === 0, 'no write');
+    $m1 = $apply->effectsApply($space, $fxId, 'movements', 0, $mv['mappingHash'], $mp['plan']['effectsHash'], true);
+    $txAfter = $fxCount('lfb_transactions');
+    $m2 = $apply->effectsApply($space, $fxId, 'movements', 0, $mv['mappingHash'], $mp['plan']['effectsHash'], true);
+    $t->record('movements apply once; the wrong-currency movement stays unresolved; replay adds nothing',
+        $m1['result']['movements']['created'] === 2 && !$m1['complete']
+        && array_column($m1['result']['movements']['unresolved'], 'reason', 'sourceId') === ['mv-usd' => 'currency_mismatch']
+        && $m2['result']['movements']['created'] === 0 && $m2['result']['movements']['skipped'] === 2
+        && $fxCount('lfb_transactions') === $txAfter && $txAfter === $txBefore + 2 && $fxOrigins('transaction') === 2,
+        'movement apply');
+
+    // Pairs of t1 and f9 straddle the two review pages.
+    $page1 = $apply->effectsReview($space, $fxId, 'transfer_legs', 0);
+    $t->record('first leg page plans eleven complete pairs and a forward cursor',
+        $page1['verified'] === 20 && $page1['mapped'] === 20 && $page1['counts']['transfers'] === 11
+        && $page1['nextAfter'] !== null && $page1['nextAfter'] > 0, 'transfer page one');
+    $p1 = $apply->effectsPlan($space, $fxId, 'transfer_legs', 0, $page1['mappingHash']);
+    $page2 = $apply->effectsReview($space, $fxId, 'transfer_legs', $page1['nextAfter']);
+    $fxDiag = array_column($page2['diagnostics'], 'detail');
+    $t->record('second leg page maps the inbound legs and withholds the partial groups',
+        $page2['verified'] === 7 && $page2['mapped'] === 2 && $page2['withheld'] === 5
+        && $page2['nextAfter'] === null && $page2['counts']['transfers'] === 2
+        && in_array('transfer_pair_conflict', $fxDiag, true) && in_array('transfer_leg_multiply_claimed', $fxDiag, true),
+        json_encode($fxDiag, JSON_THROW_ON_ERROR));
+    $p2 = $apply->effectsPlan($space, $fxId, 'transfer_legs', $page1['nextAfter'], $page2['mappingHash']);
+    $reject('another page effects hash cannot authorize this page', 'import_mapping_stale',
+        fn() => $apply->effectsApply($space, $fxId, 'transfer_legs', 0, $page1['mappingHash'], $p2['plan']['effectsHash'], true));
+    $reject('unconfirmed transfer apply is refused', 'import_confirmation_required',
+        fn() => $apply->effectsApply($space, $fxId, 'transfer_legs', 0, $page1['mappingHash'], $p1['plan']['effectsHash'], false));
+    $t->record('refused transfer applies wrote nothing',
+        $fxOrigins('transfer') === 0 && $fxCount('lfb_transactions') === $txAfter, 'no transfer write');
+    $a1 = $apply->effectsApply($space, $fxId, 'transfer_legs', 0, $page1['mappingHash'], $p1['plan']['effectsHash'], true);
+    $txTransfers = $fxCount('lfb_transactions');
+    $ledger = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
+    $a1Replay = $apply->effectsApply($space, $fxId, 'transfer_legs', 0, $page1['mappingHash'], $p1['plan']['effectsHash'], true);
+    $a2 = $apply->effectsApply($space, $fxId, 'transfer_legs', $page1['nextAfter'], $page2['mappingHash'],
+        $p2['plan']['effectsHash'], true);
+    $t->record('pairs apply once across pages; replay and the second page add no movement or ledger entry',
+        $a1['result']['transfers']['created'] === 11 && $a1['complete'] && $fxOrigins('transfer') === 11
+        && $a1Replay['result']['transfers']['created'] === 0 && $a1Replay['result']['transfers']['skipped'] === 11
+        && $a2['result']['transfers']['created'] === 0 && $a2['result']['transfers']['skipped'] === 2
+        && !$a2['complete'] && $a2['withheld'] === 5 && $fxCount('lfb_transactions') === $txTransfers
+        && $ledger['code'] === 200
+        && $t->request($a, 'GET', '/spaces/' . $space . '/journals')['body'] === $ledger['body'], 'transfer apply');
+
+    // Actual HTTP routes over the same retained capture: server recomputes everything, no client rows.
+    $httpBase = '/spaces/' . $space . '/staged-captures/' . $fxId;
+    $httpQuery = static fn(string $resource, int $after): string => '?resource=' . $resource . '&after=' . $after;
+    $httpReview = $t->request($a, 'GET', $httpBase . '/effects-review' . $httpQuery('movements', 0));
+    $t->record('HTTP effects review returns the service shape and writes nothing',
+        $httpReview['code'] === 200 && $httpReview['body'] === $mv && $httpReview['body']['writes'] === false
+        && $httpReview['body']['applyAuthorized'] === false && $fxCount('lfb_transactions') === $txTransfers,
+        (string)$httpReview['code']);
+    $httpDenied = $t->request($b, 'GET', $httpBase . '/effects-review' . $httpQuery('movements', 0));
+    $t->record('HTTP effects review is denied to an actor outside the workspace',
+        in_array($httpDenied['code'], [403, 404], true) && isset($httpDenied['body']['error']), (string)$httpDenied['code']);
+    $httpOther = $t->request($a, 'GET', '/spaces/' . $other . '/staged-captures/' . $fxId . '/effects-review'
+        . $httpQuery('movements', 0));
+    $t->record('HTTP effects review does not cross workspaces',
+        in_array($httpOther['code'], [403, 404], true), (string)$httpOther['code']);
+    $httpBadResource = $t->request($a, 'GET', $httpBase . '/effects-review' . $httpQuery('settlements', 0));
+    $t->record('HTTP effects review refuses settlements with the error envelope',
+        $httpBadResource['code'] === 422 && $httpBadResource['body'] === ['error' => 'capture_mapping_resource_unsupported'],
+        (string)$httpBadResource['code']);
+    $httpMissing = $t->request($a, 'GET', '/spaces/' . $space . '/staged-captures/' . str_repeat('0', 32)
+        . '/effects-review' . $httpQuery('movements', 0));
+    $t->record('HTTP effects review of an unknown capture is not found',
+        $httpMissing['code'] === 404 && $httpMissing['body'] === ['error' => 'capture_not_found'], (string)$httpMissing['code']);
+    $httpPlan = $t->request($a, 'POST', $httpBase . '/effects-plan',
+        ['resource' => 'movements', 'after' => 0, 'mappingHash' => $mv['mappingHash']]);
+    $t->record('HTTP effects plan returns the server effects hash',
+        $httpPlan['code'] === 200 && $httpPlan['body']['plan']['effectsHash'] === $mp['plan']['effectsHash'],
+        (string)$httpPlan['code']);
+    $httpStalePlan = $t->request($a, 'POST', $httpBase . '/effects-plan',
+        ['resource' => 'movements', 'after' => 0, 'mappingHash' => str_repeat('0', 64)]);
+    $t->record('HTTP effects plan with a stale mapping hash is a conflict',
+        $httpStalePlan['code'] === 409 && $httpStalePlan['body'] === ['error' => 'import_mapping_stale'],
+        (string)$httpStalePlan['code']);
+    $httpApply = static fn(string $user, array $over = []): array => $t->request($user, 'POST', $httpBase . '/effects-apply',
+        $over + ['resource' => 'movements', 'after' => 0, 'mappingHash' => $mv['mappingHash'],
+            'effectsHash' => $mp['plan']['effectsHash'], 'confirmed' => true]);
+    $txHttp = $fxCount('lfb_transactions');
+    $httpUnconfirmed = $httpApply($a, ['confirmed' => false]);
+    $httpStaleApply = $httpApply($a, ['effectsHash' => str_repeat('0', 64)]);
+    $httpDeniedApply = $httpApply($b);
+    $t->record('HTTP effects apply refuses missing confirmation, stale hash and foreign actor without writing',
+        $httpUnconfirmed['code'] === 422 && $httpUnconfirmed['body'] === ['error' => 'import_confirmation_required']
+        && $httpStaleApply['code'] === 409 && $httpStaleApply['body'] === ['error' => 'import_mapping_stale']
+        && in_array($httpDeniedApply['code'], [403, 404], true) && $fxCount('lfb_transactions') === $txHttp,
+        $httpUnconfirmed['code'] . '/' . $httpStaleApply['code'] . '/' . $httpDeniedApply['code']);
+    $httpReplay = $httpApply($a);
+    $t->record('HTTP effects apply replay is a no-op that keeps the unresolved record and the ledger',
+        $httpReplay['code'] === 200 && $httpReplay['body']['result']['movements']['created'] === 0
+        && $httpReplay['body']['result']['movements']['skipped'] === 2 && $httpReplay['body']['complete'] === false
+        && array_column($httpReplay['body']['result']['movements']['unresolved'], 'reason', 'sourceId')
+            === ['mv-usd' => 'currency_mismatch']
+        && $fxCount('lfb_transactions') === $txHttp
+        && $t->request($a, 'GET', '/spaces/' . $space . '/journals')['body'] === $ledger['body'],
+        (string)$httpReplay['code']);
+} finally {
+    if ($fxId !== null) {
+        try {
+            if ($stage->status($space, $fxId)['state'] !== 'retained') {
+                $discard = $stage->discardNext($space, $fxId);
+                while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $fxId);
+            }
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'capture_not_found') throw $e;
+        }
+    }
+    $session->setUser($previous);
+}
 $t->finish();
