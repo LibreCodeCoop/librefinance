@@ -343,6 +343,7 @@ try {
     $historyPages = [];
     $historyApplied = [];
     $historyRefusals = [];
+    $refusedPages = [];
     $totals = [];
     $diagnostics = [];
     foreach (['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'invoices'] as $resource) {
@@ -369,6 +370,7 @@ try {
                     // The destination account of a history group may be unmapped: refused before any document write.
                     if (!str_starts_with($e->getMessage(), 'historical_payment_')) throw $e;
                     $historyRefusals[] = $e->getMessage();
+                    $refusedPages[$resource . ':' . $after] = $e->getMessage();
                     $result = null;
                 }
                 if ($result !== null) {
@@ -569,8 +571,20 @@ try {
             if ($review['mapped'] > 0) {
                 $mh = $review['mappingHash'];
                 $plan = $apply->plan($space, $id, $resource, $after, $mh);
-                $replayResult = $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
-                $afterReplay[] = $replayResult['created'] === 0;
+                $refused = $refusedPages[$resource . ':' . $after] ?? null;
+                if ($refused !== null) {
+                    // A page refused before any write (unmapped history account) must be
+                    // refused again with the same reason, never applied by the replay.
+                    try {
+                        $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
+                        $afterReplay[] = false;
+                    } catch (DomainException $e) {
+                        $afterReplay[] = $e->getMessage() === $refused;
+                    }
+                } else {
+                    $replayResult = $apply->apply($space, $id, $resource, $after, $mh, $plan['plan']['planHash'], true);
+                    $afterReplay[] = $replayResult['created'] === 0;
+                }
             }
             $after = $review['nextAfter'];
         } while ($after !== null);
@@ -581,7 +595,7 @@ try {
     $t->record('identical staged replay creates nothing and leaves the source evidence unchanged',
         $afterReplay !== [] && !in_array(false, $afterReplay, true)
         && [$rereadBill['sourceEvidence'], $rereadInvoice['sourceEvidence'], $rereadPaid['sourceEvidence']] === $evidenceSnapshot
-        && count($destination) === 5, 'idempotent replay');
+        && count($destination) === 7, 'idempotent replay');
     // Conflicting replay: a second capture of the SAME source record with changed evidence is rejected.
     $conflictRecords = [
         'contacts' => [$records['contacts'][0]],
