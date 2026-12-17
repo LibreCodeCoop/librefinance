@@ -1132,6 +1132,45 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('items/inone', $unqualified);
     }
 
+    public function testArchivedAccountsAndItemsAreMappedInactiveAndNeverReactivated(): void {
+        $acct = static fn(string $id, string $state, array $extra): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => $state, 'createdAt' => null, 'updatedAt' => null,
+            'money' => [self::brl('opening_balance', '100'), self::brl('current_balance', '-5')],
+            'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.account.v1', 'code' => strtoupper($id),
+                'name' => 'Acct ' . $id, 'account_kind' => 'bank', 'balance_as_of' => '2026-01-31'] + $extra];
+        $item = static fn(string $id, string $state, array $extra): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => $state, 'createdAt' => null, 'updatedAt' => null,
+            'money' => [self::brl('unit_price', '1050')], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.item.v1', 'sku' => strtoupper($id),
+                'name' => 'Item ' . $id, 'item_kind' => 'product'] + $extra];
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'accounts' => [$acct('arch', 'archived', ['enabled' => false]),
+                $acct('contra', 'archived', ['enabled' => true]),
+                $acct('gone', 'deleted', ['enabled' => false])],
+            'items' => [$item('iarch', 'archived', ['enabled' => false]),
+                $item('icontra', 'archived', ['enabled' => true])],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['arch'], self::sourceIds($mapped, 'accounts'));
+        self::assertSame(['iarch'], self::sourceIds($mapped, 'items'));
+        $enabled = [];
+        foreach ($mapped['batches'] as $batch) {
+            $json = json_decode($batch['json'], true);
+            foreach (['accounts', 'items'] as $key) {
+                foreach ($json[$key] ?? [] as $row) {
+                    $enabled[$row['sourceId']] = $row['enabled'];
+                }
+            }
+        }
+        self::assertSame(['arch' => false, 'iarch' => false], $enabled);
+        // An archived record that claims to be enabled contradicts its state and stays withheld.
+        $unqualified = self::codes($mapped, 'unqualified_field');
+        self::assertContains('accounts/contra/enabled', $unqualified);
+        self::assertContains('items/icontra/enabled', $unqualified);
+        // The deleted account stays withheld (asserted by the mapped source IDs above).
+    }
+
     public function testMoneyOnContactsAndCategoriesIsReportedNeverDropped(): void {
         [$manifest, $chunks] = self::bundle(['co-a' => [
             'contacts' => [

@@ -1848,8 +1848,15 @@ final class NeutralBundleImportService {
             foreach ($byResource[$resource] ?? [] as $id => $record) {
                 $id = (string)$id;
                 $d = self::reporter($diag, $resource, $id);
-                // Only a contact may be historical-only (archived); deleted stays withheld.
-                if (!self::eligible($record, $d, $resource === 'contacts')) {
+                // Contacts, bank/cash accounts and items may be archived: they are imported
+                // inactive (history only, never reactivated). Deleted stays withheld.
+                if (!self::eligible($record, $d, in_array($resource, ['contacts', 'accounts', 'items'], true))) {
+                    continue;
+                }
+                if ($record['state'] === 'archived' && $resource !== 'contacts'
+                    && (self::observed($record)['enabled'] ?? null) !== false) {
+                    // An archived record must not arrive enabled: its explicit status contradicts its state.
+                    $d('unqualified_field', 'enabled', 'archived_record_enabled');
                     continue;
                 }
                 $row = match ($resource) {
