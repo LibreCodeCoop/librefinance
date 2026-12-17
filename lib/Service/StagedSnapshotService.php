@@ -715,6 +715,43 @@ final class StagedSnapshotService {
     }
 
     /**
+     * Archived history (bills or invoices deleted in the source) whose number a live document of the same
+     * sealed capture also uses. Archived rows carry no native key, so mappingConflicts() cannot see them; the
+     * live document must always win whatever the page order, so such history is withheld.
+     *
+     * @param list<array> $entries bounded verified page or dependency group
+     * @return list<string> source identities of shadowed archived documents
+     */
+    public function archivedShadowed(int $spaceId, string $id, string $resource, array $entries): array {
+        if (!in_array($resource, ['bills', 'invoices'], true)) return [];
+        $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
+        if (!in_array($run['state'], self::VERIFIED_STATES, true)) throw new DomainException('capture_state_conflict');
+        if (!array_is_list($entries) || count($entries) > 250 || !in_array($resource, $this->resources($run), true)) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $keys = [];
+        foreach ($entries as $entry) {
+            if (($entry['record']->state ?? null) !== 'archived') continue;
+            $live = clone $entry['record'];
+            $live->state = 'active';
+            $key = NativeMappingKey::project($resource, $live)['native_key'];
+            if ($key !== null) $keys[(string)$entry['record']->id] = $key;
+        }
+        if ($keys === []) return [];
+        $q = $this->db->getQueryBuilder();
+        $q->selectDistinct('native_key')->from('lfm_stage_rows')
+            ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+            ->andWhere($q->expr()->eq('resource', $q->createNamedParameter($resource)))
+            ->andWhere($q->expr()->in('native_key', $q->createNamedParameter(array_values(array_unique($keys)),
+                IQueryBuilder::PARAM_STR_ARRAY)));
+        $used = [];
+        foreach ($this->all($q) as $row) $used[$row['native_key']] = true;
+        $this->assertStillSealed($run);
+        return array_values(array_map('strval', array_keys(array_filter($keys,
+            static fn(string $key): bool => isset($used[$key])))));
+    }
+
+    /**
      * Read the sweep's persisted markers of at most one bounded entry list by
      * exact record_key. Never counts or scans a key's revision history.
      *

@@ -149,7 +149,7 @@ final class NeutralRecordLayout {
             ],
             'bills' => [
                 'id' => 'librefinance.neutral.bill.v1', 'kind' => 'commercial_document',
-                'destination' => 'normalized bills[]', 'states' => ['active'],
+                'destination' => 'normalized bills[]', 'states' => ['active', 'archived'],
                 'fields' => [
                     'number' => $text(true, 80, '~^[A-Z0-9_./: -]{2,80}$~D'),
                     'issue_on' => $date(true),
@@ -167,6 +167,8 @@ final class NeutralRecordLayout {
                     // total, carried as an explicit sourceless line with this description (subtotal includes it).
                     'rounding_adjustment_minor' => ['type' => 'int', 'required' => false, 'min' => -1, 'max' => 1],
                     'rounding_adjustment_description' => $text(false, 255, 'no_control'),
+                    // Archived history only: the UTC instant the document was deleted in the source system.
+                    'source_deleted_at' => $text(false, 20, '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D'),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
@@ -176,7 +178,7 @@ final class NeutralRecordLayout {
             ],
             'bill_lines' => [
                 'id' => 'librefinance.neutral.bill_line.v1', 'kind' => 'commercial_document',
-                'destination' => 'normalized bills[].lines[]', 'states' => ['active'],
+                'destination' => 'normalized bills[].lines[]', 'states' => ['active', 'archived'],
                 'fields' => [
                     'description' => $text(true, 255),
                     'quantity' => ['type' => 'decimal', 'required' => true],
@@ -193,7 +195,7 @@ final class NeutralRecordLayout {
             // supplier; `paid` is the evidenced settled amount (outstanding = total - paid), never inferred.
             'invoices' => [
                 'id' => 'librefinance.neutral.invoice.v1', 'kind' => 'commercial_document',
-                'destination' => 'normalized salesInvoices[]', 'states' => ['active'],
+                'destination' => 'normalized salesInvoices[]', 'states' => ['active', 'archived'],
                 'fields' => [
                     'number' => $text(true, 80, '~^[A-Z0-9_./: -]{2,80}$~D'),
                     'issue_on' => $date(true),
@@ -211,6 +213,8 @@ final class NeutralRecordLayout {
                     // total, carried as an explicit sourceless line with this description (subtotal includes it).
                     'rounding_adjustment_minor' => ['type' => 'int', 'required' => false, 'min' => -1, 'max' => 1],
                     'rounding_adjustment_description' => $text(false, 255, 'no_control'),
+                    // Archived history only: the UTC instant the document was deleted in the source system.
+                    'source_deleted_at' => $text(false, 20, '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D'),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
                     'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
@@ -220,7 +224,7 @@ final class NeutralRecordLayout {
             ],
             'invoice_lines' => [
                 'id' => 'librefinance.neutral.invoice_line.v1', 'kind' => 'commercial_document',
-                'destination' => 'normalized salesInvoices[].lines[]', 'states' => ['active'],
+                'destination' => 'normalized salesInvoices[].lines[]', 'states' => ['active', 'archived'],
                 'fields' => [
                     'description' => $text(true, 255),
                     'quantity' => ['type' => 'decimal', 'required' => true],

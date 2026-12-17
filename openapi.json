@@ -7154,6 +7154,9 @@
                             "reference": {
                                 "type": "string",
                                 "nullable": true
+                            },
+                            "deletedAt": {
+                                "type": "string"
                             }
                         }
                     },
@@ -32558,7 +32561,7 @@
                     {
                         "name": "status",
                         "in": "query",
-                        "description": "Optional status filter: draft, issued, partially_paid, paid, cancelled or attention; empty for all",
+                        "description": "Optional status filter: draft, issued, partially_paid, paid, cancelled, attention or archived (history of documents deleted in the source system, listed only when requested); empty for all live documents",
                         "schema": {
                             "type": "string",
                             "default": ""
@@ -33626,7 +33629,7 @@
                         }
                     },
                     "409": {
-                        "description": "invoice_concurrent_change for a stale revision",
+                        "description": "invoice_concurrent_change for a stale revision; invoice_archived for read-only archived history",
                         "content": {
                             "application/json": {
                                 "schema": {

@@ -72,6 +72,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
     paid: t('librefinance', 'Paid'),
     removed: t('librefinance', 'Removed'),
     cancelled: t('librefinance', 'Cancelled (commercial)'),
+    archived: t('librefinance', 'Archived (deleted in the source)'),
   })[status] || status
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
@@ -89,6 +90,7 @@ const invoiceStatuses=[
   {value:'partially_paid',label:t('librefinance', 'Partial')},
   {value:'paid',label:t('librefinance', 'Paid')},
   {value:'cancelled',label:t('librefinance', 'Cancelled (commercial)')},
+  {value:'archived',label:t('librefinance', 'Archived (deleted in the source)')},
 ]
 const issueFromDraft=ref('')
 const issueThroughDraft=ref('')
@@ -1125,8 +1127,14 @@ function openLinkedObligation() {
         <p v-if="chosenObligationId">{{ isPurchase ? t('librefinance', 'Linked payable #{id}. Associating payment requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) : t('librefinance', 'Linked receivable #{id}. Associating receipt requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) }}</p>
         <NcButton v-if="chosenObligationId && canReadObligations" variant="tertiary"
           @click="openLinkedObligation">{{ t('librefinance', 'View linked obligation') }}</NcButton>
-        <NcNoteCard v-else-if="!['draft','removed'].includes(chosen.status)" type="warning">
+        <NcNoteCard v-else-if="!['draft','removed','archived'].includes(chosen.status)" type="warning">
           {{ t('librefinance', 'Historical invoice without a reconciled obligation. Payment associations require explicit reconciliation before continuing.') }}
+        </NcNoteCard>
+        <NcNoteCard v-if="chosen.status==='archived'" type="info" data-testid="invoice-archived-note">
+          {{ t('librefinance', 'Read-only history of a document deleted in the source system. It is not part of balances, receivables, payables, obligations or reports.') }}
+          <template v-if="chosenSourceEvidence?.deletedAt">
+            {{ t('librefinance', 'Deleted in the source on {date}.', { date: chosenSourceEvidence.deletedAt }, { escape: false, sanitize: false }) }}
+          </template>
         </NcNoteCard>
         <NcNoteCard v-if="chosen.status==='cancelled'" type="info" data-testid="invoice-cancelled-note">
           {{ t('librefinance', 'Commercially cancelled. This is not a fiscal cancellation: nothing was refunded, reversed, posted or transmitted.') }}
@@ -1144,7 +1152,7 @@ function openLinkedObligation() {
           <dt>{{ t('librefinance', 'Category') }}</dt>
           <dd data-testid="invoice-category">{{categoryLabel(chosen.category_id)||t('librefinance', 'No category')}}</dd>
         </dl>
-        <form v-if="writable&&chosen.status!=='removed'" class="lf-category-form" data-testid="invoice-category-form"
+        <form v-if="writable&&!['removed','archived'].includes(chosen.status)" class="lf-category-form" data-testid="invoice-category-form"
           @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
           <NcNoteCard v-if="categoryProblem" type="error" role="alert">{{categoryProblem}}</NcNoteCard>
           <LfSelect id="lf-invoice-category" v-model="chosenCategoryId" :label="t('librefinance', 'Category')"

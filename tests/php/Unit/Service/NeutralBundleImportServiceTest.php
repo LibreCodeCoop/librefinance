@@ -510,6 +510,45 @@ final class NeutralBundleImportServiceTest extends TestCase {
         }
     }
 
+    public function testArchivedDocumentKeepsItsDeletionInstantAndOtherwiseMapsLikeTheLiveRow(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1');
+        $live = json_decode($this->buildCompany(['co-a' => $resources])['batches'][1]['json'], true)['bills'][0];
+        self::assertArrayNotHasKey('sourceDeletedAt', $live, 'a live row keeps its exact previous shape');
+        $archive = static function (array $resources, array $observed, string $state = 'archived',
+            string $lineState = 'archived'): array {
+            $resources['bills'][0] = ['state' => $state] + self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', $observed);
+            foreach ($resources['bill_lines'] as $k => $line) {
+                if (in_array('b1', array_column($line['references'], 'id'), true)) {
+                    $resources['bill_lines'][$k] = ['state' => $lineState] + $line;
+                }
+            }
+            return $resources;
+        };
+        $mapped = $this->buildCompany(['co-a' => $archive($resources, ['source_deleted_at' => '2025-12-01T10:20:30Z'])]);
+        $bill = json_decode($mapped['batches'][1]['json'], true)['bills'][0];
+        self::assertSame($live + ['sourceDeletedAt' => '2025-12-01T10:20:30Z'], $bill);
+        $withheld = [
+            'archived without its deletion instant' => [[], 'archived', 'archived', 'archived_without_deletion_instant'],
+            'archived with an impossible instant' => [['source_deleted_at' => '2025-02-30T10:20:30Z'], 'archived', 'archived',
+                'archived_without_deletion_instant'],
+            'archived document with live lines' => [['source_deleted_at' => '2025-12-01T10:20:30Z'], 'archived', 'active',
+                'line_state_mismatch'],
+            'live document with archived lines' => [[], 'active', 'archived', 'line_state_mismatch'],
+            'live document with a deletion instant' => [['source_deleted_at' => '2025-12-01T10:20:30Z'], 'active', 'active',
+                'live_document_with_deletion_instant'],
+            'deleted state is never imported' => [['source_deleted_at' => '2025-12-01T10:20:30Z'], 'deleted', 'deleted',
+                'deleted'],
+        ];
+        foreach ($withheld as $case => [$observed, $state, $lineState, $detail]) {
+            $mapped = $this->buildCompany(['co-a' => $archive($resources, $observed, $state, $lineState)]);
+            $bills = json_decode($mapped['batches'][1]['json'] ?? '{"bills":[]}', true)['bills'] ?? [];
+            self::assertNotContains('b1', array_column($bills, 'sourceId'), $case);
+            self::assertContains($detail, array_column(array_filter($mapped['diagnostics'],
+                static fn(array $x): bool => $x['resource'] === 'bills' && $x['recordId'] === 'b1'), 'detail'), $case);
+        }
+    }
+
     public function testUnverifiedOrderReferenceIsNotStoredAndInvalidEvidenceWithholdsTheBill(): void {
         $resources = self::company('co-a');
         $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', [

@@ -841,6 +841,16 @@ try {
             $row('hp-bill-2', 'out', 490, '2026-03-05', $bankId)], $namespace), 'historical_payment_conflict');
     $expect('retained history refuses an incomplete group', static fn() => $invoiceService->recordHistoricalPayments(
         $space, $paidId, [$row('part-1', 'out', 400, '2026-02-01', $bankId)], $namespace), 'historical_payment_sum_mismatch');
+    // Archived source history is read-only: any producer's payment group is refused before a claim.
+    $paidStatus = (string)$db->executeQuery('SELECT `status` FROM `*PREFIX*lfi_invoices` WHERE `space_id` = ? AND `id` = ?',
+        [$space, $paidId])->fetchOne();
+    $db->executeStatement('UPDATE `*PREFIX*lfi_invoices` SET `status` = ? WHERE `space_id` = ? AND `id` = ?', ['archived', $space, $paidId]);
+    try {
+        $expect('retained history refuses payments on an archived document', static fn() => $invoiceService->recordHistoricalPayments(
+            $space, $paidId, [$row('arch-1', 'out', 990, '2026-02-01', $bankId)], $namespace), 'invoice_archived');
+    } finally {
+        $db->executeStatement('UPDATE `*PREFIX*lfi_invoices` SET `status` = ? WHERE `space_id` = ? AND `id` = ?', [$paidStatus, $space, $paidId]);
+    }
     $t->record('retained history refusals leave the stored groups untouched',
         $countRows('lfi_hist_payments') === 4 && $countRows('lfi_hist_payments', $paidId) === 0
         && $detail($billId)['historicalPayments'] === $billDetail['historicalPayments'], 'unchanged after refusals');
@@ -873,14 +883,21 @@ $archRecords = [
         $record('contacts', 'live-customer', ['name' => 'Synthetic live customer', 'contact_kind' => 'customer']),
     ],
     'bills' => [
+        // Deleted in the source and re-created with the same number, read first: the live bill keeps the number.
+        array_replace_recursive($archBill('hist-shadowed-bill', 'ARCH PARTY BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
+            ['state' => 'archived', 'fields' => ['source_deleted_at' => '2026-02-01T08:00:00Z']]),
         $archBill('arch-bill', 'ARCH PARTY BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
         // Mismatched role: the counterparty is declared as a customer, never guessed as a supplier.
         $archBill('arch-bill-wrong-role', 'ARCH WRONG ROLE', [$aref('contacts', 'arch-supplier', 'customer')]),
         // The producer omits unresolved references; a missing supplier must stay withheld.
         // A dangling reference would fail verification of the entire capture before mapping.
         $archBill('arch-bill-missing-party', 'ARCH MISSING PARTY', []),
+        // A bill deleted in the source: archived read-only history with its own archived line.
+        array_replace_recursive($archBill('hist-deleted-bill', 'HIST DELETED BILL', [$aref('contacts', 'arch-supplier', 'supplier')]),
+            ['state' => 'archived', 'fields' => ['source_deleted_at' => '2026-04-01T08:30:00Z']]),
     ],
-    'bill_lines' => [$archLine('arch-bill'), $archLine('arch-bill-wrong-role'), $archLine('arch-bill-missing-party')],
+    'bill_lines' => [array_replace($archLine('hist-shadowed-bill'), ['state' => 'archived']), $archLine('arch-bill'), $archLine('arch-bill-wrong-role'), $archLine('arch-bill-missing-party'),
+        array_replace($archLine('hist-deleted-bill'), ['state' => 'archived'])],
 ];
 $archRun = $stage->start($space, 'akaunting', 'synthetic-archived-party', $archSource, $cutoff, array_keys($archRecords));
 $archId = $archRun['id'];
@@ -938,20 +955,43 @@ try {
         $archTotals['contacts']['created'] === 2 && !(bool)($archContact['active'] ?? true)
         && (bool)($archContacts['Synthetic live customer']['active'] ?? false), 'inactive identity preserved');
     $q = $db->getQueryBuilder();
-    $q->select('id', 'number', 'contact_id', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
+    $q->select('id', 'number', 'contact_id', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor', 'status')
         ->from('lfi_invoices')
         ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
         ->andWhere($q->expr()->like('number', $q->createNamedParameter('ARCH %')));
     $archDocs = $q->executeQuery()->fetchAllAssociative();
+    $t->record('archived history never takes the number of a live document, whatever the page order',
+        count($archDocs) === 1 && ($archDocs[0]['status'] ?? null) !== 'archived'
+        && str_contains(json_encode($archTotals['bills']['diagnostics'], JSON_THROW_ON_ERROR), 'archived_number_shadowed'),
+        json_encode([$archDocs, $archTotals['bills']['diagnostics']], JSON_THROW_ON_ERROR));
     $t->record('verified historical purchase references the archived supplier with unchanged exact totals',
         count($archDocs) === 1 && $archDocs[0]['number'] === 'ARCH PARTY BILL'
         && (int)$archDocs[0]['contact_id'] === (int)($archContact['id'] ?? -1) && $archDocs[0]['kind'] === 'bill'
         && (int)$archDocs[0]['subtotal_minor'] === 1000 && (int)$archDocs[0]['tax_minor'] === 0
         && (int)$archDocs[0]['total_minor'] === 1000 && (int)$archDocs[0]['paid_minor'] === 0
-        && $archTotals['bills']['created'] === 1, 'historical reference to inactive supplier');
+        && $archTotals['bills']['created'] === 2, 'historical reference to inactive supplier');
     $t->record('mismatched-role and missing-party purchases are withheld, never guessed',
-        $archTotals['bills']['mapped'] === 1 && count($archTotals['bills']['diagnostics']) >= 2,
+        $archTotals['bills']['mapped'] === 2 && count($archTotals['bills']['diagnostics']) >= 2,
         json_encode($archTotals['bills']['diagnostics'], JSON_THROW_ON_ERROR));
+    // The staged path carries a bill deleted in the source as archived history with its archived line only:
+    // exact totals, no obligation, no outstanding amount, no source payment history.
+    $q = $db->getQueryBuilder();
+    $q->select('id', 'status', 'contact_id', 'total_minor', 'paid_minor')
+        ->from('lfi_invoices')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('number', $q->createNamedParameter('HIST DELETED BILL')));
+    $histDoc = $q->executeQuery()->fetchAllAssociative();
+    $histLines = $histDoc === [] ? -1 : (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lfi_invoice_lines` WHERE `invoice_id` = ?',
+        [(int)$histDoc[0]['id']])->fetchOne();
+    $histOrigin = $histDoc === [] ? false : $db->executeQuery('SELECT `source_deleted_at`, `obligation_id`, `outstanding_minor`'
+        . ' FROM `*PREFIX*lfi_bill_origins` WHERE `invoice_id` = ?', [(int)$histDoc[0]['id']])->fetchAssociative();
+    $t->record('staged archived history keeps its archived line, exact total and deletion instant, with no obligation',
+        count($histDoc) === 1 && $histDoc[0]['status'] === 'archived'
+        && (int)$histDoc[0]['contact_id'] === (int)($archContact['id'] ?? -1)
+        && (int)$histDoc[0]['total_minor'] === 1000 && (int)$histDoc[0]['paid_minor'] === 0
+        && $histLines === 1 && is_array($histOrigin) && $histOrigin['source_deleted_at'] === '2026-04-01T08:30:00Z'
+        && $histOrigin['obligation_id'] === null && (int)$histOrigin['outstanding_minor'] === 0,
+        json_encode([$histDoc, $histLines, $histOrigin], JSON_THROW_ON_ERROR));
     // The replay and later reads never reactivate the contact or change its count.
     $q = $db->getQueryBuilder();
     $stillInactive = $q->select('active')->from('lf_contacts')

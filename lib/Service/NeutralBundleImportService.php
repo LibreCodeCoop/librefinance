@@ -75,11 +75,11 @@ final class NeutralBundleImportService {
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
             'source_number', 'notes', 'order_reference', 'order_reference_verified',
-            'rounding_adjustment_minor', 'rounding_adjustment_description'],
+            'rounding_adjustment_minor', 'rounding_adjustment_description', 'source_deleted_at'],
         'bill_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'invoices' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
             'source_number', 'notes', 'order_reference', 'order_reference_verified',
-            'rounding_adjustment_minor', 'rounding_adjustment_description'],
+            'rounding_adjustment_minor', 'rounding_adjustment_description', 'source_deleted_at'],
         'invoice_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
             'valid_from', 'valid_through', 'source_ref'],
@@ -1430,6 +1430,11 @@ final class NeutralBundleImportService {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'target_missing'];
                 continue;
             }
+            // Archived source history is never settled: it has no obligation and no live balance.
+            if ($this->documentArchived($spaceId, (int)$invoiceId)) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'document_archived'];
+                continue;
+            }
             // The confirmed currency and scale must equal the native bill, bank account and
             // workspace; the raw integer is never settled across a different currency/scale.
             if (!$this->settlementMatchesNative($spaceId, (int)$invoiceId, (int)$accountId, $s)) {
@@ -1620,6 +1625,14 @@ final class NeutralBundleImportService {
             ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($key)));
         $id = $q->executeQuery()->fetchOne();
         return $id === false || $id === null ? null : (int)$id;
+    }
+
+    private function documentArchived(int $spaceId, int $invoiceId): bool {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('status')->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        return $q->executeQuery()->fetchOne() === \OCA\LibreFinance\Domain\Invoicing\InvoiceService::ARCHIVED;
     }
 
     /** @param array<string,mixed> $s */
@@ -2332,7 +2345,8 @@ final class NeutralBundleImportService {
         foreach ($byResource[$docRes] ?? [] as $id => $record) {
             $id = (string)$id;
             $d = self::reporter($diag, $docRes, $id);
-            if (!self::eligible($record, $d)) {
+            // Archived: history of a document deleted in the source system (read-only, no live effect).
+            if (!self::eligible($record, $d, true)) {
                 continue;
             }
             if (!($usable[$lineRes] ?? false)) {
@@ -2342,6 +2356,13 @@ final class NeutralBundleImportService {
             if (isset($ambiguous[$id])) {
                 $d($code, $lineRes, 'ambiguous_line_parent');
                 continue;
+            }
+            // An archived line never belongs to a live document, nor a live line to archived history.
+            foreach ($linesOf[$id] ?? [] as $line) {
+                if (($line['state'] ?? null) !== $record['state']) {
+                    $d('incompatible_bill_layout', 'state', 'line_state_mismatch');
+                    continue 2;
+                }
             }
             $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag, $taxRules, $workspaceId, $sales,
                 $knownCategories);
@@ -2562,6 +2583,19 @@ final class NeutralBundleImportService {
                     'unitPriceMinor' => 1, 'discountMinor' => 0, 'taxRuleSourceIds' => []];
             }
         }
+        // Archived history carries the exact instant of its deletion in the source system; a live
+        // document never does.
+        $deletedAt = $o['source_deleted_at'] ?? null;
+        if ($record['state'] === 'archived') {
+            $instant = is_string($deletedAt) ? \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z',
+                $deletedAt, new \DateTimeZone('UTC')) : false;
+            if ($instant === false || $instant->format('Y-m-d\TH:i:s\Z') !== $deletedAt) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'source_deleted_at', 'archived_without_deletion_instant');
+            }
+        } elseif ($deletedAt !== null) {
+            $bad('source_deleted_at', 'live_document_with_deletion_instant');
+        }
         if ($issue !== null && $due !== null && $due < $issue) {
             $bad('due_on', 'due_before_issue');
         }
@@ -2716,7 +2750,9 @@ final class NeutralBundleImportService {
             // Legacy payloads without the evidence keep the exact previous row shape.
         ] + (isset($money['withheld']) ? ['withheldMinor' => $money['withheld']] : [])
             + array_filter(['sourceNumber' => $sourceNumber, 'notes' => $sourceNotes,
-            'orderReference' => $orderReference, 'categorySourceId' => $category],
+            'orderReference' => $orderReference, 'categorySourceId' => $category,
+            // Archived history only: live rows keep the exact previous row shape (and payload hash).
+            'sourceDeletedAt' => $record['state'] === 'archived' ? $deletedAt : null],
             static fn(?string $v): bool => $v !== null);
     }
 
@@ -2730,7 +2766,7 @@ final class NeutralBundleImportService {
         $lineRes = $sales ? 'invoice_lines' : 'bill_lines';
         $parentRole = $sales ? 'invoice' : 'bill';
         $d = self::reporter($diag, $lineRes, (string)$line['id'], $sales);
-        if (!self::eligible($line, $d)) {
+        if (!self::eligible($line, $d, true)) {
             return null;
         }
         $o = self::observed($line);

@@ -1207,11 +1207,11 @@ final class ImportService {
      * Original document evidence of a bill or invoice row; absent fields are null.
      *
      * @param array<string,mixed> $row
-     * @return array{number:?string,notes:?string,orderReference:?string}
+     * @return array{number:?string,notes:?string,orderReference:?string,deletedAt:?string}
      */
     private static function sourceEvidence(array $row): array {
         return ['number' => $row['sourceNumber'] ?? null, 'notes' => $row['notes'] ?? null,
-            'orderReference' => $row['orderReference'] ?? null];
+            'orderReference' => $row['orderReference'] ?? null, 'deletedAt' => $row['sourceDeletedAt'] ?? null];
     }
 
     /**
@@ -2072,7 +2072,7 @@ final class ImportService {
                     'dueOn', 'reference', 'currency', 'currencyScale', 'status', 'totalMinor',
                     'subtotalMinor', 'taxMinor', 'paidMinor', 'withheldMinor', 'country', 'region',
                     'unmappedFields', 'lines', 'sourceNumber', 'notes', 'orderReference',
-                    'categorySourceId'])
+                    'categorySourceId', 'sourceDeletedAt'])
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !self::identifier($row['supplierSourceId'] ?? null, 80)
                 || (array_key_exists('categorySourceId', $row)
@@ -2129,6 +2129,16 @@ final class ImportService {
                     throw new DomainException('invalid_import_bill');
                 }
                 $evidence[$field] = $value;
+            }
+            // Deleted in the source system: imported as archived read-only history (exact UTC instant).
+            $deletedAt = $row['sourceDeletedAt'] ?? null;
+            if ($deletedAt !== null) {
+                $parsed = is_string($deletedAt) ? \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z',
+                    $deletedAt, new \DateTimeZone('UTC')) : false;
+                if ($parsed === false || $parsed->format('Y-m-d\TH:i:s\Z') !== $deletedAt) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                $evidence['sourceDeletedAt'] = $deletedAt;
             }
             $unmapped = $row['unmappedFields'] ?? [];
             if (!is_array($unmapped) || !array_is_list($unmapped) || count($unmapped) > 50) {

@@ -193,6 +193,20 @@ final class ImportServiceTest extends TestCase {
         }
     }
 
+    public function testSourceDeletionInstantIsCarriedOnlyWhenExact(): void {
+        $rows = $this->call('normalizeBills', [self::bill(['sourceDeletedAt' => '2025-12-01T10:20:30Z'])]);
+        self::assertSame('2025-12-01T10:20:30Z', $rows[0]['sourceDeletedAt']);
+        self::assertArrayNotHasKey('sourceDeletedAt', $this->call('normalizeBills', [self::bill()])[0]);
+        foreach (['2025-12-01 10:20:30', '2025-12-01T10:20:30', '2025-02-30T10:20:30Z', '', 5] as $bad) {
+            try {
+                $this->call('normalizeBills', [self::bill(['sourceDeletedAt' => $bad])]);
+                self::fail('Expected rejection of ' . json_encode($bad));
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_bill', $e->getMessage());
+            }
+        }
+    }
+
     public function testHistoricalDocumentNumbersKeepInternalSpacesAndRejectControls(): void {
         $rows = $this->call('normalizeBills', [self::bill(['number' => ' Receipt 2026 / 12 '])]);
         self::assertSame('RECEIPT 2026 / 12', $rows[0]['number']);

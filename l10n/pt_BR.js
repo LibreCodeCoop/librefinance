@@ -2409,6 +2409,9 @@ OC.L10N.register(
     "Confirm deletion" : "Confirmar exclusão",
     "Delete category" : "Excluir categoria",
     "Choose a category without subcategories." : "Escolha uma categoria sem subcategorias.",
-    "This document changed meanwhile. Review the latest details and try again." : "Este documento mudou nesse meio-tempo. Revise os dados mais recentes e tente novamente."
+    "This document changed meanwhile. Review the latest details and try again." : "Este documento mudou nesse meio-tempo. Revise os dados mais recentes e tente novamente.",
+    "Archived (deleted in the source)" : "Arquivado (excluído na origem)",
+    "Read-only history of a document deleted in the source system. It is not part of balances, receivables, payables, obligations or reports." : "Histórico somente leitura de um documento excluído no sistema de origem. Não entra em saldos, contas a receber, contas a pagar, obrigações nem relatórios.",
+    "Deleted in the source on {date}." : "Excluído na origem em {date}."
 },
 "nplurals=2; plural=(n > 1);");
