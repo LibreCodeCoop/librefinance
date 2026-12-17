@@ -131,6 +131,78 @@ final class ImportService {
     }
 
     /**
+     * Cash-basis opening balances of the imported bank accounts of one source company: one journal per
+     * account with a non-zero source opening balance, bank account against the explicitly chosen equity
+     * account, dated on the account's first imported journal (else its snapshot date). The source records
+     * the opening balance without a date of its own. Posted inside one transaction through the ledger
+     * boundary (ledger.post, fiscal period lock); an exact repeat only replays. An account archived at the
+     * source receives its opening without being reactivated.
+     *
+     * @return array{posted:int,replayed:int,zero:int,unresolved:list<array{accountId:int,reason:string}>}
+     */
+    public function postOpeningBalances(int $spaceId, string $sourceCompanyId, string $sourceSystem,
+        int $equityAccountId, bool $confirmed): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if (!$confirmed) {
+            throw new DomainException('import_confirmation_required');
+        }
+        if (!SourceSystem::valid($sourceSystem) || !self::identifier($sourceCompanyId, 64) || $equityAccountId < 1) {
+            throw new DomainException('invalid_import_source');
+        }
+        $cash = \OCP\Server::get(HistoricalCashPostingService::class);
+        $out = ['posted' => 0, 'replayed' => 0, 'zero' => 0, 'unresolved' => []];
+        $this->db->beginTransaction();
+        try {
+            $after = 0;
+            do {
+                $q = $this->db->getQueryBuilder();
+                $q->select('m.id', 'm.source_record_id', 'm.target_id', 's.opening_balance_minor', 's.balance_as_of')
+                    ->from('lfm_records', 'm')
+                    ->innerJoin('m', 'lfm_liquid_origins', 's',
+                        's.target_account_id = m.target_id AND s.space_id = m.space_id')
+                    ->where($q->expr()->eq('m.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('m.source_system', $q->createNamedParameter($sourceSystem)))
+                    ->andWhere($q->expr()->eq('m.source_company_id', $q->createNamedParameter($sourceCompanyId)))
+                    ->andWhere($q->expr()->eq('m.record_kind', $q->createNamedParameter('account')))
+                    ->andWhere($q->expr()->gt('m.id', $q->createNamedParameter($after, IQueryBuilder::PARAM_INT)))
+                    ->orderBy('m.id', 'ASC')->setMaxResults(50);
+                $rows = $q->executeQuery()->fetchAllAssociative();
+                foreach ($rows as $row) {
+                    $after = (int)$row['id'];
+                    $accountId = (int)$row['target_id'];
+                    $opening = (int)$row['opening_balance_minor'];
+                    if ($opening === 0) {
+                        ++$out['zero'];
+                        continue;
+                    }
+                    $first = $this->db->getQueryBuilder();
+                    $first->selectAlias($first->func()->min('j.effective_on'), 'first_on')
+                        ->from('lf_postings', 'p')
+                        ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+                        ->where($first->expr()->eq('p.space_id', $first->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($first->expr()->eq('p.account_id', $first->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
+                    $date = $first->executeQuery()->fetchOne();
+                    $date = is_string($date) && $date !== '' ? $date : (string)$row['balance_as_of'];
+                    $r = $cash->postOpening($spaceId, HistoricalCashPostingService::key(
+                        HistoricalCashPostingService::OPENING, $sourceSystem, $sourceCompanyId,
+                        (string)$row['source_record_id']), $date, 'Opening balance', $accountId, $equityAccountId,
+                        $opening);
+                    if ($r['reason'] !== null) {
+                        $out['unresolved'][] = ['accountId' => $accountId, 'reason' => $r['reason']];
+                        continue;
+                    }
+                    $out[$r['replayed'] ? 'replayed' : 'posted']++;
+                }
+            } while (count($rows) === 50);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $out;
+    }
+
+    /**
      * Source balance snapshots, never posted or approved for cutover.
      * Keyset pagination and ONE aggregated posting query per page.
      * Bank account numbers remain encrypted and are not returned by API.

@@ -72,9 +72,9 @@ $record = static function (string $resource, string $rid, array $fields, array $
         'createdAt' => null, 'updatedAt' => null, 'money' => $m, 'references' => $refs, 'artifacts' => [],
         'fields' => ['layout' => $layout['id']] + $fields];
 };
-$account = static fn(string $rid, string $code, bool $enabled): array => $record('accounts', $rid,
+$account = static fn(string $rid, string $code, bool $enabled, string $opening): array => $record('accounts', $rid,
     ['code' => $code, 'name' => 'Synthetic bank ' . $rid, 'account_kind' => 'bank', 'enabled' => $enabled,
-        'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', '0'), $money('current_balance', '0')]);
+        'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', $opening), $money('current_balance', '0')]);
 $movement = static fn(string $rid, string $direction, string $minor, string $bank, ?string $category): array =>
     $record('movements', $rid, ['origin_id' => $rid, 'date' => '2026-03-0' . (strlen($rid) % 9 + 1),
         'direction' => $direction, 'description' => 'Synthetic cash movement ' . $rid],
@@ -85,7 +85,7 @@ $leg = static fn(string $rid, string $direction, string $bank, string $peer, str
         'description' => 'Synthetic cash transfer'], [$ref('accounts', $bank, 'account'),
         $ref('transfer_legs', $peer, 'counterpart')], [$money('amount', $minor)]);
 $records = [
-    'accounts' => [$account('bank-a', 'CASH-A', true), $account('bank-z', 'CASH-Z', false)],
+    'accounts' => [$account('bank-a', 'CASH-A', true, '5000'), $account('bank-z', 'CASH-Z', false, '0')],
     'categories' => [
         $record('categories', 'inc-root', ['code' => 'CASH-INC', 'name' => 'Synthetic income',
             'category_kind' => 'income', 'account_code' => 'AKA-RECEITAS']),
@@ -127,17 +127,18 @@ try {
     $t->record('cash-basis capture seals', $run['state'] === 'sealed', $run['state']);
     $bindings->confirmCapture($space, $id, $bindings->inspectCaptureEvidence($space, $id)['evidenceDigest']);
     $stage->retain($space, $id, $run['chainSha256'], true);
+    $applied = [];
     foreach (['accounts', 'categories'] as $resource) {
         $review = $apply->review($space, $id, $resource, 0);
         $plan = $apply->plan($space, $id, $resource, 0, $review['mappingHash']);
-        $apply->apply($space, $id, $resource, 0, $review['mappingHash'], $plan['plan']['planHash'], true);
+        $applied[$resource] = $apply->apply($space, $id, $resource, 0, $review['mappingHash'], $plan['plan']['planHash'], true);
     }
     $bankA = $target('account', 'bank-a');
     $bankZ = $target('account', 'bank-z');
     $t->record('imported categories point at the cash counter accounts',
         (int)$scalar('SELECT account_id FROM *PREFIX*lf_categories WHERE space_id = ? AND id = ?',
             [$space, $target('category', 'exp-root')]) === $expense
-        && $bankA > 0 && $bankZ > 0, 'categories');
+        && $bankA > 0 && $bankZ > 0, substr(json_encode($applied['categories'] ?? null), 0, 1500));
 
     $effects = static function (string $resource) use ($apply, $space, &$id): array {
         $review = $apply->effectsReview($space, $id, $resource, 0);
@@ -184,6 +185,33 @@ try {
         && ($t2['result']['ledger']['replayed'] ?? null) === 1
         && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $before
         && $balance($bankA) === 635 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
+    // Opening balances: one journal per non-zero source opening, against an explicit equity account.
+    $equity = (int)$t->check('create opening equity account', $a, 'POST', $base . '/accounts',
+        ['code' => 'AKA-SALDOS', 'name' => 'Synthetic opening balances', 'class' => 'equity', 'isBank' => false], 201)['id'];
+    $openingPath = '/source-accounts/opening-balances';
+    $unconfirmed = $t->request($a, 'POST', $base . $openingPath,
+        ['sourceCompanyId' => $ws, 'sourceSystem' => 'akaunting', 'equityAccountId' => $equity]);
+    $wrongClass = $t->request($a, 'POST', $base . $openingPath,
+        ['sourceCompanyId' => $ws, 'sourceSystem' => 'akaunting', 'equityAccountId' => $revenue, 'confirmed' => true]);
+    $t->record('openings need confirmation and an equity counter account',
+        $unconfirmed['code'] === 422 && $unconfirmed['body'] === ['error' => 'import_confirmation_required']
+        && $wrongClass['code'] === 200 && $wrongClass['body']['posted'] === 0
+        && array_column($wrongClass['body']['unresolved'], 'reason') === ['counter_account_incompatible']
+        && $journals('hcop:') === 0, json_encode([$unconfirmed, $wrongClass['body'] ?? null]));
+    $opening = $t->request($a, 'POST', $base . $openingPath,
+        ['sourceCompanyId' => $ws, 'sourceSystem' => 'akaunting', 'equityAccountId' => $equity, 'confirmed' => true]);
+    $openingAgain = $t->request($a, 'POST', $base . $openingPath,
+        ['sourceCompanyId' => $ws, 'sourceSystem' => 'akaunting', 'equityAccountId' => $equity, 'confirmed' => true]);
+    $firstOn = (string)$scalar('SELECT MIN(j.effective_on) FROM *PREFIX*lf_journals j JOIN *PREFIX*lf_postings p'
+        . ' ON p.journal_id = j.id AND p.space_id = j.space_id WHERE j.space_id = ? AND p.account_id = ?'
+        . ' AND j.external_key LIKE ?', [$space, $bankA, 'hctx:%']);
+    $t->record('the opening is posted once, on the first day of the account history, against equity',
+        $opening['code'] === 200 && $opening['body'] === ['posted' => 1, 'replayed' => 0, 'zero' => 1, 'unresolved' => []]
+        && $openingAgain['body'] === ['posted' => 0, 'replayed' => 1, 'zero' => 1, 'unresolved' => []]
+        && $balance($bankA) === 5000 + 635 && $balance($equity) === -5000 && $journals('hcop:') === 1
+        && (string)$scalar('SELECT effective_on FROM *PREFIX*lf_journals WHERE space_id = ? AND external_key LIKE ?',
+            [$space, 'hcop:%']) === $firstOn,
+        json_encode([$opening['body'] ?? null, $openingAgain['body'] ?? null, $balance($bankA)]));
     $list = $t->request($a, 'GET', $base . '/bank-transfers');
     $t->record('imported pair is listed as imported and booked',
         $list['code'] !== 200 || (static function (array $rows): bool {

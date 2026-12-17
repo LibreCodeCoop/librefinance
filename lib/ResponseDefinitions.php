@@ -959,6 +959,13 @@ namespace OCA\LibreFinance;
  *     balanceReconciled?: bool,
  * }
  *
+ * @psalm-type LibreFinanceImportOpeningBalances = array{
+ *     posted: int,
+ *     replayed: int,
+ *     zero: int,
+ *     unresolved: list<array{accountId: int, reason: string}>,
+ * }
+ *
  * @psalm-type LibreFinanceImportCoverage = array{
  *     sourceSystem: string,
  *     sourceCompanyId: string,
