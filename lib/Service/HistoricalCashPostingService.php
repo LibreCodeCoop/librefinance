@@ -328,6 +328,18 @@ final class HistoricalCashPostingService {
         $c = $this->db->getQueryBuilder();
         $c->select('currency')->from('lf_spaces')
             ->where($c->expr()->eq('id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
-        return (string)$c->executeQuery()->fetchOne() === $currencies[0] ? null : 'currency_not_functional';
+        if ((string)$c->executeQuery()->fetchOne() !== $currencies[0]) {
+            return 'currency_not_functional';
+        }
+        // A historical journal carries no custom field values: a required active journal field would make the
+        // ledger refuse it inside its own transaction, so it is reported here instead.
+        $f = $this->db->getQueryBuilder();
+        $f->select('id')->from('lf_custom_fields')
+            ->where($f->expr()->eq('space_id', $f->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($f->expr()->eq('entity_kind', $f->createNamedParameter('journal')))
+            ->andWhere($f->expr()->eq('required', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($f->expr()->eq('active', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        return $f->executeQuery()->fetchOne() === false ? null : 'journal_custom_field_required';
     }
 }
