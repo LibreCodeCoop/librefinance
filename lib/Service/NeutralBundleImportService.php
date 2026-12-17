@@ -1316,6 +1316,13 @@ final class NeutralBundleImportService {
         array $transferRows, array $known): array {
         $out = ['posted' => 0, 'replayed' => 0, 'unresolved' => []];
         $cash = $this->cash();
+        $denied = $cash->permissionReason($spaceId);
+        if ($denied !== null) {
+            foreach (array_merge($movementRows, $transferRows) as $row) {
+                $out['unresolved'][] = ['sourceId' => (string)$row['sourceId'], 'reason' => $denied];
+            }
+            return $out;
+        }
         $count = static function (array $r) use (&$out): void {
             $out[$r['replayed'] ? 'replayed' : 'posted']++;
         };

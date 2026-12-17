@@ -26,13 +26,35 @@ final class HistoricalCashPostingService {
     public const TRANSACTION = 'hctx:';
     public const TRANSFER = 'hctr:';
     public const OPENING = 'hcop:';
+    /** Same bound as LedgerService::MAX_MINOR: a larger amount is reported, never sent to the ledger. */
+    private const MAX_MINOR = 9000000000000;
 
     public function __construct(
         private LedgerService $ledger,
         private CategoryService $categories,
         private FiscalPeriodService $periods,
         private IDBConnection $db,
+        private AccessService $access,
     ) {}
+
+    /**
+     * Read-only permission preflight of cash-basis posting: the importer must also be allowed to post to the
+     * ledger, use categories and reconcile/manage bank evidence. Without them nothing is posted and every
+     * row is reported as ledger_permission_denied; the import of the evidence itself is unaffected.
+     */
+    public function permissionReason(int $spaceId): ?string {
+        try {
+            foreach (['ledger.post', 'categories.use', 'bank.reconcile', 'bank.manage'] as $capability) {
+                $this->access->requireFinancialCapability($spaceId, $capability);
+            }
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'permission_denied') {
+                throw $e;
+            }
+            return 'ledger_permission_denied';
+        }
+        return null;
+    }
 
     /** Deterministic journal key of one source record (53 characters, ledger key alphabet). */
     public static function key(string $prefix, string $system, string $companyId, string $sourceId): string {
@@ -60,11 +82,12 @@ final class HistoricalCashPostingService {
      */
     public function postTransaction(int $spaceId, string $key, string $date, string $memo, int $bankAccountId,
         int $amountMinor, bool $inflow, ?int $categoryId): array {
-        $existing = $this->existingJournal($spaceId, $key);
+        $existing = $this->existingJournal($spaceId, $key, $date,
+            [$bankAccountId => $inflow ? $amountMinor : -$amountMinor], $categoryId);
         if ($existing !== null) {
             return $existing;
         }
-        if ($amountMinor <= 0) {
+        if ($amountMinor <= 0 || $amountMinor > self::MAX_MINOR) {
             return self::unresolved('amount_invalid');
         }
         if ($categoryId === null) {
@@ -98,11 +121,12 @@ final class HistoricalCashPostingService {
      */
     public function postTransfer(int $spaceId, string $key, string $date, string $memo, int $fromAccountId,
         int $toAccountId, int $amountMinor): array {
-        $existing = $this->existingJournal($spaceId, $key);
+        $existing = $this->existingJournal($spaceId, $key, $date,
+            [$toAccountId => $amountMinor, $fromAccountId => -$amountMinor], null);
         if ($existing !== null) {
             return $existing;
         }
-        if ($amountMinor <= 0) {
+        if ($amountMinor <= 0 || $amountMinor > self::MAX_MINOR) {
             return self::unresolved('amount_invalid');
         }
         if ($fromAccountId === $toAccountId) {
@@ -126,12 +150,16 @@ final class HistoricalCashPostingService {
      */
     public function postOpening(int $spaceId, string $key, string $date, string $memo, int $bankAccountId,
         int $equityAccountId, int $openingMinor): array {
-        $existing = $this->existingJournal($spaceId, $key);
+        $existing = $this->existingJournal($spaceId, $key, $date,
+            [$bankAccountId => $openingMinor, $equityAccountId => -$openingMinor], null);
         if ($existing !== null) {
             return $existing;
         }
-        if ($openingMinor === 0) {
+        if ($openingMinor === 0 || abs($openingMinor) > self::MAX_MINOR) {
             return self::unresolved('amount_invalid');
+        }
+        if ($this->hasOtherOpening($spaceId, $bankAccountId)) {
+            return self::unresolved('opening_exists');
         }
         if ($this->periods->lockPeriodClosed($spaceId, $date)) {
             return self::unresolved('fiscal_period_closed');
@@ -160,6 +188,13 @@ final class HistoricalCashPostingService {
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
         $number = (string)($q->executeQuery()->fetchOne() ?: $invoiceId);
         $out = ['posted' => 0, 'replayed' => 0, 'unresolved' => []];
+        $denied = $this->permissionReason($spaceId);
+        if ($denied !== null) {
+            foreach ($rows as $row) {
+                $out['unresolved'][] = ['sourceId' => (string)$row['sourceId'], 'reason' => $denied];
+            }
+            return $out;
+        }
         foreach ($rows as $row) {
             $sourceId = (string)$row['sourceId'];
             if (($row['categoryUnmapped'] ?? false) === true) {
@@ -196,18 +231,57 @@ final class HistoricalCashPostingService {
     }
 
     /**
-     * A key already posted is a replay: the existing journal is returned and nothing is written (the source
-     * record itself is change-checked by the import's own payload hash before this point).
+     * A key already posted is a replay: the existing journal is returned and nothing is written. The replay
+     * must describe the same journal (date, category and the given legs); a source record that changed
+     * after it was posted is reported as journal_conflict and left for review, never silently kept.
      *
-     * @return ?array{journalId:int,replayed:true,reason:null}
+     * @param array<int,int> $legs account id => signed amount that the existing journal must carry
+     * @return ?array{journalId:?int,replayed:bool,reason:?string}
      */
-    private function existingJournal(int $spaceId, string $key): ?array {
+    private function existingJournal(int $spaceId, string $key, string $date, array $legs,
+        ?int $categoryId): ?array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id')->from('lf_journals')
+        $q->select('id', 'effective_on', 'category_id')->from('lf_journals')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($key)));
-        $id = $q->executeQuery()->fetchOne();
-        return $id === false ? null : ['journalId' => (int)$id, 'replayed' => true, 'reason' => null];
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            return null;
+        }
+        $id = (int)$row['id'];
+        $storedCategory = $row['category_id'] === null ? null : (int)$row['category_id'];
+        if (substr((string)$row['effective_on'], 0, 10) !== $date || $storedCategory !== $categoryId) {
+            return self::unresolved('journal_conflict');
+        }
+        $p = $this->db->getQueryBuilder();
+        $p->select('account_id', 'amount_minor')->from('lf_postings')
+            ->where($p->expr()->eq('space_id', $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('journal_id', $p->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+        $stored = [];
+        foreach ($p->executeQuery()->fetchAllAssociative() as $post) {
+            $stored[(int)$post['account_id']] = ($stored[(int)$post['account_id']] ?? 0) + (int)$post['amount_minor'];
+        }
+        foreach ($legs as $accountId => $amount) {
+            if (($stored[$accountId] ?? null) !== $amount) {
+                return self::unresolved('journal_conflict');
+            }
+        }
+        return ['journalId' => $id, 'replayed' => true, 'reason' => null];
+    }
+
+    /** An opening posted for this account by another path (manual opening balances) is never doubled. */
+    private function hasOtherOpening(int $spaceId, int $bankAccountId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('j.id')->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', $q->expr()->eq('j.id', 'p.journal_id'))
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('p.account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->like('j.external_key', $q->createNamedParameter('opening:%')),
+                $q->expr()->like('j.external_key', $q->createNamedParameter(self::OPENING . '%'))))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     /**
@@ -246,6 +320,14 @@ final class HistoricalCashPostingService {
             }
             $currencies[] = (string)$row['currency'];
         }
-        return count(array_unique($currencies)) === 1 ? null : 'currency_mismatch';
+        if (count(array_unique($currencies)) !== 1) {
+            return 'currency_mismatch';
+        }
+        // Legs carry functional amounts only: an account in another currency would need an original amount
+        // and rate the source does not give, so its history stays as pending evidence.
+        $c = $this->db->getQueryBuilder();
+        $c->select('currency')->from('lf_spaces')
+            ->where($c->expr()->eq('id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        return (string)$c->executeQuery()->fetchOne() === $currencies[0] ? null : 'currency_not_functional';
     }
 }

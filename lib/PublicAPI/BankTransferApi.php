@@ -369,6 +369,10 @@ final class BankTransferApi {
         if ($legs !== $expected) {
             throw new DomainException('journal_posting_not_found');
         }
+        $uid = $this->session->getUser()?->getUID();
+        if ($uid === null || $uid === '') {
+            throw new DomainException('authentication_required');
+        }
         $u = $this->db->getQueryBuilder();
         $count = $u->update('lfb_transfers')
             ->set('journal_id', $u->createNamedParameter($journalId, IQueryBuilder::PARAM_INT))
@@ -380,10 +384,6 @@ final class BankTransferApi {
             ->executeStatement();
         if ($count !== 1) {
             throw new DomainException('transfer_journal_conflict');
-        }
-        $uid = $this->session->getUser()?->getUID();
-        if ($uid === null || $uid === '') {
-            throw new DomainException('authentication_required');
         }
         $this->insert('lfb_transfer_audit', [
             'space_id' => $spaceId,

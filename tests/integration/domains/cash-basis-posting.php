@@ -230,6 +230,16 @@ try {
         && (string)$scalar('SELECT effective_on FROM *PREFIX*lf_journals WHERE space_id = ? AND external_key LIKE ?',
             [$space, 'hcop:%']) === $firstOn,
         json_encode([$opening['body'] ?? null, $openingAgain['body'] ?? null, $balance($bankA)]));
+    // A replay that would describe another journal (here: another equity account) is a conflict, never kept.
+    $equity2 = (int)$t->check('create second equity account', $a, 'POST', $base . '/accounts',
+        ['code' => 'AKA-SALDOS-2', 'name' => 'Synthetic other equity', 'class' => 'equity', 'isBank' => false], 201)['id'];
+    $conflict = $t->request($a, 'POST', $base . $openingPath,
+        ['sourceCompanyId' => $ws, 'sourceSystem' => 'akaunting', 'equityAccountId' => $equity2, 'confirmed' => true]);
+    $t->record('a changed opening replay is reported as journal_conflict and posts nothing',
+        $conflict['code'] === 200 && $conflict['body']['posted'] === 0 && $conflict['body']['replayed'] === 0
+        && array_column($conflict['body']['unresolved'], 'reason') === ['journal_conflict']
+        && $balance($bankA) === 5000 + 635 && $balance($equity2) === 0 && $journals('hcop:') === 1,
+        json_encode([$conflict['body'] ?? null, $balance($equity2)]));
     $list = $t->request($a, 'GET', $base . '/bank-transfers');
     $t->record('imported pair is listed as imported and booked',
         $list['code'] !== 200 || (static function (array $rows): bool {

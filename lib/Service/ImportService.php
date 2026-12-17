@@ -728,8 +728,19 @@ final class ImportService {
         }
         $categorySourceIds = array_values(array_unique(array_filter(array_column($rows, 'categorySourceId'),
             static fn($v): bool => is_string($v))));
-        // A payment's cash-basis category is optional: an unmapped one only leaves its journal unposted.
-        $categories = $categorySourceIds === [] ? [] : $lookup('category', $categorySourceIds);
+        // A payment's cash-basis category is optional: an unmapped or unproven one only leaves its journal
+        // unposted (the lookup and its origin proof are read-only, so a refusal here writes nothing).
+        $categories = [];
+        if ($categorySourceIds !== []) {
+            try {
+                $categories = $lookup('category', $categorySourceIds);
+            } catch (DomainException $e) {
+                if (!in_array($e->getMessage(), ['source_binding_required', 'source_binding_conflict',
+                    'source_origin_unproven'], true)) {
+                    throw $e;
+                }
+            }
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'currency')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
