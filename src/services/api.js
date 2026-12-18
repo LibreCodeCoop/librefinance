@@ -722,6 +722,11 @@ export function uploadErrorMessage(error) {
     return t('librefinance', 'No free file name was found at the configured path.')
   case 'evidence_too_large':
     return t('librefinance', 'The file is too large.')
+  case 'file_subject_not_found':
+  case 'invalid_file_subject':
+    return t('librefinance', 'Files can only be saved for a posted entry or a purchase document.')
+  case 'file_write_failed':
+    return t('librefinance', 'The file could not be saved now. Try again in a moment.')
   case 'file_empty':
   case 'file_required':
     return t('librefinance', 'Choose a non-empty file.')

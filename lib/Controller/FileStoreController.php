@@ -50,7 +50,7 @@ final class FileStoreController extends Controller {
      * 401: Authentication required
      * 403: Capability evidence.link denied
      * 404: Workspace or record not found
-     * 409: No root folder configured or usable by the caller, no receipt number yet, or no free file name
+     * 409: No root folder configured or usable by the caller, no receipt number yet, no free file name, or the storage is busy
      * 422: Invalid kind, subject, description, empty or too large file
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -79,6 +79,7 @@ final class FileStoreController extends Controller {
                 'permission_denied' => Http::STATUS_FORBIDDEN,
                 'space_not_found', 'file_subject_not_found', 'file_not_found', 'evidence_not_found' => Http::STATUS_NOT_FOUND,
                 'receipt_number_missing', 'file_root_not_configured', 'file_root_unavailable', 'file_path_conflict',
+                'file_write_failed',
                 'fiscal_period_closed' => Http::STATUS_CONFLICT,
                 default => Http::STATUS_UNPROCESSABLE_ENTITY,
             };

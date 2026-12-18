@@ -2465,6 +2465,8 @@
     "This entry has no receipt number yet." : "Este lançamento ainda não tem número de comprovante.",
     "No free file name was found at the configured path." : "Não foi encontrado um nome de arquivo livre no caminho configurado.",
     "The file is too large." : "O arquivo é grande demais.",
-    "Choose a non-empty file." : "Escolha um arquivo que não esteja vazio."
+    "Choose a non-empty file." : "Escolha um arquivo que não esteja vazio.",
+    "Files can only be saved for a posted entry or a purchase document." : "Arquivos só podem ser salvos para um lançamento efetivado ou um documento de compra.",
+    "The file could not be saved now. Try again in a moment." : "Não foi possível salvar o arquivo agora. Tente de novo em instantes."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }

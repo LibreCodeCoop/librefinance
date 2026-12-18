@@ -1101,7 +1101,23 @@ $r = $upload($a, 'receipt', $receiptSubject, 'scan.PDF', 'synthetic receipt');
 $t->record('a receipt is saved at its layout path and linked to its journal', $r['code'] === 201
     && ($r['body']['path'] ?? null) === $expected.'.pdf'
     && ($r['body']['evidence']['subjectId'] ?? null) === 'journal:'.$r1
-    && $homeA->get(ltrim($expected.'.pdf', '/'))->getContent() === 'synthetic receipt', 'HTTP '.$r['code'], $r['body']);
+    && $homeA->get(ltrim($expected.'.pdf', '/'))->getContent() === 'synthetic receipt'
+    && ($r['body']['evidence']['fileId'] ?? null) === $homeA->get(ltrim($expected.'.pdf', '/'))->getId(),
+    'HTTP '.$r['code'], $r['body']);
+$countFiles = static function () use ($rootFolder, $a, $folderName): int {
+    $n = 0;
+    $walk = static function (\OCP\Files\Folder $f) use (&$walk, &$n): void {
+        foreach ($f->getDirectoryListing() as $node) {
+            $node instanceof \OCP\Files\Folder ? $walk($node) : $n++;
+        }
+    };
+    $walk($rootFolder->getUserFolder($a)->get($folderName));
+    return $n;
+};
+$filesBefore = $countFiles();
+$r = $upload($b, 'receipt', $receiptSubject, 'a.pdf', 'x');
+$t->record('another user cannot upload to this workspace and nothing is written', $r['code'] === 404
+    && $countFiles() === $filesBefore, 'HTTP '.$r['code'], $r['body']);
 $r = $upload($a, 'receipt', $receiptSubject, 'scan.pdf', 'another synthetic receipt');
 $t->record('a second file never overwrites the first', $r['code'] === 201
     && ($r['body']['path'] ?? null) === $expected.' (2).pdf'
@@ -1117,8 +1133,6 @@ $t->record('a journal without a receipt number gets no receipt file', $r['code']
 $r = $upload($a, 'receipt', ['subjectType' => 'movement', 'subjectId' => 'journal:999999999'], 'a.pdf', 'x');
 $t->record('a missing journal gets no file', $r['code'] === 404
     && ($r['body']['error'] ?? null) === 'file_subject_not_found', 'HTTP '.$r['code'], $r['body']);
-$r = $upload($b, 'receipt', $receiptSubject, 'a.pdf', 'x');
-$t->record('another user cannot upload to this workspace', $r['code'] === 404, 'HTTP '.$r['code'], $r['body']);
 $r = $upload($a, 'receipt', $receiptSubject, null, '');
 $t->record('an upload without a file is refused', $r['code'] === 422
     && ($r['body']['error'] ?? null) === 'file_required', 'HTTP '.$r['code'], $r['body']);

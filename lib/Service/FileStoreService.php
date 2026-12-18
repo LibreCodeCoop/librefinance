@@ -13,8 +13,13 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
+use OCP\Files\ForbiddenException;
+use OCP\Files\InvalidPathException;
 use OCP\Files\NotPermittedException;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IDBConnection;
+use OCP\Lock\ILockingProvider;
+use OCP\Lock\LockedException;
 
 /**
  * Store an uploaded file where the workspace's file layout says, then link it as evidence of its record.
@@ -40,6 +45,7 @@ final class FileStoreService {
         private FileLayoutService $layouts,
         private ReceiptNumberService $receipts,
         private EvidenceService $evidence,
+        private ILockingProvider $locks,
     ) {}
 
     /**
@@ -80,7 +86,8 @@ final class FileStoreService {
         } catch (\Throwable) {
             $node = null;
         }
-        if (!$node instanceof Folder || !$node->isCreatable()) {
+        // Readable too: a create-only drop folder would take the file but refuse the evidence link.
+        if (!$node instanceof Folder || !$node->isCreatable() || !$node->isReadable()) {
             // The same answer whether the folder is gone or simply not shared with this person.
             throw new DomainException('file_root_unavailable');
         }
@@ -91,10 +98,14 @@ final class FileStoreService {
                 $folder = $this->subfolder($folder, $segment);
             }
             $file = $this->newFile($folder, $name, $extension, $content);
-        } catch (NotPermittedException) {
+        } catch (NotPermittedException|ForbiddenException) {
             // The storage refused the write although the folder looked writable (permissions changed
             // meanwhile, or a storage-level restriction): nothing was linked.
             throw new DomainException('file_root_unavailable');
+        } catch (InvalidPathException) {
+            throw new DomainException('invalid_file_values');
+        } catch (LockedException|StorageNotAvailableException) {
+            throw new DomainException('file_write_failed');
         }
         try {
             $evidence = $this->evidence->link($spaceId, $file->getId(), $subjectType, $subjectId);
@@ -264,7 +275,15 @@ final class FileStoreService {
         if (!$parent->isCreatable()) {
             throw new DomainException('file_root_unavailable');
         }
-        return $parent->newFolder($name);
+        try {
+            return $parent->newFolder($name);
+        } catch (NotPermittedException $e) {
+            // Another upload may have created it a moment ago.
+            if ($parent->nodeExists($name) && ($node = $parent->get($name)) instanceof Folder) {
+                return $node;
+            }
+            throw $e;
+        }
     }
 
     private function newFile(Folder $folder, string $name, string $extension, string $content): File {
@@ -272,16 +291,24 @@ final class FileStoreService {
             throw new DomainException('file_root_unavailable');
         }
         $suffix = $extension === '' ? '' : '.' . $extension;
-        for ($n = 1; $n <= self::MAX_COLLISIONS; $n++) {
-            $candidate = ($n === 1 ? $name : $name . ' (' . $n . ')') . $suffix;
-            if ($folder->nodeExists($candidate)) {
-                continue;
+        // Choosing a free name and writing it is one step per folder: Folder::newFile would replace a
+        // file created by a concurrent upload between the check and the write.
+        $key = 'librefinance/filestore/' . $folder->getId();
+        $this->locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+        try {
+            for ($n = 1; $n <= self::MAX_COLLISIONS; $n++) {
+                $candidate = ($n === 1 ? $name : $name . ' (' . $n . ')') . $suffix;
+                if ($folder->nodeExists($candidate)) {
+                    continue;
+                }
+                $file = $folder->newFile($candidate, $content);
+                if (!$file instanceof File) {
+                    throw new DomainException('file_write_failed');
+                }
+                return $file;
             }
-            $file = $folder->newFile($candidate, $content);
-            if (!$file instanceof File) {
-                throw new DomainException('file_write_failed');
-            }
-            return $file;
+        } finally {
+            $this->locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
         }
         throw new DomainException('file_path_conflict');
     }

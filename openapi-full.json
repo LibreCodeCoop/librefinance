@@ -28441,7 +28441,7 @@
                         }
                     },
                     "409": {
-                        "description": "No root folder configured or usable by the caller, no receipt number yet, or no free file name",
+                        "description": "No root folder configured or usable by the caller, no receipt number yet, no free file name, or the storage is busy",
                         "content": {
                             "application/json": {
                                 "schema": {
