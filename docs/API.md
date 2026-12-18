@@ -112,6 +112,44 @@ hoje: o comprovante é identificado pelo número junto com o ano da série (`per
 
 Lançamento inexistente: 404 `journal_not_found`; lançamento não postado: 409 `journal_not_available`.
 
+## Onde os arquivos são gravados no Nextcloud (modelos de caminho)
+
+Cada espaço tem, por tipo de arquivo (`receipt` comprovante, `supplier_document` boleto ou nota do
+fornecedor, `nfse` PDF e XML da NFS-e), um modelo de caminho e uma pasta raiz do Nextcloud. Cada `/` do
+modelo cria uma pasta e o último trecho é o nome do arquivo; a extensão é sempre a do arquivo. Sem modelo
+salvo vale o padrão de hoje, de menor impacto:
+
+- `receipt`: `{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}_CP`
+- `supplier_document`: o mesmo sem `_CP`
+- `nfse`: `{year}_Comprovantes de Pagamento/{month} - {month_name}/NFSe/{nfse_number}`
+
+Placeholders: data (`{year}` `{yy}` `{month}` `{month_name}` `{month_short}` `{day}` `{yyyymm}` `{yyyymmdd}`,
+com mês e dia em dois dígitos e nomes de mês em português), registro (`{number}` número do comprovante,
+`{document_number}` `{description}` `{category}` `{contact}` `{contact_tax_id}` `{bank_account}` `{kind}`),
+espaço (`{space}` `{cnpj}`) e NFS-e (`{nfse_number}` `{chave_acesso}` `{rps_number}` `{customer_name}`
+`{customer_tax_id}`). Complementos: `{x:N}` completa dígitos com zeros até N ou corta texto em N caracteres;
+`{x?padrão}` usa o texto depois de `?` quando o valor está vazio. Sem padrão, o valor vazio some com os
+separadores que sobram (` - `, `_`), e uma pasta que fica vazia deixa de existir; nome de arquivo vazio é
+recusado (`file_name_empty`).
+
+Os valores são limpos antes de entrar no caminho: `/` vira espaço, saem `\ : * ? " < > |` e caracteres de
+controle, espaços repetidos viram um só e pontos nas pontas saem. Um valor nunca cria pasta nem sai da raiz.
+Cada trecho tem no máximo 200 caracteres. Mudar o modelo não move arquivos já gravados.
+
+- `GET /spaces/1/file-layouts` (`ledger.read`): `{"layouts":[{"kind":"receipt","template":"...","isDefault":true,
+  "rootFileId":null,"rootPath":null}, ...]}`. `rootPath` só aparece quando quem lê enxerga a pasta.
+- `PUT /spaces/1/file-layouts/receipt` (`workspace.configure`) com `template` e, opcional, `rootFileId`
+  (id do Nextcloud de uma pasta em que quem configura pode criar arquivos; sem ele, mantém a atual).
+  Modelo inválido: 422 `invalid_file_template`, `unknown_file_placeholder` ou `file_name_empty`; pasta
+  inválida: 422 `invalid_file_root`; tipo desconhecido: 422 `invalid_file_kind`.
+- `POST /spaces/1/file-layouts/receipt/preview` (`ledger.read`) com `template` (opcional, senão o salvo) e
+  `values` (placeholders e `date` `AAAA-MM-DD`; vazio usa valores de exemplo, `example: true`). Nada é
+  gravado. Resposta `{"kind":"receipt","template":"...","segments":["2026_Comprovantes de Pagamento",
+  "11 - Novembro","343 - Exemplo_202611_CP"],"path":"...","example":true}`. Modelo com placeholder de data
+  sem `date`: 422 `file_date_required`; data inválida: 422 `invalid_file_date`.
+
+A gravação dos arquivos, a ligação com os registros e a identidade técnica do portal vêm nas próximas etapas.
+
 ## Contatos de clientes e fornecedores
 
 `GET /spaces/1/contacts?afterId=0` lista até 50 por página e retorna `nextAfterId` para continuação. Leitura exige vínculo ao espaço; criação/edição exige manager ou owner.

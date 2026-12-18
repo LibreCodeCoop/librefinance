@@ -1029,4 +1029,47 @@ $t->check('a missing journal gets no number', $a, 'POST',
     $base.'/journals/999999999/receipt-number', null, 404);
 $t->check('another user cannot number journals of this workspace', $b, 'POST',
     $base.'/journals/'.$r1.'/receipt-number', null, 404);
+// File layouts (where receipts, supplier documents and NFS-e files go in Nextcloud): defaults, validation,
+// preview without writing, and a root folder the configuring user can create files in.
+$layouts = $base.'/file-layouts';
+$t->check('file layouts default to today\'s layout for every kind', $a, 'GET', $layouts, null, 200,
+    static fn(array $r): bool => array_column($r['layouts'] ?? [], 'kind') === ['receipt', 'supplier_document', 'nfse']
+        && ($r['layouts'][0]['isDefault'] ?? null) === true && ($r['layouts'][0]['rootFileId'] ?? false) === null
+        && ($r['layouts'][0]['template'] ?? null)
+            === '{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}_CP');
+$t->check('preview renders the example without writing', $a, 'POST', $layouts.'/receipt/preview', [], 200,
+    static fn(array $r): bool => ($r['segments'] ?? null)
+        === ['2026_Comprovantes de Pagamento', '11 - Novembro', '343 - Exemplo_202611_CP'] && ($r['example'] ?? null) === true);
+$t->check('preview with record values drops what is empty', $a, 'POST', $layouts.'/receipt/preview',
+    ['template' => '{contact}/{year}/{number:4} - {document_number?sem-numero}',
+        'values' => ['date' => '2026-03-02', 'number' => '7', 'contact' => 'A/B', 'document_number' => '']], 200,
+    static fn(array $r): bool => ($r['path'] ?? null) === 'A B/2026/0007 - sem-numero' && ($r['example'] ?? null) === false);
+foreach ([['{year}/../{number}', 'invalid_file_template'], ['{year}/{password}', 'unknown_file_placeholder'],
+    ['{year}/{contact_tax_id}', 'file_name_empty']] as [$bad, $code]) {
+    $t->check('a template is refused: '.$code, $a, 'PUT', $layouts.'/receipt', ['template' => $bad], 422,
+        static fn(array $r): bool => ($r['error'] ?? null) === $code);
+}
+$t->check('an unknown kind is refused', $a, 'PUT', $layouts.'/invoice', ['template' => '{number}'], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_file_kind');
+$t->check('another user cannot configure this workspace', $b, 'PUT', $layouts.'/receipt',
+    ['template' => '{number}'], 404);
+$rootFolder = \OC::$server->get(\OCP\Files\IRootFolder::class);
+$homeA = $rootFolder->getUserFolder($a);
+$folderName = 'lf-layout-'.$tag;
+$rootId = $homeA->newFolder($folderName)->getId();
+$t->check('save a template and a root folder the user owns', $a, 'PUT', $layouts.'/supplier_document',
+    ['template' => 'Fornecedores/{contact}/{year}/{yyyymmdd} - {document_number?sem-numero}', 'rootFileId' => $rootId], 200,
+    static fn(array $r): bool => ($r['layouts'][1]['isDefault'] ?? null) === false
+        && ($r['layouts'][1]['rootFileId'] ?? null) === $rootId && ($r['layouts'][1]['rootPath'] ?? null) === '/'.$folderName);
+$t->check('a template change keeps the root folder', $a, 'PUT', $layouts.'/supplier_document',
+    ['template' => '{year}/{number}'], 200,
+    static fn(array $r): bool => ($r['layouts'][1]['rootFileId'] ?? null) === $rootId
+        && ($r['layouts'][1]['template'] ?? null) === '{year}/{number}');
+$t->check('another user\'s folder cannot be the root', $a, 'PUT', $layouts.'/receipt',
+    ['template' => '{number}', 'rootFileId' => $rootFolder->getUserFolder($b)->newFolder('lf-layout-b-'.$tag)->getId()],
+    422, static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_file_root');
+$fileId = $homeA->newFile('lf-layout-file-'.$tag.'.txt', 'synthetic')->getId();
+$t->check('a file cannot be the root', $a, 'PUT', $layouts.'/receipt', ['template' => '{number}', 'rootFileId' => $fileId],
+    422, static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_file_root');
+
 $t->finish();
