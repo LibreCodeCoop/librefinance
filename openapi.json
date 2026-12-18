@@ -15188,6 +15188,28 @@
                     }
                 }
             },
+            "StoredFile": {
+                "type": "object",
+                "required": [
+                    "path",
+                    "evidence"
+                ],
+                "properties": {
+                    "path": {
+                        "type": "string"
+                    },
+                    "evidence": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Evidence"
+                            },
+                            {
+                                "$ref": "#/components/schemas/EvidenceRedacted"
+                            }
+                        ]
+                    }
+                }
+            },
             "SummaryBreakdown": {
                 "type": "object",
                 "required": [
@@ -28127,6 +28149,160 @@
                     },
                     "422": {
                         "description": "Invalid kind, template, values or date, or an empty file name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/files/{kind}": {
+            "post": {
+                "operationId": "file_store-store",
+                "summary": "Save an uploaded file in the layout of its kind and link it to its record",
+                "description": "Multipart form with the field `file`. The file is written as the caller, in the kind's root folder (the caller must be able to create files there), at the path the kind's template gives for the record; an existing file is never overwritten (a new one gets \" (2)\", \" (3)\"...). A receipt belongs to a posted journal with a receipt number (subject movement, journal:<id>); a supplier document to a purchase document (subject document, invoice:<id>).",
+                "tags": [
+                    "file_store"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "subjectType": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "movement (receipt) or document (supplier_document)"
+                                    },
+                                    "subjectId": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "journal:<id> or invoice:<id>"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Replaces the record's description in the file name (at most 120 characters)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "kind",
+                        "in": "path",
+                        "description": "receipt or supplier_document",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Saved and linked; path is relative to the caller's own files",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StoredFile"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.link denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or record not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "No root folder configured or usable by the caller, no receipt number yet, or no free file name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid kind, subject, description, empty or too large file",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -52973,6 +53149,10 @@
         {
             "name": "file_layout",
             "description": "Where a workspace writes receipts, supplier documents and NFS-e files in Nextcloud: per kind, a path template with placeholders and a root folder."
+        },
+        {
+            "name": "file_store",
+            "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
         },
         {
             "name": "fiscal_period",
