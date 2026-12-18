@@ -76,12 +76,13 @@ final class HistoricalCashPostingService {
 
     /**
      * One source cash transaction: the bank account receives (inflow) or pays (outflow) the amount; the
-     * counter leg is the effective account of the transaction's category.
+     * counter leg is the effective account of the transaction's category or, for a transaction without one,
+     * the counter account the source names (an active non-bank leaf, e.g. transfers in transit).
      *
      * @return array{journalId:?int,replayed:bool,reason:?string}
      */
     public function postTransaction(int $spaceId, string $key, string $date, string $memo, int $bankAccountId,
-        int $amountMinor, bool $inflow, ?int $categoryId): array {
+        int $amountMinor, bool $inflow, ?int $categoryId, ?int $counterAccountId = null): array {
         $existing = $this->existingJournal($spaceId, $key, $date,
             [$bankAccountId => $inflow ? $amountMinor : -$amountMinor], $categoryId);
         if ($existing !== null) {
@@ -90,14 +91,15 @@ final class HistoricalCashPostingService {
         if ($amountMinor <= 0 || $amountMinor > self::MAX_MINOR) {
             return self::unresolved('amount_invalid');
         }
-        if ($categoryId === null) {
+        if ($categoryId === null && $counterAccountId === null) {
             return self::unresolved('category_missing');
         }
         if ($this->periods->lockPeriodClosed($spaceId, $date)) {
             return self::unresolved('fiscal_period_closed');
         }
         try {
-            $counterId = $this->categories->resolveForHistoricalPosting($spaceId, $categoryId);
+            $counterId = $categoryId === null ? $counterAccountId
+                : $this->categories->resolveForHistoricalPosting($spaceId, $categoryId);
         } catch (DomainException $e) {
             if (!in_array($e->getMessage(), ['category_not_found', 'category_account_unresolved',
                 'category_account_incompatible', 'category_cycle', 'category_parent_not_found',

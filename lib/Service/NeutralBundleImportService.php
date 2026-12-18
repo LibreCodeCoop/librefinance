@@ -746,7 +746,9 @@ final class NeutralBundleImportService {
                 'type' => $v['direction'] === 'in' ? 'income' : 'expense', 'bookingDate' => $v['date'],
                 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']]
                 // Present only when the source names one, so category-less effects keep their exact shape.
-                + (isset($cashCategory[(string)$id]) ? ['categorySourceId' => $cashCategory[(string)$id]] : []);
+                + (isset($cashCategory[(string)$id]) ? ['categorySourceId' => $cashCategory[(string)$id]] : [])
+                + (($v['counter_account_code'] ?? null) !== null
+                    ? ['counterAccountCode' => (string)$v['counter_account_code']] : []);
         }
         foreach ($good['transfer_legs'] ?? [] as $id => $v) {
             if ($v['direction'] !== 'out') {
@@ -1338,18 +1340,23 @@ final class NeutralBundleImportService {
                 $account = $known[$row['accountSourceId']];
                 $categorySource = $row['categorySourceId'] ?? null;
                 $categoryId = $categorySource === null ? null : ($categories[$categorySource] ?? null);
+                // Without a category, the source may name the counter ledger account directly by code.
+                $counterCode = $categorySource === null ? ($row['counterAccountCode'] ?? null) : null;
+                $counterId = $counterCode === null ? null : $this->accountIdByCode($spaceId, (string)$counterCode);
                 $key = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION, $system,
                     $company, $sourceId);
                 $reason = $txId === null ? 'target_missing'
                     : ($categorySource !== null && $categoryId === null ? 'category_unmapped'
-                        : $this->movementMatchReason($spaceId, (int)$txId, $key));
+                        : ($counterCode !== null && $counterId === null ? 'counter_account_unmapped'
+                            : $this->movementMatchReason($spaceId, (int)$txId, $key)));
                 if ($reason !== null) {
                     $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $reason];
                     continue;
                 }
                 $r = $cash->postTransaction($spaceId, $key, (string)$row['bookingDate'],
                     HistoricalCashPostingService::memo((string)$row['description'], 'Movement ' . $sourceId),
-                    (int)$account['target_id'], (int)$row['amountMinor'], $row['type'] === 'income', $categoryId);
+                    (int)$account['target_id'], (int)$row['amountMinor'], $row['type'] === 'income', $categoryId,
+                    $counterId);
                 if ($r['reason'] !== null) {
                     $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $r['reason']];
                     continue;
@@ -1388,6 +1395,16 @@ final class NeutralBundleImportService {
             }
         }
         return $out;
+    }
+
+    /** Ledger account of a counter account code in this workspace (exact code), or null. */
+    private function accountIdByCode(int $spaceId, string $code): ?int {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('id')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('code', $q->createNamedParameter($code)));
+        $id = $q->executeQuery()->fetchOne();
+        return $id === false ? null : (int)$id;
     }
 
     /**
@@ -1515,7 +1532,7 @@ final class NeutralBundleImportService {
         }
         // The cash-basis category is not part of the native movement format (nor of its row hashes).
         $nativeMovements = array_map(static function (array $row): array {
-            unset($row['categorySourceId']);
+            unset($row['categorySourceId'], $row['counterAccountCode']);
             return $row;
         }, $movementRows);
         foreach ($this->effectBatches($nativeMovements, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',

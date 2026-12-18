@@ -10363,6 +10363,9 @@
                                         },
                                         "categorySourceId": {
                                             "type": "string"
+                                        },
+                                        "counterAccountCode": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14169,6 +14172,9 @@
                                         },
                                         "categorySourceId": {
                                             "type": "string"
+                                        },
+                                        "counterAccountCode": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14488,6 +14494,9 @@
                                         },
                                         "categorySourceId": {
                                             "type": "string"
+                                        },
+                                        "counterAccountCode": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14714,6 +14723,9 @@
                                             "type": "string"
                                         },
                                         "categorySourceId": {
+                                            "type": "string"
+                                        },
+                                        "counterAccountCode": {
                                             "type": "string"
                                         }
                                     }
