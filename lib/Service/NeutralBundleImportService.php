@@ -3421,13 +3421,14 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unresolved_reference', 'parent_category', 'invalid_parent');
         }
-        // Optional #RRGGBB color (the layout already rejects any other shape); absent -> default color.
+        // Optional #RRGGBB color; cosmetic, so another shape (possible only without a layout) is reported and
+        // left out (default color) instead of withholding the category.
         $color = null;
         if (array_key_exists('color', $o) && $o['color'] !== null) {
             if (is_string($o['color']) && preg_match('/^#[0-9A-Fa-f]{6}$/D', $o['color']) === 1) {
                 $color = strtoupper($o['color']);
             } else {
-                $bad('color');
+                $d('unmapped_field', 'color', 'invalid_color');
             }
         }
         if (!$ok) {
