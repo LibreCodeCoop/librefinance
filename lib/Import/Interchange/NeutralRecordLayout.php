@@ -31,7 +31,8 @@ final class NeutralRecordLayout {
     /** Transport bound; equals the runtime evidence service bound (EvidenceService::MAX_BYTES), asserted in unit tests. */
     public const MAX_ATTACHMENT_BYTES = 16777216;
     public const FIELD_LAYOUT = 'layout';
-    public const MAX_BILL_LINES = 20;
+    /** Technical ceiling against malformed or abusive payloads, not a business rule (equals InvoiceService::MAX_LINES). */
+    public const MAX_BILL_LINES = 1000;
     public const MAX_SOURCE_ID = 80;
     public const RELATIONSHIPS = ['attachments'];
     /** Read-only staged bank history layouts, kept out of resources() so its established order is unchanged. */

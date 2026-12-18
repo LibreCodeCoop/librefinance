@@ -1449,7 +1449,7 @@
     "Other tax" : "Outro imposto",
     "Invalid tax rate" : "Alíquota inválida",
     "Tax rate exceeds the 1000% limit" : "Alíquota acima do limite de 1000%",
-    "Maximum of 20 invoice lines" : "Máximo de 20 linhas por fatura",
+    "Maximum of 1000 invoice lines" : "Máximo de 1000 linhas por fatura",
     "Review line descriptions and quantities." : "Revise descrição e quantidade das linhas.",
     "Purchase invoice saved as draft, without bank movements." : "Fatura de compra salva como rascunho, sem movimentar o banco.",
     "Sales invoice saved as draft, without fiscal issuance." : "Fatura de venda salva como rascunho, sem emissão fiscal.",

@@ -1110,6 +1110,15 @@ $t->checkModule('issued invoice keeps exact totals and status', $a, $app, 'GET',
     static fn(array $v): bool => $v['invoice']['total_minor'] === 12000 && $v['invoice']['paid_minor'] === 12000
         && $v['invoice']['status'] === 'paid' && $v['invoice']['origin']['status'] === 'verified');
 $t->checkModule('invoice number uniqueness still enforced', $a, $app, 'POST', $base . '/invoices', $invoicePayload, 409);
+// Lines per document: only a technical ceiling (1000), no business limit.
+$manyLines = static fn(int $n): array => array_fill(0, $n, ['description' => 'Synthetic item', 'quantity' => 1,
+    'unitPriceMinor' => 100, 'taxRuleId' => null]);
+$t->checkModule('a document with 22 lines is accepted', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'MANY-' . bin2hex(random_bytes(4)), 'lines' => $manyLines(22)]), 201,
+    static fn(array $v): bool => count($v['lines'] ?? []) === 22 || (int)($v['id'] ?? 0) > 0);
+$t->checkModule('more lines than the technical ceiling are rejected', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'MAXL-' . bin2hex(random_bytes(4)), 'lines' => $manyLines(1001)]), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_lines');
 
 // HTTP draft correction and removal (real routes, controller mapping and server authorization).
 $journalCount = static fn(): int => count($t->check('count journals', $a, 'GET',

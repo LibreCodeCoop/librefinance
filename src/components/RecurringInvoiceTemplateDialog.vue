@@ -139,7 +139,7 @@ async function approve() {
             {{ t('librefinance', 'Remove line') }}
           </NcButton>
         </div>
-        <NcButton variant="secondary" :disabled="form.lines.length >= 20"
+        <NcButton variant="secondary" :disabled="form.lines.length >= 1000"
           @click="form.lines.push({ description: '', quantity: 1, price: '', taxRuleId: 0 })">
           {{ t('librefinance', 'Add line') }}
         </NcButton>

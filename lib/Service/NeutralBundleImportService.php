@@ -12,6 +12,7 @@ use JsonException;
 use OCA\LibreFinance\Domain\Banking\StatementClosingService;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
 use OCA\LibreFinance\Import\Interchange\NeutralRecordLayoutValidator;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -2802,7 +2803,7 @@ final class NeutralBundleImportService {
         if ($lines === []) {
             $ok = false;
             $d('incompatible_bill_layout', 'bill_lines', 'no_lines');
-        } elseif (count($lines) > 20) {
+        } elseif (count($lines) > NeutralRecordLayout::MAX_BILL_LINES) {
             $ok = false;
             $d('incompatible_bill_layout', 'bill_lines', 'too_many_lines');
         } else {
