@@ -92,7 +92,8 @@ pagamento (`POST .../invoices/{id}/cash-payments`, `.../obligations/{id}/cash-pa
 `.../obligations/{id}/existing-journal-payments` devolvem `receiptNumber`). O número pertence ao lançamento
 (journal), nunca é digitado nem editado e nunca é reaproveitado: um estorno mantém o número do lançamento
 original e a lacuna fica visível. A série é por espaço e, por padrão, recomeça a cada ano (o ano da data do
-lançamento).
+lançamento). Com o formato padrão `{seq}` o mesmo número aparece em anos diferentes, como na numeração em uso
+hoje: o comprovante é identificado pelo número junto com o ano da série (`period`), ou o formato inclui `{year}`.
 
 - `GET /spaces/1/receipt-numbers/settings` (`ledger.read`): `{"format":"{seq}","yearlyReset":true,"inUse":false}`.
 - `PUT /spaces/1/receipt-numbers/settings` (`workspace.configure`) com `format` e `yearlyReset`. O formato é

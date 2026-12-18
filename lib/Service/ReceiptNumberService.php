@@ -48,6 +48,7 @@ final class ReceiptNumberService {
         $uid = $this->uid();
         $this->db->beginTransaction();
         try {
+            $this->lockFormat($spaceId);
             $current = $this->format($spaceId);
             // The reset rule decides the series key; changing it after a number exists would restart or
             // merge series, so it is fixed once the first number is assigned. The text format is not.
@@ -56,6 +57,8 @@ final class ReceiptNumberService {
             }
             $values = ['format' => $format, 'yearly_reset' => $yearlyReset ? 1 : 0,
                 'updated_by' => $uid, 'updated_at' => time()];
+            // The row exists and is locked (lockFormat): payments wait for this change, and this change waits
+            // for payments in flight, so a number is never assigned under a reset rule being replaced.
             $q = $this->db->getQueryBuilder();
             $q->update('lf_receipt_formats')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
@@ -63,15 +66,7 @@ final class ReceiptNumberService {
                 $q->set($column, $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT
                     : IQueryBuilder::PARAM_STR));
             }
-            if ($q->executeStatement() === 0) {
-                $i = $this->db->getQueryBuilder();
-                $i->insert('lf_receipt_formats');
-                foreach (['space_id' => $spaceId] + $values as $column => $value) {
-                    $i->setValue($column, $i->createNamedParameter($value, is_int($value)
-                        ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR));
-                }
-                $i->executeStatement();
-            }
+            $q->executeStatement();
             $view = $this->settingsView($spaceId);
             $this->db->commit();
             return $view;
@@ -98,6 +93,7 @@ final class ReceiptNumberService {
                 return $existing;
             }
             $date = $this->postedJournalDate($spaceId, $journalId);
+            $this->lockFormat($spaceId);
             $format = $this->format($spaceId);
             $period = $format['yearlyReset'] ? substr($date, 0, 4) : self::NO_RESET;
             $this->ensureSeries($spaceId, $period);
@@ -143,6 +139,7 @@ final class ReceiptNumberService {
         $this->db->beginTransaction();
         try {
             $date = $this->postedJournalDate($spaceId, $journalId);
+            $this->lockFormat($spaceId);
             $format = $this->format($spaceId);
             $period = $format['yearlyReset'] ? substr($date, 0, 4) : self::NO_RESET;
             $existing = $this->byJournal($spaceId, $journalId);
@@ -164,8 +161,15 @@ final class ReceiptNumberService {
                 ->andWhere($q->expr()->eq('period', $q->createNamedParameter($period)))
                 ->andWhere($q->expr()->lte('next_seq', $q->createNamedParameter($seq, IQueryBuilder::PARAM_INT)));
             $q->executeStatement();
-            $view = $this->insertNumber($spaceId, $journalId, $period, $seq,
-                self::render($format['format'], $seq, $date), 'imported', $uid);
+            try {
+                $view = $this->insertNumber($spaceId, $journalId, $period, $seq,
+                    self::render($format['format'], $seq, $date), 'imported', $uid);
+            } catch (\OCP\DB\Exception $e) {
+                if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                    throw new DomainException('receipt_number_conflict');
+                }
+                throw $e;
+            }
             $this->db->commit();
             return $view;
         } catch (\Throwable $e) {
@@ -206,6 +210,8 @@ final class ReceiptNumberService {
             || preg_match_all('/\{seq(?::[0-9]+)?\}/', $format) !== 1) {
             throw new DomainException('invalid_receipt_format');
         }
+        // The longest number the series can produce must fit too, or a later payment would fail.
+        self::render($format, self::MAX_SEQ, '9999-12-31');
     }
 
     /** Render a number; $date is the journal date (YYYY-MM-DD). */
@@ -223,6 +229,20 @@ final class ReceiptNumberService {
             throw new DomainException('invalid_receipt_format');
         }
         return $out;
+    }
+
+    /**
+     * Make sure the workspace format row exists (default values) and lock it for this transaction: payments and
+     * configuration changes of one workspace are serialized on it.
+     */
+    private function lockFormat(int $spaceId): void {
+        $this->db->insertIgnoreConflict('lf_receipt_formats', ['space_id' => $spaceId,
+            'format' => self::DEFAULT_FORMAT, 'yearly_reset' => 1, 'updated_by' => '', 'updated_at' => 0]);
+        $q = $this->db->getQueryBuilder();
+        $q->update('lf_receipt_formats')
+            ->set('space_id', 'space_id')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
     }
 
     /** @return array{format:string,yearlyReset:bool,inUse:bool} */

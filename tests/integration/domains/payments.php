@@ -983,6 +983,9 @@ $t->check('a format needs exactly one {seq}', $a, 'PUT', $receiptBase,
 $t->check('a format cannot carry a path separator', $a, 'PUT', $receiptBase,
     ['format' => 'CP/{seq}', 'yearlyReset' => true], 422,
     static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_receipt_format');
+$t->check('a format whose longest number exceeds 64 characters is refused', $a, 'PUT', $receiptBase,
+    ['format' => str_repeat('A', 56).'{seq:12}', 'yearlyReset' => true], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_receipt_format');
 $t->check('another user cannot configure this workspace', $b, 'PUT', $receiptBase,
     ['format' => 'X{seq}', 'yearlyReset' => true], 404);
 $t->check('configure a prefixed, padded format with the year', $a, 'PUT', $receiptBase,
