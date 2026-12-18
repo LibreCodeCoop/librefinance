@@ -1112,7 +1112,7 @@ final class InvoiceService {
             ];
         }
         // Historical signed adjustments can temporarily exceed the final document bound.
-        // At most 20 independently bounded lines fit safely into a 64-bit accumulator.
+        // At most MAX_LINES (1000) independently bounded lines fit safely into a 64-bit accumulator.
         foreach($totals as $total){
             if(abs($total)>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
         }

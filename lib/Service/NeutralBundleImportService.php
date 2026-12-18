@@ -2913,7 +2913,7 @@ final class NeutralBundleImportService {
                 $withheldSum += $calc['withheldMinor'];
             }
             // The historical contract bounds the final totals, not each prefix.
-            // At most 20 individually bounded lines fit in a 64-bit accumulator.
+            // At most MAX_BILL_LINES (1000) individually bounded lines fit in a 64-bit accumulator.
             if ($ok && ($base < 0 || $expected <= 0)) {
                 $ok = false;
                 $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
