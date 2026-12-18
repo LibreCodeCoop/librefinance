@@ -244,6 +244,10 @@ final class NeutralRecordLayout {
                     'origin_id' => $origin, 'date' => $date(true),
                     'direction' => $enum(['in', 'out']),
                     'description' => $text(true, 255, 'no_control'),
+                    // Optional cash-basis counter ledger account (by code) for a source transaction whose
+                    // category is neither revenue nor expense (a one-sided transfer, a member advance): like
+                    // the category, it only decides the ledger posting, never whether the evidence is imported.
+                    'counter_account_code' => $text(false, 32, '/^[A-Z0-9._-]{1,32}$/D'),
                 ],
                 'money' => ['amount' => $amount(true, false, true)],
                 // Optional cash-basis category of the source transaction. It never decides whether the

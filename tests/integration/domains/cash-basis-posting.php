@@ -38,6 +38,8 @@ $revenue = (int)$t->check('create imported revenue account', $a, 'POST', $base .
     ['code' => 'AKA-RECEITAS', 'name' => 'Synthetic imported revenue', 'class' => 'revenue', 'isBank' => false], 201)['id'];
 $expense = (int)$t->check('create imported expense account', $a, 'POST', $base . '/accounts',
     ['code' => 'AKA-DESPESAS', 'name' => 'Synthetic imported expense', 'class' => 'expense', 'isBank' => false], 201)['id'];
+$transit = (int)$t->check('create transfers-in-transit account', $a, 'POST', $base . '/accounts',
+    ['code' => 'AKA-TRANSITO', 'name' => 'Synthetic transfers in transit', 'class' => 'asset', 'isBank' => false], 201)['id'];
 $session = Server::get(IUserSession::class);
 $users = Server::get(IUserManager::class);
 $previous = $session->getUser();
@@ -75,9 +77,11 @@ $record = static function (string $resource, string $rid, array $fields, array $
 $account = static fn(string $rid, string $code, bool $enabled, string $opening): array => $record('accounts', $rid,
     ['code' => $code, 'name' => 'Synthetic bank ' . $rid, 'account_kind' => 'bank', 'enabled' => $enabled,
         'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', $opening), $money('current_balance', '0')]);
-$movement = static fn(string $rid, string $direction, string $minor, string $bank, ?string $category): array =>
+$movement = static fn(string $rid, string $direction, string $minor, string $bank, ?string $category,
+    ?string $counter = null): array =>
     $record('movements', $rid, ['origin_id' => $rid, 'date' => '2026-03-0' . (strlen($rid) % 9 + 1),
-        'direction' => $direction, 'description' => 'Synthetic cash movement ' . $rid],
+        'direction' => $direction, 'description' => 'Synthetic cash movement ' . $rid]
+        + ($counter === null ? [] : ['counter_account_code' => $counter]),
         array_merge([$ref('accounts', $bank, 'account')], $category === null ? [] : [$ref('categories', $category, 'category')]),
         [$money('amount', $minor)]);
 $leg = static fn(string $rid, string $direction, string $bank, string $peer, string $minor): array =>
@@ -102,6 +106,9 @@ $records = [
         // A refund: an outflow on an income category debits the revenue account.
         $movement('mv4', 'out', '15', 'bank-a', 'inc-root'),
         $movement('mv5', 'in', '70', 'bank-a', null),
+        // No revenue/expense category: the source names the counter account (a one-sided transfer).
+        $movement('mv6', 'in', '30', 'bank-a', null, 'AKA-TRANSITO'),
+        $movement('mv7', 'in', '20', 'bank-a', null, 'AKA-MISSING'),
     ],
     'transfer_legs' => [$leg('t-out', 'out', 'bank-a', 't-in', '100'), $leg('t-in', 'in', 'bank-z', 't-out', '100')],
 ];
@@ -166,16 +173,18 @@ try {
     $m1 = $effects('movements');
     $t1 = $effects('transfer_legs');
     $ledger = $m1['result']['ledger'] ?? [];
+    $unresolvedBySource = array_column($ledger['unresolved'] ?? [], 'reason', 'sourceId');
+    ksort($unresolvedBySource);
     $t->record('each categorized movement posts one journal; the uncategorized one keeps its evidence',
-        $m1['result']['movements']['created'] === 5 && ($ledger['posted'] ?? null) === 4
+        $m1['result']['movements']['created'] === 7 && ($ledger['posted'] ?? null) === 5
         && ($ledger['replayed'] ?? null) === 0
-        && array_column($ledger['unresolved'] ?? [], 'reason', 'sourceId') === ['mv5' => 'category_missing']
+        && $unresolvedBySource === ['mv5' => 'category_missing', 'mv7' => 'counter_account_unmapped']
         && ($t1['result']['ledger']['posted'] ?? null) === 1 && ($t1['result']['ledger']['unresolved'] ?? null) === []
-        && $journals('hctx:') === 4 && $journals('hctr:') === 1, json_encode([$ledger, $t1['result']['ledger'] ?? null]));
+        && $journals('hctx:') === 5 && $journals('hctr:') === 1, json_encode([$ledger, $t1['result']['ledger'] ?? null]));
     $t->record('bank balances follow the source cash history, including the archived account',
-        $balance($bankA) === 1000 - 250 - 15 - 100 && $balance($bankZ) === -40 + 100
-        && $balance($revenue) === -1000 + 15 && $balance($expense) === 250 + 40,
-        json_encode([$balance($bankA), $balance($bankZ), $balance($revenue), $balance($expense)]));
+        $balance($bankA) === 1000 - 250 - 15 - 100 + 30 && $balance($bankZ) === -40 + 100
+        && $balance($revenue) === -1000 + 15 && $balance($expense) === 250 + 40 && $balance($transit) === -30,
+        json_encode([$balance($bankA), $balance($bankZ), $balance($revenue), $balance($expense), $balance($transit)]));
     $t->record('the archived bank account is never reactivated',
         !(bool)$scalar('SELECT active FROM *PREFIX*lf_accounts WHERE space_id = ? AND id = ?', [$space, $bankZ]), 'inactive');
     $t->record('each journal keeps the source category and date',
@@ -183,12 +192,13 @@ try {
             . 'SELECT matched_journal_id FROM *PREFIX*lfb_transactions WHERE space_id = ? AND id = ?)',
             [$space, $space, $target('transaction', 'mv1')]) === $target('category', 'inc-child'), 'category');
     $statuses = [];
-    foreach (['mv1', 'mv2', 'mv3', 'mv4', 'mv5'] as $mv) {
+    foreach (['mv1', 'mv2', 'mv3', 'mv4', 'mv5', 'mv6', 'mv7'] as $mv) {
         $statuses[$mv] = (string)$scalar('SELECT status FROM *PREFIX*lfb_transactions WHERE space_id = ? AND id = ?',
             [$space, $target('transaction', $mv)]);
     }
     $t->record('posted movements are matched to their journal; the uncategorized one stays pending',
-        $statuses === ['mv1' => 'matched', 'mv2' => 'matched', 'mv3' => 'matched', 'mv4' => 'matched', 'mv5' => 'pending'],
+        $statuses === ['mv1' => 'matched', 'mv2' => 'matched', 'mv3' => 'matched', 'mv4' => 'matched', 'mv5' => 'pending',
+            'mv6' => 'matched', 'mv7' => 'pending'],
         json_encode($statuses));
     $t->record('the transfer pair is bound to its imported journal',
         (string)$scalar('SELECT status FROM *PREFIX*lfb_transfers WHERE space_id = ? AND id = ?',
@@ -199,10 +209,10 @@ try {
     $m2 = $effects('movements');
     $t2 = $effects('transfer_legs');
     $t->record('an exact re-apply only replays: no new journal, same balances',
-        ($m2['result']['ledger']['replayed'] ?? null) === 4 && ($m2['result']['ledger']['posted'] ?? null) === 0
+        ($m2['result']['ledger']['replayed'] ?? null) === 5 && ($m2['result']['ledger']['posted'] ?? null) === 0
         && ($t2['result']['ledger']['replayed'] ?? 0) >= 1 && ($t2['result']['ledger']['posted'] ?? null) === 0
         && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $before
-        && $balance($bankA) === 635 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
+        && $balance($bankA) === 665 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
     // Opening balances: one journal per non-zero source opening, against an explicit equity account.
     $equity = (int)$t->check('create opening equity account', $a, 'POST', $base . '/accounts',
         ['code' => 'AKA-SALDOS', 'name' => 'Synthetic opening balances', 'class' => 'equity', 'isBank' => false], 201)['id'];
@@ -226,7 +236,7 @@ try {
     $t->record('the opening is posted once, on the first day of the account history, against equity',
         $opening['code'] === 200 && $opening['body'] === ['posted' => 1, 'replayed' => 0, 'zero' => 1, 'unresolved' => []]
         && $openingAgain['body'] === ['posted' => 0, 'replayed' => 1, 'zero' => 1, 'unresolved' => []]
-        && $balance($bankA) === 5000 + 635 && $balance($equity) === -5000 && $journals('hcop:') === 1
+        && $balance($bankA) === 5000 + 665 && $balance($equity) === -5000 && $journals('hcop:') === 1
         && (string)$scalar('SELECT effective_on FROM *PREFIX*lf_journals WHERE space_id = ? AND external_key LIKE ?',
             [$space, 'hcop:%']) === $firstOn,
         json_encode([$opening['body'] ?? null, $openingAgain['body'] ?? null, $balance($bankA)]));
@@ -238,7 +248,7 @@ try {
     $t->record('a changed opening replay is reported as journal_conflict and posts nothing',
         $conflict['code'] === 200 && $conflict['body']['posted'] === 0 && $conflict['body']['replayed'] === 0
         && array_column($conflict['body']['unresolved'], 'reason') === ['journal_conflict']
-        && $balance($bankA) === 5000 + 635 && $balance($equity2) === 0 && $journals('hcop:') === 1,
+        && $balance($bankA) === 5000 + 665 && $balance($equity2) === 0 && $journals('hcop:') === 1,
         json_encode([$conflict['body'] ?? null, $balance($equity2)]));
     $list = $t->request($a, 'GET', $base . '/bank-transfers');
     $t->record('imported pair is listed as imported and booked',
