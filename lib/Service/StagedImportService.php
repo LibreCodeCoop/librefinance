@@ -27,8 +27,11 @@ final class StagedImportService {
     private const MODULE = 'librefinance_import';
     private const PAGE = ['accounts' => 20, 'contacts' => 50, 'categories' => 1,
         'items' => 5, 'tax_rules' => 20, 'bills' => 1, 'invoices' => 1];
-    /** Bounded staged financial-effect pages: qualified movements and same-currency transfer legs. */
-    private const EFFECT_PAGE = ['movements' => 25, 'transfer_legs' => 20];
+    /**
+     * Bounded staged financial-effect pages: qualified movements, same-currency transfer legs and the
+     * read-only statement closings (reconciliation checkpoints) of the accounts.
+     */
+    private const EFFECT_PAGE = ['movements' => 25, 'transfer_legs' => 20, 'statement_closings' => 25];
     public const EFFECTS_FORMAT = 'librefinance.staged-effects.v1';
     private const GROUP_BYTES = 4194304;
     private const GROUP_ROWS = 250;
@@ -133,7 +136,8 @@ final class StagedImportService {
         $this->confirmedEffects($m, $mappingHash);
         return $this->presentEffects($m) + ['plan' => ['effectsHash' => $m['effectsHash'],
             'movements' => count($m['effects']['movements']), 'transfers' => count($m['effects']['transfers']),
-            'unresolved' => count($m['effects']['unresolved']), 'ready' => true]];
+            'unresolved' => count($m['effects']['unresolved']), 'ready' => true]
+            + (isset($m['effects']['closings']) ? ['closings' => count($m['effects']['closings'])] : [])];
     }
 
     /**
@@ -162,11 +166,13 @@ final class StagedImportService {
             $m['instanceId'], $m['mappingHash'], $m['effectsHash']);
         $result = $run['result'];
         $complete = $m['withheld'] === 0 && $result['movements']['unresolved'] === []
-            && $result['transfers']['unresolved'] === [] && $m['effects']['unresolved'] === [];
+            && $result['transfers']['unresolved'] === [] && $m['effects']['unresolved'] === []
+            && ($result['closings']['unresolved'] ?? []) === [];
         // `complete` keeps its meaning (all evidence of the page applied); the ledger outcome is separate.
         return $this->presentEffects($m) + ['result' => ['movements' => $result['movements'],
             'transfers' => $result['transfers'],
-            'ledger' => $result['ledger'] ?? ['posted' => 0, 'replayed' => 0, 'unresolved' => []]],
+            'ledger' => $result['ledger'] ?? ['posted' => 0, 'replayed' => 0, 'unresolved' => []]]
+            + (isset($result['closings']) ? ['closings' => $result['closings']] : []),
             'complete' => $complete];
     }
 
@@ -278,18 +284,21 @@ final class StagedImportService {
             throw new DomainException('invalid_import_plan_binding');
         }
         if (!hash_equals($m['mappingHash'], $mappingHash)) throw new DomainException('import_mapping_stale');
-        if ($m['effects']['movements'] === [] && $m['effects']['transfers'] === []) {
+        if ($m['effects']['movements'] === [] && $m['effects']['transfers'] === []
+            && ($m['effects']['closings'] ?? []) === []) {
             throw new DomainException('capture_page_no_mapping');
         }
     }
 
     private function presentEffects(array $m): array {
         $fx = $m['effects'];
-        $effects = ['movements' => $fx['movements'], 'transfers' => $fx['transfers'], 'unresolved' => $fx['unresolved']];
+        $effects = ['movements' => $fx['movements'], 'transfers' => $fx['transfers'], 'unresolved' => $fx['unresolved']]
+            + (isset($fx['closings']) ? ['closings' => $fx['closings']] : []);
         unset($m['effects'], $m['system'], $m['companyId'], $m['instanceId'], $m['effectsHash']);
         return ['format' => self::EFFECTS_FORMAT] + $m + ['effects' => $effects,
             'counts' => ['movements' => count($effects['movements']), 'transfers' => count($effects['transfers']),
-                'unresolved' => count($effects['unresolved'])],
+                'unresolved' => count($effects['unresolved'])]
+                + (isset($effects['closings']) ? ['closings' => count($effects['closings'])] : []),
             'sourceAttested' => false, 'writes' => false, 'applyAuthorized' => false];
     }
 

@@ -88,6 +88,17 @@ $leg = static fn(string $rid, string $direction, string $bank, string $peer, str
     $record('transfer_legs', $rid, ['origin_id' => $rid, 'date' => '2026-03-05', 'direction' => $direction,
         'description' => 'Synthetic cash transfer'], [$ref('accounts', $bank, 'account'),
         $ref('transfer_legs', $peer, 'counterpart')], [$money('amount', $minor)]);
+$closing = static function (string $rid, string $bank, ?string $from, string $through, string $minor,
+    bool $reconciled, ?string $deletedAt = null) use ($record, $ref, $money): array {
+    $r = $record('statement_closings', $rid, ['origin_id' => $rid, 'period_through' => $through,
+        'reconciled' => $reconciled] + ($from === null ? [] : ['period_from' => $from])
+        + ($deletedAt === null ? [] : ['source_deleted_at' => $deletedAt]),
+        [$ref('accounts', $bank, 'account')], [$money('closing', $minor)]);
+    if ($deletedAt !== null) {
+        $r['state'] = 'archived';
+    }
+    return $r;
+};
 $records = [
     'accounts' => [$account('bank-a', 'CASH-A', true, '5000'), $account('bank-z', 'CASH-Z', false, '0')],
     'categories' => [
@@ -111,6 +122,12 @@ $records = [
         $movement('mv7', 'in', '20', 'bank-a', null, 'AKA-MISSING'),
     ],
     'transfer_legs' => [$leg('t-out', 'out', 'bank-a', 't-in', '100'), $leg('t-in', 'in', 'bank-z', 't-out', '100')],
+    // Source reconciliation closings: read-only statement history of each account.
+    'statement_closings' => [
+        $closing('rc1', 'bank-a', '2026-03-01', '2026-03-31', '665', true),
+        $closing('rc2', 'bank-a', null, '2026-03-02', '7', true, '2026-04-01T10:00:00Z'),
+        $closing('rc3', 'bank-z', '2026-03-01', '2026-03-31', '60', false),
+    ],
 ];
 $id = null;
 try {
@@ -213,6 +230,49 @@ try {
         && ($t2['result']['ledger']['replayed'] ?? 0) >= 1 && ($t2['result']['ledger']['posted'] ?? null) === 0
         && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $before
         && $balance($bankA) === 665 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
+    // Statement closings: imported as read-only history (nothing posted), listed with the ledger balance.
+    $closings = static function () use ($apply, $space, &$id): array {
+        $sum = ['created' => 0, 'replayed' => 0, 'unresolved' => []];
+        $after = 0;
+        do {
+            $review = $apply->effectsReview($space, $id, 'statement_closings', $after);
+            if (($review['counts']['closings'] ?? 0) > 0) {
+                $plan = $apply->effectsPlan($space, $id, 'statement_closings', $after, $review['mappingHash']);
+                $r = $apply->effectsApply($space, $id, 'statement_closings', $after, $review['mappingHash'],
+                    $plan['plan']['effectsHash'], true)['result']['closings'] ?? [];
+                $sum['created'] += $r['created'] ?? 0;
+                $sum['replayed'] += $r['replayed'] ?? 0;
+                array_push($sum['unresolved'], ...($r['unresolved'] ?? []));
+            }
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+        return $sum;
+    };
+    $journalsBefore = (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]);
+    $c1 = $closings();
+    $c2 = $closings();
+    $t->record('statement closings are imported once, replay exactly and post nothing',
+        $c1 === ['created' => 3, 'replayed' => 0, 'unresolved' => []]
+        && $c2 === ['created' => 0, 'replayed' => 3, 'unresolved' => []]
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $journalsBefore
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lfb_statement_closings WHERE space_id = ?', [$space]) === 3,
+        json_encode([$c1, $c2]));
+    $listA = $t->request($a, 'GET', $base . '/bank-accounts/' . $bankA . '/statement-closings');
+    $listZ = $t->request($a, 'GET', $base . '/bank-accounts/' . $bankZ . '/statement-closings');
+    $shape = static fn(array $rows): array => array_map(static fn(array $r): array => [$r['periodFrom'],
+        $r['periodThrough'], $r['closingMinor'], $r['ledgerMinor'], $r['differenceMinor'], $r['status'],
+        $r['reconciled'], $r['archived']], $rows);
+    $t->record('closings are listed oldest first with the ledger balance on each closing date',
+        $listA['code'] === 200 && $listA['body']['currency'] === 'BRL' && $listA['body']['truncated'] === false
+        && $shape($listA['body']['closings']) === [
+            [null, '2026-03-02', 7, 0, -7, 'difference', true, true],
+            ['2026-03-01', '2026-03-31', 665, 665, 0, 'matched', true, false]]
+        && $listZ['code'] === 200 && $shape($listZ['body']['closings']) === [
+            ['2026-03-01', '2026-03-31', 60, 60, 0, 'matched', false, false]],
+        json_encode([$listA, $listZ]));
+    $missing = $t->request($a, 'GET', $base . '/bank-accounts/' . $revenue . '/statement-closings');
+    $t->record('a non-bank account has no statement closings', $missing['code'] === 404
+        && $missing['body'] === ['error' => 'bank_account_not_found'], json_encode($missing));
     // Opening balances: one journal per non-zero source opening, against an explicit equity account.
     $equity = (int)$t->check('create opening equity account', $a, 'POST', $base . '/accounts',
         ['code' => 'AKA-SALDOS', 'name' => 'Synthetic opening balances', 'class' => 'equity', 'isBank' => false], 201)['id'];

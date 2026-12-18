@@ -34,6 +34,8 @@ final class NeutralRecordLayout {
     public const MAX_BILL_LINES = 20;
     public const MAX_SOURCE_ID = 80;
     public const RELATIONSHIPS = ['attachments'];
+    /** Read-only staged bank history layouts, kept out of resources() so its established order is unchanged. */
+    public const HISTORY_EVIDENCE = ['statement_closings'];
     public const HISTORICAL_PAYMENT_LAYOUT = 'librefinance.neutral.historical_payment.v1';
 
     /**
@@ -372,6 +374,21 @@ final class NeutralRecordLayout {
                 'money' => [],
                 'references' => ['subject' => $ref(['bills', 'invoices'], 'reference', 1, 1)],
             ],
+            // Source bank reconciliation closing (a statement checkpoint): the period it covers, its closing
+            // balance and whether the source marked it reconciled. Read-only history of the account: it posts and
+            // matches nothing (every imported movement is matched to its own journal). A closing deleted at the
+            // source is archived history and carries source_deleted_at.
+            'statement_closings' => [
+                'id' => 'librefinance.neutral.statement_closing.v1', 'kind' => 'bank_evidence',
+                'destination' => 'StatementClosingService::importHistorical', 'states' => ['active', 'archived'],
+                'fields' => [
+                    'origin_id' => $origin, 'period_from' => $date(false), 'period_through' => $date(true),
+                    'reconciled' => ['type' => 'bool', 'required' => true],
+                    'source_deleted_at' => $text(false, 20, '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D'),
+                ],
+                'money' => ['closing' => $amount(true, true)],
+                'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
+            ],
         ];
     }
 
@@ -386,12 +403,12 @@ final class NeutralRecordLayout {
     /** @return list<string> Core layouts; the optional custom-field layouts are in CUSTOM_FIELD_RESOURCES. */
     public static function resources(): array {
         return array_values(array_diff(array_keys(self::all()),
-            self::CUSTOM_FIELD_RESOURCES, self::RELATIONSHIPS));
+            self::CUSTOM_FIELD_RESOURCES, self::RELATIONSHIPS, self::HISTORY_EVIDENCE));
     }
 
     /** @return list<string> Every record layout, core first, then the optional custom-field layouts (relationships excluded). */
     public static function allResources(): array {
-        return array_values(array_diff(array_keys(self::all()), self::RELATIONSHIPS));
+        return array_values(array_diff(array_keys(self::all()), self::RELATIONSHIPS, self::HISTORY_EVIDENCE));
     }
 
     /**

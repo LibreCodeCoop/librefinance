@@ -2426,6 +2426,14 @@ OC.L10N.register(
     "Choose the equity account" : "Escolha a conta de patrimônio líquido",
     "I confirm posting the source opening balances of this company against the chosen equity account." : "Confirmo contabilizar os saldos iniciais de origem desta empresa contra a conta de patrimônio líquido escolhida.",
     "Post opening balances" : "Contabilizar saldos iniciais",
-    "Opening balances: {posted} posted, {replayed} already posted, {zero} accounts with a zero opening, {unresolved} not posted." : "Saldos iniciais: {posted} contabilizados, {replayed} já contabilizados, {zero} contas com saldo inicial zero, {unresolved} não contabilizados."
+    "Opening balances: {posted} posted, {replayed} already posted, {zero} accounts with a zero opening, {unresolved} not posted." : "Saldos iniciais: {posted} contabilizados, {replayed} já contabilizados, {zero} contas com saldo inicial zero, {unresolved} não contabilizados.",
+    "Imported reconciliation history" : "Histórico de conciliações importado",
+    "Closings recorded by the source system, compared with the ledger balance on each closing date. Read-only: nothing is posted or matched." : "Fechamentos registrados pelo sistema de origem, comparados com o saldo contábil em cada data de fechamento. Somente leitura: nada é lançado nem conciliado.",
+    "Period" : "Período",
+    "Difference" : "Diferença",
+    "Matches the ledger" : "Confere com a contabilidade",
+    "Differs from the ledger" : "Diverge da contabilidade",
+    "Not reconciled at the source" : "Não conciliado na origem",
+    "Only the first 500 closings are shown." : "Apenas os primeiros 500 fechamentos são exibidos."
 },
 "nplurals=2; plural=(n > 1);");

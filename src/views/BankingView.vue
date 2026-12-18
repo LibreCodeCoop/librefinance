@@ -28,7 +28,7 @@ import ReconciliationSuggestions from '../components/ReconciliationSuggestions.v
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
-  listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
+  listBankConnections, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
 import { parseContextMoney } from '../money.js'
@@ -518,6 +518,27 @@ watch(chosenAccount, id => {
     bankContext.value = Number(id)
   }
 })
+// Imported reconciliation history (source statement closings) of the chosen account: read-only.
+const closings=ref(null)
+let closingsRequest=0
+const loadClosings=async id=>{
+  const request=++closingsRequest
+  closings.value=null
+  if (!(Number(id)>0) || !Number(activeId.value)) return
+  try {
+    const result=await loadStatementClosings(activeId.value, Number(id))
+    if (request===closingsRequest) closings.value=result
+  } catch {
+    // Optional read-only history: without it (module, permission or no import) nothing is shown.
+  }
+}
+watch([chosenAccount, activeId], ([id])=>loadClosings(id), { immediate: true })
+const closingMoney=value=>value===null||value===undefined
+  ? t('librefinance', 'Unknown')
+  : formatGeneralLedgerAmount(String(value), closings.value.currency, closings.value.currencyPrecision)
+const closingStatus=row=>row.status==='matched'
+  ? t('librefinance', 'Matches the ledger')
+  : (row.status==='difference' ? t('librefinance', 'Differs from the ledger') : t('librefinance', 'Unknown'))
 watch([chosenAccount,filter,period],()=>{
   rows.value=[]
   next.value=null
@@ -1124,6 +1145,40 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             </ul>
           </details>
         </div>
+      </section>
+      <section v-if="Number(chosenAccount)>0 && closings && closings.closings.length" id="lf-bank-closings"
+        class="lf-finance-explanation" :aria-label="t('librefinance', 'Imported reconciliation history')">
+        <h3>{{ t('librefinance', 'Imported reconciliation history') }}</h3>
+        <p class="lf-muted">{{ t('librefinance', 'Closings recorded by the source system, compared with the ledger balance on each closing date. Read-only: nothing is posted or matched.') }}</p>
+        <table class="lf-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('librefinance', 'Period') }}</th>
+              <th scope="col">{{ t('librefinance', 'Closing balance') }}</th>
+              <th scope="col">{{ t('librefinance', 'Ledger balance') }}</th>
+              <th scope="col">{{ t('librefinance', 'Difference') }}</th>
+              <th scope="col">{{ t('librefinance', 'Status') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in closings.closings" :key="row.id" :data-status="row.status" :class="{ 'lf-muted': row.archived }">
+              <td>
+                <time v-if="row.periodFrom" :datetime="row.periodFrom">{{ formatLedgerDate(row.periodFrom) }}</time>
+                <span v-if="row.periodFrom"> – </span>
+                <time :datetime="row.periodThrough">{{ formatLedgerDate(row.periodThrough) }}</time>
+              </td>
+              <td>{{ closingMoney(row.closingMinor) }}</td>
+              <td>{{ closingMoney(row.ledgerMinor) }}</td>
+              <td>{{ closingMoney(row.differenceMinor) }}</td>
+              <td>
+                {{ closingStatus(row) }}
+                <span v-if="!row.reconciled"> · {{ t('librefinance', 'Not reconciled at the source') }}</span>
+                <span v-if="row.archived"> · {{ t('librefinance', 'Archived') }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="closings.truncated" class="lf-muted">{{ t('librefinance', 'Only the first 500 closings are shown.') }}</p>
       </section>
       <p v-if="period.from || period.through" class="lf-muted">
         <span v-if="period.from">{{ t('librefinance', 'From') }}: <time :datetime="period.from">{{ formatLedgerDate(period.from) }}</time></span>

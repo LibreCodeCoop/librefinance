@@ -437,7 +437,8 @@ $t->record('the failure status keeps no provider text',
 // maps to a stable HTTP status and the same window then succeeds once the provider recovers.
 $controller = new \OCA\LibreFinance\Controller\BankingController('librefinance',
     \OC::$server->get(\OCP\IRequest::class), \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class),
-    $conns, $registry, \OC::$server->get(\OCA\LibreFinance\PublicAPI\BankTransferApi::class), $svc, $sync);
+    $conns, $registry, \OC::$server->get(\OCA\LibreFinance\PublicAPI\BankTransferApi::class), $svc, $sync,
+    \OC::$server->get(\OCA\LibreFinance\Domain\Banking\StatementClosingService::class));
 $providerStatus = ['sync_rate_limited' => 429, 'sync_access_rejected' => 422, 'sync_provider_unavailable' => 503,
     'sync_binding_mismatch' => 422, 'sync_review_required' => 422, 'sync_reader_unavailable' => 503];
 $firstRecovery = true;

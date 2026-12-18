@@ -168,7 +168,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 67) // includes opening balances of imported source accounts (cash basis), native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 68) // includes statement closings of a bank account, opening balances of imported source accounts (cash basis), native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -241,6 +241,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.banking.releasematch': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'status', 'releasedJournalId', 'claimId'],
       [['spaceId', true], ['transactionId', true]], [['reason', false], ['expectedJournalId', false]]],
+    // Imported statement closings: read-only history with the ledger balance at each period end.
+    'librefinance.banking.statementclosings': ['200', ['401', '403', '404', '422'],
+      ['accountId', 'currency', 'currencyPrecision', 'closings', 'truncated'],
+      [['spaceId', true], ['accountId', true]], null],
     'librefinance.banking.statementbalance': ['200', ['401', '403', '404', '422'],
       ['accountId', 'cutoff', 'status', 'statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor',
         'pending', 'certified', 'readOnly'],
