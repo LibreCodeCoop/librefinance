@@ -915,7 +915,7 @@ final class ImportService {
                         ? $accounts[$row['accountCode']]['id'] : null;
                     $target = $this->finance->importCategory($spaceId, self::MODULE,
                         $row['code'], $row['name'], $row['kind'], $parentId, $accountId,
-                        ($row['active'] ?? true) !== false);
+                        ($row['active'] ?? true) !== false, $row['color'] ?? null);
                     $mapCategories[$sourceId] = (int)$target['id'];
                     $this->record($spaceId, $batch, 'category', $row, (int)$target['id']);
                     unset($pending[$sourceId]);
@@ -1131,7 +1131,7 @@ final class ImportService {
                         ? $accounts[$row['accountCode']]['id'] : null;
                     $target = $this->finance->importCategory($spaceId, self::MODULE,
                         $row['code'], $row['name'], $row['kind'], $parentId, $accountId,
-                        ($row['active'] ?? true) !== false);
+                        ($row['active'] ?? true) !== false, $row['color'] ?? null);
                     $id = (int)$target['id'];
                     $categoryIds[$sourceId] = $id;
                 }
@@ -1937,8 +1937,10 @@ final class ImportService {
         foreach ($categories as $row) {
             if (!is_array($row) || array_is_list($row)
                 || !self::onlyKeys($row, ['sourceId', 'code', 'name', 'kind',
-                    'parentSourceId', 'accountCode', 'active'])
+                    'parentSourceId', 'accountCode', 'active', 'color'])
                 || (array_key_exists('active', $row) && $row['active'] !== false)
+                || (array_key_exists('color', $row)
+                    && (!is_string($row['color']) || !preg_match('/^#[0-9A-Fa-f]{6}$/D', $row['color'])))
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !is_string($row['code'] ?? null)
                 || !is_string($row['name'] ?? null)
@@ -1973,6 +1975,8 @@ final class ImportService {
                 'sourceId' => $sourceId, 'code' => $code, 'name' => $name,
                 'kind' => $row['kind'], 'parentSourceId' => $parent,
                 'accountCode' => $accountCode,
+                // Present only when carried, so batches without colors keep their replay hash.
+                ...(array_key_exists('color', $row) ? ['color' => strtoupper($row['color'])] : []),
                 // Present only when archived at the source, so other batches keep their replay hash.
                 ...(($row['active'] ?? true) === false ? ['active' => false] : []),
             ];
