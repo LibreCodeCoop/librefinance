@@ -789,7 +789,7 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | --- | --- | --- | --- |
 | accounts | `librefinance.neutral.account.v1` | `accounts[]` | `code`, `name`, `account_kind` bank/cash, `enabled` (required boolean), `balance_as_of` date; money `opening_balance`, `current_balance` (signed); optional `bank_name`, `number` |
 | contacts | `librefinance.neutral.contact.v1` | `contacts[]` | `name`, `contact_kind` customer/vendor/both; optional `email`, `tax_id`, `contact_person`, `phone`, `website`, `billing_*`, `shipping_*` (line1, line2, city, region, postal_code, country) |
-| categories | `librefinance.neutral.category.v1` | `categories[]` | `code`, `name`, `category_kind` income/expense; optional `account_code`, one `parent_category` reference |
+| categories | `librefinance.neutral.category.v1` | `categories[]` | `code`, `name`, `category_kind` income/expense; optional `account_code`, optional `color` (`#RRGGBB`, default `#64748B`), one `parent_category` reference |
 | items | `librefinance.neutral.item.v1` | `items[]` | `sku`, `name`, `item_kind` product/service, `enabled` (required boolean); money `unit_price`; optional `sale_price`, `purchase_price`, `description`, `unit_code`, `unit_label` |
 | tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
 | bills | `librefinance.neutral.bill.v1` | `bills[]` | `number`, `issue_on`, `due_on` (calendar dates), `status`, `country`; money `total`, `subtotal`, `tax`, `paid`; exactly one `supplier` reference to contacts; at least one and at most 20 lines |
@@ -979,7 +979,7 @@ record and is returned as its own diagnostic. Absent money is never zero.
 | Resource | Required `fields.observed` | Money roles | References |
 | --- | --- | --- | --- |
 | contacts | `name`, `kind` (customer, vendor, both); optional `email`, `tax_id`, `contact_person`, `phone`, `website`, `billing_*`, `shipping_*` | none | none |
-| categories | `code`, `name`, `kind` (income, expense); optional `account_code` | none | optional `reference` role `parent_category` (resource categories) |
+| categories | `code`, `name`, `kind` (income, expense); optional `account_code`, `color` (`#RRGGBB`) | none | optional `reference` role `parent_category` (resource categories) |
 | accounts (layout records carry `enabled` as a required explicit boolean `fields.enabled`; an explicit `false` is valid and preserved, and an absent value is withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
 | items (layout records carry `enabled` the same way: required explicit boolean `fields.enabled`, `false` valid and preserved, absence withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
 | bills | `number`, `issue_on`, `due_on` (YYYY-MM-DD), `status`, `country`; optional `region`, `reference` | `total`; optional `subtotal`, `tax`, `paid` | `reference` role `contact` (resource contacts) = supplier |
