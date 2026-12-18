@@ -87,13 +87,15 @@ final class ReceiptNumberService {
         $uid = $this->uid();
         $this->db->beginTransaction();
         try {
+            // Every assignment of the workspace waits on the format row first, so the journal check below sees
+            // a number another request committed meanwhile (and reads no snapshot taken before the lock).
+            $this->lockFormat($spaceId);
             $existing = $this->byJournal($spaceId, $journalId);
             if ($existing !== null) {
                 $this->db->commit();
                 return $existing;
             }
             $date = $this->postedJournalDate($spaceId, $journalId);
-            $this->lockFormat($spaceId);
             $format = $this->format($spaceId);
             $period = $format['yearlyReset'] ? substr($date, 0, 4) : self::NO_RESET;
             $this->ensureSeries($spaceId, $period);
@@ -138,8 +140,9 @@ final class ReceiptNumberService {
         $uid = $this->uid();
         $this->db->beginTransaction();
         try {
-            $date = $this->postedJournalDate($spaceId, $journalId);
+            // Serialized with every other assignment of the workspace before any read (see assignNext()).
             $this->lockFormat($spaceId);
+            $date = $this->postedJournalDate($spaceId, $journalId);
             $format = $this->format($spaceId);
             $period = $format['yearlyReset'] ? substr($date, 0, 4) : self::NO_RESET;
             $existing = $this->byJournal($spaceId, $journalId);
