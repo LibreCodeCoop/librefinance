@@ -1056,8 +1056,10 @@ $t->check('another user cannot configure this workspace', $b, 'PUT', $layouts.'/
     ['template' => '{number}'], 404);
 $rootFolder = \OC::$server->get(\OCP\Files\IRootFolder::class);
 $homeA = $rootFolder->getUserFolder($a);
-$folderName = 'lf-layout-'.$tag;
-$rootId = $homeA->newFolder($folderName)->getId();
+$folderName = 'lf-evidence-dir-'.substr($tag, 0, 8);
+// Created through WebDAV, so the web server owns it and later uploads can write inside it.
+$t->record('create the synthetic root folder', $t->davMkcol($a, $folderName) === 201, 'MKCOL');
+$rootId = $t->davFileIdAt($a, $folderName);
 $t->check('save a template and a root folder the user owns', $a, 'PUT', $layouts.'/supplier_document',
     ['template' => 'Fornecedores/{contact}/{year}/{yyyymmdd} - {document_number?sem-numero}', 'rootFileId' => $rootId], 200,
     static fn(array $r): bool => ($r['layouts'][1]['isDefault'] ?? null) === false
@@ -1072,5 +1074,70 @@ $t->check('another user\'s folder cannot be the root', $a, 'PUT', $layouts.'/rec
 $fileId = $homeA->newFile('lf-layout-file-'.$tag.'.txt', 'synthetic')->getId();
 $t->check('a file cannot be the root', $a, 'PUT', $layouts.'/receipt', ['template' => '{number}', 'rootFileId' => $fileId],
     422, static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_file_root');
+// Uploads: a file is written as the uploader where the kind's layout says, linked to its record, and never
+// overwrites another file.
+$upload = static function (string $user, string $kind, array $fields, ?string $name, string $bytes) use ($t, $base): array {
+    $boundary = 'lf'.bin2hex(random_bytes(8));
+    $body = '';
+    foreach ($fields as $field => $value) {
+        $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"\r\n\r\n$value\r\n";
+    }
+    if ($name !== null) {
+        $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\n"
+            ."Content-Type: application/octet-stream\r\n\r\n$bytes\r\n";
+    }
+    $body .= "--$boundary--\r\n";
+    return $t->requestWithContentType($user, 'POST', $base.'/files/'.$kind, $body, 'multipart/form-data; boundary='.$boundary);
+};
+$receiptSubject = ['subjectType' => 'movement', 'subjectId' => 'journal:'.$r1];
+$r = $upload($a, 'receipt', $receiptSubject, 'scan.PDF', 'synthetic receipt');
+$t->record('a receipt needs a configured root folder', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'file_root_not_configured', 'HTTP '.$r['code'], $r['body']);
+$t->check('configure the receipt root folder', $a, 'PUT', $layouts.'/receipt',
+    ['template' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}_CP',
+        'rootFileId' => $rootId], 200);
+$expected = '/'.$folderName.'/2025_Comprovantes de Pagamento/03 - Março/CP-2025-0001 - Synthetic receipt one_202503_CP';
+$r = $upload($a, 'receipt', $receiptSubject, 'scan.PDF', 'synthetic receipt');
+$t->record('a receipt is saved at its layout path and linked to its journal', $r['code'] === 201
+    && ($r['body']['path'] ?? null) === $expected.'.pdf'
+    && ($r['body']['evidence']['subjectId'] ?? null) === 'journal:'.$r1
+    && $homeA->get(ltrim($expected.'.pdf', '/'))->getContent() === 'synthetic receipt', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'receipt', $receiptSubject, 'scan.pdf', 'another synthetic receipt');
+$t->record('a second file never overwrites the first', $r['code'] === 201
+    && ($r['body']['path'] ?? null) === $expected.' (2).pdf'
+    && $homeA->get(ltrim($expected.'.pdf', '/'))->getContent() === 'synthetic receipt', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'receipt', $receiptSubject + ['description' => 'Conta de luz'], 'scan', 'synthetic');
+$t->record('the uploader may name the file without an extension', $r['code'] === 201
+    && ($r['body']['path'] ?? null) === '/'.$folderName.'/2025_Comprovantes de Pagamento/03 - Março/CP-2025-0001 - Conta de luz_202503_CP',
+    'HTTP '.$r['code'], $r['body']);
+$unnumbered = $receiptJournal('2025-06-01', 'four');
+$r = $upload($a, 'receipt', ['subjectType' => 'movement', 'subjectId' => 'journal:'.$unnumbered], 'a.pdf', 'x');
+$t->record('a journal without a receipt number gets no receipt file', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'receipt_number_missing', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'receipt', ['subjectType' => 'movement', 'subjectId' => 'journal:999999999'], 'a.pdf', 'x');
+$t->record('a missing journal gets no file', $r['code'] === 404
+    && ($r['body']['error'] ?? null) === 'file_subject_not_found', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($b, 'receipt', $receiptSubject, 'a.pdf', 'x');
+$t->record('another user cannot upload to this workspace', $r['code'] === 404, 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'receipt', $receiptSubject, null, '');
+$t->record('an upload without a file is refused', $r['code'] === 422
+    && ($r['body']['error'] ?? null) === 'file_required', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'receipt', $receiptSubject, 'a.pdf', '');
+$t->record('an empty file is refused', $r['code'] === 422
+    && ($r['body']['error'] ?? null) === 'file_empty', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'nfse', $receiptSubject, 'a.pdf', 'x');
+$t->record('NFS-e files are not uploaded here', $r['code'] === 422
+    && ($r['body']['error'] ?? null) === 'invalid_file_kind', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'supplier_document', ['subjectType' => 'document', 'subjectId' => 'invoice:'.$billId], 'nota.xml', '<nota/>');
+$t->record('a supplier document is saved under its own layout', $r['code'] === 201
+    && str_starts_with((string)($r['body']['path'] ?? ''), '/'.$folderName.'/'.substr($date, 0, 4).'/')
+    && str_ends_with((string)($r['body']['path'] ?? ''), '.xml')
+    && ($r['body']['evidence']['subjectId'] ?? null) === 'invoice:'.$billId, 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'supplier_document', ['subjectType' => 'document', 'subjectId' => 'invoice:'.$invoiceId], 'nota.xml', '<nota/>');
+$t->record('a sales document is not a supplier document', $r['code'] === 404
+    && ($r['body']['error'] ?? null) === 'file_subject_not_found', 'HTTP '.$r['code'], $r['body']);
+$r = $upload($a, 'supplier_document', $receiptSubject, 'nota.xml', '<nota/>');
+$t->record('a supplier document needs a document subject', $r['code'] === 422
+    && ($r['body']['error'] ?? null) === 'invalid_file_subject', 'HTTP '.$r['code'], $r['body']);
 
 $t->finish();
