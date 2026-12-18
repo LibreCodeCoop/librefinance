@@ -1063,9 +1063,9 @@ $t->check('save a template and a root folder the user owns', $a, 'PUT', $layouts
     static fn(array $r): bool => ($r['layouts'][1]['isDefault'] ?? null) === false
         && ($r['layouts'][1]['rootFileId'] ?? null) === $rootId && ($r['layouts'][1]['rootPath'] ?? null) === '/'.$folderName);
 $t->check('a template change keeps the root folder', $a, 'PUT', $layouts.'/supplier_document',
-    ['template' => '{year}/{number}'], 200,
+    ['template' => '{year}/{yyyymmdd} - {number}'], 200,
     static fn(array $r): bool => ($r['layouts'][1]['rootFileId'] ?? null) === $rootId
-        && ($r['layouts'][1]['template'] ?? null) === '{year}/{number}');
+        && ($r['layouts'][1]['template'] ?? null) === '{year}/{yyyymmdd} - {number}');
 $t->check('another user\'s folder cannot be the root', $a, 'PUT', $layouts.'/receipt',
     ['template' => '{number}', 'rootFileId' => $rootFolder->getUserFolder($b)->newFolder('lf-layout-b-'.$tag)->getId()],
     422, static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_file_root');
