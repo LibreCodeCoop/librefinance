@@ -3257,6 +3257,21 @@ namespace OCA\LibreFinance;
  *     journalId: int,
  *     id: int,
  *     sourceId: int,
+ *     receiptNumber: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceReceiptNumberSettings = array{
+ *     format: string,
+ *     yearlyReset: bool,
+ *     inUse: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceReceiptNumber = array{
+ *     journalId: int,
+ *     number: string,
+ *     seq: int,
+ *     period: string,
+ *     origin: string,
  * }
  *
  * @psalm-type LibreFinanceAiCapabilities = array{

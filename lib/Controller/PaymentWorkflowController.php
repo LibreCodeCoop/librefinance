@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Controller;
 
 use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\PaymentWorkflowService;
+use OCA\LibreFinance\Service\ReceiptNumberService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -19,10 +20,13 @@ use OCP\IRequest;
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentRecorded from ResponseDefinitions
+ * @psalm-import-type LibreFinanceReceiptNumberSettings from ResponseDefinitions
+ * @psalm-import-type LibreFinanceReceiptNumber from ResponseDefinitions
  */
 final class PaymentWorkflowController extends ApiController {
     public function __construct(string $appName, IRequest $request,
-        private PaymentWorkflowService $payments) {
+        private PaymentWorkflowService $payments,
+        private ReceiptNumberService $receipts) {
         parent::__construct($appName, $request);
     }
 
@@ -113,5 +117,100 @@ final class PaymentWorkflowController extends ApiController {
         int $counterAccountId, int $amountMinor, string $paidOn, string $operationKey): JSONResponse {
         return $this->respond(fn() => $this->payments->forObligation($spaceId, $obligationId,
             $bankAccountId, $counterAccountId, $amountMinor, $paidOn, $operationKey), 201);
+    }
+
+    /**
+     * Read the payment receipt number format of a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceReceiptNumberSettings, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Format, yearly reset and whether a number was already assigned
+     * 401: Authentication required
+     * 403: Capability ledger.read denied
+     * 404: Workspace not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/receipt-numbers/settings')]
+    public function receiptSettings(int $spaceId): JSONResponse {
+        return $this->respond(fn() => $this->receipts->settings($spaceId));
+    }
+
+    /**
+     * Configure the payment receipt number format of a workspace
+     *
+     * The format is literal text (letters, digits, space . _ # -) with exactly one {seq} or {seq:N}
+     * (zero padded to N digits, 1 to 12) and optionally {year} or {yy} of the payment date. A new format
+     * applies to numbers assigned afterwards only. The yearly reset can change only before the first
+     * number is assigned.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $format Number format, at most 64 characters
+     * @param bool $yearlyReset Restart the series every year
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceReceiptNumberSettings, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Saved settings
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace not found
+     * 409: Yearly reset changed after a number was assigned
+     * 422: Invalid format
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/receipt-numbers/settings')]
+    public function configureReceipts(int $spaceId, string $format, bool $yearlyReset = true): JSONResponse {
+        return $this->respond(fn() => $this->receipts->configure($spaceId, $format, $yearlyReset));
+    }
+
+    /**
+     * Assign the next receipt number to a posted journal
+     *
+     * Idempotent: a journal that already has a number returns it. Payments recorded through the cash
+     * payment routes get their number automatically.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $journalId Posted journal identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceReceiptNumber, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: The journal number
+     * 401: Authentication required
+     * 403: Capability ledger.post denied
+     * 404: Workspace or journal not found
+     * 409: Journal not posted
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/journals/{journalId}/receipt-number')]
+    public function assignReceipt(int $spaceId, int $journalId): JSONResponse {
+        return $this->respond(fn() => $this->receipts->assignNext($spaceId, $journalId));
+    }
+
+    /**
+     * Record the receipt number an earlier system gave to a posted journal (migration)
+     *
+     * The sequence belongs to the series of the journal date and the series moves past it. An exact repeat
+     * is a replay; another sequence for the journal, or a sequence already used, is a conflict.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $journalId Posted journal identifier
+     * @param int $seq Sequence within the series, at least 1
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceReceiptNumber, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: The journal number
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace or journal not found
+     * 409: Journal not posted or number conflict
+     * 422: Invalid sequence
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/journals/{journalId}/receipt-number')]
+    public function importReceipt(int $spaceId, int $journalId, int $seq): JSONResponse {
+        return $this->respond(fn() => $this->receipts->assignImported($spaceId, $journalId, $seq));
     }
 }

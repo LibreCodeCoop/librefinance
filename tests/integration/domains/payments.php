@@ -313,7 +313,8 @@ try {
         \OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class),
         \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
         \OC::$server->get(\OCP\IDBConnection::class),
-        \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class));
+        \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class));
     try {
         $raceResult = $raceWorkflow->forInvoice($id, $raceId, (int)$racePay['bankAccountId'],
             (int)$racePay['counterAccountId'], 300, (string)$racePay['paidOn'], (string)$racePay['operationKey']);
@@ -531,7 +532,8 @@ $probeWorkflow = new \OCA\LibreFinance\Service\PaymentWorkflowService(
     \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class),
     \OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class),
     \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
-    \OC::$server->get(\OCP\IDBConnection::class), $lockProbe);
+    \OC::$server->get(\OCP\IDBConnection::class), $lockProbe,
+    \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class));
 $probeReplay = $probeWorkflow->linkExistingObligation($id, $alreadyId, $chart['1000'],
     (int)$previous['id'], 5000, $date, 'workflow:existing:'.$tag);
 $t->record('a recorded link replays without taking the period lock',
@@ -964,4 +966,64 @@ $t->checkModule('ageing summary exposes no collection or posting action', $a, $o
         && ($v['basis'] ?? '') === 'original_amount_less_settlements_paid_on_or_before_cutoff');
 $t->checkModule('other user cannot read the ageing report of this workspace', $b, $oblig, 'GET',
     $ageingFor('2026-12-31', 'receivable'), null, 404);
+// Payment receipt numbers: assigned by the server in the payment transaction, immutable, one series
+// per year by default, format configurable; numbers of earlier systems are recorded explicitly.
+$t->record('the first cash payment received receipt number 1 of its year',
+    ($first['receiptNumber'] ?? null) === '1', 'receiptNumber 1', $first);
+$receiptBase = $base.'/receipt-numbers/settings';
+$t->check('receipt number settings default to {seq} restarting every year, already in use', $a, 'GET',
+    $receiptBase, null, 200, static fn(array $r): bool => ($r['format'] ?? null) === '{seq}'
+        && ($r['yearlyReset'] ?? null) === true && ($r['inUse'] ?? null) === true);
+$t->check('the yearly reset cannot change once a number exists', $a, 'PUT', $receiptBase,
+    ['format' => '{seq}', 'yearlyReset' => false], 409,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'receipt_series_in_use');
+$t->check('a format needs exactly one {seq}', $a, 'PUT', $receiptBase,
+    ['format' => '{seq}-{seq}', 'yearlyReset' => true], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_receipt_format');
+$t->check('a format cannot carry a path separator', $a, 'PUT', $receiptBase,
+    ['format' => 'CP/{seq}', 'yearlyReset' => true], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_receipt_format');
+$t->check('another user cannot configure this workspace', $b, 'PUT', $receiptBase,
+    ['format' => 'X{seq}', 'yearlyReset' => true], 404);
+$t->check('configure a prefixed, padded format with the year', $a, 'PUT', $receiptBase,
+    ['format' => 'CP-{year}-{seq:4}', 'yearlyReset' => true], 200,
+    static fn(array $r): bool => ($r['format'] ?? null) === 'CP-{year}-{seq:4}');
+$t->check('an assigned number never changes with the format', $a, 'POST',
+    $base.'/journals/'.(int)$first['journalId'].'/receipt-number', null, 200,
+    static fn(array $r): bool => ($r['number'] ?? null) === '1' && ($r['origin'] ?? null) === 'assigned');
+$receiptJournal = static function (string $day, string $suffix) use ($t, $a, $base, $chart, $tag): int {
+    return (int)$t->check('post a synthetic receipt journal on '.$day, $a, 'POST', $base.'/journals', [
+        'debitId' => $chart['1000'], 'creditId' => $chart['4000'], 'amountMinor' => 700, 'date' => $day,
+        'memo' => 'Synthetic receipt '.$suffix, 'externalKey' => 'receipt-number:'.$suffix.':'.$tag,
+    ], 201)['id'];
+};
+$r1 = $receiptJournal('2025-03-10', 'one');
+$r2 = $receiptJournal('2025-04-01', 'two');
+$r3 = $receiptJournal('2025-05-01', 'three');
+$t->check('a journal of another year starts that year series', $a, 'POST',
+    $base.'/journals/'.$r1.'/receipt-number', null, 200,
+    static fn(array $r): bool => ($r['number'] ?? null) === 'CP-2025-0001' && ($r['period'] ?? null) === '2025'
+        && ($r['seq'] ?? null) === 1);
+$t->check('a migration records an earlier system number', $a, 'PUT',
+    $base.'/journals/'.$r2.'/receipt-number', ['seq' => 340], 200,
+    static fn(array $r): bool => ($r['number'] ?? null) === 'CP-2025-0340' && ($r['origin'] ?? null) === 'imported');
+$t->check('repeating the same imported number is a replay', $a, 'PUT',
+    $base.'/journals/'.$r2.'/receipt-number', ['seq' => 340], 200,
+    static fn(array $r): bool => ($r['number'] ?? null) === 'CP-2025-0340');
+$t->check('another number for the same journal is a conflict', $a, 'PUT',
+    $base.'/journals/'.$r2.'/receipt-number', ['seq' => 341], 409,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'receipt_number_conflict');
+$t->check('a sequence already used is a conflict', $a, 'PUT',
+    $base.'/journals/'.$r3.'/receipt-number', ['seq' => 340], 409,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'receipt_number_conflict');
+$t->check('the series continues after the imported number', $a, 'POST',
+    $base.'/journals/'.$r3.'/receipt-number', null, 200,
+    static fn(array $r): bool => ($r['number'] ?? null) === 'CP-2025-0341');
+$t->check('assigning again returns the same number', $a, 'POST',
+    $base.'/journals/'.$r1.'/receipt-number', null, 200,
+    static fn(array $r): bool => ($r['number'] ?? null) === 'CP-2025-0001');
+$t->check('a missing journal gets no number', $a, 'POST',
+    $base.'/journals/999999999/receipt-number', null, 404);
+$t->check('another user cannot number journals of this workspace', $b, 'POST',
+    $base.'/journals/'.$r1.'/receipt-number', null, 404);
 $t->finish();

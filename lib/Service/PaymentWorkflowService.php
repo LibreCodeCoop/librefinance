@@ -31,6 +31,7 @@ final class PaymentWorkflowService {
         private ObligationService $obligations,
         private IDBConnection $db,
         private FiscalPeriodService $periods,
+        private ReceiptNumberService $receipts,
     ) {}
 
     /** @return array<string,int|string|bool> */
@@ -139,10 +140,13 @@ final class PaymentWorkflowService {
                 // Rolls back the settlement written above: nothing persists.
                 throw new DomainException('fiscal_period_closed');
             }
+            $replayed = (bool)($payment['replayed'] ?? false);
+            $receiptNumber = $replayed ? $this->receipts->forJournal($spaceId, $journalId)
+                : $this->receipts->assignNext($spaceId, $journalId)['number'];
             $this->db->commit();
-            return ['replayed' => (bool)($payment['replayed'] ?? false),
+            return ['replayed' => $replayed,
                 'journalId' => $journalId, 'id' => (int)$payment['id'],
-                'sourceId' => $obligationId];
+                'sourceId' => $obligationId, 'receiptNumber' => $receiptNumber];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -247,7 +251,8 @@ final class PaymentWorkflowService {
                 }
                 $this->db->commit();
                 return ['replayed' => true, 'journalId' => $journalId,
-                    'id' => $prior, 'sourceId' => $sourceId];
+                    'id' => $prior, 'sourceId' => $sourceId,
+                    'receiptNumber' => $this->receipts->forJournal($spaceId, $journalId)];
             }
 
             if ($source === 'invoice') {
@@ -262,9 +267,12 @@ final class PaymentWorkflowService {
                 $payment = $this->obligations->settleWithJournal($spaceId, $sourceId,
                     $amount, $paidOn, 'lfpay:' . $key, $journalId, $bankId);
             }
+            // The receipt number is taken in the same transaction as the payment.
+            $receipt = $this->receipts->assignNext($spaceId, $journalId);
             $this->db->commit();
             return ['replayed' => false, 'journalId' => $journalId,
-                'id' => (int)$payment['id'], 'sourceId' => $sourceId];
+                'id' => (int)$payment['id'], 'sourceId' => $sourceId,
+                'receiptNumber' => $receipt['number']];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             if ($expected !== null && $e instanceof DomainException
@@ -327,7 +335,8 @@ final class PaymentWorkflowService {
             return null;
         }
         return ['replayed' => true, 'journalId' => (int)$journalId,
-            'id' => $prior, 'sourceId' => $sourceId];
+            'id' => $prior, 'sourceId' => $sourceId,
+            'receiptNumber' => $this->receipts->forJournal($spaceId, (int)$journalId)];
     }
 
     /** @return array{class:string,currency:string,active:bool,is_bank:bool}|null */
