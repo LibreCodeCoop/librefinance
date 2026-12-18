@@ -4227,6 +4227,80 @@
                     }
                 }
             },
+            "FileLayout": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "template",
+                    "isDefault",
+                    "rootFileId",
+                    "rootPath"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "template": {
+                        "type": "string"
+                    },
+                    "isDefault": {
+                        "type": "boolean"
+                    },
+                    "rootFileId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "rootPath": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "FileLayouts": {
+                "type": "object",
+                "required": [
+                    "layouts"
+                ],
+                "properties": {
+                    "layouts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FileLayout"
+                        }
+                    }
+                }
+            },
+            "FilePathPreview": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "template",
+                    "segments",
+                    "path",
+                    "example"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "template": {
+                        "type": "string"
+                    },
+                    "segments": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "example": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "FinancialSummary": {
                 "type": "object",
                 "required": [
@@ -27810,6 +27884,398 @@
                     },
                     "422": {
                         "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/file-layouts": {
+            "get": {
+                "operationId": "file_layout-index",
+                "summary": "List the file layouts of a workspace",
+                "description": "Every kind (receipt, supplier_document, nfse) is listed; a kind never saved shows its default template.",
+                "tags": [
+                    "file_layout"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Template and root folder per kind",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileLayouts"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/file-layouts/{kind}": {
+            "put": {
+                "operationId": "file_layout-update",
+                "summary": "Save the path template and optionally the root folder of one file kind",
+                "description": "Each \"/\" of the template makes a folder and the last segment is the file name (the extension is the file's own). Placeholders: {year} {yy} {month} {month_name} {month_short} {day} {yyyymm} {yyyymmdd} {number} {document_number} {description} {category} {contact} {contact_tax_id} {bank_account} {kind} {space} {cnpj} {nfse_number} {chave_acesso} {rps_number} {customer_name} {customer_tax_id}, with {name:N} (pad digits or cut text to N) and {name?default}. The root folder must be a folder the caller can create files in. A change applies to files written afterwards only.",
+                "tags": [
+                    "file_layout"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "template"
+                                ],
+                                "properties": {
+                                    "template": {
+                                        "type": "string",
+                                        "description": "Path template, at most 255 characters"
+                                    },
+                                    "rootFileId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Nextcloud file id of the root folder; null keeps the current one"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "kind",
+                        "in": "path",
+                        "description": "receipt, supplier_document or nfse",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved; every kind is returned",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileLayouts"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid kind, template, placeholder or root folder",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/file-layouts/{kind}/preview": {
+            "post": {
+                "operationId": "file_layout-preview",
+                "summary": "Preview the path a file of one kind would get",
+                "description": "Nothing is written. Without values, synthetic example values are used.",
+                "tags": [
+                    "file_layout"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "template": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Template to try; null uses the saved one"
+                                    },
+                                    "values": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Placeholder values by name, and date (YYYY-MM-DD)",
+                                        "additionalProperties": {
+                                            "type": "string",
+                                            "nullable": true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "kind",
+                        "in": "path",
+                        "description": "receipt, supplier_document or nfse",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rendered folders and file name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FilePathPreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid kind, template, values or date, or an empty file name",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -53908,6 +54374,10 @@
         {
             "name": "evidence",
             "description": "Versioned (v1) financial evidence contract. Every operation enforces the workspace capability. Link and download additionally require native read access to the file node. Read returns full metadata only with that access; a caller with the read capability but without it receives the redacted unavailable reference (200). Neither a file ID nor a share link alone grants access. Revoke requires only its capability, so an authorized actor can revoke a reference whose file is unavailable, deleted or unshared; it reveals nothing about the file. No response carries content except the explicit download route."
+        },
+        {
+            "name": "file_layout",
+            "description": "Where a workspace writes receipts, supplier documents and NFS-e files in Nextcloud: per kind, a path template with placeholders and a root folder."
         },
         {
             "name": "fiscal_period",

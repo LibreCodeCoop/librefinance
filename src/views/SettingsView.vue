@@ -16,6 +16,7 @@ import LfSelect from '../components/LfSelect.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import FieldStudioManager from '../components/FieldStudioManager.vue'
 import PaymentMethodsManager from '../components/PaymentMethodsManager.vue'
+import FileSettingsManager from '../components/FileSettingsManager.vue'
 import { financeApi, financeError } from '../services/api.js'
 const w=inject('lfWorkspace')
 const {activeId, manager, members, membersGrantRevision, canManageMembers, groupGrants, modules,
@@ -36,6 +37,10 @@ const sections = {
   paymentMethods: {
     panel: 'payments', title: t('librefinance', 'Payment methods'),
     description: t('librefinance', 'Manage payment methods available for entries.'),
+  },
+  fileSettings: {
+    panel: 'files', title: t('librefinance', 'Files and receipt numbers'),
+    description: t('librefinance', 'Choose where receipts, supplier documents and NFS-e files are saved in Nextcloud, and how receipts are numbered.'),
   },
   modules: {
     panel: 'modules', title: t('librefinance', 'Installed features'),
@@ -427,6 +432,9 @@ async function confirmRemoval() {
     </section>
     <section v-if="section==='payments'" class="lf-surface">
       <PaymentMethodsManager />
+    </section>
+    <section v-if="section==='files'" class="lf-surface">
+      <FileSettingsManager />
     </section>
     <section v-if="section==='modules'" class="lf-surface">
       <div class="lf-section-heading"><h2>{{ t('librefinance', 'Available features') }}</h2>

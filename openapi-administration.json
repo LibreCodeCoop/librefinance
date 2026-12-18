@@ -1510,6 +1510,10 @@
             "description": "Versioned (v1) financial evidence contract. Every operation enforces the workspace capability. Link and download additionally require native read access to the file node. Read returns full metadata only with that access; a caller with the read capability but without it receives the redacted unavailable reference (200). Neither a file ID nor a share link alone grants access. Revoke requires only its capability, so an authorized actor can revoke a reference whose file is unavailable, deleted or unshared; it reveals nothing about the file. No response carries content except the explicit download route."
         },
         {
+            "name": "file_layout",
+            "description": "Where a workspace writes receipts, supplier documents and NFS-e files in Nextcloud: per kind, a path template with placeholders and a root folder."
+        },
+        {
             "name": "fiscal_period",
             "description": "Accounting period definitions and closure. Defining or preparing a year never blocks a posting; closing a period denies new postings dated inside it until an explicit reopen. Every route requires capability workspace.configure."
         },

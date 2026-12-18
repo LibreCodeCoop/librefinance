@@ -112,6 +112,7 @@ const screens = {
   access: SettingsView,
   fields: SettingsView,
   paymentMethods: SettingsView,
+  fileSettings: SettingsView,
   modules: SettingsView,
   data: ImportView,
 }
@@ -138,6 +139,7 @@ const icons = {
   access: mdiAccountMultipleOutline,
   fields: mdiShapeOutline,
   paymentMethods: mdiBankOutline,
+  fileSettings: mdiFileUploadOutline,
   modules: mdiCogOutline,
   data: mdiFileUploadOutline,
   import: mdiFileUploadOutline,
@@ -282,7 +284,7 @@ const activeLocation = computed(() => {
 
 const initialQuery = new URLSearchParams(window.location.search)
 let pendingInitialView = canonicalView(initialQuery.get('view'), initialQuery.get('section'))
-const settingPanels = ['access', 'fields', 'paymentMethods', 'modules']
+const settingPanels = ['access', 'fields', 'paymentMethods', 'fileSettings', 'modules']
 function expandParent(view) {
   const id = parentOfView(availableNav.value, view)
   if (id !== null) setGroupOpen(id, true)
