@@ -148,7 +148,36 @@ Saem também caracteres invisíveis de formatação. Cada trecho tem no máximo 
   "11 - Novembro","343 - Exemplo_202611_CP"],"path":"...","example":true}`. Modelo com placeholder de data
   sem `date`: 422 `file_date_required`; data inválida: 422 `invalid_file_date`.
 
-A gravação dos arquivos, a ligação com os registros e a identidade técnica do portal vêm nas próximas etapas.
+### Enviar um arquivo para o caminho do modelo
+
+`POST /api/spaces/{spaceId}/files/{kind}` (`multipart/form-data`, campo `file`; campos `subjectType`,
+`subjectId` e, opcional, `description` com até 120 caracteres, que substitui a descrição do registro no
+nome) grava o arquivo **como o próprio usuário** na pasta raiz do tipo, no caminho que o modelo dá para o
+registro, e o liga ao registro como evidência (mesma referência imutável de versão e SHA-256 de
+`/api/evidence/v1`). Exige `evidence.link`. Ninguém ganha acesso a nada ao enviar: quem não pode criar
+arquivos na pasta raiz recebe 409 `file_root_unavailable`.
+
+- `receipt`: `subjectType` `movement`, `subjectId` `journal:<id>` de um lançamento lançado que já tem
+  número de comprovante (senão 409 `receipt_number_missing`). Valores: data do lançamento, `{number}`,
+  `{description}` (histórico), `{category}`, `{bank_account}`; se o lançamento é pagamento de um documento,
+  também `{document_number}`, `{contact}` e `{contact_tax_id}`.
+- `supplier_document`: `subjectType` `document`, `subjectId` `invoice:<id>` de um documento de compra.
+  Valores: data de emissão, `{document_number}`, `{number}` (comprovante do primeiro pagamento, quando
+  houver), `{description}` (primeira linha), `{contact}`, `{contact_tax_id}`, `{category}`.
+- `nfse` não é enviado por aqui (422 `invalid_file_kind`): quem grava é a integração de NFS-e.
+
+Pastas que faltam são criadas. Um arquivo existente nunca é sobrescrito: o novo recebe " (2)", " (3)"...
+(até 100; depois 409 `file_path_conflict`). A extensão vem do nome enviado (letras e dígitos, minúscula).
+Se a ligação for recusada, o arquivo recém-gravado é removido. Resposta 201
+`{"path":"/<caminho relativo aos arquivos do usuário>","evidence":{...}}`. Outros erros: 409
+`file_root_not_configured`; 404 `file_subject_not_found`; 422 `invalid_file_subject`, `file_required`,
+`file_empty`, `evidence_too_large`, `invalid_file_values`.
+
+Na interface: "Enviar comprovante" na janela de evidências de um lançamento (Movimentações) e "Enviar
+documento" na seção Arquivos dos detalhes de um documento de compra; as duas também permitem ligar
+arquivos que o usuário já enxerga no Arquivos.
+
+A identidade técnica do portal e a migração dos arquivos antigos vêm nas próximas etapas.
 
 ## Contatos de clientes e fornecedores
 

@@ -691,6 +691,50 @@ export function revokeEvidence(spaceId, evidenceId) {
   return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '/' + encodeURIComponent(evidenceId) + '/revoke', 'POST')
 }
 
+/**
+ * Upload a receipt or supplier document: the server saves it at the kind's layout path, as the
+ * current user, and links it to one explicit subject. Returns {path, evidence}.
+ */
+export function uploadEvidenceFile(spaceId, kind, subjectType, subjectId, file, description = '') {
+  if (!['receipt', 'supplier_document'].includes(kind) || !(file instanceof Blob)
+    || !Number.isSafeInteger(Number(spaceId)) || Number(spaceId) < 1) {
+    throw new Error(invalidRequestMessage())
+  }
+  const form = new FormData()
+  form.append('subjectType', subjectType)
+  form.append('subjectId', subjectId)
+  if (description) form.append('description', description)
+  form.append('file', file, file.name || 'file')
+  return requestFinancialWorkspace(spaceId,
+    generateUrl('/apps/librefinance/api/spaces/' + Number(spaceId) + '/files/' + kind), 'POST', form)
+}
+
+/** Fixed message of an upload refusal code, else ''. The server body is never echoed. */
+export function uploadErrorMessage(error) {
+  switch (error?.response?.data?.error) {
+  case 'file_root_not_configured':
+    return t('librefinance', 'Choose the folder for this kind of file in Settings > Files first.')
+  case 'file_root_unavailable':
+    return t('librefinance', 'You cannot create files in the folder configured for this kind of file.')
+  case 'receipt_number_missing':
+    return t('librefinance', 'This entry has no receipt number yet.')
+  case 'file_path_conflict':
+    return t('librefinance', 'No free file name was found at the configured path.')
+  case 'evidence_too_large':
+    return t('librefinance', 'The file is too large.')
+  case 'file_subject_not_found':
+  case 'invalid_file_subject':
+    return t('librefinance', 'Files can only be saved for a posted entry or a purchase document.')
+  case 'file_write_failed':
+    return t('librefinance', 'The file could not be saved now. Try again in a moment.')
+  case 'file_empty':
+  case 'file_required':
+    return t('librefinance', 'Choose a non-empty file.')
+  default:
+    return ''
+  }
+}
+
 /** Closed vocabulary of evidence error codes; the server body is never echoed. */
 export function evidenceErrorCode(error) {
   const code = error?.response?.data?.error

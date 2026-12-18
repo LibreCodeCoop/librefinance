@@ -119,6 +119,18 @@ final class FileLayoutService {
         return $this->row($spaceId, $kind)['template'] ?? self::DEFAULTS[$kind];
     }
 
+    /**
+     * Template and root folder in force for a kind, for a writer that has already checked its own
+     * capability. The root is null until someone configures it.
+     *
+     * @return array{template:string,rootFileId:?int}
+     */
+    public function target(int $spaceId, string $kind): array {
+        self::requireKind($kind);
+        $row = $this->row($spaceId, $kind);
+        return ['template' => $row['template'] ?? self::DEFAULTS[$kind], 'rootFileId' => $row['root_file_id'] ?? null];
+    }
+
     /** @return array{layouts:list<array{kind:string,template:string,isDefault:bool,rootFileId:?int,rootPath:?string}>} */
     private function view(int $spaceId): array {
         $uid = $this->session->getUser()?->getUID();

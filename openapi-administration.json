@@ -1514,6 +1514,10 @@
             "description": "Where a workspace writes receipts, supplier documents and NFS-e files in Nextcloud: per kind, a path template with placeholders and a root folder."
         },
         {
+            "name": "file_store",
+            "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
+        },
+        {
             "name": "fiscal_period",
             "description": "Accounting period definitions and closure. Defining or preparing a year never blocks a posting; closing a period denies new postings dated inside it until an explicit reopen. Every route requires capability workspace.configure."
         },

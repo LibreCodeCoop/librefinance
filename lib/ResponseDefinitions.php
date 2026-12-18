@@ -3294,6 +3294,11 @@ namespace OCA\LibreFinance;
  *     example: bool,
  * }
  *
+ * @psalm-type LibreFinanceStoredFile = array{
+ *     path: string,
+ *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted,
+ * }
+ *
  * @psalm-type LibreFinanceAiCapabilities = array{
  *     available: bool,
  *     taskType: string,

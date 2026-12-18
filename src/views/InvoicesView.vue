@@ -24,6 +24,7 @@ import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
+import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
@@ -1254,6 +1255,13 @@ function openLinkedObligation() {
             </div>
           </form>
         </template>
+        <details class="lf-invoice-files" data-testid="invoice-files">
+          <summary>{{ t('librefinance', 'Files') }}</summary>
+          <EvidenceLinkPanel :key="activeId + ':' + chosen.id" :space-id="Number(activeId)"
+            subject-type="document" :subject-id="'invoice:' + chosen.id" :subject-label="chosen.number"
+            :can-link="writable" :can-revoke="manager"
+            :upload-kind="chosen.kind === 'bill' ? 'supplier_document' : ''" />
+        </details>
         <NcButton v-if="manager&&chosenObligationId&&chosen.status==='issued'" variant="error"
           data-testid="invoice-cancel-open" :disabled="busy || detailLoading" @click="beginCancel">
           {{ isPurchase ? t('librefinance', 'Cancel purchase') : t('librefinance', 'Cancel sale') }}

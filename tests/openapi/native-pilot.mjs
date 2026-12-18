@@ -36,7 +36,7 @@ const recurringInvoicePath = path => /\/invoice-recurring-templates(\/|$)/.test(
 // Payment receipt numbers: workspace format and per-journal numbers, served by the payment workflow.
 const receiptNumberPath = path => /\/(receipt-numbers\/settings|journals\/\{journalId\}\/receipt-number)$/.test(path)
 // File layouts: where a workspace writes receipts, supplier documents and NFS-e files (templates, root folders).
-const fileLayoutPath = path => /\/file-layouts(\/\{kind\}(\/preview)?)?$/.test(path)
+const fileLayoutPath = path => /\/file-layouts(\/\{kind\}(\/preview)?)?$/.test(path) || /\/spaces\/\{spaceId\}\/files\/\{kind\}$/.test(path)
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
 // The dispatcher answers some malformed requests with a 400 that has no body.
 // Accept only no content at all, or the sentinel the locked extractor emits for
@@ -2101,7 +2101,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // The extractor emits `nullable: true` for nullable values. That keyword is only
   // valid in OpenAPI 3.0, so this group is extracted and asserted in that dialect.
   assert.equal(native.openapi, '3.0.3', 'invoicing group is extracted as OpenAPI 3.0.3')
-  const prefixes = ['invoice', 'obligation', 'paymentworkflow', 'tax', 'filelayout'].map(name => 'librefinance.' + name + '.')
+  const prefixes = ['invoice', 'obligation', 'paymentworkflow', 'tax', 'filelayout', 'filestore'].map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
@@ -2114,7 +2114,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || fileLayoutPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 45)
+  assert.equal(routes.length, 46)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2247,6 +2247,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['template', true], ['rootFileId', false]]],
     'librefinance.filelayout.preview': ['200', read, ['kind', 'template', 'segments', 'path', 'example'],
       [['spaceId', true], ['kind', true]], [['template', false], ['values', false]]],
+    // Upload (multipart field file) saved at the kind's layout path and linked to its record.
+    'librefinance.filestore.store': ['201', write, ['path', 'evidence'], [['spaceId', true], ['kind', true]],
+      [['subjectType', false], ['subjectId', false], ['description', false]]],
   }
   assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
 

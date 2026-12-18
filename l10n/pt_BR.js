@@ -2456,6 +2456,19 @@ OC.L10N.register(
     "Root folder:" : "Pasta raiz:",
     "set, but not visible to you" : "definida, mas você não tem acesso a ela",
     "not chosen yet" : "ainda não escolhida",
-    "Choose folder" : "Escolher pasta"
+    "Choose folder" : "Escolher pasta",
+    "Files" : "Arquivos",
+    "Upload receipt" : "Enviar comprovante",
+    "Upload document" : "Enviar documento",
+    "Saving file…" : "Salvando arquivo…",
+    "Saved as {path}" : "Salvo em {path}",
+    "Choose the folder for this kind of file in Settings > Files first." : "Escolha antes a pasta deste tipo de arquivo em Configurações > Arquivos.",
+    "You cannot create files in the folder configured for this kind of file." : "Você não pode criar arquivos na pasta configurada para este tipo de arquivo.",
+    "This entry has no receipt number yet." : "Este lançamento ainda não tem número de comprovante.",
+    "No free file name was found at the configured path." : "Não foi encontrado um nome de arquivo livre no caminho configurado.",
+    "The file is too large." : "O arquivo é grande demais.",
+    "Choose a non-empty file." : "Escolha um arquivo que não esteja vazio.",
+    "Files can only be saved for a posted entry or a purchase document." : "Arquivos só podem ser salvos para um lançamento efetivado ou um documento de compra.",
+    "The file could not be saved now. Try again in a moment." : "Não foi possível salvar o arquivo agora. Tente de novo em instantes."
 },
 "nplurals=2; plural=(n > 1);");
