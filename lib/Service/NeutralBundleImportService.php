@@ -2823,7 +2823,8 @@ final class NeutralBundleImportService {
             // A source rounding residue of exactly one minor unit becomes one explicit sourceless line (a
             // negative one is a historical adjustment: no tax, no discount); the totals below must still agree.
             $label = is_string($adjustmentLabel) ? self::exactText(trim($adjustmentLabel), 255) : null;
-            if (!in_array($adjustment, [-1, 1], true) || $label === null || $label === '' || count($lineRows) >= 20) {
+            if (!in_array($adjustment, [-1, 1], true) || $label === null || $label === ''
+                || count($lineRows) >= NeutralRecordLayout::MAX_BILL_LINES) {
                 $ok = false;
                 $d('incompatible_bill_layout', 'rounding_adjustment_minor', 'invalid_rounding_adjustment');
             } elseif ($lineRows !== []) {
