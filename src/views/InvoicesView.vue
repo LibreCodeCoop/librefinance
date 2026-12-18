@@ -391,7 +391,7 @@ async function perform(task,notice) {
   finally{release()}
 }
 function addLine() {
-  if(form.value.lines.length>=20){error.value=t('librefinance', 'Maximum of 20 invoice lines');return}
+  if(form.value.lines.length>=1000){error.value=t('librefinance', 'Maximum of 1000 invoice lines');return}
   form.value.lines.push(newLine())
 }
 async function create() {
@@ -585,7 +585,7 @@ function closeEdit() {
   editTarget.value=null;editForm.value=null;editError.value='';editStale.value=false
 }
 function addEditLine() {
-  if(editForm.value.lines.length>=20){editError.value=t('librefinance', 'Maximum of 20 invoice lines');return}
+  if(editForm.value.lines.length>=1000){editError.value=t('librefinance', 'Maximum of 1000 invoice lines');return}
   editForm.value.lines.push(newLine())
 }
 async function reloadEdit() {
@@ -1008,7 +1008,7 @@ function openLinkedObligation() {
           <NcButton variant="tertiary" :disabled="form.lines.length===1"
             @click="form.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
         </div>
-        <NcButton variant="secondary" :disabled="form.lines.length>=20" @click="addLine">
+        <NcButton variant="secondary" :disabled="form.lines.length>=1000" @click="addLine">
           {{ t('librefinance', 'Add line') }}
         </NcButton>
         <InvoiceDuplicateCandidates v-if="newInvoice" :key="activeId + ':' + creationKind"
@@ -1060,7 +1060,7 @@ function openLinkedObligation() {
           <NcButton variant="tertiary" :disabled="editForm.lines.length===1"
             @click="editForm.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
         </div>
-        <NcButton variant="secondary" :disabled="editForm.lines.length>=20" @click="addEditLine">
+        <NcButton variant="secondary" :disabled="editForm.lines.length>=1000" @click="addEditLine">
           {{ t('librefinance', 'Add line') }}
         </NcButton>
         <CustomFieldsPanel :key="activeId+':'+editTarget.kind+':'+editTarget.id"

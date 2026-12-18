@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\Service;
 
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Source\SourceSystem;
@@ -2181,7 +2182,7 @@ final class ImportService {
                 || !$day($row['issueOn'] ?? null) || !$day($row['dueOn'] ?? null)
                 || !$amount($row['totalMinor'] ?? null)
                 || !is_array($row['lines'] ?? null) || !array_is_list($row['lines'])
-                || $row['lines'] === [] || count($row['lines']) > 20) {
+                || $row['lines'] === [] || count($row['lines']) > NeutralRecordLayout::MAX_BILL_LINES) {
                 throw new DomainException('invalid_import_bill');
             }
             $number = strtoupper(trim($row['number'], ' '));

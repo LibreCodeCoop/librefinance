@@ -33339,7 +33339,7 @@
                                     },
                                     "lines": {
                                         "type": "array",
-                                        "description": "One to 20 lines; quantities and amounts are integers in minor units",
+                                        "description": "One to 1000 lines; quantities and amounts are integers in minor units",
                                         "items": {
                                             "$ref": "#/components/schemas/InvoiceLineInput"
                                         }
@@ -35349,7 +35349,7 @@
                                     },
                                     "lines": {
                                         "type": "array",
-                                        "description": "One to 20 lines; quantities and amounts are integers in minor units",
+                                        "description": "One to 1000 lines; quantities and amounts are integers in minor units",
                                         "items": {
                                             "$ref": "#/components/schemas/InvoiceLineInput"
                                         }
@@ -35557,7 +35557,7 @@
                                     },
                                     "lines": {
                                         "type": "array",
-                                        "description": "One to 20 lines; quantities and amounts are integers in minor units",
+                                        "description": "One to 1000 lines; quantities and amounts are integers in minor units",
                                         "items": {
                                             "$ref": "#/components/schemas/InvoiceLineInput"
                                         }

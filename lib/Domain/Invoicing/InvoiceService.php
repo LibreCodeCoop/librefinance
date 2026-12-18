@@ -15,6 +15,8 @@ use OCP\IDBConnection;
 use OCP\IUserSession;
 
 final class InvoiceService {
+    /** Technical ceiling of lines per document against malformed or abusive payloads, not a business rule. */
+    public const MAX_LINES = 1000;
     private const MODULE='librefinance_invoicing';
     /** Audited draft tombstone; excluded from the default worklist. */
     private const REMOVED='removed';
@@ -1032,7 +1034,7 @@ final class InvoiceService {
      */
     private function calculateLines(int $spaceId,string $issueOn,array $lines,string $country,
         ?string $region,bool $historical=false):array {
-        if(count($lines)<1 || count($lines)>20){throw new DomainException('invalid_invoice_lines');}
+        if(count($lines)<1 || count($lines)>self::MAX_LINES){throw new DomainException('invalid_invoice_lines');}
         $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
         $recordedComponentIds=[];
         foreach($lines as $index=>$line){
@@ -1110,7 +1112,7 @@ final class InvoiceService {
             ];
         }
         // Historical signed adjustments can temporarily exceed the final document bound.
-        // At most 20 independently bounded lines fit safely into a 64-bit accumulator.
+        // At most MAX_LINES (1000) independently bounded lines fit safely into a 64-bit accumulator.
         foreach($totals as $total){
             if(abs($total)>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
         }

@@ -132,7 +132,7 @@ final class InvoiceController extends Controller {
      * @param int $contactId Active contact identifier
      * @param string $issueOn Issue date (YYYY-MM-DD)
      * @param string $dueOn Due date (YYYY-MM-DD), not before the issue date
-     * @param list<LibreFinanceInvoiceLineInput> $lines One to 20 lines; quantities and amounts are integers in minor units
+     * @param list<LibreFinanceInvoiceLineInput> $lines One to 1000 lines; quantities and amounts are integers in minor units
      * @param string $country ISO 3166-1 alpha-2 country
      * @param ?string $region Optional region code
      * @param LibreFinanceCustomFieldValues $customFields Custom field values keyed by field identifier
@@ -446,7 +446,7 @@ final class InvoiceController extends Controller {
      * @param int $contactId Active contact identifier
      * @param string $country ISO 3166-1 alpha-2 country
      * @param ?string $region Optional region code
-     * @param list<LibreFinanceInvoiceLineInput> $lines One to 20 lines; quantities and amounts are integers in minor units
+     * @param list<LibreFinanceInvoiceLineInput> $lines One to 1000 lines; quantities and amounts are integers in minor units
      * @param string $startOn Issue date of the first occurrence (YYYY-MM-DD)
      * @param int $count Number of occurrences, 1 to 24
      * @param int $stepMonths Months between occurrences, 1 to 12
@@ -481,7 +481,7 @@ final class InvoiceController extends Controller {
      * @param string $kind Document kind: invoice or bill
      * @param int $contactId Active contact identifier
      * @param string $country ISO 3166-1 alpha-2 country
-     * @param list<LibreFinanceInvoiceLineInput> $lines One to 20 lines; quantities and amounts are integers in minor units
+     * @param list<LibreFinanceInvoiceLineInput> $lines One to 1000 lines; quantities and amounts are integers in minor units
      * @param string $startOn Issue date of the first occurrence (YYYY-MM-DD)
      * @param int $count Number of occurrences, 1 to 24
      * @param list<string> $approvedIssueOn Issue dates the approver reviewed

@@ -12,6 +12,7 @@ use JsonException;
 use OCA\LibreFinance\Domain\Banking\StatementClosingService;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
 use OCA\LibreFinance\Import\Interchange\NeutralRecordLayoutValidator;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -2802,7 +2803,7 @@ final class NeutralBundleImportService {
         if ($lines === []) {
             $ok = false;
             $d('incompatible_bill_layout', 'bill_lines', 'no_lines');
-        } elseif (count($lines) > 20) {
+        } elseif (count($lines) > NeutralRecordLayout::MAX_BILL_LINES) {
             $ok = false;
             $d('incompatible_bill_layout', 'bill_lines', 'too_many_lines');
         } else {
@@ -2822,7 +2823,8 @@ final class NeutralBundleImportService {
             // A source rounding residue of exactly one minor unit becomes one explicit sourceless line (a
             // negative one is a historical adjustment: no tax, no discount); the totals below must still agree.
             $label = is_string($adjustmentLabel) ? self::exactText(trim($adjustmentLabel), 255) : null;
-            if (!in_array($adjustment, [-1, 1], true) || $label === null || $label === '' || count($lineRows) >= 20) {
+            if (!in_array($adjustment, [-1, 1], true) || $label === null || $label === ''
+                || count($lineRows) >= NeutralRecordLayout::MAX_BILL_LINES) {
                 $ok = false;
                 $d('incompatible_bill_layout', 'rounding_adjustment_minor', 'invalid_rounding_adjustment');
             } elseif ($lineRows !== []) {
@@ -2912,7 +2914,7 @@ final class NeutralBundleImportService {
                 $withheldSum += $calc['withheldMinor'];
             }
             // The historical contract bounds the final totals, not each prefix.
-            // At most 20 individually bounded lines fit in a 64-bit accumulator.
+            // At most MAX_BILL_LINES (1000) individually bounded lines fit in a 64-bit accumulator.
             if ($ok && ($base < 0 || $expected <= 0)) {
                 $ok = false;
                 $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
