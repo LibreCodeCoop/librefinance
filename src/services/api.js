@@ -574,6 +574,17 @@ export async function loadStatementBalance(spaceId, { bankAccountId, cutoff, ofx
   return financeApi('librefinance_banking', spaceId, '/statement-balance', 'POST', payload)
 }
 
+/**
+ * Read-only imported statement closings (reconciliation history) of one bank account,
+ * with the ledger balance of the account on each closing date.
+ */
+export async function loadStatementClosings(spaceId, accountId) {
+  if (!Number.isSafeInteger(Number(accountId)) || Number(accountId) < 1) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi('librefinance_banking', spaceId, `/bank-accounts/${Number(accountId)}/statement-closings`)
+}
+
 // Closed vocabulary of stable derived-export refusal codes. Anything else is
 // reported as the generic code; a response body is never echoed.
 const exportCodes = new Set([
