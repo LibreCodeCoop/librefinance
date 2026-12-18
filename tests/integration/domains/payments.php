@@ -1034,7 +1034,8 @@ $t->check('another user cannot number journals of this workspace', $b, 'POST',
 $layouts = $base.'/file-layouts';
 $t->check('file layouts default to today\'s layout for every kind', $a, 'GET', $layouts, null, 200,
     static fn(array $r): bool => array_column($r['layouts'] ?? [], 'kind') === ['receipt', 'supplier_document', 'nfse']
-        && ($r['layouts'][0]['isDefault'] ?? null) === true && ($r['layouts'][0]['rootFileId'] ?? false) === null
+        && ($r['layouts'][0]['isDefault'] ?? null) === true
+        && array_key_exists('rootFileId', $r['layouts'][0]) && $r['layouts'][0]['rootFileId'] === null
         && ($r['layouts'][0]['template'] ?? null)
             === '{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}_CP');
 $t->check('preview renders the example without writing', $a, 'POST', $layouts.'/receipt/preview', [], 200,
