@@ -85,6 +85,33 @@ aplicam às repetições do estorno. Se a disputa pela gravação persistir, a A
 pode retornar HTTP 409 com `{"error":"concurrent_change"}`. O cliente pode
 repetir a mesma chamada de estorno.
 
+## Número do comprovante de pagamento
+
+Cada pagamento lançado recebe um número de comprovante atribuído pelo servidor, na mesma transação do
+pagamento (`POST .../invoices/{id}/cash-payments`, `.../obligations/{id}/cash-payments` e
+`.../obligations/{id}/existing-journal-payments` devolvem `receiptNumber`). O número pertence ao lançamento
+(journal), nunca é digitado nem editado e nunca é reaproveitado: um estorno mantém o número do lançamento
+original e a lacuna fica visível. A série é por espaço e, por padrão, recomeça a cada ano (o ano da data do
+lançamento). Com o formato padrão `{seq}` o mesmo número aparece em anos diferentes, como na numeração em uso
+hoje: o comprovante é identificado pelo número junto com o ano da série (`period`), ou o formato inclui `{year}`.
+
+- `GET /spaces/1/receipt-numbers/settings` (`ledger.read`): `{"format":"{seq}","yearlyReset":true,"inUse":false}`.
+- `PUT /spaces/1/receipt-numbers/settings` (`workspace.configure`) com `format` e `yearlyReset`. O formato é
+  texto literal (letras, dígitos, espaço e `. _ # -`, até 64 caracteres) com exatamente um `{seq}` ou `{seq:N}`
+  (zeros à esquerda até N dígitos, 1 a 12) e, opcionalmente, `{year}` ou `{yy}` da data do pagamento. Um novo
+  formato vale só para os próximos números. `yearlyReset` só muda antes do primeiro número (senão 409
+  `receipt_series_in_use`). Formato inválido: 422 `invalid_receipt_format`.
+- `POST /spaces/1/journals/10/receipt-number` (`ledger.post`): atribui o próximo número a um lançamento
+  postado (idempotente: devolve o número que ele já tem). Resposta
+  `{"journalId":10,"number":"CP-2026-0367","seq":367,"period":"2026","origin":"assigned"}`; `period` é o
+  ano da série, ou `*` sem reinício anual.
+- `PUT /spaces/1/journals/10/receipt-number` com `{"seq":340}` (`workspace.configure`, migração): registra
+  o número que um sistema anterior deu ao pagamento, na série da data do lançamento, e a série passa a
+  continuar depois dele (`origin: imported`). A mesma chamada repetida é replay; outro número para o mesmo
+  lançamento, ou um `seq` já usado, devolve 409 `receipt_number_conflict`.
+
+Lançamento inexistente: 404 `journal_not_found`; lançamento não postado: 409 `journal_not_available`.
+
 ## Contatos de clientes e fornecedores
 
 `GET /spaces/1/contacts?afterId=0` lista até 50 por página e retorna `nextAfterId` para continuação. Leitura exige vínculo ao espaço; criação/edição exige manager ou owner.

@@ -941,6 +941,26 @@
       "route": "librefinance.paymentworkflow.existing"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/receipt-numbers/settings",
+      "request": "GET",
+      "route": "librefinance.paymentworkflow.receiptsettings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/receipt-numbers/settings",
+      "request": "PUT",
+      "route": "librefinance.paymentworkflow.configurereceipts"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/receipt-number",
+      "request": "POST",
+      "route": "librefinance.paymentworkflow.assignreceipt"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/receipt-number",
+      "request": "PUT",
+      "route": "librefinance.paymentworkflow.importreceipt"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/archived",
       "request": "GET",
       "route": "librefinance.space.archived"

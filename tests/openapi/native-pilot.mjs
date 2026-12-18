@@ -33,6 +33,8 @@ const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|invoice-
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
 const recurringInvoicePath = path => /\/invoice-recurring-templates(\/|$)/.test(path)
+// Payment receipt numbers: workspace format and per-journal numbers, served by the payment workflow.
+const receiptNumberPath = path => /\/(receipt-numbers\/settings|journals\/\{journalId\}\/receipt-number)$/.test(path)
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
 // The dispatcher answers some malformed requests with a 400 that has no body.
 // Accept only no content at all, or the sentinel the locked extractor emits for
@@ -2105,10 +2107,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths)
     .filter(([path]) => invoicingPath(path.replace(/^\/index\.php/, ''))
       || recurrenceLifecyclePath(path.replace(/^\/index\.php/, ''))
-      || recurringInvoicePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+      || recurringInvoicePath(path.replace(/^\/index\.php/, ''))
+      || receiptNumberPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 38)
+  assert.equal(routes.length, 42)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2217,15 +2220,24 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['templateId', true]], null],
     'librefinance.obligation.recurrenceoccurrences': ['200', read, ['occurrences', 'nextAfterId'],
       [['spaceId', true], ['templateId', true], ['afterId', false]], null],
-    'librefinance.paymentworkflow.invoice': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
+    'librefinance.paymentworkflow.invoice': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['invoiceId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
-    'librefinance.paymentworkflow.obligation': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
+    'librefinance.paymentworkflow.obligation': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['obligationId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
-    'librefinance.paymentworkflow.existing': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
+    'librefinance.paymentworkflow.existing': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['obligationId', true]],
       [['bankAccountId', true], ['journalId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
+    // Payment receipt numbers: server-assigned per posted journal; the workspace format and migrations.
+    'librefinance.paymentworkflow.receiptsettings': ['200', read, ['format', 'yearlyReset', 'inUse'],
+      [['spaceId', true]], null],
+    'librefinance.paymentworkflow.configurereceipts': ['200', write, ['format', 'yearlyReset', 'inUse'],
+      [['spaceId', true]], [['format', true], ['yearlyReset', false]]],
+    'librefinance.paymentworkflow.assignreceipt': ['200', write, ['journalId', 'number', 'seq', 'period', 'origin'],
+      [['spaceId', true], ['journalId', true]], null],
+    'librefinance.paymentworkflow.importreceipt': ['200', write, ['journalId', 'number', 'seq', 'period', 'origin'],
+      [['spaceId', true], ['journalId', true]], [['seq', true]]],
   }
   assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
 
