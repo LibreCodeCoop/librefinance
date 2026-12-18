@@ -16,10 +16,12 @@ use DomainException;
  * when the value is empty; without it an empty value vanishes and the separators left over are cleaned).
  *
  * Values never create folders or leave the root: / \ : * ? " < > | and control characters are removed,
- * repeated spaces collapse, and a segment made only of dots never appears. Nothing here touches files.
+ * invisible format characters are removed, repeated spaces collapse, and a segment made only of dots never
+ * appears. Nothing here touches files.
  */
 final class PathTemplate {
     public const MAX_TEMPLATE = 255;
+    /** Bytes per rendered segment (UTF-8), below the 255-byte name limit with room for extension and suffix. */
     public const MAX_SEGMENT = 200;
     public const DATE_PLACEHOLDERS = ['year', 'yy', 'month', 'month_name', 'month_short', 'day', 'yyyymm',
         'yyyymmdd'];
@@ -27,7 +29,7 @@ final class PathTemplate {
         'contact_tax_id', 'bank_account', 'kind', 'space', 'cnpj', 'nfse_number', 'chave_acesso', 'rps_number',
         'customer_name', 'customer_tax_id'];
     private const TOKEN = '/\{([a-z_]+)(?::([1-9][0-9]?))?(?:\?([^{}\/]{1,40}))?\}/u';
-    private const FORBIDDEN = '/[\\\\:*?"<>|\p{Cc}]/u';
+    private const FORBIDDEN = '/[\\\\:*?"<>|\p{Cc}\p{Cf}]/u';
     private const MONTHS = [
         'pt' => ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro',
             'Outubro', 'Novembro', 'Dezembro'],
@@ -88,10 +90,10 @@ final class PathTemplate {
         $parts = explode('/', $template);
         foreach ($parts as $index => $segment) {
             $text = preg_replace_callback(self::TOKEN, static function (array $m) use ($resolved): string {
-                if (!array_key_exists($m[1], $resolved)) {
+                if (!array_key_exists($m[1], $resolved) && !(isset($m[3]) && $m[3] !== '')) {
                     throw new DomainException('file_date_required');
                 }
-                $value = $resolved[$m[1]];
+                $value = $resolved[$m[1]] ?? '';
                 if ($value === '' && isset($m[3]) && $m[3] !== '') {
                     $value = self::clean($m[3]);
                 }
@@ -103,8 +105,9 @@ final class PathTemplate {
                 return $value;
             }, $segment);
             $text = self::tidy((string)$text);
-            if (mb_strlen($text) > self::MAX_SEGMENT) {
-                $text = self::tidy(mb_substr($text, 0, self::MAX_SEGMENT));
+            if (strlen($text) > self::MAX_SEGMENT) {
+                // Bytes, not characters: names are limited in bytes, and the extension and a " (2)" come later.
+                $text = self::tidy(mb_strcut($text, 0, self::MAX_SEGMENT, 'UTF-8'));
             }
             if ($text === '') {
                 if ($index === count($parts) - 1) {

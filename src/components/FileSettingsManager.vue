@@ -26,6 +26,7 @@ const saved = ref('')
 const busy = ref(false)
 let sequence = 0
 const timers = {}
+const previewSeq = {}
 
 async function load() {
   const token = ++sequence
@@ -49,13 +50,16 @@ onBeforeUnmount(() => Object.values(timers).forEach(clearTimeout))
 function preview(layout) {
   clearTimeout(timers[layout.kind])
   timers[layout.kind] = setTimeout(async () => {
+    // Only the latest preview of this kind, in this workspace, is shown.
     const token = sequence
+    const mine = previewSeq[layout.kind] = (previewSeq[layout.kind] || 0) + 1
+    const current = () => token === sequence && mine === previewSeq[layout.kind]
     try {
       const result = await financeApi('librefinance', Number(activeId.value),
         '/file-layouts/' + layout.kind + '/preview', 'POST', { template: layout.draft })
-      if (token === sequence) previews.value = { ...previews.value, [layout.kind]: { path: result.path } }
+      if (current()) previews.value = { ...previews.value, [layout.kind]: { path: result.path } }
     } catch (e) {
-      if (token === sequence) previews.value = { ...previews.value, [layout.kind]: { error: financeError(e) } }
+      if (current()) previews.value = { ...previews.value, [layout.kind]: { error: financeError(e) } }
     }
   }, 300)
 }
@@ -95,9 +99,11 @@ async function saveLayout(layout) {
   try {
     const body = { template: layout.draft }
     if (layout.pickedId) body.rootFileId = layout.pickedId
-    await financeApi('librefinance', Number(activeId.value), '/file-layouts/' + layout.kind, 'PUT', body)
+    const result = await financeApi('librefinance', Number(activeId.value), '/file-layouts/' + layout.kind, 'PUT', body)
+    // Only the saved kind is refreshed: unsaved drafts of the other kinds stay as they are.
+    const fresh = result.layouts.find(item => item.kind === layout.kind)
+    if (fresh) Object.assign(layout, fresh, { draft: fresh.template, pickedId: null, pickedPath: null })
     saved.value = t('librefinance', 'File layout saved.')
-    await load()
   } catch (e) { problem.value = financeError(e) } finally { busy.value = false }
 }
 

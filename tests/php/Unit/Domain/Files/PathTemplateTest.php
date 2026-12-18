@@ -91,6 +91,17 @@ final class PathTemplateTest extends TestCase {
         PathTemplate::render('{year}/{number}', ['number' => '1']);
     }
 
+    public function testDatePlaceholderWithDefaultNeedsNoDate(): void {
+        self::assertSame(['sem-data', '1'], PathTemplate::render('{year?sem-data}/{number}', ['number' => '1']));
+    }
+
+    public function testSegmentsAreCutInBytesAndInvisibleCharactersRemoved(): void {
+        $segment = PathTemplate::render('{description}', ['description' => str_repeat('é', 300)] + self::VALUES)[0];
+        self::assertLessThanOrEqual(PathTemplate::MAX_SEGMENT, strlen($segment));
+        self::assertTrue(mb_check_encoding($segment, 'UTF-8'));
+        self::assertSame(['abc'], PathTemplate::render('{description}', ['description' => "a\u{202E}b\u{200B}c"] + self::VALUES));
+    }
+
     public function testInvalidDateIsRefused(): void {
         $this->expectExceptionMessage('invalid_file_date');
         PathTemplate::render('{year}/{number}', ['date' => '2026-02-30', 'number' => '1']);

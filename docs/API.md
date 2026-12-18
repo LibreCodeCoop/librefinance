@@ -134,7 +134,7 @@ recusado (`file_name_empty`).
 
 Os valores são limpos antes de entrar no caminho: `/` vira espaço, saem `\ : * ? " < > |` e caracteres de
 controle, espaços repetidos viram um só e pontos nas pontas saem. Um valor nunca cria pasta nem sai da raiz.
-Cada trecho tem no máximo 200 caracteres. Mudar o modelo não move arquivos já gravados.
+Saem também caracteres invisíveis de formatação. Cada trecho tem no máximo 200 bytes. O nome do arquivo precisa existir mesmo num registro só com a data e o número (comprovante e NFS-e); senão o modelo é recusado. Mudar o modelo não move arquivos já gravados.
 
 - `GET /spaces/1/file-layouts` (`ledger.read`): `{"layouts":[{"kind":"receipt","template":"...","isDefault":true,
   "rootFileId":null,"rootPath":null}, ...]}`. `rootPath` só aparece quando quem lê enxerga a pasta.

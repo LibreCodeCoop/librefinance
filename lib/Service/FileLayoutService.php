@@ -31,6 +31,8 @@ final class FileLayoutService {
         'supplier_document' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}',
         'nfse' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/NFSe/{nfse_number}',
     ];
+    /** Values every record of a kind has, besides its date. */
+    private const GUARANTEED = ['receipt' => ['number'], 'supplier_document' => [], 'nfse' => ['nfse_number']];
     /** Example values for a preview without a record: synthetic, clearly not real. */
     public const EXAMPLE = ['date' => '2026-11-05', 'number' => '343', 'document_number' => 'NF 1234',
         'description' => 'Exemplo', 'category' => 'Impostos', 'contact' => 'Fornecedor Exemplo',
@@ -61,8 +63,11 @@ final class FileLayoutService {
         $this->access->requireFinancialCapability($spaceId, 'workspace.configure');
         self::requireKind($kind);
         PathTemplate::validate($template);
-        // The example proves the template renders a file name (not only folders that may vanish).
+        // A file name must survive a record that has only what every record of this kind has (its date and,
+        // for receipts and NFS-e, their number): optional values alone may vanish.
         PathTemplate::render($template, self::EXAMPLE);
+        PathTemplate::render($template, ['date' => self::EXAMPLE['date']] + array_intersect_key(self::EXAMPLE,
+            array_flip(self::GUARANTEED[$kind])));
         $uid = $this->uid();
         if ($rootFileId !== null) {
             $this->requireWritableFolder($uid, $rootFileId);
@@ -149,7 +154,11 @@ final class FileLayoutService {
         if ($fileId < 1) {
             throw new DomainException('invalid_file_root');
         }
-        $node = $this->root->getUserFolder($uid)->getFirstNodeById($fileId);
+        try {
+            $node = $this->root->getUserFolder($uid)->getFirstNodeById($fileId);
+        } catch (\Throwable) {
+            $node = null; // no home folder or no access: the same answer as any other unusable id
+        }
         if (!$node instanceof Folder || !$node->isCreatable()) {
             throw new DomainException('invalid_file_root');
         }
