@@ -13,6 +13,7 @@ use OCA\LibreFinance\Domain\Banking\BankConnectionService;
 use OCA\LibreFinance\Domain\Banking\BankingService;
 use OCA\LibreFinance\Domain\Banking\BankSyncCheckpointService;
 use OCA\LibreFinance\Domain\Banking\BankSynchronizationService;
+use OCA\LibreFinance\Domain\Banking\StatementClosingService;
 use OCA\LibreFinance\PublicAPI\BankTransferApi;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
 use OCA\LibreFinance\ResponseDefinitions;
@@ -40,6 +41,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankMatch from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankMatchRelease from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankStatementBalance from ResponseDefinitions
+ * @psalm-import-type LibreFinanceStatementClosingList from ResponseDefinitions
  */
 final class BankingController extends Controller {
     public function __construct(string $appName, IRequest $request, private BankingService $service,
@@ -47,7 +49,8 @@ final class BankingController extends Controller {
         private BankProviderRegistry $providers,
         private BankTransferApi $transfers,
         private BankSyncCheckpointService $checkpoints,
-        private BankSynchronizationService $synchronization) {
+        private BankSynchronizationService $synchronization,
+        private StatementClosingService $closings) {
         parent::__construct($appName, $request);
     }
 
@@ -93,6 +96,30 @@ final class BankingController extends Controller {
     public function index(int $spaceId, int $bankAccountId = 0, string $status = 'all',
         int $afterId = 0, string $from = '', string $through = ''): JSONResponse {
         return $this->respond(fn() => $this->service->list($spaceId, $bankAccountId, $status, $afterId, $from, $through));
+    }
+
+    /**
+     * List the imported statement closings (reconciliation history) of one bank account (read-only)
+     *
+     * Each closing carries its period, the closing balance recorded by the source, whether the source marked
+     * it reconciled and the ledger balance of the account on the closing date. Closings deleted at the source
+     * are archived history. Nothing is posted, matched or certified.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $accountId Bank account identifier (active or inactive)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStatementClosingList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Closings, oldest period first (at most 500)
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or bank account not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/bank-accounts/{accountId}/statement-closings')]
+    public function statementClosings(int $spaceId, int $accountId): JSONResponse {
+        return $this->respond(fn() => $this->closings->listForAccount($spaceId, $accountId));
     }
 
     /**

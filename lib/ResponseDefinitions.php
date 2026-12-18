@@ -1416,6 +1416,7 @@ namespace OCA\LibreFinance;
  *         reconciliations: list<array{sourceId: string, movementSourceId: string, journalId: ?int, evidence: string, bookingDate: string, amountMinor: int, currency: string, paymentSourceId?: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *         controls: list<array{control: string, currency: string, scale: int, minor: string}>,
+ *         closings?: list<LibreFinanceStatementClosingEffect>,
  *     },
  *     writes: bool,
  * }
@@ -1429,6 +1430,7 @@ namespace OCA\LibreFinance;
  *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         settlements: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         reconciliations: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         closings?: array{created: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *     },
  *     unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  * }
@@ -1476,6 +1478,39 @@ namespace OCA\LibreFinance;
  *     results: list<LibreFinanceNeutralAttachmentLinkResult>,
  * }
  *
+ * @psalm-type LibreFinanceStatementClosingEffect = array{
+ *     sourceId: string,
+ *     accountSourceId: string,
+ *     periodFrom: ?string,
+ *     periodThrough: string,
+ *     closingMinor: int,
+ *     currency: string,
+ *     reconciled: bool,
+ *     sourceDeletedAt: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceStatementClosing = array{
+ *     id: int,
+ *     periodFrom: ?string,
+ *     periodThrough: string,
+ *     closingMinor: int,
+ *     currency: string,
+ *     reconciled: bool,
+ *     archived: bool,
+ *     sourceDeletedAt: ?string,
+ *     ledgerMinor: ?int,
+ *     differenceMinor: ?int,
+ *     status: 'matched'|'difference'|'unknown',
+ * }
+ *
+ * @psalm-type LibreFinanceStatementClosingList = array{
+ *     accountId: int,
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     closings: list<LibreFinanceStatementClosing>,
+ *     truncated: bool,
+ * }
+ *
  * @psalm-type LibreFinanceStagedEffectsReview = array{
  *     format: string,
  *     captureId: string,
@@ -1493,8 +1528,9 @@ namespace OCA\LibreFinance;
  *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string, counterAccountCode?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *         closings?: list<LibreFinanceStatementClosingEffect>,
  *     },
- *     counts: array{movements: int, transfers: int, unresolved: int},
+ *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int},
  *     sourceAttested: bool,
  *     writes: bool,
  *     applyAuthorized: bool,
@@ -1517,12 +1553,13 @@ namespace OCA\LibreFinance;
  *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string, counterAccountCode?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *         closings?: list<LibreFinanceStatementClosingEffect>,
  *     },
- *     counts: array{movements: int, transfers: int, unresolved: int},
+ *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int},
  *     sourceAttested: bool,
  *     writes: bool,
  *     applyAuthorized: bool,
- *     plan: array{effectsHash: string, movements: int, transfers: int, unresolved: int, ready: bool},
+ *     plan: array{effectsHash: string, movements: int, transfers: int, unresolved: int, ready: bool, closings?: int},
  * }
  *
  * @psalm-type LibreFinanceStagedEffectsApplied = array{
@@ -1542,8 +1579,9 @@ namespace OCA\LibreFinance;
  *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string, categorySourceId?: string, counterAccountCode?: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *         closings?: list<LibreFinanceStatementClosingEffect>,
  *     },
- *     counts: array{movements: int, transfers: int, unresolved: int},
+ *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int},
  *     sourceAttested: bool,
  *     writes: bool,
  *     applyAuthorized: bool,
@@ -1551,6 +1589,7 @@ namespace OCA\LibreFinance;
  *         movements: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         ledger: array{posted: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         closings?: array{created: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *     },
  *     complete: bool,
  * }
