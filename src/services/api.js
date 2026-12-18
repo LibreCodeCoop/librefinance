@@ -405,6 +405,15 @@ export function stagedEffectsApply(spaceId, { captureId, resource, after = 0, ma
     { resource, after: Number(after), mappingHash, effectsHash, confirmed: true })
 }
 
+/**
+ * Cash-basis opening balances of the imported bank accounts of one source company, against an
+ * explicitly chosen equity account. Confirmed write; an exact repeat only replays.
+ */
+export function postImportOpeningBalances(spaceId, { sourceCompanyId, sourceSystem, equityAccountId }) {
+  return financeApi('librefinance', spaceId, '/source-accounts/opening-balances', 'POST',
+    { sourceCompanyId, sourceSystem, equityAccountId: Number(equityAccountId), confirmed: true })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,

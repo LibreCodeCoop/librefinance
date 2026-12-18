@@ -461,6 +461,7 @@ lf_integration_reports_import() {
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/staged-snapshot.php"
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/staged-application.php"
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/staged-commercial-application.php"
+  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/cash-basis-posting.php"
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
   echo "PASS: Native reporting and core-import integration suites."

@@ -246,7 +246,11 @@ final class NeutralRecordLayout {
                     'description' => $text(true, 255, 'no_control'),
                 ],
                 'money' => ['amount' => $amount(true, false, true)],
-                'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
+                // Optional cash-basis category of the source transaction. It never decides whether the
+                // movement is imported: the effects mapper detaches it before qualification and the ledger
+                // posting resolves it (an unmapped category leaves the journal unposted, the evidence kept).
+                'references' => ['account' => $ref('accounts', 'reference', 1, 1),
+                    'category' => $ref('categories', 'reference', 0, 1)],
             ],
             'transfer_legs' => [
                 'id' => 'librefinance.neutral.transfer_leg.v1', 'kind' => 'bank_evidence',
@@ -298,6 +302,8 @@ final class NeutralRecordLayout {
                     'account' => $ref('accounts', 'reference', 1, 1),
                     'bill' => $ref('bills', 'reference', 0, 1),
                     'invoice' => $ref('invoices', 'reference', 0, 1),
+                    // Optional cash-basis category of the payment transaction (see movements).
+                    'category' => $ref('categories', 'reference', 0, 1),
                 ],
             ],
             'reconciliations' => [

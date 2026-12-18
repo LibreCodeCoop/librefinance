@@ -5977,6 +5977,48 @@
                     }
                 }
             },
+            "ImportOpeningBalances": {
+                "type": "object",
+                "required": [
+                    "posted",
+                    "replayed",
+                    "zero",
+                    "unresolved"
+                ],
+                "properties": {
+                    "posted": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "zero": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unresolved": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "accountId",
+                                "reason"
+                            ],
+                            "properties": {
+                                "accountId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "reason": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             "ImportPlannedApplied": {
                 "type": "object",
                 "required": [
@@ -10467,6 +10509,9 @@
                                         },
                                         "description": {
                                             "type": "string"
+                                        },
+                                        "categorySourceId": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14270,6 +14315,9 @@
                                         },
                                         "description": {
                                             "type": "string"
+                                        },
+                                        "categorySourceId": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -14356,7 +14404,8 @@
                         "type": "object",
                         "required": [
                             "movements",
-                            "transfers"
+                            "transfers",
+                            "ledger"
                         ],
                         "properties": {
                             "movements": {
@@ -14408,6 +14457,42 @@
                                         "format": "int64"
                                     },
                                     "skipped": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "ledger": {
+                                "type": "object",
+                                "required": [
+                                    "posted",
+                                    "replayed",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "posted": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "replayed": {
                                         "type": "integer",
                                         "format": "int64"
                                     },
@@ -14548,6 +14633,9 @@
                                             "type": "string"
                                         },
                                         "description": {
+                                            "type": "string"
+                                        },
+                                        "categorySourceId": {
                                             "type": "string"
                                         }
                                     }
@@ -14772,6 +14860,9 @@
                                             "type": "string"
                                         },
                                         "description": {
+                                            "type": "string"
+                                        },
+                                        "categorySourceId": {
                                             "type": "string"
                                         }
                                     }
@@ -29372,6 +29463,158 @@
                     },
                     "422": {
                         "description": "Invalid source or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/source-accounts/opening-balances": {
+            "post": {
+                "operationId": "import-opening-balances",
+                "summary": "Post the opening balances of the imported bank accounts against an equity account (cash basis)",
+                "description": "One journal per imported bank account with a non-zero source opening balance, dated on the account's first imported journal. Run it after the history of the source company is applied. An exact repeat only replays.",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "sourceCompanyId",
+                                    "equityAccountId"
+                                ],
+                                "properties": {
+                                    "sourceCompanyId": {
+                                        "type": "string",
+                                        "description": "Identifier of the source company"
+                                    },
+                                    "equityAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Active equity leaf account that balances the openings"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Explicit confirmation of the ledger write"
+                                    },
+                                    "sourceSystem": {
+                                        "type": "string",
+                                        "default": "generic",
+                                        "description": "Identifier of the source system"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Openings posted, replayed, zero and not posted (with the reason)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ImportOpeningBalances"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.apply or ledger.post denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Concurrent change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid source, account or missing confirmation",
                         "content": {
                             "application/json": {
                                 "schema": {

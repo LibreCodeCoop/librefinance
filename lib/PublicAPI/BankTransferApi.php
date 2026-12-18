@@ -37,6 +37,8 @@ final class BankTransferApi {
     ) {}
 
     public const NATIVE_STATUS = 'posted_unreconciled';
+    /** An imported pair booked by its imported historical cash journal (cash-basis import). */
+    public const IMPORTED_POSTED_STATUS = 'posted_imported';
     private const MAX_MINOR = 9000000000000;
 
     /**
@@ -197,7 +199,8 @@ final class BankTransferApi {
      * @return array<string,mixed>
      */
     private function present(array $row): array {
-        $native = $row['journal_id'] !== null;
+        $booked = $row['journal_id'] !== null;
+        $native = $booked && (string)$row['status'] !== self::IMPORTED_POSTED_STATUS;
         return [
             'id' => (int)$row['id'],
             'fromAccountId' => (int)$row['from_account_id'],
@@ -207,10 +210,10 @@ final class BankTransferApi {
             'currency' => (string)$row['currency'],
             'description' => (string)$row['description'],
             'status' => (string)$row['status'],
-            'ledgerEntriesPosted' => $native ? 1 : 0,
+            'ledgerEntriesPosted' => $booked ? 1 : 0,
             'statementLegsCreated' => 0,
             'origin' => $native ? 'native' : 'imported',
-            'journalId' => $native ? (int)$row['journal_id'] : null,
+            'journalId' => $booked ? (int)$row['journal_id'] : null,
         ];
     }
 
@@ -320,6 +323,76 @@ final class BankTransferApi {
             $created[$row['externalId']] = $id;
         }
         return $created;
+    }
+
+    /**
+     * Book an imported pending pair with its imported historical cash journal, inside the caller's (import)
+     * transaction. The journal must hold exactly +amount on the destination and -amount on the source
+     * account. Binding is one-way and idempotent: the same journal again is a no-op; another journal, or a
+     * pair no longer pending, is transfer_journal_conflict. Nothing else of the pair changes.
+     */
+    public function bindImportedJournal(int $spaceId, int $transferId, int $journalId): bool {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('bank_transfer_bind_requires_transaction');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'from_account_id', 'to_account_id', 'amount_minor', 'status', 'journal_id')
+            ->from('lfb_transfers')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($transferId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            throw new DomainException('bank_transfer_not_found');
+        }
+        if ($row['journal_id'] !== null) {
+            if ((int)$row['journal_id'] === $journalId && (string)$row['status'] === self::IMPORTED_POSTED_STATUS) {
+                return false;
+            }
+            throw new DomainException('transfer_journal_conflict');
+        }
+        if ((string)$row['status'] !== 'pending_source_match') {
+            throw new DomainException('transfer_journal_conflict');
+        }
+        $amount = (int)$row['amount_minor'];
+        $p = $this->db->getQueryBuilder();
+        $p->select('account_id', 'amount_minor')->from('lf_postings')
+            ->where($p->expr()->eq('space_id', $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('journal_id', $p->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $legs = [];
+        foreach ($p->executeQuery()->fetchAllAssociative() as $posting) {
+            $legs[] = [(int)$posting['account_id'], (int)$posting['amount_minor']];
+        }
+        sort($legs);
+        $expected = [[(int)$row['to_account_id'], $amount], [(int)$row['from_account_id'], -$amount]];
+        sort($expected);
+        if ($legs !== $expected) {
+            throw new DomainException('journal_posting_not_found');
+        }
+        $uid = $this->session->getUser()?->getUID();
+        if ($uid === null || $uid === '') {
+            throw new DomainException('authentication_required');
+        }
+        $u = $this->db->getQueryBuilder();
+        $count = $u->update('lfb_transfers')
+            ->set('journal_id', $u->createNamedParameter($journalId, IQueryBuilder::PARAM_INT))
+            ->set('status', $u->createNamedParameter(self::IMPORTED_POSTED_STATUS))
+            ->where($u->expr()->eq('space_id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('id', $u->createNamedParameter($transferId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->isNull('journal_id'))
+            ->andWhere($u->expr()->eq('status', $u->createNamedParameter('pending_source_match')))
+            ->executeStatement();
+        if ($count !== 1) {
+            throw new DomainException('transfer_journal_conflict');
+        }
+        $this->insert('lfb_transfer_audit', [
+            'space_id' => $spaceId,
+            'transfer_id' => $transferId,
+            'actor_uid' => $uid,
+            'action' => 'bank_transfer.journal_bound',
+            'occurred_at' => time(),
+        ]);
+        return true;
     }
 
     /** @return array<string,mixed> */

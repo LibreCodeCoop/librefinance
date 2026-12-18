@@ -30,6 +30,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceImportApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportPlannedApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportOpeningBalances from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportMappingPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportReport from ResponseDefinitions
@@ -83,6 +84,37 @@ final class ImportController extends Controller {
         return $this->respond(fn(): array =>
             $this->service->accountSnapshots($spaceId, $sourceCompanyId,
                 $sourceSystem, $afterId));
+    }
+
+    /**
+     * Post the opening balances of the imported bank accounts against an equity account (cash basis)
+     *
+     * One journal per imported bank account with a non-zero source opening balance, dated on the
+     * account's first imported journal. Run it after the history of the source company is applied.
+     * An exact repeat only replays.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $sourceCompanyId Identifier of the source company
+     * @param int $equityAccountId Active equity leaf account that balances the openings
+     * @param bool $confirmed Explicit confirmation of the ledger write
+     * @param string $sourceSystem Identifier of the source system
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportOpeningBalances, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Openings posted, replayed, zero and not posted (with the reason)
+     * 401: Authentication required
+     * 403: Capability imports.apply or ledger.post denied, or module disabled
+     * 404: Workspace or module not found
+     * 409: Concurrent change
+     * 422: Invalid source, account or missing confirmation
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/source-accounts/opening-balances')]
+    public function openingBalances(int $spaceId, string $sourceCompanyId, int $equityAccountId,
+        bool $confirmed = false, string $sourceSystem = 'generic'): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->service->postOpeningBalances($spaceId, $sourceCompanyId, $sourceSystem, $equityAccountId,
+                $confirmed));
     }
 
     /**

@@ -40,7 +40,12 @@ final class StagedImportService {
         private NeutralBundleImportService $mapper,
         private ImportService $import,
         private InvoiceService $invoices,
+        private ?HistoricalCashPostingService $cash = null,
     ) {}
+
+    private function cash(): HistoricalCashPostingService {
+        return $this->cash ??= \OCP\Server::get(HistoricalCashPostingService::class);
+    }
 
     /** Review a single page; an absent resource is not treated as an empty resource. */
     public function review(int $spaceId, string $captureId, string $resource, int $after = 0): array {
@@ -97,10 +102,17 @@ final class StagedImportService {
             }
             $target = $this->import->stagedHistoryTargets($spaceId, $namespace, $history['kind'],
                 $history['sourceId'], $history['rows'], true);
+            $rows = array_map(static function (array $row): array {
+                unset($row['categoryId'], $row['categoryUnmapped']);
+                return $row;
+            }, $target['rows']);
             $recorded = $this->invoices->recordHistoricalPayments($spaceId, $target['invoiceId'],
-                $target['rows'], $namespace);
+                $rows, $namespace);
             return ['historicalPayments' => ['state' => 'recorded', 'recorded' => $recorded['recorded'],
-                'replayed' => $recorded['replayed'], 'totalMinor' => $recorded['totalMinor']]];
+                'replayed' => $recorded['replayed'], 'totalMinor' => $recorded['totalMinor'],
+                // Cash basis: each recorded payment is also its own journal (bank against its category).
+                'ledger' => $this->cash()->postDocumentPayments($spaceId, $namespace, $target['invoiceId'],
+                    $target['rows'])]];
         };
         return $this->import->stagedApply($spaceId, $batch['json'], $preview['previewHash'],
             $planHash, $mapping['cutoffDay'], $batch['records'], $mapping['binding'], self::stage($mapping),
@@ -151,8 +163,11 @@ final class StagedImportService {
         $result = $run['result'];
         $complete = $m['withheld'] === 0 && $result['movements']['unresolved'] === []
             && $result['transfers']['unresolved'] === [] && $m['effects']['unresolved'] === [];
+        // `complete` keeps its meaning (all evidence of the page applied); the ledger outcome is separate.
         return $this->presentEffects($m) + ['result' => ['movements' => $result['movements'],
-            'transfers' => $result['transfers']], 'complete' => $complete];
+            'transfers' => $result['transfers'],
+            'ledger' => $result['ledger'] ?? ['posted' => 0, 'replayed' => 0, 'unresolved' => []]],
+            'complete' => $complete];
     }
 
     private function effectsMapping(int $spaceId, string $captureId, string $resource, int $after): array {
@@ -570,11 +585,16 @@ final class StagedImportService {
                 if ($f->date > $cutoff) throw new DomainException('capture_mapping_history_after_cutoff');
                 if (($f->direction ?? null) !== $direction) throw new DomainException('capture_mapping_history_direction');
                 $account = null;
+                $category = null;
                 $documents = 0;
                 foreach ($r->references as $ref) {
                     if ($ref->workspaceId !== $workspace) throw new DomainException('capture_mapping_history_cross_source');
                     if ($ref->role === 'account' && $ref->resource === 'accounts' && $ref->type === 'reference' && $account === null) {
                         $account = $ref->id;
+                    } elseif ($ref->role === 'category' && $ref->resource === 'categories' && $ref->type === 'reference'
+                        && $category === null && is_string($ref->id)) {
+                        // Optional cash-basis category of the payment transaction (ledger posting only).
+                        $category = $ref->id;
                     } elseif ($ref->role === $role && $ref->resource === $resource && $ref->type === 'reference'
                         && $ref->id === $id && ++$documents === 1) {
                         continue;
@@ -598,7 +618,7 @@ final class StagedImportService {
                 $sum += (int)$amount->minor;
                 $rows[] = ['sourceId' => $r->id, 'bookingDate' => $f->date, 'direction' => $direction,
                     'amountMinor' => (int)$amount->minor, 'currency' => $amount->currency,
-                    'scale' => $amount->scale, 'accountSourceId' => $account];
+                    'scale' => $amount->scale, 'accountSourceId' => $account, 'categorySourceId' => $category];
             }
             $after = $page['nextAfter'];
             if ($after !== null && $examined >= self::GROUP_ROWS) {
