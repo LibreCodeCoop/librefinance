@@ -1195,7 +1195,8 @@ const currency = row => w.money(row.amountMinor, row)
         @update:busy="evidenceBusy = $event"
         :space-id="Number(w.activeId.value)" subject-type="movement"
         :subject-id="evidenceSubjectId" :subject-label="evidenceRow.description"
-        :can-link="w.writable.value" :can-revoke="canRevokeEvidence" />
+        :can-link="w.writable.value" :can-revoke="canRevokeEvidence"
+        :upload-kind="evidenceRow.source === 'journal' ? 'receipt' : ''" />
     </NcDialog>
 
     <NcDialog :open="Boolean(recurrenceRow)" size="normal" content-classes="lf-finance-dialog-content"

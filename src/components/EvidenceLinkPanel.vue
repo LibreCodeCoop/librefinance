@@ -12,7 +12,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import EvidenceBulkPreview from './EvidenceBulkPreview.vue'
 import {
   confirmEvidenceLinks, evidenceErrorCode, financeError, listEvidence, previewEvidenceLinks,
-  readEvidence, revokeEvidence,
+  readEvidence, revokeEvidence, uploadErrorMessage, uploadEvidenceFile,
 } from '../services/api.js'
 
 // Links existing Nextcloud files to ONE explicit record. Files are chosen with
@@ -26,6 +26,8 @@ const props = defineProps({
   subjectLabel: { type: String, default: '' },
   canLink: { type: Boolean, default: false },
   canRevoke: { type: Boolean, default: false },
+  // receipt or supplier_document: also offer to upload a file, saved at that kind's layout path.
+  uploadKind: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:busy'])
@@ -185,7 +187,7 @@ watch(() => [props.spaceId, props.subjectType, props.subjectId], () => {
 onMounted(loadLinked)
 onBeforeUnmount(() => { ++generation; ++listGeneration })
 
-const busy = computed(() => phase.value === 'previewing' || phase.value === 'confirming')
+const busy = computed(() => ['previewing', 'confirming', 'uploading'].includes(phase.value))
 // The parent keeps the dialog open while a preview or confirmation is in flight.
 watch(busy, value => emit('update:busy', value), { immediate: true })
 onBeforeUnmount(() => emit('update:busy', false))
@@ -255,6 +257,33 @@ function pickFiles() {
       resolve(null)
     }
   })
+}
+
+const uploadInput = ref(null)
+function pickUpload() {
+  if (busy.value || !props.canLink || !props.uploadKind) return
+  uploadInput.value?.click()
+}
+async function upload(event) {
+  const file = event?.target?.files?.[0]
+  if (event?.target) event.target.value = ''
+  if (!file || busy.value || !props.canLink || !props.uploadKind) return
+  error.value = ''
+  notice.value = ''
+  const startGeneration = generation
+  const spaceId = props.spaceId
+  phase.value = 'uploading'
+  try {
+    const result = await uploadEvidenceFile(spaceId, props.uploadKind, props.subjectType, props.subjectId, file)
+    if (startGeneration !== generation || spaceId !== props.spaceId) return
+    notice.value = t('librefinance', 'Saved as {path}', { path: String(result?.path ?? '') })
+    loadLinked()
+  } catch (cause) {
+    if (startGeneration !== generation || spaceId !== props.spaceId) return
+    error.value = uploadErrorMessage(cause) || failureMessage(cause)
+  } finally {
+    if (startGeneration === generation) phase.value = 'idle'
+  }
 }
 
 async function choose() {
@@ -504,14 +533,22 @@ async function revoke(index) {
         :disabled="busy" @click="choose">
         {{ t('librefinance', 'Choose files from Files') }}
       </NcButton>
+      <template v-if="uploadKind">
+        <NcButton variant="primary" type="button" data-testid="evidence-upload"
+          :disabled="busy" @click="pickUpload">
+          {{ uploadKind === 'receipt' ? t('librefinance', 'Upload receipt') : t('librefinance', 'Upload document') }}
+        </NcButton>
+        <input ref="uploadInput" type="file" class="hidden-visually" data-testid="evidence-upload-input"
+          @change="upload">
+      </template>
       <NcButton v-if="selectedIds.length && !preview && phase === 'idle'" variant="tertiary"
         type="button" data-testid="evidence-retry" @click="review">
         {{ staleKind ? t('librefinance', 'Review again') : t('librefinance', 'Retry') }}
       </NcButton>
     </div>
-    <p v-if="phase === 'previewing' || phase === 'confirming'" role="status">
+    <p v-if="busy" role="status">
       <NcLoadingIcon :size="20" />
-      {{ phase === 'previewing' ? t('librefinance', 'Checking files…') : t('librefinance', 'Linking files…') }}
+      {{ phase === 'previewing' ? t('librefinance', 'Checking files…') : phase === 'uploading' ? t('librefinance', 'Saving file…') : t('librefinance', 'Linking files…') }}
     </p>
 
     <EvidenceBulkPreview v-if="preview" :preview="preview" :subject-label="subjectLabel"
