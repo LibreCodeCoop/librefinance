@@ -83,8 +83,11 @@ final class HistoricalCashPostingService {
      */
     public function postTransaction(int $spaceId, string $key, string $date, string $memo, int $bankAccountId,
         int $amountMinor, bool $inflow, ?int $categoryId, ?int $counterAccountId = null): array {
-        $existing = $this->existingJournal($spaceId, $key, $date,
-            [$bankAccountId => $inflow ? $amountMinor : -$amountMinor], $categoryId);
+        $signed = $inflow ? $amountMinor : -$amountMinor;
+        // A counter account named by the source (no category) is part of what the replay must match.
+        $existing = $this->existingJournal($spaceId, $key, $date, [$bankAccountId => $signed]
+            + ($categoryId === null && $counterAccountId !== null ? [$counterAccountId => -$signed] : []),
+            $categoryId);
         if ($existing !== null) {
             return $existing;
         }
