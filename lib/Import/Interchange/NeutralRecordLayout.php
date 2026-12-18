@@ -112,6 +112,7 @@ final class NeutralRecordLayout {
                     'name' => $text(true, 150),
                     'category_kind' => $enum(['income', 'expense']),
                     'account_code' => $text(false, 32, '/^[A-Z0-9._-]{1,32}$/D'),
+                    'color' => $text(false, 7, '/^#[0-9A-Fa-f]{6}$/D'),
                 ],
                 'money' => [],
                 'references' => ['parent_category' => $ref('categories', 'reference', 0, 1)],

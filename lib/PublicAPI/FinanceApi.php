@@ -264,12 +264,13 @@ class FinanceApi {
     }
 
     public function importCategory(int $spaceId, string $moduleId, string $code,
-        string $name, string $kind, ?int $parentId, ?int $accountId, bool $active = true): array {
+        string $name, string $kind, ?int $parentId, ?int $accountId, bool $active = true,
+        ?string $color = null): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         try {
             // Imported history keeps the source's archived state (inactive, possibly under an archived parent).
             return $this->categories->create($spaceId, $code, $name, $kind, $parentId, $accountId,
-                '#64748B', $active, true);
+                $color ?? '#64748B', $active, true);
         } catch (DomainException $e) {
             // The import preview only accepts active, same-class leaf targets. A rejection here means
             // the target changed (for example became a group) after inspection: a concurrent change

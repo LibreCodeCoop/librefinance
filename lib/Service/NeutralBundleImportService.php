@@ -74,7 +74,7 @@ final class NeutralBundleImportService {
             'billing_line1', 'billing_line2', 'billing_city', 'billing_region', 'billing_postal_code',
             'billing_country', 'shipping_line1', 'shipping_line2', 'shipping_city', 'shipping_region',
             'shipping_postal_code', 'shipping_country'],
-        'categories' => ['code', 'name', 'kind', 'account_code'],
+        'categories' => ['code', 'name', 'kind', 'account_code', 'color'],
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference',
             'source_number', 'notes', 'order_reference', 'order_reference_verified',
@@ -3421,11 +3421,23 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unresolved_reference', 'parent_category', 'invalid_parent');
         }
+        // Optional #RRGGBB color; cosmetic, so another shape (possible only without a layout) is reported and
+        // left out (default color) instead of withholding the category.
+        $color = null;
+        if (array_key_exists('color', $o) && $o['color'] !== null) {
+            if (is_string($o['color']) && preg_match('/^#[0-9A-Fa-f]{6}$/D', $o['color']) === 1) {
+                $color = strtoupper($o['color']);
+            } else {
+                $d('unmapped_field', 'color', 'invalid_color');
+            }
+        }
         if (!$ok) {
             return null;
         }
         return ['sourceId' => (string)$r['id'], 'code' => $code, 'name' => $name, 'kind' => $kind,
             'parentSourceId' => $parent, 'accountCode' => $accountCode,
+            // Present only when carried, so batches without colors keep their replay hash.
+            ...($color !== null ? ['color' => $color] : []),
             // Archived at the source: imported inactive (history only), never reactivated.
             ...(($r['state'] ?? 'active') === 'archived' ? ['active' => false] : [])];
     }

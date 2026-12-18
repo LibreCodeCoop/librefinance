@@ -105,7 +105,7 @@ $records = [
         $record('categories', 'inc-root', ['code' => 'CASH-INC', 'name' => 'Synthetic income',
             'category_kind' => 'income', 'account_code' => 'AKA-RECEITAS']),
         $record('categories', 'inc-child', ['code' => 'CASH-INC-SUB', 'name' => 'Synthetic income child',
-            'category_kind' => 'income'], [$ref('categories', 'inc-root', 'parent_category')]),
+            'category_kind' => 'income', 'color' => '#1a2b3c'], [$ref('categories', 'inc-root', 'parent_category')]),
         $record('categories', 'exp-root', ['code' => 'CASH-EXP', 'name' => 'Synthetic expense',
             'category_kind' => 'expense', 'account_code' => 'AKA-DESPESAS']),
     ],
@@ -168,6 +168,11 @@ try {
         (int)$scalar('SELECT account_id FROM *PREFIX*lf_categories WHERE space_id = ? AND id = ?',
             [$space, $target('category', 'exp-root')]) === $expense
         && $bankA > 0 && $bankZ > 0, substr(json_encode($applied['categories'] ?? null), 0, 1500));
+    $t->record('an imported category keeps its source color and one without a color gets the default',
+        $scalar('SELECT color FROM *PREFIX*lf_categories WHERE space_id = ? AND id = ?',
+            [$space, $target('category', 'inc-child')]) === '#1A2B3C'
+        && $scalar('SELECT color FROM *PREFIX*lf_categories WHERE space_id = ? AND id = ?',
+            [$space, $target('category', 'exp-root')]) === '#64748B', 'color');
 
     // Every page of the resource; ledger and counts are summed over the pages.
     $effects = static function (string $resource) use ($apply, $space, &$id): array {
