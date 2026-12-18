@@ -961,6 +961,21 @@
       "route": "librefinance.paymentworkflow.importreceipt"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/file-layouts",
+      "request": "GET",
+      "route": "librefinance.filelayout.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/file-layouts/{kind}",
+      "request": "PUT",
+      "route": "librefinance.filelayout.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/file-layouts/{kind}/preview",
+      "request": "POST",
+      "route": "librefinance.filelayout.preview"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/archived",
       "request": "GET",
       "route": "librefinance.space.archived"

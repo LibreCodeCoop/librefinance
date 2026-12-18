@@ -3274,6 +3274,26 @@ namespace OCA\LibreFinance;
  *     origin: string,
  * }
  *
+ * @psalm-type LibreFinanceFileLayout = array{
+ *     kind: string,
+ *     template: string,
+ *     isDefault: bool,
+ *     rootFileId: ?int,
+ *     rootPath: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceFileLayouts = array{
+ *     layouts: list<LibreFinanceFileLayout>,
+ * }
+ *
+ * @psalm-type LibreFinanceFilePathPreview = array{
+ *     kind: string,
+ *     template: string,
+ *     segments: list<string>,
+ *     path: string,
+ *     example: bool,
+ * }
+ *
  * @psalm-type LibreFinanceAiCapabilities = array{
  *     available: bool,
  *     taskType: string,
