@@ -15183,6 +15183,7 @@
                 "required": [
                     "accountId",
                     "currency",
+                    "currencyPrecision",
                     "closings",
                     "truncated"
                 ],
@@ -15193,6 +15194,10 @@
                     },
                     "currency": {
                         "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
                     },
                     "closings": {
                         "type": "array",
