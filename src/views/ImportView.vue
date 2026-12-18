@@ -696,6 +696,8 @@ watch(activeId, () => {
   openingError.value = ''
   openingConfirmed.value = false
 })
+// A consent given for one company, system or equity account never carries over to another.
+watch([openingEquityId, openingSourceCompany, openingSourceSystem], () => { openingConfirmed.value = false })
 async function openingLoadAccounts() {
   if (openingBusy.value) return
   openingBusy.value = true
@@ -1333,7 +1335,8 @@ function neutralStateLabel(state) {
           </option>
         </select>
       </div>
-      <NcCheckboxRadioSwitch v-model="openingConfirmed" type="checkbox" :disabled="openingBusy || !openingEquityId">
+      <!-- Offered only once an equity account is chosen: the import screen keeps a single consent otherwise. -->
+      <NcCheckboxRadioSwitch v-if="openingEquityId" v-model="openingConfirmed" type="checkbox" :disabled="openingBusy">
         {{ t('librefinance', 'I confirm posting the source opening balances of this company against the chosen equity account.') }}
       </NcCheckboxRadioSwitch>
       <div class="lf-form-actions">
