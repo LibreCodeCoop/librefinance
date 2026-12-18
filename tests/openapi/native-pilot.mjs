@@ -241,6 +241,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.banking.releasematch': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'status', 'releasedJournalId', 'claimId'],
       [['spaceId', true], ['transactionId', true]], [['reason', false], ['expectedJournalId', false]]],
+    // Imported statement closings: read-only history with the ledger balance at each period end.
+    'librefinance.banking.statementclosings': ['200', ['401', '403', '404', '422'],
+      ['accountId', 'currency', 'currencyPrecision', 'closings', 'truncated'],
+      [['spaceId', true], ['accountId', true]], null],
     'librefinance.banking.statementbalance': ['200', ['401', '403', '404', '422'],
       ['accountId', 'cutoff', 'status', 'statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor',
         'pending', 'certified', 'readOnly'],
