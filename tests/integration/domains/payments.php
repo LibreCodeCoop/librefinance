@@ -1204,5 +1204,69 @@ try {
 } finally {
     $fileSession->setUser(null);
 }
+// Portal: an account granted one contact sees only that contact's documents, and nothing else of the workspace.
+$grants = $base.'/portal-grants';
+$otherContact = (int)$t->check('create a second synthetic contact', $a, 'POST', $base.'/contacts',
+    ['name' => 'Synthetic portal other '.$tag, 'kind' => 'both'], 201)['id'];
+$t->checkModule('a document of the other contact', $a, $app, 'POST', $base.'/invoices',
+    ['contactId' => $otherContact] + $baseDoc + ['number' => 'PRT-O-'.$tag, 'kind' => 'invoice'], 201);
+$draftId = (int)$t->checkModule('a draft of the granted contact', $a, $app, 'POST', $base.'/invoices',
+    $baseDoc + ['number' => 'PRT-D-'.$tag, 'kind' => 'invoice'], 201)['id'];
+$visible = static function () use ($dbc, $qbInt, $id, $contactId): array {
+    $q = $dbc->getQueryBuilder();
+    $q->select('id')->from('lfi_invoices')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, $qbInt)))
+        ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, $qbInt)))
+        ->andWhere($q->expr()->notIn('status', $q->createNamedParameter(['draft', 'archived'],
+            \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR_ARRAY)));
+    $ids = array_map('intval', $q->executeQuery()->fetchAll(\PDO::FETCH_COLUMN));
+    sort($ids);
+    return $ids;
+};
+$portalDocs = '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents';
+$t->check('without a grant the portal shows nothing', $b, 'GET', '/portal', null, 200,
+    static fn(array $r): bool => !in_array($id, array_column($r['grants'] ?? [], 'spaceId'), true));
+$t->check('without a grant the documents are not found', $b, 'GET', $portalDocs, null, 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$t->check('a non-member cannot grant portal access', $b, 'POST', $grants, ['uid' => $b, 'contactId' => $contactId], 404);
+$t->check('an unknown account cannot be granted', $a, 'POST', $grants,
+    ['uid' => 'lf-no-such-user-'.$tag, 'contactId' => $contactId], 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_user_not_found');
+$t->check('a contact of nowhere cannot be granted', $a, 'POST', $grants, ['uid' => $b, 'contactId' => 999999999], 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'contact_not_found');
+$granted = $t->check('grant the second account the portal view of one contact', $a, 'POST', $grants,
+    ['uid' => $b, 'contactId' => $contactId], 201,
+    static fn(array $r): bool => count(array_filter($r['grants'] ?? [], static fn(array $g): bool =>
+        $g['uid'] === $b && $g['contactId'] === $contactId)) === 1);
+$t->check('granting again changes nothing', $a, 'POST', $grants, ['uid' => $b, 'contactId' => $contactId], 201,
+    static fn(array $r): bool => count($r['grants'] ?? []) === count($granted['grants']));
+$grantId = 0;
+foreach ($granted['grants'] as $g) {
+    if ($g['uid'] === $b && $g['contactId'] === $contactId) {
+        $grantId = $g['id'];
+    }
+}
+$t->check('the account sees its portal access', $b, 'GET', '/portal', null, 200,
+    static fn(array $r): bool => count(array_filter($r['grants'] ?? [], static fn(array $g): bool =>
+        $g['spaceId'] === $id && $g['contactId'] === $contactId && $g['contactName'] !== '')) === 1);
+$expectedDocs = $visible();
+$t->check('the portal lists exactly the contact\'s issued documents', $b, 'GET', $portalDocs, null, 200,
+    static function (array $r) use ($expectedDocs, $draftId): bool {
+        $ids = array_column($r['documents'] ?? [], 'id');
+        sort($ids);
+        return $expectedDocs !== [] && $ids === $expectedDocs && !in_array($draftId, $ids, true)
+            && array_diff(array_keys($r['documents'][0]), ['id', 'kind', 'number', 'status', 'currency', 'issueOn',
+                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor']) === [];
+    });
+$t->check('another contact stays hidden from the account', $b, 'GET',
+    '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$t->check('a portal grant is not a membership', $b, 'GET', $base.'/invoices', null, 404);
+$t->check('a portal account cannot list the grants', $b, 'GET', $grants, null, 404);
+$t->check('revoke the portal grant', $a, 'DELETE', $grants.'/'.$grantId, null, 200,
+    static fn(array $r): bool => !in_array($grantId, array_column($r['grants'] ?? [], 'id'), true));
+$t->check('a revoked grant shows nothing', $b, 'GET', $portalDocs, null, 404);
+$t->check('a revoked grant cannot be revoked again', $a, 'DELETE', $grants.'/'.$grantId, null, 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
 
 $t->finish();
