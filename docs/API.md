@@ -237,6 +237,12 @@ conta no Nextcloud apaga os acessos de portal dela.
   configura com `occ config:app:set librefinance portal_file_reader --value=<uid>` (uma conta com leitura na
   pasta de arquivos, por exemplo uma conta de serviço na Team folder do financeiro). Sem ela, a lista vem com
   `downloadable: false` e nomes `null`, e o download responde 409 `portal_files_unavailable`.
+  Para definir e conferir a identidade técnica use `occ librefinance:portal:reader [<uid>] [--clear]`: sem
+  argumentos mostra o valor atual; com `<uid>` recusa (sem alterar nada) conta inexistente ou desativada e
+  grava o valor; `--clear` remove. Em seguida lista, para cada espaço aberto que pode ter portal (fora de
+  ambiente SaaS), a pasta raiz de cada tipo de arquivo (`portal_upload` sem raiz própria usa a dos
+  comprovantes) e se a conta tem leitura (`read yes|no`) e pode criar arquivos (`create yes|no`) nela, ou que
+  a pasta não está visível para ela.
   Um arquivo que a identidade técnica não enxerga vem com nome `null` e não é oferecido para download.
   Um `evidenceId` que não seja evidência original ativa deste documento responde 404 `evidence_not_found`
   antes de qualquer leitura ou registro de auditoria.

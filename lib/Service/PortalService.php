@@ -35,7 +35,7 @@ final class PortalService {
     /**
      * App value naming the technical identity that reads document files for the portal: a Nextcloud account
      * with read access to the files folder (for example a service account in the finance Team folder). Set
-     * by the administrator (occ config:app:set librefinance portal_file_reader --value=<uid>). Without it
+     * by the administrator (occ librefinance:portal:reader <uid>, which also checks its access). Without it
      * the portal lists file names as unknown and offers no download.
      */
     public const FILE_READER_KEY = 'portal_file_reader';

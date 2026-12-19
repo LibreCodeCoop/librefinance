@@ -1424,9 +1424,39 @@ $t->record('a reader without create permission in the root folder sends nothing'
     && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
 $t->record('nothing is left behind when the reader cannot create files', $portalTrace() === $traceBefore,
     json_encode($portalTrace()));
+// occ librefinance:portal:reader shows, checks, sets and clears the reader.
+$readerCommand = static function (array $args): array {
+    $command = \OC::$server->get(\OCA\LibreFinance\Command\PortalReader::class);
+    $out = new \Symfony\Component\Console\Output\BufferedOutput();
+    $code = $command->run(new \Symfony\Component\Console\Input\ArrayInput($args), $out);
+    return ['code' => $code, 'out' => $out->fetch()];
+};
+$r = $readerCommand([]);
+$t->record('the reader command shows the current reader and its read-only access', $r['code'] === 0
+    && str_contains($r['out'], 'Portal file reader: '.$noWriteUid)
+    && str_contains($r['out'], 'Workspace '.$id.' ')
+    && str_contains($r['out'], ': root '.$rootId.': read yes, create no'), $r['out']);
+$r = $readerCommand(['uid' => 'lf-no-such-user-'.$tag]);
+$t->record('the reader command refuses an unknown account and changes nothing', $r['code'] === 1
+    && $portalAppConfig->getValueString('librefinance', 'portal_file_reader', '') === $noWriteUid, $r['out']);
+$noWrite->setEnabled(false);
+$r = $readerCommand(['uid' => $noWriteUid]);
+$t->record('the reader command refuses a disabled account', $r['code'] === 1
+    && str_contains($r['out'], 'disabled'), $r['out']);
 $t->record('remove the read-only share', $t->unshare($a, (int)($noWriteShare['id'] ?? 0)) === 200, 'OCS');
 $noWrite->delete();
-$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$r = $readerCommand(['--clear' => true]);
+$t->record('the reader command clears the reader', $r['code'] === 0
+    && $portalAppConfig->getValueString('librefinance', 'portal_file_reader', '') === '', $r['out']);
+$r = $readerCommand([]);
+$t->record('the reader command says when no reader is set', $r['code'] === 0
+    && str_contains($r['out'], 'not set'), $r['out']);
+$r = $readerCommand(['uid' => $a, '--clear' => true]);
+$t->record('the reader command refuses an account together with --clear', $r['code'] === 2, $r['out']);
+$r = $readerCommand(['uid' => $a]);
+$t->record('the reader command sets a reader that can create files in the root', $r['code'] === 0
+    && $portalAppConfig->getValueString('librefinance', 'portal_file_reader', '') === $a
+    && str_contains($r['out'], ': root '.$rootId.': read yes, create yes'), $r['out']);
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$hiddenEvidence);
 $t->record('a file of another document is not served through this one', $r['code'] === 404
     && (json_decode($r['body'], true)['error'] ?? null) === 'evidence_not_found', 'HTTP '.$r['code']);
