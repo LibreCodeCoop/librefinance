@@ -21,7 +21,7 @@ final class FinancialCapabilitiesTest extends TestCase {
     private const OPERATOR = [
         'ledger.post', 'bank.reconcile', 'invoice.manage', 'obligations.manage',
         'bank.import_statement', 'bank.use', 'companies.resolve', 'categories.use',
-        'payment_methods.use', 'custom_fields.submit', 'evidence.link',
+        'payment_methods.use', 'custom_fields.submit', 'evidence.link', 'payments.prepare',
     ];
     private const EVIDENCE_READER = ['evidence.read'];
     private const MANAGER = [
@@ -30,7 +30,7 @@ final class FinancialCapabilitiesTest extends TestCase {
         'companies.manage', 'invoices.tax.manage', 'obligations.cancel', 'reports.manage',
         'reports.analyze', 'items.manage', 'categories.manage', 'payment_methods.manage',
         'custom_fields.manage', 'modules.configure', 'roles.read', 'currency.rates.manage',
-        'evidence.revoke',
+        'evidence.revoke', 'payments.approve',
     ];
 
     private const MATRIX = [
@@ -38,7 +38,7 @@ final class FinancialCapabilitiesTest extends TestCase {
         'auditor' => [...self::READER, ...self::EVIDENCE_READER, 'audit.read', 'reports.export'],
         'operator' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, 'reports.export'],
         'manager' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export'],
-        'owner' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export', 'roles.manage'],
+        'owner' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export', 'roles.manage', 'payments.rules.manage'],
         'instance_admin' => [],
         'group_subadmin' => [],
         'unknown' => [],
@@ -61,6 +61,13 @@ final class FinancialCapabilitiesTest extends TestCase {
             ['manager', 'roles.manage', false],
             ['owner', 'roles.manage', true],
             ['owner', 'bank.reconcile', true],
+            // Payment batches: an operator prepares, a manager approves, only the owner sets the rules.
+            ['viewer', 'payments.prepare', false],
+            ['operator', 'payments.prepare', true],
+            ['operator', 'payments.approve', false],
+            ['manager', 'payments.approve', true],
+            ['manager', 'payments.rules.manage', false],
+            ['owner', 'payments.rules.manage', true],
             // Evidence: a workspace role never grants native file access and viewers see no evidence.
             ['viewer', 'evidence.read', false],
             ['auditor', 'evidence.read', true],
