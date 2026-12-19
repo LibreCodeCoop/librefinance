@@ -48,6 +48,8 @@ const live = ref(null)
 const liveBusy = ref(false)
 const liveError = ref('')
 let generation = 0
+// Live reads have their own token: a period reload must not drop them.
+let liveGeneration = 0
 
 const refundCents = computed(() => {
   try {
@@ -94,18 +96,18 @@ async function load() {
 
 async function loadLive(poll = false) {
   if (!props.open || props.connectionId < 1) return
-  const token = generation
+  const token = ++liveGeneration
   liveBusy.value = poll
   liveError.value = ''
   try {
     const result = poll ? await pollLivePix(props.spaceId, props.connectionId) : await listLivePix(props.spaceId, props.connectionId)
-    if (token !== generation) return
+    if (token !== liveGeneration) return
     live.value = result
     emit('live', result)
   } catch (cause) {
-    if (token === generation) liveError.value = financeError(cause)
+    if (token === liveGeneration) liveError.value = financeError(cause)
   } finally {
-    if (token === generation) liveBusy.value = false
+    if (token === liveGeneration) liveBusy.value = false
   }
 }
 
@@ -170,6 +172,7 @@ async function refresh(refund) {
 
 watch(() => [props.open, props.connectionId], () => {
   generation++
+  liveGeneration++
   items.value = []
   error.value = ''
   notice.value = ''
@@ -203,7 +206,8 @@ watch(() => [props.open, props.connectionId], () => {
             <span v-if="pix.overdue" class="lf-state lf-state-warning">{{ t('librefinance', 'Still not in the statement after 3 days') }}</span>
           </li>
         </ul>
-        <p v-else-if="live" class="lf-muted">{{ t('librefinance', 'None: every Pix received is already in the statement.') }}</p>
+        <p v-else-if="live?.lastSuccessAt" class="lf-muted">{{ t('librefinance', 'No Pix waiting for the statement.') }}</p>
+        <p v-else-if="live" class="lf-muted">{{ t('librefinance', 'Not checked with the bank yet.') }}</p>
         <NcButton variant="secondary" :disabled="liveBusy || busy" data-test="pix-live-poll" @click="loadLive(true)">{{ t('librefinance', 'Check now') }}</NcButton>
       </section>
       <h3>{{ t('librefinance', 'Pix received by period') }}</h3>

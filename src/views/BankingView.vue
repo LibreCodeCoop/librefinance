@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
@@ -675,6 +675,8 @@ async function useBankBalance() {
     reviewBalance.value=String(balance.balanceMinor)
     if (!reviewFrom.value || reviewFrom.value>balance.date) reviewFrom.value=balance.date.slice(0,8)+'01'
     reviewThrough.value=balance.date
+    // Let the evidence watcher run first, or it would discard this review.
+    await nextTick()
     await runReview()
   } catch (e) {
     liveBalance.value=null
@@ -682,6 +684,12 @@ async function useBankBalance() {
   } finally {
     liveBalanceBusy.value=false
   }
+}
+// Bank amounts are in the account currency's minor units.
+function bankMoney(minor, currency) {
+  let precision=2
+  try { precision=new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits } catch { /* keep 2 */ }
+  return formatLedgerMoney(minor, currency, undefined, precision)
 }
 function openReviewItem(item) {
   if (item.kind!=='bank_transaction') return
@@ -833,14 +841,21 @@ async function loadSyncStatuses() {
 }
 // Received Pix seen live, before the statement (provisional; never counted in balances).
 const livePix=ref({})
+// A newer result (another refresh or "Check now" in the dialog) wins over an older refresh.
+let livePixGeneration=0
 async function loadLivePix() {
   const token=connectionGeneration
+  const fresh=++livePixGeneration
   const next={}
   for (const connection of connections.value) {
     if (connection.status!=='active') continue
     try { next[connection.id]=await listLivePix(activeId.value,connection.id) } catch { /* no Pix support or no access */ }
   }
-  if (token===connectionGeneration) livePix.value=next
+  if (token===connectionGeneration && fresh===livePixGeneration) livePix.value=next
+}
+function onLivePix(connectionId, result) {
+  livePixGeneration++
+  livePix.value={...livePix.value,[connectionId]:result}
 }
 function livePixSummary(connectionId) {
   const live=livePix.value[connectionId]
@@ -1159,12 +1174,12 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
             :disabled="liveBalanceBusy || reviewing" @click="useBankBalance">{{ t('librefinance', 'Compare with the bank balance now') }}</NcButton>
         </form>
         <p v-if="liveBalance && Number(liveBalance.bankAccountId)===Number(chosenAccount)" class="lf-muted" data-test="bank-balance-note">
-          {{ t('librefinance', 'Bank balance read at {when}: {amount}.', { when: new Date(liveBalance.asOf*1000).toLocaleString(), amount: formatLedgerMoney(liveBalance.balanceMinor, liveBalance.currency) }) }}
+          {{ t('librefinance', 'Bank balance read at {when}: {amount}.', { when: new Date(liveBalance.asOf*1000).toLocaleString(), amount: bankMoney(liveBalance.balanceMinor, liveBalance.currency) }) }}
           <template v-if="liveBalance.pixNotInStatementMinor">
-            {{ t('librefinance', 'It already includes {amount} in Pix that are not in the statement yet.', { amount: formatLedgerMoney(liveBalance.pixNotInStatementMinor, liveBalance.currency) }) }}
+            {{ t('librefinance', 'It already includes {amount} in Pix that are not in the statement yet.', { amount: bankMoney(liveBalance.pixNotInStatementMinor, liveBalance.currency) }) }}
           </template>
           <template v-if="liveBalance.blockedMinor">
-            {{ t('librefinance', 'Blocked by the bank: {amount}.', { amount: formatLedgerMoney(liveBalance.blockedMinor, liveBalance.currency) }) }}
+            {{ t('librefinance', 'Blocked by the bank: {amount}.', { amount: bankMoney(liveBalance.blockedMinor, liveBalance.currency) }) }}
           </template>
         </p>
         <NcNoteCard v-if="reviewError" id="lf-bank-review-error" type="error" role="alert">{{ reviewError }}</NcNoteCard>
@@ -1545,7 +1560,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
       :connection-id="pixConnection ? pixConnection.id : 0"
       :account-name="pixConnection ? bankName(pixConnection.bankAccountId) : ''"
       :can-refund="canManageConnections" @close="pixConnection=null"
-      @live="result=>{ if (pixConnection) livePix={...livePix,[pixConnection.id]:result} }" />
+      @live="result=>{ if (pixConnection) onLivePix(pixConnection.id, result) }" />
     <BankMatchReleaseDialog :open="Boolean(releaseRow)" :space-id="Number(activeId)"
       :transaction-id="Number(releaseRow?.id ?? 0)"
       :expected-journal-id="Number(releaseRow?.matched_journal_id ?? 0)" :description="releaseRow?.description ?? ''"
