@@ -166,6 +166,18 @@ $hist2 = $history($imported, 'tx-2-' . $tag, '2026-12-02', 'in', 4000, $space);
 $histJournal = $journal('imported-payment-1', '2026-11-21', $chart['1000'], $chart['4000'], 5000, $hctx('tx-1-' . $tag));
 // A stray history row stored under another space never attaches to this space's document.
 $history($imported, 'tx-x-' . $tag, '2026-11-22', 'in', 777, $space + 1000000);
+// A row stored under this space but pointing at another space's document never joins it
+// (i.space_id = h.space_id).
+$other = (int)$t->check('create a second space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic other space ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$otherContact = (int)$t->check('contact of the second space', $a, 'POST', '/spaces/' . $other . '/contacts',
+    ['name' => 'Synthetic other customer', 'kind' => 'both'], 201)['id'];
+$otherDoc = (int)$t->checkModule('document of the second space', $a, $inv, 'POST', '/spaces/' . $other . '/invoices', [
+    'number' => 'PRD-other-' . $tag, 'kind' => 'invoice', 'contactId' => $otherContact,
+    'issueOn' => '2026-10-01', 'dueOn' => '2026-11-30', 'country' => 'GB',
+    'lines' => [['description' => 'Synthetic other line', 'quantity' => 1, 'unitPriceMinor' => 778,
+        'taxRuleId' => null]]], 201)['id'];
+$history($otherDoc, 'tx-y-' . $tag, '2026-11-23', 'in', 778, $space);
 // Imported archived (deleted at source), cancelled and unpaid issued documents.
 $archived = $document('imported-archived', 'invoice', $customer, '2026-11-25', 1200, false);
 $setStatus($archived, 'archived');
@@ -220,6 +232,13 @@ $walk = static function (string $from, string $through, int $limit) use ($as, $a
     return ['events' => $events, 'pages' => $pages];
 };
 
+// Baseline of the read-only check, taken before the first module read.
+$count = static function (string $table) use ($db, $space): int {
+    $r = $db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*' . $table . '` WHERE `space_id` = ?', [$space]);
+    try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+};
+$before = [$count('lf_journals'), $count('lf_postings'), $count('lfi_allocations'), $count('lfi_invoices')];
+
 $all = $walk('2000-01-01', '2099-12-31', 200);
 $byKey = [];
 foreach ($all['events'] as $e) {
@@ -265,6 +284,8 @@ $t->record('money above 2^31 minor stays an exact integer with category and bank
     'bigint round trip');
 $t->record('foreign-space history rows are never reported', count(array_filter($all['events'],
     static fn(array $e): bool => $e['amountMinor'] === 777)) === 0, 'space filter');
+$t->record('a history row pointing at another space\'s document is never reported', count(array_filter($all['events'],
+    static fn(array $e): bool => $e['amountMinor'] === 778 || $e['documentId'] === $otherDoc)) === 0, 'document space join');
 
 // Window: the cash-flow report of the same window equals the journal-backed events plus the excluded
 // historical transfer and opening and the native opening balance (bank-to-bank moves are neutral in both).
@@ -353,8 +374,6 @@ $t->record('contacts by ids return tax id and kind, unknown ids absent', count($
     && ($contacts[$customer]['taxId'] ?? null) !== null && ($contacts[$vendor]['kind'] ?? null) === 'vendor', 'contacts');
 
 // Cross-space isolation: ids of another space are silently absent.
-$other = (int)$t->check('create a second space', $a, 'POST', '/spaces',
-    ['name' => 'Synthetic other space ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
 $foreignDoc = $as($a, fn() => $api->documents($other, $caller, [$native, $imported]));
 $foreignContacts = $as($a, fn() => $api->contactsByIds($other, $caller, [$customer]));
 $foreignEvents = $as($a, fn() => $api->cashEvents($other, $caller, '2000-01-01', '2099-12-31'));
@@ -378,12 +397,7 @@ $t->record('a disabled calling module is refused', $code($a, fn() => $api->cashE
 $t->check('re-enable the calling module', $a, 'PUT', $base . '/modules/' . $caller, ['enabled' => true], 200);
 $t->check('revoke B', $a, 'DELETE', $base . '/members/' . $b, null, 200);
 
-// Read-only: nothing above changed the ledger or the documents.
-$count = static function (string $table) use ($db, $space): int {
-    $r = $db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*' . $table . '` WHERE `space_id` = ?', [$space]);
-    try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
-};
-$before = [$count('lf_journals'), $count('lf_postings'), $count('lfi_allocations'), $count('lfi_invoices')];
+// Read-only: none of the module reads above changed the ledger or the documents.
 $walk('2000-01-01', '2099-12-31', 3);
 $as($a, fn() => $api->documents($space, $caller, [$native, $imported]));
 $t->record('module reads never write', $before === [$count('lf_journals'), $count('lf_postings'),
