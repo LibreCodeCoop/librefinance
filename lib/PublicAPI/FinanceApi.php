@@ -23,6 +23,7 @@ use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\FiscalPeriodService;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCA\LibreFinance\Service\FileStoreService;
+use OCA\LibreFinance\Service\HistoricalCashPostingService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -1661,6 +1662,548 @@ class FinanceApi {
             return null;
         }
         return $found;
+    }
+
+    public const CASH_EVENTS_MAX_LIMIT = 200;
+    public const DOCUMENTS_MAX_IDS = 500;
+    private const DOCUMENTS_PAGE = 50;
+    /** Document statuses a module may read; the audited 'removed' draft tombstone is never returned. */
+    private const DOCUMENT_STATUSES = ['draft', 'issued', 'partially_paid', 'paid', 'cancelled', 'attention', 'archived'];
+    /** Merge order of the cash-event sources; the cursor walks them in this order, each by ascending id. */
+    private const CASH_SOURCES = ['allocation', 'historical_payment', 'journal'];
+
+    /**
+     * Read-only realized receipts and payments of ONE space whose booking date is in [from, through],
+     * each economic event reported exactly once, in integer minor units of the book currency.
+     *
+     * Sources, in cursor order: native document allocations (source 'allocation', dated by the allocated
+     * journal), imported source payments of documents (lfi_hist_payments, 'historical_payment', dated by
+     * the source booking date, reported even when no journal was posted for them) and every other posted
+     * journal with a non-zero net on bank/cash accounts ('journal'). A journal that is an allocation, or the
+     * cash-basis 'hctx:' journal of an imported document payment, is never reported again as 'journal'.
+     * Historical transfer ('hctr:') and opening ('hcop:') journals and bank-to-bank journals (zero bank net)
+     * are excluded. A reversed journal is flagged (reversed) and its reversal is a separate journal event
+     * (reversalOfJournalId); the module decides how to net them.
+     *
+     * Authorized by ledger.read and invoice.read for the calling module. The cursor is opaque and bound to
+     * the requested window; nextCursor null means the walk is complete.
+     *
+     * @return array{from:string,through:string,currency:string,currencyPrecision:?int,
+     *     currencyMetadataVersion:int,events:list<array{eventKey:string,source:string,bookedOn:string,
+     *     direction:string,amountMinor:int,currency:string,documentId:?int,journalId:?int,
+     *     bankAccountId:?int,categoryId:?int,reversed:bool,reversalOfJournalId:?int}>,nextCursor:?string}
+     */
+    public function cashEvents(int $spaceId, string $moduleId, string $from, string $through,
+        ?string $cursor = null, int $limit = self::CASH_EVENTS_MAX_LIMIT): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.read');
+        $this->requireModuleCapability($spaceId, $moduleId, 'invoice.read');
+        self::date($from);
+        self::date($through);
+        if ($through < $from) {
+            throw new DomainException('invalid_period');
+        }
+        if ($limit < 1 || $limit > self::CASH_EVENTS_MAX_LIMIT) {
+            throw new DomainException('invalid_limit');
+        }
+        [$source, $afterId] = $cursor === null ? [0, 0] : self::decodeCashCursor($cursor, $from, $through);
+        $currency = $this->currency($spaceId, $moduleId);
+        $meta = CurrencyMetadata::readMetadata($currency);
+        // Collect one event more than the page so nextCursor is null exactly when the walk is complete.
+        $events = [];
+        for (; $source < count(self::CASH_SOURCES) && count($events) <= $limit; $source++, $afterId = 0) {
+            $want = $limit + 1 - count($events);
+            $found = match ($source) {
+                0 => $this->allocationEvents($spaceId, $from, $through, $afterId, $want, $currency),
+                1 => $this->historicalPaymentEvents($spaceId, $from, $through, $afterId, $want),
+                default => $this->journalEvents($spaceId, $from, $through, $afterId, $want, $currency),
+            };
+            foreach ($found as $event) {
+                $events[] = [$source, $event];
+            }
+        }
+        $next = null;
+        if (count($events) > $limit) {
+            $events = array_slice($events, 0, $limit);
+            [$lastSource, $last] = end($events);
+            $next = self::encodeCashCursor($lastSource, (int)$last['_position'], $from, $through);
+        }
+        $out = [];
+        foreach ($events as [, $event]) {
+            unset($event['_position']);
+            $out[] = $event;
+        }
+        $this->flagReversals($spaceId, $out);
+        return ['from' => $from, 'through' => $through, 'currency' => $currency,
+            'currencyPrecision' => $meta['currencyPrecision'],
+            'currencyMetadataVersion' => $meta['currencyMetadataVersion'],
+            'events' => $out, 'nextCursor' => $next];
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function allocationEvents(int $spaceId, string $from, string $through, int $afterId, int $max,
+        string $currency): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('al.id', 'al.invoice_id', 'al.bank_account_id', 'al.journal_id', 'al.amount_minor',
+            'j.effective_on', 'j.category_id', 'j.reversed_journal_id', 'i.kind')
+            ->from('lfi_allocations', 'al')
+            ->innerJoin('al', 'lf_journals', 'j', 'j.id = al.journal_id AND j.space_id = al.space_id')
+            ->innerJoin('al', 'lfi_invoices', 'i', 'i.id = al.invoice_id AND i.space_id = al.space_id')
+            ->where($q->expr()->eq('al.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($from)))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($through)))
+            ->andWhere($q->expr()->gt('al.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('al.id', 'ASC')
+            ->setMaxResults($max);
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $id = (int)$row['id'];
+            $out[] = ['_position' => $id, 'eventKey' => 'alloc:' . $id, 'source' => 'allocation',
+                'bookedOn' => (string)$row['effective_on'],
+                // Same sign rule as the allocation itself: a sale receives, a purchase pays.
+                'direction' => $row['kind'] === 'invoice' ? 'in' : 'out',
+                'amountMinor' => (int)$row['amount_minor'], 'currency' => $currency,
+                'documentId' => (int)$row['invoice_id'], 'journalId' => (int)$row['journal_id'],
+                'bankAccountId' => (int)$row['bank_account_id'],
+                'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
+                'reversed' => false,
+                'reversalOfJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id']];
+        }
+        return $out;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function historicalPaymentEvents(int $spaceId, string $from, string $through, int $afterId,
+        int $max): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('h.id', 'h.invoice_id', 'h.source_tx_id', 'h.booking_date', 'h.direction', 'h.amount_minor',
+            'h.currency', 'h.account_id', 'h.source_system', 'h.source_company_id')
+            ->from('lfi_hist_payments', 'h')
+            // The document must be of the same space: a stray row never attaches to another space's document.
+            ->innerJoin('h', 'lfi_invoices', 'i', 'i.id = h.invoice_id AND i.space_id = h.space_id')
+            ->where($q->expr()->eq('h.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gte('h.booking_date', $q->createNamedParameter($from)))
+            ->andWhere($q->expr()->lte('h.booking_date', $q->createNamedParameter($through)))
+            ->andWhere($q->expr()->gt('h.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('h.id', 'ASC')
+            ->setMaxResults($max);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $keys = [];
+        foreach ($rows as $row) {
+            $keys[(int)$row['id']] = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION,
+                (string)$row['source_system'], (string)$row['source_company_id'], (string)$row['source_tx_id']);
+        }
+        $journals = $this->journalsByKey($spaceId, array_values($keys));
+        $out = [];
+        foreach ($rows as $row) {
+            $id = (int)$row['id'];
+            $journal = $journals[$keys[$id]] ?? null;
+            $out[] = ['_position' => $id, 'eventKey' => 'hist:' . $id, 'source' => 'historical_payment',
+                'bookedOn' => (string)$row['booking_date'],
+                'direction' => $row['direction'] === 'in' ? 'in' : 'out',
+                'amountMinor' => (int)$row['amount_minor'], 'currency' => (string)$row['currency'],
+                'documentId' => (int)$row['invoice_id'],
+                'journalId' => $journal === null ? null : (int)$journal['id'],
+                'bankAccountId' => (int)$row['account_id'],
+                'categoryId' => $journal === null || $journal['category_id'] === null ? null : (int)$journal['category_id'],
+                'reversed' => false,
+                'reversalOfJournalId' => null];
+        }
+        return $out;
+    }
+
+    /**
+     * Posted journals of this space by external key.
+     *
+     * @param list<string> $keys
+     * @return array<string,array{id:int|string,category_id:int|string|null}>
+     */
+    private function journalsByKey(int $spaceId, array $keys): array {
+        $found = [];
+        foreach (array_chunk(array_values(array_unique($keys)), 500) as $part) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'external_key', 'category_id')->from('lf_journals')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('posted')))
+                ->andWhere($q->expr()->in('external_key', $q->createNamedParameter($part, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $found[(string)$row['external_key']] = $row;
+            }
+        }
+        return $found;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function journalEvents(int $spaceId, string $from, string $through, int $afterId, int $max,
+        string $currency): array {
+        $out = [];
+        // Some scanned journals are not events (document payment journals, bank-to-bank moves): scan in
+        // bounded batches until the page is full or the window is exhausted.
+        $batch = max($max, 50);
+        while (count($out) < $max) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('j.id', 'j.effective_on', 'j.external_key', 'j.category_id', 'j.reversed_journal_id')
+                ->from('lf_journals', 'j')
+                ->where($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+                ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($from)))
+                ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($through)))
+                ->andWhere($q->expr()->gt('j.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
+                    $this->db->escapeLikeParameter(HistoricalCashPostingService::TRANSFER) . '%')))
+                ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
+                    $this->db->escapeLikeParameter(HistoricalCashPostingService::OPENING) . '%')))
+                ->andWhere('NOT EXISTS (SELECT 1 FROM *PREFIX*lfi_allocations al WHERE al.space_id = j.space_id'
+                    . ' AND al.journal_id = j.id)')
+                ->orderBy('j.id', 'ASC')
+                ->setMaxResults($batch);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            if ($rows === []) {
+                break;
+            }
+            $afterId = (int)end($rows)['id'];
+            $bank = $this->bankNets($spaceId, array_map(static fn(array $r): int => (int)$r['id'], $rows));
+            $documentPayments = $this->documentPaymentKeys($spaceId, $rows);
+            foreach ($rows as $row) {
+                $id = (int)$row['id'];
+                $net = $bank[$id]['net'] ?? 0;
+                if ($net === 0 || isset($documentPayments[(string)$row['external_key']])) {
+                    continue;
+                }
+                $accounts = $bank[$id]['accounts'];
+                $out[] = ['_position' => $id, 'eventKey' => 'journal:' . $id, 'source' => 'journal',
+                    'bookedOn' => (string)$row['effective_on'],
+                    'direction' => $net > 0 ? 'in' : 'out',
+                    // Bounded by the ledger's posting limit, so the magnitude always fits.
+                    'amountMinor' => abs($net), 'currency' => $currency,
+                    'documentId' => null, 'journalId' => $id,
+                    'bankAccountId' => count($accounts) === 1 ? $accounts[0] : null,
+                    'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
+                    'reversed' => false,
+                    'reversalOfJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id']];
+                if (count($out) >= $max) {
+                    break;
+                }
+            }
+            if (count($rows) < $batch) {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Net of the bank/cash postings of each journal and the bank accounts it moves.
+     *
+     * @param list<int> $journalIds
+     * @return array<int,array{net:int,accounts:list<int>}>
+     */
+    private function bankNets(int $spaceId, array $journalIds): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('p.journal_id', 'p.account_id')
+            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'net_minor')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('p.journal_id', $q->createNamedParameter($journalIds, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->groupBy('p.journal_id', 'p.account_id');
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $id = (int)$row['journal_id'];
+            $net = (int)$row['net_minor'];
+            $out[$id] ??= ['net' => 0, 'accounts' => []];
+            $out[$id]['net'] += $net;
+            if ($net !== 0) {
+                $out[$id]['accounts'][] = (int)$row['account_id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The 'hctx:' keys among these journals that are the cash-basis journal of an imported document
+     * payment of this space. Such a journal is posted on the payment's own booking date with a key derived
+     * from the payment's verified source namespace, so it is matched by recomputing that key.
+     *
+     * @param list<array<string,mixed>> $journals
+     * @return array<string,true>
+     */
+    private function documentPaymentKeys(int $spaceId, array $journals): array {
+        $dates = [];
+        foreach ($journals as $journal) {
+            if (str_starts_with((string)$journal['external_key'], HistoricalCashPostingService::TRANSACTION)) {
+                $dates[(string)$journal['effective_on']] = true;
+            }
+        }
+        $keys = [];
+        foreach (array_chunk(array_keys($dates), 500) as $part) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_tx_id', 'source_system', 'source_company_id')->from('lfi_hist_payments')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('booking_date', $q->createNamedParameter($part, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $keys[HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION,
+                    (string)$row['source_system'], (string)$row['source_company_id'],
+                    (string)$row['source_tx_id'])] = true;
+            }
+        }
+        return $keys;
+    }
+
+    /** @param list<array<string,mixed>> $events */
+    private function flagReversals(int $spaceId, array &$events): void {
+        $ids = array_values(array_unique(array_filter(array_map(
+            static fn(array $e): ?int => $e['journalId'], $events), static fn(?int $id): bool => $id !== null)));
+        if ($ids === []) {
+            return;
+        }
+        $reversed = [];
+        foreach (array_chunk($ids, 500) as $part) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('reversed_journal_id')->from('lf_journals')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('posted')))
+                ->andWhere($q->expr()->in('reversed_journal_id', $q->createNamedParameter($part, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $reversed[(int)$row['reversed_journal_id']] = true;
+            }
+        }
+        foreach ($events as &$event) {
+            $event['reversed'] = $event['journalId'] !== null && isset($reversed[$event['journalId']]);
+        }
+        unset($event);
+    }
+
+    private static function encodeCashCursor(int $source, int $afterId, string $from, string $through): string {
+        $json = json_encode(['v' => 1, 's' => $source, 'id' => $afterId,
+            'w' => substr(hash('sha256', $from . '|' . $through), 0, 16)], JSON_THROW_ON_ERROR);
+        return rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
+    }
+
+    /** @return array{0:int,1:int} source index and the last id returned of that source */
+    private static function decodeCashCursor(string $cursor, string $from, string $through): array {
+        if ($cursor === '' || strlen($cursor) > 200 || preg_match('/^[A-Za-z0-9_-]+$/D', $cursor) !== 1) {
+            throw new DomainException('invalid_cursor');
+        }
+        $json = base64_decode(strtr($cursor, '-_', '+/'), true);
+        $data = is_string($json) ? json_decode($json, true) : null;
+        if (!is_array($data) || ($data['v'] ?? null) !== 1 || !is_int($data['s'] ?? null)
+            || !is_int($data['id'] ?? null) || $data['s'] < 0 || $data['s'] >= count(self::CASH_SOURCES)
+            || $data['id'] < 0
+            || !hash_equals(substr(hash('sha256', $from . '|' . $through), 0, 16), (string)($data['w'] ?? ''))) {
+            // A cursor of another window would silently skip or repeat events.
+            throw new DomainException('invalid_cursor');
+        }
+        return [$data['s'], $data['id']];
+    }
+
+    /**
+     * Read-only sales invoices and bills of ONE space with their lines and paid state, by ids (at most
+     * DOCUMENTS_MAX_IDS, unknown or foreign ids are silently absent, no paging) or by due-date window
+     * (afterId keyset, DOCUMENTS_PAGE per page). Money is in integer minor units of the book currency.
+     *
+     * paidMinor is the native allocated amount. An imported document keeps its source paid amount as
+     * evidence only (evidencePaidMinor; an imported fully paid document is 'paid' with paidMinor 0) and
+     * its dated source payments sum to historicalPaymentsMinor. 'archived' means deleted in the source
+     * system (archived = true): it is history, not a commercial document.
+     *
+     * Authorized by invoice.read, and obligations.read unless only sales invoices are requested.
+     *
+     * @param list<int> $ids
+     * @param list<string>|null $statuses
+     * @return array{currency:string,currencyPrecision:?int,currencyMetadataVersion:int,
+     *     documents:list<array<string,mixed>>,nextAfterId:?int}
+     */
+    public function documents(int $spaceId, string $moduleId, array $ids = [], ?string $kind = null,
+        ?string $dueFrom = null, ?string $dueThrough = null, ?array $statuses = null, int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'invoice.read');
+        if ($kind !== null && !in_array($kind, ['invoice', 'bill'], true)) {
+            throw new DomainException('invalid_invoice_kind');
+        }
+        if ($kind !== 'invoice') {
+            $this->requireModuleCapability($spaceId, $moduleId, 'obligations.read');
+        }
+        if ($dueFrom !== null) {
+            self::date($dueFrom);
+        }
+        if ($dueThrough !== null) {
+            self::date($dueThrough);
+        }
+        if ($dueFrom !== null && $dueThrough !== null && $dueThrough < $dueFrom) {
+            throw new DomainException('invalid_period');
+        }
+        if ($statuses !== null && ($statuses === [] || array_diff($statuses, self::DOCUMENT_STATUSES) !== []
+            || !array_is_list($statuses))) {
+            throw new DomainException('invalid_invoice_status');
+        }
+        if ($afterId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id <= 0) {
+                throw new DomainException('invalid_document_id');
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if (count($ids) > self::DOCUMENTS_MAX_IDS) {
+            throw new DomainException('too_many_ids');
+        }
+        $currency = $this->currency($spaceId, $moduleId);
+        $meta = CurrencyMetadata::readMetadata($currency);
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'kind', 'number', 'status', 'contact_id', 'category_id', 'currency', 'issue_on', 'due_on',
+            'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor')
+            ->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('status', $q->createNamedParameter($statuses ?? self::DOCUMENT_STATUSES,
+                IQueryBuilder::PARAM_STR_ARRAY)))
+            ->orderBy('id', 'ASC');
+        if ($kind !== null) {
+            $q->andWhere($q->expr()->eq('kind', $q->createNamedParameter($kind)));
+        }
+        if ($dueFrom !== null) {
+            $q->andWhere($q->expr()->gte('due_on', $q->createNamedParameter($dueFrom)));
+        }
+        if ($dueThrough !== null) {
+            $q->andWhere($q->expr()->lte('due_on', $q->createNamedParameter($dueThrough)));
+        }
+        $byIds = $ids !== [];
+        if ($byIds) {
+            $q->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        } else {
+            $q->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(self::DOCUMENTS_PAGE + 1);
+        }
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = !$byIds && count($rows) > self::DOCUMENTS_PAGE;
+        if ($more) {
+            $rows = array_slice($rows, 0, self::DOCUMENTS_PAGE);
+        }
+        $docIds = array_map(static fn(array $r): int => (int)$r['id'], $rows);
+        $lines = $origins = $history = [];
+        if ($docIds !== []) {
+            $l = $this->db->getQueryBuilder();
+            $l->select('invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
+                'base_minor', 'tax_minor', 'withheld_minor', 'total_minor')
+                ->from('lfi_invoice_lines')
+                ->where($l->expr()->eq('space_id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($l->expr()->in('invoice_id', $l->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->orderBy('invoice_id', 'ASC')->addOrderBy('line_no', 'ASC');
+            foreach ($l->executeQuery()->fetchAllAssociative() as $line) {
+                $lines[(int)$line['invoice_id']][] = ['lineNo' => (int)$line['line_no'],
+                    'description' => (string)$line['description'], 'quantity' => (int)$line['quantity'],
+                    'unitPriceMinor' => (int)$line['unit_price_minor'],
+                    'baseMinor' => (int)$line['base_minor'], 'taxMinor' => (int)$line['tax_minor'],
+                    'withheldMinor' => (int)$line['withheld_minor'], 'totalMinor' => (int)$line['total_minor'],
+                    'taxRuleId' => $line['tax_rule_id'] === null ? null : (int)$line['tax_rule_id']];
+            }
+            $o = $this->db->getQueryBuilder();
+            $o->select('invoice_id', 'source_status', 'source_paid_minor')->from('lfi_bill_origins')
+                ->where($o->expr()->eq('space_id', $o->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($o->expr()->in('invoice_id', $o->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($o->executeQuery()->fetchAllAssociative() as $origin) {
+                $origins[(int)$origin['invoice_id']] = $origin;
+            }
+            $h = $this->db->getQueryBuilder();
+            $h->select('invoice_id', 'direction')
+                ->selectAlias($h->createFunction('SUM(amount_minor)'), 'total_minor')
+                ->from('lfi_hist_payments')
+                ->where($h->expr()->eq('space_id', $h->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($h->expr()->in('invoice_id', $h->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->groupBy('invoice_id', 'direction');
+            foreach ($h->executeQuery()->fetchAllAssociative() as $sum) {
+                $history[(int)$sum['invoice_id']][(string)$sum['direction']] = (int)$sum['total_minor'];
+            }
+        }
+        $documents = [];
+        foreach ($rows as $row) {
+            $id = (int)$row['id'];
+            $origin = $origins[$id] ?? null;
+            // Only payments in the document's own direction are its evidence (a sale receives, a bill pays).
+            $direction = $row['kind'] === 'invoice' ? 'in' : 'out';
+            $documents[] = ['id' => $id, 'kind' => (string)$row['kind'], 'number' => (string)$row['number'],
+                'status' => (string)$row['status'], 'archived' => $row['status'] === 'archived',
+                'historical' => $origin !== null,
+                'sourceStatus' => $origin === null ? null : (string)$origin['source_status'],
+                'contactId' => $row['contact_id'] === null ? null : (int)$row['contact_id'],
+                'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
+                'currency' => (string)$row['currency'],
+                'issueOn' => (string)$row['issue_on'], 'dueOn' => (string)$row['due_on'],
+                'subtotalMinor' => (int)$row['subtotal_minor'], 'taxMinor' => (int)$row['tax_minor'],
+                'withheldMinor' => (int)$row['withheld_minor'], 'totalMinor' => (int)$row['total_minor'],
+                'paidMinor' => (int)$row['paid_minor'],
+                'evidencePaidMinor' => $origin === null ? 0 : (int)$origin['source_paid_minor'],
+                'historicalPaymentsMinor' => $history[$id][$direction] ?? 0,
+                'lines' => $lines[$id] ?? []];
+        }
+        return ['currency' => $currency, 'currencyPrecision' => $meta['currencyPrecision'],
+            'currencyMetadataVersion' => $meta['currencyMetadataVersion'],
+            'documents' => $documents,
+            'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    /**
+     * Read-only category tree of ONE space, parents and inactive (imported or archived) categories
+     * included, by afterId keyset (100 per page). Authorized by categories.read.
+     *
+     * @return array{categories:list<array{id:int,code:string,name:string,kind:string,parentId:?int,
+     *     active:bool}>,nextAfterId:?int}
+     */
+    public function categoryTree(int $spaceId, string $moduleId, int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'categories.read');
+        if ($afterId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'code', 'name', 'kind', 'parent_id', 'active')->from('lf_categories')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC')
+            ->setMaxResults(101);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > 100;
+        $rows = array_slice($rows, 0, 100);
+        $categories = array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'code' => (string)$r['code'],
+            'name' => (string)$r['name'], 'kind' => (string)$r['kind'],
+            'parentId' => $r['parent_id'] === null ? null : (int)$r['parent_id'], 'active' => (bool)$r['active']], $rows);
+        return ['categories' => $categories, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    /**
+     * Read-only contacts of ONE space by id (at most DOCUMENTS_MAX_IDS); unknown or foreign ids are
+     * silently absent. Authorized by contacts.read.
+     *
+     * @param list<int> $ids
+     * @return array{contacts:array<int,array{id:int,name:string,kind:string,taxId:?string,active:bool}>}
+     */
+    public function contactsByIds(int $spaceId, string $moduleId, array $ids): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id <= 0) {
+                throw new DomainException('invalid_contact_id');
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if (count($ids) > self::DOCUMENTS_MAX_IDS) {
+            throw new DomainException('too_many_ids');
+        }
+        $contacts = [];
+        if ($ids === []) {
+            return ['contacts' => $contacts];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'name', 'kind', 'tax_id', 'active')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('id', 'ASC');
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $contacts[(int)$r['id']] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'kind' => (string)$r['kind'],
+                'taxId' => $r['tax_id'] === null || $r['tax_id'] === '' ? null : (string)$r['tax_id'],
+                'active' => (bool)$r['active']];
+        }
+        return ['contacts' => $contacts];
     }
 
     /** @return list<array{id:string,enabled:bool}> Modules visible to the caller's role. */

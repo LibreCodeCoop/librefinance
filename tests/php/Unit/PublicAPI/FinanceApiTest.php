@@ -152,4 +152,86 @@ class FinanceApiTest extends TestCase {
             self::assertFalse($parameters[count($parameters) - 3]->isOptional());
         }
     }
+
+    /** Module financial reads ask every listed read capability before any collaborator is reached. */
+    public function testModuleFinancialReadsAreGatedBeforeAnyCollaboratorIsReached(): void {
+        $api = new class() extends FinanceApi {
+            /** @var list<string> */
+            public array $asked = [];
+
+            public function __construct() {}
+
+            public function requireModuleCapability(int $spaceId, string $moduleId, string $capability): void {
+                $this->asked[] = $capability;
+            }
+        };
+        $api = (new ReflectionClass($api))->newInstanceWithoutConstructor();
+        $cases = [
+            [['ledger.read', 'invoice.read'], static fn() => $api->cashEvents(1, 'm', '2026-01-01', '2025-12-31')],
+            [['invoice.read'], static fn() => $api->documents(1, 'm', [], 'invoice', '2026-02-01', '2026-01-01')],
+            [['invoice.read', 'obligations.read'], static fn() => $api->documents(1, 'm', [], null, '2026-02-01', '2026-01-01')],
+            [['invoice.read', 'obligations.read'], static fn() => $api->documents(1, 'm', [], 'bill', '2026-02-01', '2026-01-01')],
+            [['categories.read'], static fn() => $api->categoryTree(1, 'm', -1)],
+            [['contacts.read'], static fn() => $api->contactsByIds(1, 'm', [0])],
+        ];
+        foreach ($cases as [$expected, $call]) {
+            $api->asked = [];
+            try {
+                $call();
+                self::fail('invalid request accepted');
+            } catch (DomainException) {
+            }
+            self::assertSame($expected, $api->asked);
+        }
+    }
+
+    /** @return array<string,array{\Closure(FinanceApi):mixed,string}> */
+    public static function invalidModuleReads(): array {
+        return [
+            'reversed period' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-02-01', '2026-01-31'), 'invalid_period'],
+            'impossible date' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-02-30', '2026-03-01'), 'invalid_date'],
+            'zero limit' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-01-01', '2026-01-31', null, 0), 'invalid_limit'],
+            'limit above maximum' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-01-01', '2026-01-31', null, 201), 'invalid_limit'],
+            'malformed cursor' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-01-01', '2026-01-31', 'not a cursor'), 'invalid_cursor'],
+            'empty cursor' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-01-01', '2026-01-31', ''), 'invalid_cursor'],
+            'json that is not a cursor' => [static fn(FinanceApi $a) => $a->cashEvents(1, 'm', '2026-01-01', '2026-01-31',
+                rtrim(strtr(base64_encode('{"v":1,"s":9,"id":1}'), '+/', '-_'), '=')), 'invalid_cursor'],
+            'unknown kind' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [], 'quote'), 'invalid_invoice_kind'],
+            'unknown status' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [], 'invoice', null, null, ['removed']), 'invalid_invoice_status'],
+            'empty status list' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [], 'invoice', null, null, []), 'invalid_invoice_status'],
+            'reversed due window' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [], 'invoice', '2026-02-01', '2026-01-01'), 'invalid_period'],
+            'negative afterId' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [], 'invoice', null, null, null, -1), 'invalid_cursor'],
+            'non-positive document id' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [0], 'invoice'), 'invalid_document_id'],
+            'too many document ids' => [static fn(FinanceApi $a) => $a->documents(1, 'm', range(1, 501), 'invoice'), 'too_many_ids'],
+            'negative category cursor' => [static fn(FinanceApi $a) => $a->categoryTree(1, 'm', -1), 'invalid_cursor'],
+            'non-positive contact id' => [static fn(FinanceApi $a) => $a->contactsByIds(1, 'm', [-3]), 'invalid_contact_id'],
+            'too many contact ids' => [static fn(FinanceApi $a) => $a->contactsByIds(1, 'm', range(1, 501)), 'too_many_ids'],
+        ];
+    }
+
+    /** @param \Closure(FinanceApi):mixed $call */
+    #[DataProvider('invalidModuleReads')]
+    public function testModuleFinancialReadsRejectInvalidRequestsBeforeAnyQuery(\Closure $call, string $code): void {
+        try {
+            $call($this->api());
+            self::fail('invalid request accepted');
+        } catch (DomainException $e) {
+            self::assertSame($code, $e->getMessage());
+        }
+    }
+
+    /** The cursor is opaque, round-trips its position and is bound to its window. */
+    public function testCashEventCursorRoundTripsAndIsBoundToItsWindow(): void {
+        $encode = new \ReflectionMethod(FinanceApi::class, 'encodeCashCursor');
+        $decode = new \ReflectionMethod(FinanceApi::class, 'decodeCashCursor');
+        $cursor = $encode->invoke(null, 2, 4294967297, '2026-01-01', '2026-01-31');
+        self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]+$/D', $cursor);
+        self::assertSame([2, 4294967297], $decode->invoke(null, $cursor, '2026-01-01', '2026-01-31'));
+        try {
+            $decode->invoke(null, $cursor, '2026-01-01', '2026-02-28');
+            self::fail('cursor of another window accepted');
+        } catch (DomainException $e) {
+            self::assertSame('invalid_cursor', $e->getMessage());
+        }
+    }
 }
