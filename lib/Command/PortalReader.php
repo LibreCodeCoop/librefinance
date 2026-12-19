@@ -16,6 +16,7 @@ use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -55,11 +56,11 @@ final class PortalReader extends Command {
         if ($uid !== null) {
             $user = $uid === '' ? null : $this->users->get($uid);
             if ($user === null) {
-                $output->writeln('<error>Account not found: ' . $uid . '</error>');
+                $output->writeln('<error>Account not found: ' . OutputFormatter::escape($uid) . '</error>');
                 return self::FAILURE;
             }
             if (!$user->isEnabled()) {
-                $output->writeln('<error>Account is disabled: ' . $uid . '</error>');
+                $output->writeln('<error>Account is disabled: ' . OutputFormatter::escape($uid) . '</error>');
                 return self::FAILURE;
             }
             $uid = $user->getUID();
@@ -71,7 +72,7 @@ final class PortalReader extends Command {
                 $output->writeln('Portal file reader: not set.');
                 return self::SUCCESS;
             }
-            $output->writeln('Portal file reader: ' . $uid);
+            $output->writeln('Portal file reader: ' . OutputFormatter::escape($uid));
             $user = $this->users->get($uid);
             if ($user === null) {
                 $output->writeln('<error>The configured account does not exist: the portal offers no files.</error>');
@@ -106,7 +107,7 @@ final class PortalReader extends Command {
         }
         foreach ($spaces as $space) {
             $spaceId = (int)$space['id'];
-            $output->writeln('Workspace ' . $spaceId . ' "' . (string)$space['name'] . '":');
+            $output->writeln('Workspace ' . $spaceId . ' "' . OutputFormatter::escape((string)$space['name']) . '":');
             foreach (FileLayoutService::KINDS as $kind) {
                 $rootId = $this->layouts->target($spaceId, $kind)['rootFileId'];
                 $label = $kind;
