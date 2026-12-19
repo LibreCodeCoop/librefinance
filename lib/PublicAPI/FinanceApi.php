@@ -1079,7 +1079,8 @@ class FinanceApi {
     /** Journal key prefixes the core reserves for its own journals; a module key never starts with one. */
     private const RESERVED_JOURNAL_KEY_PREFIXES = [self::NATIVE_OPENING_KEY_PREFIX,
         HistoricalCashPostingService::OPENING, HistoricalCashPostingService::TRANSFER,
-        HistoricalCashPostingService::TRANSACTION];
+        HistoricalCashPostingService::TRANSACTION,
+        \OCA\LibreFinance\Domain\Accounting\ModuleJournalRequest::JOURNAL_KEY_PREFIX];
 
     /** Case-insensitive: the exclusions of cashEvents use LIKE, which is case-insensitive on MySQL. */
     private static function requireUnreservedJournalKey(string $externalKey): void {
@@ -1106,7 +1107,7 @@ class FinanceApi {
      * exact retry under the same key returns the original journal.
      *
      * The key must not start with a prefix the core reserves for its own journals ('opening:', 'hcop:',
-     * 'hctr:', 'hctx:', compared case-insensitively): such a journal would be hidden from cashEvents or
+     * 'hctr:', 'hctx:', 'mj:', compared case-insensitively): such a journal would be hidden from cashEvents or
      * mistaken for imported history, so it is refused with reserved_journal_key.
      *
      * @return array{journalId:int,replayed:bool}
@@ -2433,6 +2434,53 @@ class FinanceApi {
         \OCA\LibreFinance\Domain\Invoicing\ModuleBillRequest::assertKey($idempotencyKey);
         return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
             ->voidModuleBills($spaceId, $moduleId, $idempotencyKey, $reason);
+    }
+
+    /**
+     * Post balanced, non-cash journals for an extension module, idempotently and all or nothing (one
+     * transaction), through the normal ledger boundary: the covering fiscal periods must be open
+     * (`fiscal_period_closed`), every line uses an active leaf account of this space in the book currency
+     * that is not a bank account (`bank_account_not_allowed`: bank balances never change). The key
+     * (`[A-Za-z0-9_.:-]{12,64}`) is namespaced by the module id; each journal's ledger key is derived from
+     * it (`mj:` prefix, reserved by the core). An exact retry returns the same journals with
+     * `replayed: true`; another payload under the key is `idempotency_conflict`. A line with
+     * `memberContactId` is attributed to that contact as `retained_pending` (lf_member_equity): never
+     * counted as capital or reserve by the member equity report, and imported capital positions are not
+     * touched. Authorized by ledger.post and ledger.reverse (manager or owner) on the calling module. See
+     * docs/MODULES.md.
+     *
+     * Each journal: date (`YYYY-MM-DD`), description (1..255), optional reference (≤ 80) and lines
+     * (2..50), each {accountId, debitMinor | creditMinor (exactly one, positive integer minor units),
+     * memberContactId?}; debits equal credits.
+     *
+     * @param list<array<string,mixed>> $journals
+     * @return array{replayed:bool,currency:string,journals:list<array<string,mixed>>}
+     */
+    public function postModuleJournals(int $spaceId, string $moduleId, string $idempotencyKey, array $journals): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.reverse');
+        \OCA\LibreFinance\Domain\Accounting\ModuleJournalRequest::assertKey($idempotencyKey);
+        $currency = $this->currency($spaceId, $moduleId);
+        return \OCP\Server::get(\OCA\LibreFinance\Service\ModuleJournalService::class)
+            ->post($spaceId, $moduleId, $idempotencyKey, $journals, $currency);
+    }
+
+    /**
+     * Reverse, through the native reversal dated today, every journal this module posted under
+     * $idempotencyKey (for example a superseded or withdrawn closing). Convergent: journals already reversed
+     * are kept, so a retry completes an interrupted void and a repeated void changes nothing; a key this
+     * module never used is `module_journals_not_found`. Member attributions are carried to the reversal
+     * postings. Authorized by ledger.post and ledger.reverse on the calling module.
+     *
+     * @return array{journals:list<array<string,mixed>>}
+     */
+    public function voidModuleJournals(int $spaceId, string $moduleId, string $idempotencyKey, string $reason): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.reverse');
+        \OCA\LibreFinance\Domain\Accounting\ModuleJournalRequest::assertKey($idempotencyKey);
+        $currency = $this->currency($spaceId, $moduleId);
+        return \OCP\Server::get(\OCA\LibreFinance\Service\ModuleJournalService::class)
+            ->void($spaceId, $moduleId, $idempotencyKey, $reason, $currency);
     }
 
     /** @return list<array{id:string,enabled:bool}> Modules visible to the caller's role. */

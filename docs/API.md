@@ -186,6 +186,15 @@ comercialmente as faturas não pagas daquela chave do próprio módulo. Exigem `
 módulo chamador. Contrato, validação, idempotência (`idempotency_conflict`), períodos fechados e limites em
 [MODULES.md](MODULES.md#payable-documents-bills-created-by-modules).
 
+### Lançamentos contábeis criados por módulos
+
+Também pelo PHP, sem rota HTTP nova: `FinanceApi::postModuleJournals(spaceId, moduleId, idempotencyKey,
+journals)` grava, numa única transação (tudo ou nada), lançamentos balanceados sem efeito de caixa (nenhuma
+conta bancária é aceita) e atribui cada linha com associado como `retained_pending`, que não conta como
+capital integralizado; `FinanceApi::voidModuleJournals(spaceId, moduleId, idempotencyKey, reason)` estorna os
+lançamentos daquela chave do próprio módulo. Exigem `ledger.post` e `ledger.reverse` (gestor) no módulo
+chamador. Contrato em [MODULES.md](MODULES.md#journals-posted-by-modules).
+
 ### Arquivos gerados por módulos (NFS-e)
 
 Módulos de extensão gravam pelo PHP, não por HTTP: `FinanceApi::storeModuleFile(spaceId, moduleId, kind,
