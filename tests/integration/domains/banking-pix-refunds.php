@@ -1,0 +1,140 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+// Received Pix and Pix refunds. Required by tests/integration/domains/banking.php after the
+// provider staging checks; shares its scope ($t, $a, $b, $app, $fxDb, $bcId, $bcBase, $bcBank,
+// $bcMake, $bcStubApp, $bcRegistry, $bcActAs, $bcExpect). A synthetic Pix
+// provider keeps its bank state in memory: no remote request is ever made.
+if (!isset($t, $bcMake, $bcStubApp, $bcRegistry, $bcActAs, $bcExpect, $bcId, $bcBank, $fxDb)) {
+    if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {
+        throw new \LogicException('banking-pix-refunds.php must be required by banking.php');
+    }
+    require __DIR__ . '/banking.php';
+    exit(0);
+}
+
+use OCA\LibreFinance\Domain\Banking\PixRefundService;
+use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext as PxContext;
+use OCA\LibreFinance\Domain\Banking\Providers\PixRefund as PxRefund;
+use OCA\LibreFinance\Domain\Banking\Providers\ReceivedPix as PxReceived;
+
+$pxE2e = 'E00000000' . gmdate('YmdHi') . 'SYNTH' . strtoupper(bin2hex(random_bytes(3)));
+$pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
+    \OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface,
+    \OCA\LibreFinance\Domain\Banking\Providers\PixProviderInterface {
+    /** @var array<string,PxRefund> */
+    public array $refunds = [];
+    public int $refundCalls = 0;
+    public function __construct(private string $id, public string $app, public string $e2e) {}
+    public function appId(): string { return $this->app; }
+    public function id(): string { return $this->id; }
+    public function name(): string { return 'Synthetic Pix bank'; }
+    public function fetch(PxContext $context, \DateTimeImmutable $from, \DateTimeImmutable $through): iterable {
+        throw new \LogicException('no statement read in this slice');
+    }
+    private function pix(): PxReceived {
+        return new PxReceived($this->e2e, 1000, 1797681600, null, 'Synthetic payer', array_values($this->refunds));
+    }
+    public function receivedPix(PxContext $context, \DateTimeImmutable $from, \DateTimeImmutable $through): array {
+        return [$this->pix()];
+    }
+    public function receivedPixById(PxContext $context, string $endToEndId): ?PxReceived {
+        return $endToEndId === $this->e2e ? $this->pix() : null;
+    }
+    public function refundPix(PxContext $context, string $endToEndId, string $refundId, int $amountCents, string $description): PxRefund {
+        $this->refundCalls++;
+        if ($description === 'reject me') {
+            throw new \DomainException('pix_refund_rejected');
+        }
+        $status = $description === 'lose the answer' ? PxRefund::PROCESSING : PxRefund::REFUNDED;
+        $this->refunds[$refundId] = new PxRefund($refundId, $amountCents, $status, 'D00000000' . $refundId);
+        if ($status === PxRefund::PROCESSING) {
+            throw new \RuntimeException('timeout after the request reached the bank');
+        }
+        return $this->refunds[$refundId];
+    }
+    public function pixRefund(PxContext $context, string $endToEndId, string $refundId): PxRefund {
+        $r = $this->refunds[$refundId] ?? throw new \DomainException('pix_not_found');
+        return $this->refunds[$refundId] = new PxRefund($r->refundId, $r->amountCents, PxRefund::REFUNDED, $r->returnId);
+    }
+};
+\OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
+    \OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent::class,
+    static function (\OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent $event) use ($pxStub): void {
+        $event->register($pxStub);
+    });
+$pxConnections = $bcMake([$bcStubApp]);
+$pxMake = static fn(\OCA\LibreFinance\Domain\Banking\BankConnectionService $connections): PixRefundService => new PixRefundService(
+    \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $connections,
+    $bcRegistry->withEnabledApps([$bcStubApp]), $fxDb, \OC::$server->get(\OCP\IUserSession::class),
+    \OC::$server->get(\OCP\AppFramework\Utility\ITimeFactory::class), \OC::$server->get(\OCP\Security\ISecureRandom::class));
+$px = $pxMake($pxConnections);
+$bcActAs($a);
+$pxConn = (int)$pxConnections->create($bcId, $bcBank, 'lfsynthpix', 'BRL', 'lfsynthpix/space-' . $bcId . '/account-' . $bcBank)['id'];
+$pxPlain = (int)$pxConnections->create($bcId, $bcBank, 'lfsynthbank', 'BRL', 'lfsynthbank/space-' . $bcId . '/account-' . $bcBank)['id'];
+$pxToday = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+$pxKey = 'pxkey' . bin2hex(random_bytes(6));
+
+$pxList = $px->received($bcId, $pxConn, $pxToday, $pxToday);
+$t->record('received Pix are listed with the whole amount refundable', count($pxList['items']) === 1
+    && $pxList['items'][0]['endToEndId'] === $pxE2e && $pxList['items'][0]['refundableCents'] === 1000
+    && $pxList['items'][0]['payerName'] === 'Synthetic payer', 'list', $pxList);
+$bcExpect('a window of more than 7 days is rejected', static fn() => $px->received($bcId, $pxConn, '2026-12-01', '2026-12-08'), 'pix_window_invalid');
+$bcExpect('a window in the future is rejected', static fn() => $px->received($bcId, $pxConn, $pxToday, '2999-01-01'), 'pix_window_invalid');
+$bcExpect('a provider without Pix support is refused', static fn() => $px->received($bcId, $pxPlain, $pxToday, $pxToday), 'pix_unsupported');
+
+$bcActAs($b);
+$t->record('a viewer may list received Pix (bank.read)', count($px->received($bcId, $pxConn, $pxToday, $pxToday)['items']) === 1, 'viewer list');
+$bcExpect('a viewer cannot refund (bank.manage)', static fn() => $px->refund($bcId, $pxConn, $pxE2e, 100, 'viewer', $pxKey), 'permission_denied');
+$t->record('nothing reached the bank for the denied refund', $pxStub->refundCalls === 0, 'calls ' . $pxStub->refundCalls);
+$bcActAs($a);
+
+$bcExpect('refunding more than received is refused', static fn() => $px->refund($bcId, $pxConn, $pxE2e, 1001, 'too much', $pxKey), 'pix_refund_amount_exceeded');
+$bcExpect('an unknown Pix is refused', static fn() => $px->refund($bcId, $pxConn, 'E00000000202612190000UNKNOWNPIX0', 100, 'x', $pxKey . 'u'), 'pix_not_found');
+$bcExpect('a malformed end-to-end id is refused', static fn() => $px->refund($bcId, $pxConn, 'nope', 100, 'x', $pxKey), 'pix_end_to_end_invalid');
+$bcExpect('an empty reason is refused', static fn() => $px->refund($bcId, $pxConn, $pxE2e, 100, '  ', $pxKey), 'pix_refund_description_invalid');
+$bcExpect('a malformed request key is refused', static fn() => $px->refund($bcId, $pxConn, $pxE2e, 100, 'x', 'k'), 'pix_refund_request_key_invalid');
+$t->record('refused requests store nothing and call no bank', $pxStub->refundCalls === 0
+    && $px->refunds($bcId, $pxConn)['refunds'] === [], 'calls ' . $pxStub->refundCalls);
+
+$pxFirst = $px->refund($bcId, $pxConn, $pxE2e, 300, 'Pagamento em duplicidade', $pxKey);
+$t->record('a partial refund is recorded with the bank answer and who asked', $pxFirst['status'] === PxRefund::REFUNDED
+    && $pxFirst['amountCents'] === 300 && $pxFirst['requestedBy'] === $a && $pxFirst['returnId'] !== null
+    && preg_match('/^LF[A-Za-z0-9]{30}$/', $pxFirst['refundId']) === 1, 'first', $pxFirst);
+$pxReplay = $px->refund($bcId, $pxConn, $pxE2e, 300, 'Pagamento em duplicidade', $pxKey);
+$t->record('the same request key replays without refunding twice', $pxReplay['id'] === $pxFirst['id'] && $pxStub->refundCalls === 1,
+    'calls ' . $pxStub->refundCalls);
+$bcExpect('the same key with other data is a conflict', static fn() => $px->refund($bcId, $pxConn, $pxE2e, 301, 'Pagamento em duplicidade', $pxKey), 'idempotency_conflict');
+$t->record('the refundable amount drops by the refund', $px->received($bcId, $pxConn, $pxToday, $pxToday)['items'][0]['refundableCents'] === 700, 'refundable');
+$bcExpect('the remaining amount bounds the next refund', static fn() => $px->refund($bcId, $pxConn, $pxE2e, 701, 'again', $pxKey . 'b'), 'pix_refund_amount_exceeded');
+
+$pxRejected = $px->refund($bcId, $pxConn, $pxE2e, 100, 'reject me', $pxKey . 'r');
+$t->record('a refund the bank refuses is failed and keeps the amount refundable', $pxRejected['status'] === PxRefund::FAILED
+    && $pxRejected['failureCode'] === 'pix_refund_rejected'
+    && $px->received($bcId, $pxConn, $pxToday, $pxToday)['items'][0]['refundableCents'] === 700, 'rejected', $pxRejected);
+
+$pxLost = $px->refund($bcId, $pxConn, $pxE2e, 200, 'lose the answer', $pxKey . 'l');
+$t->record('an unknown outcome stays processing and holds the amount back', $pxLost['status'] === PxRefund::PROCESSING
+    && $pxLost['failureCode'] === 'pix_refund_unconfirmed'
+    && $px->received($bcId, $pxConn, $pxToday, $pxToday)['items'][0]['refundableCents'] === 500, 'lost', $pxLost);
+$bcActAs($b);
+$bcExpect('a viewer cannot re-check a refund', static fn() => $px->refresh($bcId, $pxConn, $pxLost['id']), 'permission_denied');
+$bcActAs($a);
+$pxChecked = $px->refresh($bcId, $pxConn, $pxLost['id']);
+$t->record('re-checking takes the bank state', $pxChecked['status'] === PxRefund::REFUNDED && $pxChecked['failureCode'] === null, 'checked', $pxChecked);
+$bcExpect('a refund of another connection is not found', static fn() => $px->refresh($bcId, $pxPlain, $pxLost['id']), 'pix_refund_not_found');
+
+$pxAll = $px->refunds($bcId, $pxConn)['refunds'];
+$t->record('every request is kept, newest first', count($pxAll) === 3 && $pxAll[0]['id'] === $pxLost['id']
+    && array_column($pxAll, 'status') === [PxRefund::REFUNDED, PxRefund::FAILED, PxRefund::REFUNDED], 'all', $pxAll);
+
+$pxOff = $pxMake($bcMake([]));
+$bcExpect('a connection whose provider app is disabled cannot refund', static fn() => $pxOff->refund($bcId, $pxConn, $pxE2e, 100, 'off', $pxKey . 'o'), 'sync_connection_inactive');
+
+$t->checkModule('a viewer cannot refund over HTTP', $b, $app, 'POST', $bcBase . '/connections/' . $pxConn . '/pix/' . $pxE2e . '/refunds',
+    ['amountCents' => 100, 'description' => 'http', 'requestKey' => $pxKey . 'h'], 403);
+$t->checkModule('refunds of an unknown connection are 404 over HTTP', $a, $app, 'GET', $bcBase . '/connections/999999999/pix-refunds', null, 404);
