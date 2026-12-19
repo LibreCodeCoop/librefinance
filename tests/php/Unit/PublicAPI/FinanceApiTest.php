@@ -176,6 +176,9 @@ class FinanceApiTest extends TestCase {
             // Module bill writes need invoice.issue (manager) on the calling module before anything else.
             [['invoice.issue'], static fn() => $api->createModuleBills(1, 'm', 'short', [])],
             [['invoice.issue'], static fn() => $api->voidModuleBills(1, 'm', 'run 2026-03', 'superseded')],
+            // Module journals need ledger.post and ledger.reverse (manager) on the calling module first.
+            [['ledger.post', 'ledger.reverse'], static fn() => $api->postModuleJournals(1, 'm', 'short', [])],
+            [['ledger.post', 'ledger.reverse'], static fn() => $api->voidModuleJournals(1, 'm', 'run 2026-03', 'superseded')],
         ];
         foreach ($cases as [$expected, $call]) {
             $api->asked = [];
@@ -239,6 +242,8 @@ class FinanceApiTest extends TestCase {
             'historical opening' => ['hcop:abc'],
             'historical transfer' => ['hctr:abc'],
             'historical transaction' => ['hctx:abc'],
+            'module journal' => ['mj:abc'],
+            'module journal upper case' => ['MJ:abc'],
             'upper case' => ['HCTX:abc'],
             'mixed case' => ['Opening:x'],
         ];

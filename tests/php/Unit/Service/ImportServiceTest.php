@@ -413,8 +413,18 @@ final class ImportServiceTest extends TestCase {
         self::assertSame('item', $rows[1]['entityKind']);
     }
 
+    public function testJournalCustomFieldsAreAcceptedForImportedCashHistory(): void {
+        $definition = self::definition(['entityKind' => 'journal', 'type' => 'text', 'options' => []]);
+        self::assertSame($definition, $this->call('normalizeCustomDefinitions', [$definition])[0]);
+        $value = self::customValue(['entityKind' => 'journal', 'entitySourceId' => 'tx-9', 'type' => 'text',
+            'value' => '2026-03']);
+        self::assertSame('tx-9', $this->call('normalizeCustomValues', [$value])[0]['entitySourceId']);
+        self::assertContains('journal', \OCA\LibreFinance\Service\ImportService::customEntityKinds());
+        self::assertNotContains('company', \OCA\LibreFinance\Service\ImportService::customEntityKinds());
+    }
+
     public function testCustomDefinitionRejectsUnsupportedTypeEntityAndInexactText(): void {
-        foreach ([['type' => 'currency'], ['entityKind' => 'company'], ['entityKind' => 'journal'],
+        foreach ([['type' => 'currency'], ['entityKind' => 'company'], ['entityKind' => 'ledger'],
             ['key' => 'Region'], ['key' => ' region'], ['label' => ' Region '], ['unexpected' => 1],
             ['required' => 1], ['options' => ['north', 'north']], ['options' => []],
             ['type' => 'text', 'options' => ['x']], ['sourceId' => 'bad id']] as $bad) {

@@ -473,6 +473,53 @@ Known limits: the native document has no notes field, so `notes` are stored with
 evidence of amounts, not tax rules, and the separate tax bills to the government are the module's own
 bills.
 
+### Journals posted by modules
+
+An extension module that must record a non-cash accounting fact (for example the capital retained from
+each member's production in a payroll closing, to be regularized later) posts it through PHP, never by
+writing `lf_*` tables. Both methods require `ledger.post` and `ledger.reverse` (manager or owner) on the
+calling module, plus its own minimum role, enablement and policy.
+
+- `postModuleJournals(spaceId, moduleId, idempotencyKey, journals)` posts 1..200 balanced journals in
+  **one transaction, all or nothing**, through the normal ledger boundary. Each journal is
+  `{date, description, reference?, lines}`: `date` `YYYY-MM-DD` outside a closed fiscal period
+  (`fiscal_period_closed`); `description` 1..255 characters (the journal memo); `reference` ≤ 80 for
+  traceability (for example a run id); `lines` 2..50, each `{accountId, debitMinor | creditMinor,
+  memberContactId?}` with exactly one side, a positive integer of minor units of the book currency;
+  debits must equal credits (`unbalanced_journal`). Every account must be an active leaf account of the
+  space in the book currency (`account_not_found`, `account_not_postable`, `account_currency_mismatch`)
+  and **never a bank account** (`bank_account_not_allowed`): module journals change no bank balance and
+  are never cash events (`cashEvents()`). `memberContactId` must be a contact of the space
+  (`contact_not_found`). A required active journal custom field refuses the request, as for any journal.
+- Member attribution: each line with `memberContactId` is attributed to that contact in
+  `lf_member_equity` with the classification `retained_pending` (origin `production`, competence = the
+  journal's month, evidence `module-journal:<ledger key>`). It means "capital retained, still to be
+  regularized": the member equity report neither counts it as capital or reserve nor lists its posting as
+  unattributed, and the imported capital positions (`lf_member_capital_positions`, the cota parte position
+  report) are not read or changed. Use accounts distinct from the subscribed and unpaid capital accounts
+  of the positions; a line without a member on an equity account is reported as unattributed like any
+  other equity posting.
+- The key (`[A-Za-z0-9_.:-]{12,64}`) is namespaced by the module id (`lf_module_journals`). Each journal's
+  ledger key is derived from the module, the key and its position (`mj:` and 48 hex digits); the core
+  reserves the `mj:` prefix for other module writes (`reserved_journal_key`), and a journal that already
+  holds a derived key is never adopted (`idempotency_conflict`). An exact retry returns the same journals
+  with `replayed: true` and writes nothing, even after the period was closed; another payload under the
+  same key is `idempotency_conflict`. Call it outside an open database transaction (the module records its
+  own state afterwards); inside a caller's transaction a failure is surfaced as is and the caller retries.
+- The result is `{replayed, currency, journals}`; each journal has `seq, journalId, reference,
+  reversalJournalId, postings` (`id, accountId, amountMinor` debit positive, `memberContactId`), in
+  request order.
+- `voidModuleJournals(spaceId, moduleId, idempotencyKey, reason)` reverses every journal of the key
+  through the native reversal (dated today, so the current period must be open) and carries each member
+  attribution to the reversal posting, so the member's pending retention nets to zero. It is convergent
+  rather than atomic: each journal is reversed in its own ledger transaction and recorded, journals
+  already reversed are kept, so a retry completes an interrupted void and a repeated void changes
+  nothing. `reason` 1..255 is stored; a key the module never used is `module_journals_not_found`.
+
+Known limits: module journals carry no category, custom field or dimension allocation; a person with
+`ledger.reverse` may still reverse a module journal in the core UI (the module's record then keeps
+`reversalJournalId: null`).
+
 ### Module descriptor version negotiation
 
 The existing constructor of ModuleDescriptor defaults to contract version 1.

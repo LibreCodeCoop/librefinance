@@ -55,9 +55,13 @@ final class NeutralBundleImportService {
     /** Optional collections: their absence is not a coverage gap and leaves earlier bundles unchanged. */
     private const OPTIONAL = ['tax_rules', 'invoices', 'invoice_lines', 'custom_field_definitions',
         'custom_field_values'];
-    /** Native entity kinds a custom field may be imported for (those with a durable source mapping). */
+    /**
+     * Native entity kinds a custom field may be imported for, with the mapped section of their
+     * entities. A journal has no section: its entity is the historical journal of an imported
+     * source cash transaction (an effect), resolved by the destination plan, never here.
+     */
     private const CUSTOM_ENTITIES = ['contact' => 'contacts', 'item' => 'items', 'bill' => 'bills',
-        'invoice' => 'salesInvoices'];
+        'invoice' => 'salesInvoices', 'journal' => null];
     private const MAX_CUSTOM_DEFINITIONS = 30;
     /** Financial-effect layouts: applied only by effectsApply, never through the normalized batches. */
     public const EFFECTS = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations',
@@ -2173,7 +2177,8 @@ final class NeutralBundleImportService {
      * @param list<array<string,mixed>> $diag
      * @return array<string,list<array<string,mixed>>>
      */
-    private function mapRecords(array $byResource, array $usable, array &$diag, string $workspaceId = ''): array {
+    private function mapRecords(array $byResource, array $usable, array &$diag, string $workspaceId = '',
+        bool $staged = false): array {
         $out = ['accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'taxRules' => [],
             'bills' => [], 'salesInvoices' => [], 'customFieldDefinitions' => [], 'customFieldValues' => []];
         $dupes = [];
@@ -2271,7 +2276,8 @@ final class NeutralBundleImportService {
             false, $out['categories']);
         $out['salesInvoices'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById,
             $workspaceId, true, $out['categories']);
-        [$out['customFieldDefinitions'], $out['customFieldValues']] = $this->mapCustomFields($byResource, $out, $diag);
+        [$out['customFieldDefinitions'], $out['customFieldValues']] = $this->mapCustomFields($byResource, $out, $diag,
+            $staged);
         return $out;
     }
 
@@ -2320,9 +2326,11 @@ final class NeutralBundleImportService {
             ksort($byResource[$kind], SORT_STRING);
         }
         $qualified = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
-        $rows = $this->mapRecords($qualified, $usable, $diag, $workspaceId);
+        $rows = $this->mapRecords($qualified, $usable, $diag, $workspaceId, true);
         $section = match ($resource) {
-            'tax_rules' => 'taxRules', 'invoices' => 'salesInvoices', default => $resource,
+            'tax_rules' => 'taxRules', 'invoices' => 'salesInvoices',
+            'custom_field_definitions' => 'customFieldDefinitions', 'custom_field_values' => 'customFieldValues',
+            default => $resource,
         };
         $primary = array_values(array_filter($rows[$section],
             static fn(array $row): bool => in_array($row['sourceId'], $primaryIds, true)));
@@ -2371,21 +2379,32 @@ final class NeutralBundleImportService {
     }
 
     /**
+     * A journal kind is accepted only on a staged page: there the destination plan resolves the
+     * historical journal of the source cash transaction. A direct bundle keeps rejecting it per
+     * record (custom_field_entity_unsupported), as before journal fields existed.
+     */
+    private static function customEntityAccepted(string $kind, bool $staged): bool {
+        return array_key_exists($kind, self::CUSTOM_ENTITIES) && ($staged || $kind !== 'journal');
+    }
+
+    /**
      * Custom-field definitions and typed values. Each unsupported type, unsupported or unmapped
      * entity, unmapped definition, required-field interaction, definition-limit overrun and
      * ambiguous key is a distinct diagnostic and withholds only that record. Values stay exact
-     * strings (a boolean is exactly "true"/"false"); nothing is coerced or defaulted.
+     * strings (a boolean is exactly "true"/"false"); nothing is coerced or defaulted. A staged page
+     * ($staged) carries no entities: like a journal value, its entity is resolved only by the plan
+     * through durable destinations (an unimported one is custom_field_entity_not_imported).
      *
      * @param array<string,array<string,array<string,mixed>>> $byResource
      * @param array<string,list<array<string,mixed>>> $mapped Already mapped entity sections
      * @param list<array<string,mixed>> $diag
      * @return array{0:list<array<string,mixed>>,1:list<array<string,mixed>>}
      */
-    private function mapCustomFields(array $byResource, array $mapped, array &$diag): array {
+    private function mapCustomFields(array $byResource, array $mapped, array &$diag, bool $staged = false): array {
         $entities = [];
         foreach (self::CUSTOM_ENTITIES as $kind => $section) {
-            $entities[$kind] = array_flip(array_map(static fn(array $r): string => (string)$r['sourceId'],
-                $mapped[$section] ?? []));
+            $entities[$kind] = $section === null ? [] : array_flip(array_map(
+                static fn(array $r): string => (string)$r['sourceId'], $mapped[$section] ?? []));
         }
         $resource = 'custom_field_definitions';
         $definitions = [];
@@ -2406,7 +2425,7 @@ final class NeutralBundleImportService {
             $options = $o['options'] ?? [];
             $key = (string)($o['key'] ?? '');
             self::leftovers($record, $resource, $d);
-            if (!isset(self::CUSTOM_ENTITIES[$kind])) {
+            if (!self::customEntityAccepted($kind, $staged)) {
                 $d('custom_field_entity_unsupported', 'entity_kind', $kind);
                 continue;
             }
@@ -2471,7 +2490,7 @@ final class NeutralBundleImportService {
             $o = self::observed($record);
             self::leftovers($record, $resource, $d);
             $kind = (string)($o['entity_kind'] ?? '');
-            if (!isset(self::CUSTOM_ENTITIES[$kind])) {
+            if (!self::customEntityAccepted($kind, $staged)) {
                 $d('custom_field_entity_unsupported', 'entity_kind', $kind);
                 continue;
             }
@@ -2481,7 +2500,7 @@ final class NeutralBundleImportService {
                 continue;
             }
             $entityId = (string)($o['entity_id'] ?? '');
-            if (!isset($entities[$kind][$entityId])) {
+            if (!$staged && !isset($entities[$kind][$entityId])) {
                 $d('custom_field_entity_unmapped', 'entity_id', $entityId);
                 continue;
             }

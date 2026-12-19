@@ -1600,6 +1600,7 @@ final class LedgerService {
         if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/', $externalKey)) {
             throw new DomainException('invalid_idempotency_key');
         }
+        self::requireUnreservedHistoricalKey($externalKey);
         $currency = $this->spaceCurrency($spaceId);
         if ($categoryId !== null) {
             if ($categoryId < 1) {
@@ -1699,6 +1700,23 @@ final class LedgerService {
             [], null, null, [], true);
     }
 
+    /** Historical cash-posting key prefixes: only postHistoricalJournal may write them. */
+    private const HISTORICAL_KEY_PREFIXES = [HistoricalCashPostingService::TRANSACTION,
+        HistoricalCashPostingService::TRANSFER, HistoricalCashPostingService::OPENING];
+
+    /**
+     * A journal key of historical cash posting identifies an imported source transaction,
+     * transfer or opening (and receives its imported custom-field values), so an ordinary
+     * journal may never claim one. Case-insensitive, like the LIKE exclusions on MySQL.
+     */
+    private static function requireUnreservedHistoricalKey(string $externalKey): void {
+        foreach (self::HISTORICAL_KEY_PREFIXES as $prefix) {
+            if (strncasecmp($externalKey, $prefix, strlen($prefix)) === 0) {
+                throw new DomainException('reserved_journal_key');
+            }
+        }
+    }
+
     /**
      * @param list<array<string,mixed>> $legs
      * @return array<string,mixed>
@@ -1722,6 +1740,9 @@ final class LedgerService {
         }
         if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/', $externalKey)) {
             throw new DomainException('invalid_idempotency_key');
+        }
+        if (!$historical) {
+            self::requireUnreservedHistoricalKey($externalKey);
         }
         if (!array_is_list($legs) || count($legs) < 2 || count($legs) > JournalPostingValidation::MAX_LEGS) {
             throw new DomainException('invalid_journal_legs');
