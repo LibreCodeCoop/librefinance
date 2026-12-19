@@ -138,7 +138,7 @@ final class PixController extends Controller {
                 'authentication_required' => Http::STATUS_UNAUTHORIZED,
                 'idempotency_conflict', 'sync_connection_inactive' => Http::STATUS_CONFLICT,
                 'pix_rate_limited' => Http::STATUS_TOO_MANY_REQUESTS,
-                'pix_provider_unavailable' => Http::STATUS_SERVICE_UNAVAILABLE,
+                'pix_provider_unavailable', 'pix_refund_not_sent' => Http::STATUS_SERVICE_UNAVAILABLE,
                 default => Http::STATUS_UNPROCESSABLE_ENTITY,
             });
         }

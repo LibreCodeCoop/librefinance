@@ -127,7 +127,7 @@ class PixRefundService {
      * Send a recorded request to the bank with its own refund id. The provider's same-id
      * idempotency makes a resend (refresh of a request left `requested`) never refund twice.
      */
-    private function submit(int $id, BankConnectionContext $context, PixProviderInterface $provider): void {
+    private function submit(int $id, BankConnectionContext $context, PixProviderInterface $provider, bool $recovery = false): void {
         $row = $this->rowById($id);
         try {
             $result = $provider->refundPix($context, (string)$row['end_to_end_id'], (string)$row['refund_id'],
@@ -138,6 +138,11 @@ class PixRefundService {
             $this->update($id, $result->status, null, $result->returnId);
         } catch (\Throwable $e) {
             $code = $e instanceof DomainException ? $e->getMessage() : '';
+            // A resend that never reached the bank says nothing about the original attempt,
+            // which may have been delivered before the interruption: keep it recoverable.
+            if ($recovery && in_array($code, ['pix_refund_not_sent', 'pix_rate_limited', 'pix_access_rejected', 'pix_binding_mismatch'], true)) {
+                throw new DomainException($code);
+            }
             // Nothing moved only when the bank refused or throttled the request; anything else may have reached it.
             if (in_array($code, ['pix_refund_rejected', 'pix_refund_not_sent', 'pix_rate_limited', 'pix_access_rejected', 'pix_binding_mismatch', 'pix_not_found'], true)) {
                 $this->update($id, PixRefund::FAILED, $code, null);
@@ -160,7 +165,7 @@ class PixRefundService {
         [$context, $provider] = $this->pixContext($spaceId, $connectionId);
         if ($row['status'] === self::REQUESTED) {
             // Interrupted before it reached the bank: send it now with the same refund id.
-            $this->submit($refundRowId, $context, $provider);
+            $this->submit($refundRowId, $context, $provider, true);
             return self::row($this->rowById($refundRowId));
         }
         try {

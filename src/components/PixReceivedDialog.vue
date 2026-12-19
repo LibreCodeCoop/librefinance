@@ -134,7 +134,12 @@ async function refresh(refund) {
   busy.value = true
   error.value = ''
   try {
-    await refreshPixRefund(props.spaceId, props.connectionId, refund.id)
+    const checked = await refreshPixRefund(props.spaceId, props.connectionId, refund.id)
+    notice.value = ''
+    outcomeError.value = checked.status === 'failed'
+      ? t('librefinance', 'The refund was not made. No money left the account.')
+      : ''
+    if (checked.status === 'refunded') notice.value = t('librefinance', 'The bank confirmed the refund.')
     await load()
   } catch (cause) {
     error.value = financeError(cause)
