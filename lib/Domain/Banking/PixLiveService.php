@@ -18,6 +18,8 @@ use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * Received Pix seen live, before the bank statement shows them.
@@ -50,6 +52,8 @@ class PixLiveService {
         private BankProviderRegistry $providers,
         private IDBConnection $db,
         private ITimeFactory $time,
+        private ?ChargeService $charges = null,
+        private ?LoggerInterface $logger = null,
     ) {}
 
     /** Whether the connection's provider speaks the Pix API. */
@@ -183,13 +187,24 @@ class PixLiveService {
         // insert per known Pix would flood the database log every minute.
         $known = $this->knownEndToEndIds($connectionId, array_map(static fn (ReceivedPix $p): string => $p->endToEndId, $items));
         $created = 0;
+        $charged = false;
         foreach ($items as $pix) {
             if (!isset($known[$pix->endToEndId])) {
                 $created += $this->record($spaceId, $connectionId, $context->bankAccountId, $pix, $now) ? 1 : 0;
+                $charged = $charged || str_starts_with((string)$pix->txid, 'LF');
             }
         }
         $linked = $this->link($spaceId, $context->bankAccountId);
         $this->recordState($spaceId, $connectionId, true, null);
+        if ($charged && $this->charges !== null) {
+            // A new Pix paying one of our charges: check the charges now instead of waiting.
+            try {
+                $this->charges->refreshConnection($spaceId, $connectionId);
+            } catch (Throwable $e) {
+                $this->logger?->info('Charge refresh after a received Pix deferred', ['app' => 'librefinance',
+                    'connection' => $connectionId, 'code' => $e instanceof DomainException ? $e->getMessage() : 'charge_provider_unavailable']);
+            }
+        }
         return ['created' => $created, 'linked' => $linked];
     }
 

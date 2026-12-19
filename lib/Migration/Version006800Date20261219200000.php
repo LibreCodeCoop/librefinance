@@ -20,7 +20,7 @@ use OCP\Migration\SimpleMigrationStep;
  * it is later tied to, at most one Pix per line), lfb_pix_poll the last poll outcome per connection.
  * The timed job is registered on upgrade; enabling auto sync registers it on clean installs.
  */
-final class Version006600Date20261219170000 extends SimpleMigrationStep {
+final class Version006800Date20261219200000 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
 
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {

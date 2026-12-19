@@ -174,7 +174,8 @@ $t->checkModule('refunds of an unknown connection are 404 over HTTP', $a, $app, 
 // Received Pix seen live (PixLiveService): provisional rows, then tied to statement lines.
 $pxLiveMake = static fn(\OCA\LibreFinance\Domain\Banking\BankConnectionService $connections): \OCA\LibreFinance\Domain\Banking\PixLiveService
     => new \OCA\LibreFinance\Domain\Banking\PixLiveService($connections, $bcRegistry->withEnabledApps([$bcStubApp]), $fxDb,
-        \OC::$server->get(\OCP\AppFramework\Utility\ITimeFactory::class));
+        \OC::$server->get(\OCP\AppFramework\Utility\ITimeFactory::class),
+        \OC::$server->get(\OCA\LibreFinance\Domain\Banking\ChargeService::class), \OC::$server->get(\Psr\Log\LoggerInterface::class));
 $pxLive = $pxLiveMake($pxConnections);
 $pxNow = time();
 $pxLiveA = 'E00000000' . gmdate('YmdHi') . 'LIVEA' . strtoupper(bin2hex(random_bytes(3)));
@@ -185,7 +186,7 @@ if (\OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB - 1) !== \
     $pxAtB++;
 }
 $pxStub->live = [new PxReceived($pxLiveA, 4321, $pxAtB - 1, null, 'Live payer A'),
-    new PxReceived($pxLiveB, 4321, $pxAtB, 'txid' . bin2hex(random_bytes(4)), 'Live payer B')];
+    new PxReceived($pxLiveB, 4321, $pxAtB, 'LF' . bin2hex(random_bytes(4)), 'Live payer B')];
 $pxLiveDate = \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB);
 $pxView = $pxLive->pollNow($bcId, $pxConn);
 $pxPendingIds = array_column($pxView['pending'], 'endToEndId');
