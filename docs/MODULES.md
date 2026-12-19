@@ -449,7 +449,9 @@ them through PHP, never by writing `lfi_*`/`lfob_*` tables. Both methods are aut
 - The key (`[A-Za-z0-9_.:-]{12,64}`) is namespaced by the module id. An exact retry returns the same
   documents with `replayed: true` and writes nothing, even after the period was closed or a bill was paid
   or cancelled (the current status is returned); another payload under the same key is
-  `idempotency_conflict`. Two concurrent identical requests produce the documents once.
+  `idempotency_conflict`. Two concurrent identical requests produce the documents once. Call it outside
+  an open database transaction (the module records its own state afterwards): inside a caller's
+  transaction a failure is not re-read for a concurrent replay, and the key makes the caller's retry safe.
 - The result is `{replayed, currency, bills}`; each bill has `id, number, status, contactId, categoryId,
   subtotalMinor, withheldMinor, totalMinor, paidMinor, obligationId, reference`, in request order.
 - `voidModuleBills(spaceId, moduleId, idempotencyKey, reason)` commercially cancels, all or nothing, every
@@ -460,7 +462,8 @@ them through PHP, never by writing `lfi_*`/`lfob_*` tables. Both methods are aut
   documents, are never touched. It is not a fiscal cancellation, and cancelled numbers stay reserved: a
   superseding run uses new numbers (for example a revision suffix) under a new key.
 - Each document carries a marker: `documents()` returns `createdByModule: {moduleId, reference}` (`null`
-  for other documents), and the audit row `invoice.module_bill_created` names the module and reference.
+  for other documents), and the audit row `invoice.module_bill_created` names the module and reference;
+  `voidModuleBills` writes `invoice.module_bill_voided` naming the module and key for each bill it cancels.
   The core UI and REST API show module bills as ordinary bills; people with the native permissions may
   still pay or cancel them there.
 

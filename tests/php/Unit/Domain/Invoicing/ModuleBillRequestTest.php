@@ -162,9 +162,26 @@ class ModuleBillRequestTest extends TestCase {
         self::assertNotFalse($begin);
         self::assertTrue($begin < $replay && $replay < $period && $period < $draft && $draft < $issue && $issue < $map);
         self::assertSame(1, substr_count($body, 'beginTransaction()'));
+        $normalize = strpos($body, 'ModuleBillRequest::normalize(');
+        $nested = strpos($body, '$nested=$this->db->inTransaction()');
+        self::assertTrue($normalize !== false && $nested !== false && $normalize < $begin && $nested < $begin,
+            'the service hashes the request itself and records the caller transaction before opening its own');
+        self::assertStringContainsString('if(!$nested && ', $body, 'no re-read or replay inside a caller transaction');
         self::assertStringContainsString("createDraft(\$spaceId,(string)\$bill['number'],'bill'", $body);
         self::assertStringContainsString('[],false,true)', $body, 'a module bill is live (not historical) with recorded amounts');
         self::assertStringContainsString("requireDocumentCategory(\$spaceId,self::MODULE,(int)\$bill['categoryId'],'bill')", $body,
             'live classification: active leaf category');
+    }
+
+    /** Each bill a void cancels is audited with the module and the key. */
+    public function testVoidAuditsEachCancelledBill(): void {
+        $method = new \ReflectionMethod(InvoiceService::class, 'voidModuleBills');
+        $file = file((string)$method->getFileName());
+        $body = implode('', array_slice($file, $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1));
+        $skip = strpos($body, 'self::CANCELLED){continue;}');
+        $cancel = strpos($body, '$this->cancel(');
+        $audit = strpos($body, "'invoice.module_bill_voided'");
+        self::assertTrue($skip !== false && $cancel !== false && $audit !== false && $skip < $cancel && $cancel < $audit);
+        self::assertStringContainsString("\$moduleId.' '.\$key", $body);
     }
 }

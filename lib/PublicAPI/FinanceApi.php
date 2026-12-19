@@ -2412,10 +2412,8 @@ class FinanceApi {
         $this->requireModuleCapability($spaceId, $moduleId, 'invoice.issue');
         \OCA\LibreFinance\Domain\Invoicing\ModuleBillRequest::assertKey($idempotencyKey);
         $currency = $this->currency($spaceId, $moduleId);
-        ['bills' => $canonical, 'hash' => $hash] = \OCA\LibreFinance\Domain\Invoicing\ModuleBillRequest::normalize(
-            $bills, $currency);
         $result = \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
-            ->createModuleBills($spaceId, $moduleId, $idempotencyKey, $canonical, $hash);
+            ->createModuleBills($spaceId, $moduleId, $idempotencyKey, $bills);
         return ['replayed' => $result['replayed'], 'currency' => $currency, 'bills' => $result['bills']];
     }
 

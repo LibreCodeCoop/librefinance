@@ -269,15 +269,32 @@ $obligations = $db->executeQuery('SELECT o.`status` FROM `*PREFIX*lfob_obligatio
 $t->record('voiding a superseded run cancels each bill and its payable', array_column($voided['bills'], 'id') === $ids
     && array_unique(array_column($voided['bills'], 'status')) === ['cancelled'] && count($obligations) === 5
     && array_unique($obligations) === ['cancelled'], 'void', ['obligations' => $obligations]);
+$voidAudit = static fn(): array => $db->executeQuery('SELECT `invoice_id`, `reason` FROM `*PREFIX*lfi_audit` WHERE `space_id` = ?'
+    . ' AND `action` = ? ORDER BY `invoice_id`', [$space, 'invoice.module_bill_voided'])->fetchAllAssociative();
+$voidRows = $voidAudit();
+$t->record('each voided bill has an audit row naming the module and the key', array_map('intval',
+    array_column($voidRows, 'invoice_id')) === $ids && array_unique(array_column($voidRows, 'reason')) === [$module . ' ' . $key],
+    'void audit', ['audit' => $voidRows]);
 $afterVoid = $state();
 $again = $as($a, fn() => $api->voidModuleBills($space, $module, $key, 'Synthetic superseded run'));
 $t->record('voiding again is a no-op', array_column($again['bills'], 'status') === array_column($voided['bills'], 'status')
-    && $state() === $afterVoid, 'void retry');
+    && $state() === $afterVoid && $voidAudit() === $voidRows, 'void retry');
 $t->record('a replay after the void reports the cancelled bills, never recreates them', ($r = $as($a,
     fn() => $api->createModuleBills($space, $module, $key, $bills)))['replayed'] === true
     && array_unique(array_column($r['bills'], 'status')) === ['cancelled'] && $state() === $afterVoid, 'replay after void');
 $t->record('a superseding run under a new key may reuse no number of the cancelled run', $code($a,
     fn() => $api->createModuleBills($space, $module, 'prod:' . $run . ':v3', [$bills[1]])) === 'invoice_number_conflict',
     'numbers stay reserved');
+
+
+// Inside a caller's open transaction a failure is surfaced as is (never re-read or replayed) and the
+// caller's transaction stays the caller's to roll back.
+$db->beginTransaction();
+$nestedCode = $code($a, fn() => $api->createModuleBills($space, $module, 'prod:' . $run . ':nested',
+    [$fresh('NESTED', ['categoryId' => $costRoot])]));
+$stillOpen = $db->inTransaction();
+$db->rollBack();
+$t->record('a failure inside a caller transaction is surfaced and leaves it open', $nestedCode === 'category_not_leaf'
+    && $stillOpen && $state() === $afterVoid, $nestedCode);
 
 $t->finish();

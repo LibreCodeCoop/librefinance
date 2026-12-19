@@ -1337,14 +1337,19 @@ final class InvoiceService {
      * module's key returns the same documents with replayed=true (decided before any mutable-state
      * reason, so a period closed since then never refuses it); another payload under the key is
      * idempotency_conflict. A new bill dated in a closed fiscal period is fiscal_period_closed.
+     * The request is validated and hashed here (ModuleBillRequest::normalize against the book currency).
+     * Call it outside an open transaction: inside one, a failure is not re-read for a concurrent replay
+     * (the caller's transaction owns the outcome) and the key makes the caller's retry safe.
      *
-     * @param list<array<string,mixed>> $bills canonical bills
+     * @param list<array<string,mixed>> $bills the module's bills as given
      * @return array{replayed:bool,bills:list<array<string,mixed>>}
      */
-    public function createModuleBills(int $spaceId,string $moduleId,string $key,array $bills,string $hash):array {
+    public function createModuleBills(int $spaceId,string $moduleId,string $key,array $bills):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.issue');
         $this->uid();
         ModuleBillRequest::assertKey($key);
+        ['bills'=>$bills,'hash'=>$hash]=ModuleBillRequest::normalize($bills,$this->finance->currency($spaceId,self::MODULE));
+        $nested=$this->db->inTransaction();
         $this->db->beginTransaction();
         try{
             $prior=$this->moduleBillRows($spaceId,$moduleId,$key);
@@ -1387,8 +1392,9 @@ final class InvoiceService {
             return $result;
         }catch(\Throwable $e){
             $error=$this->abortTransaction($e);
-            // A concurrent identical request may have committed first: only an exact match replays.
-            if(!($e instanceof DomainException && $e->getMessage()==='idempotency_conflict')){
+            // A concurrent identical request may have committed first: only an exact match replays. Inside a
+            // caller's transaction the failed state must not be read or replayed: the caller retries.
+            if(!$nested && !($e instanceof DomainException && $e->getMessage()==='idempotency_conflict')){
                 $prior=$this->moduleBillRows($spaceId,$moduleId,$key);
                 if($prior!==[]){return $this->replayModuleBills($spaceId,$prior,$hash);}
             }
@@ -1419,6 +1425,8 @@ final class InvoiceService {
                 if(!$invoice){throw new DomainException('invoice_not_found');}
                 if($invoice['status']===self::CANCELLED){continue;}
                 $this->cancel($spaceId,(int)$row['invoice_id'],(int)$invoice['version'],$reason);
+                $this->audit($spaceId,(int)$row['invoice_id'],'invoice.module_bill_voided',
+                    mb_substr($moduleId.' '.$key,0,self::REASON_MAX_LENGTH));
             }
             $result=$this->moduleBillResult($spaceId,$rows,false);
             $this->commitTransaction();
