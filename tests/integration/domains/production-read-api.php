@@ -369,9 +369,12 @@ foreach ($tree['categories'] as $row) {
 $t->record('category tree includes parents and inactive categories', ($cat[$incomeLeaf]['parentId'] ?? null) === $incomeRoot
     && array_key_exists($incomeRoot, $cat) && $cat[$incomeRoot]['parentId'] === null && ($cat[$inactive]['active'] ?? null) === false
     && ($cat[$costLeaf]['kind'] ?? null) === 'expense' && $tree['nextAfterId'] === null, 'category tree');
-$contacts = $as($a, fn() => $api->contactsByIds($space, $caller, [$customer, $vendor, 999999999]))['contacts'];
-$t->record('contacts by ids return tax id and kind, unknown ids absent', count($contacts) === 2
-    && ($contacts[$customer]['taxId'] ?? null) !== null && ($contacts[$vendor]['kind'] ?? null) === 'vendor', 'contacts');
+$contactList = $as($a, fn() => $api->contactsByIds($space, $caller, [$vendor, $customer, 999999999]))['contacts'];
+$contacts = array_column($contactList, null, 'id');
+$t->record('contacts by ids return a list of objects with tax id and kind, unknown ids absent',
+    array_is_list($contactList) && array_column($contactList, 'id') === [min($customer, $vendor), max($customer, $vendor)]
+    && ($contacts[$customer]['taxId'] ?? null) !== null && ($contacts[$vendor]['kind'] ?? null) === 'vendor',
+    'contacts');
 
 // Cross-space isolation: ids of another space are silently absent.
 $foreignDoc = $as($a, fn() => $api->documents($other, $caller, [$native, $imported]));

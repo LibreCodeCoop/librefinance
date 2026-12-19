@@ -2203,10 +2203,11 @@ class FinanceApi {
 
     /**
      * Read-only contacts of ONE space by id (at most DOCUMENTS_MAX_IDS); unknown or foreign ids are
-     * silently absent. Authorized by contacts.read.
+     * silently absent. Contacts are a list ordered by id, like the other module readers. Authorized by
+     * contacts.read.
      *
      * @param list<int> $ids
-     * @return array{contacts:array<int,array{id:int,name:string,kind:string,taxId:?string,active:bool}>}
+     * @return array{contacts:list<array{id:int,name:string,kind:string,taxId:?string,active:bool}>}
      */
     public function contactsByIds(int $spaceId, string $moduleId, array $ids): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
@@ -2229,7 +2230,7 @@ class FinanceApi {
             ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
             ->orderBy('id', 'ASC');
         foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
-            $contacts[(int)$r['id']] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'kind' => (string)$r['kind'],
+            $contacts[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'kind' => (string)$r['kind'],
                 'taxId' => $r['tax_id'] === null || $r['tax_id'] === '' ? null : (string)$r['tax_id'],
                 'active' => (bool)$r['active']];
         }

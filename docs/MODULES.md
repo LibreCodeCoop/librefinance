@@ -395,7 +395,8 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   category with `parentId` and `active`, parents and inactive imported
   categories included (100 per page).
 - `contactsByIds(spaceId, moduleId, ids)` (`contacts.read`): up to 500 contacts
-  with `name`, `kind`, `taxId` and `active`.
+  as a list ordered by `id` (foreign or unknown ids are absent), each with `id`,
+  `name`, `kind`, `taxId` and `active`.
 
 The caller module's own minimum role, enablement and policy apply. The owning
 domains (`librefinance_invoicing`, `librefinance_obligations`) are not yet
