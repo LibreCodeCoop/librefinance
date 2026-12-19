@@ -233,6 +233,9 @@ final class PortalController extends ApiController {
      * 404: No grant of the caller for this contact, or no such document of the contact
      * 409: Cancelled document, too many files waiting for review, file reader or folder not configured or not writable, no free file name, or the storage is busy
      * 422: Missing, empty, too large file, or a file type that is not accepted
+     *
+     * Any other failure while writing or linking the file answers 409 file_write_failed; more than 30 files an
+     * hour per account are refused by Nextcloud's rate limit (429).
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -255,6 +258,10 @@ final class PortalController extends ApiController {
                 (string)($upload['name'] ?? ''), $content), Http::STATUS_CREATED);
         } catch (DomainException $e) {
             $code = $e->getMessage();
+            // The document left the portal while the file was being written.
+            if ($code === 'file_subject_not_found') {
+                $code = 'portal_document_not_found';
+            }
             // Only the codes a portal account can act on leave as they are; anything else is a failed write.
             if (!in_array($code, ['authentication_required', 'portal_grant_not_found', 'portal_document_not_found',
                 'portal_document_closed', 'portal_upload_limit', 'portal_files_unavailable', 'file_root_not_configured',

@@ -1367,6 +1367,14 @@ $sent2Id = (int)($sent2['body']['upload']['id'] ?? 0);
 $t->check('accept the second file', $a, 'POST', $base.'/portal-uploads/'.$sent2Id.'/review', ['decision' => 'accept'], 200);
 $t->check('an accepted file stays on the document as accepted', $b, 'GET', $docFiles, null, 200,
     static fn(array $r): bool => in_array('accepted', array_column($r['files'] ?? [], 'review'), true));
+$sent3 = $portalSend($b, $invoiceId, 'comprovante.pdf', 'synthetic third receipt '.$tag);
+$t->check('a member revokes the link of a waiting file', $a, 'POST',
+    '/evidence/v1/spaces/'.$id.'/evidence/'.(string)($sent3['body']['upload']['evidenceId'] ?? '').'/revoke', null, 200);
+$t->check('a file whose link was revoked cannot be accepted', $a, 'POST',
+    $base.'/portal-uploads/'.(int)($sent3['body']['upload']['id'] ?? 0).'/review', ['decision' => 'accept'], 409,
+    $notFound('portal_upload_withdrawn'));
+$t->check('it can still be rejected', $a, 'POST',
+    $base.'/portal-uploads/'.(int)($sent3['body']['upload']['id'] ?? 0).'/review', ['decision' => 'reject'], 200);
 $t->check('an unknown sent file is not found', $a, 'POST', $base.'/portal-uploads/999999999/review',
     ['decision' => 'accept'], 404, $notFound('portal_upload_not_found'));
 $portalAppConfig->deleteKey('librefinance', 'portal_file_reader');

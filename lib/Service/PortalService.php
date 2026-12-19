@@ -350,16 +350,6 @@ final class PortalService {
     }
 
     private function decide(int $spaceId, int $uploadId, string $status, string $evidenceId): void {
-        if ($status === 'accepted') {
-            // A file whose link a member already revoked cannot be accepted.
-            $e = $this->db->getQueryBuilder();
-            $e->select('state')->from('lf_evidence')
-                ->where($e->expr()->eq('space_id', $e->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($e->expr()->eq('evidence_id', $e->createNamedParameter($evidenceId)));
-            if ($e->executeQuery()->fetchOne() !== 'active') {
-                throw new DomainException('portal_upload_withdrawn');
-            }
-        }
         $q = $this->db->getQueryBuilder();
         $q->update('lf_portal_uploads')
             ->set('status', $q->createNamedParameter($status))
@@ -371,6 +361,16 @@ final class PortalService {
         // Only the request that moves it out of pending decides it.
         if ($q->executeStatement() !== 1) {
             throw new DomainException('portal_upload_decided');
+        }
+        if ($status === 'accepted') {
+            // A file whose link a member already revoked cannot be accepted (the decision rolls back).
+            $e = $this->db->getQueryBuilder();
+            $e->select('state')->from('lf_evidence')
+                ->where($e->expr()->eq('space_id', $e->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($e->expr()->eq('evidence_id', $e->createNamedParameter($evidenceId)));
+            if ($e->executeQuery()->fetchOne() !== 'active') {
+                throw new DomainException('portal_upload_withdrawn');
+            }
         }
         if ($status === 'rejected') {
             $this->evidence->revoke($spaceId, $evidenceId);

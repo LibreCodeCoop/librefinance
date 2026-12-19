@@ -104,6 +104,7 @@ final class EvidenceService {
             $row = $this->require($spaceId, $evidenceId);
             $q = $this->db->getQueryBuilder();
             $q->update('lf_evidence')->set('state', $q->createNamedParameter('revoked'))
+                ->set('revoked_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
                 ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')));

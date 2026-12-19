@@ -44035,7 +44035,7 @@
             "post": {
                 "operationId": "portal-upload",
                 "summary": "Send a file for a document of a contact the caller was granted",
-                "description": "Multipart form with the field `file` (pdf, png, jpg, jpeg, webp or xml). The file is written by the technical identity at the portal_upload layout path, linked to the document and waits for the finance team's review.",
+                "description": "Multipart form with the field `file` (pdf, png, jpg, jpeg, webp or xml). The file is written by the technical identity at the portal_upload layout path, linked to the document and waits for the finance team's review.\nAny other failure while writing or linking the file answers 409 file_write_failed; more than 30 files an hour per account are refused by Nextcloud's rate limit (429).",
                 "tags": [
                     "portal"
                 ],
