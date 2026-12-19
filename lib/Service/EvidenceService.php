@@ -43,6 +43,9 @@ final class EvidenceService {
     /** Set by link() after commit when this call inserted a row (false for a reused duplicate). */
     private bool $linkInserted = false;
 
+    /** The technical identity while downloadForPortal() reads through it; null otherwise. */
+    private ?string $portalReader = null;
+
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
@@ -934,15 +937,37 @@ final class EvidenceService {
      * The original content of an active evidence reference for a portal account, read through the configured
      * technical identity (the portal account has no access to the folder). The caller has already checked the
      * portal grant and that the subject is a document of the granted contact; $authorize re-checks that grant
-     * at every point where the member download re-checks the workspace capability.
+     * at every point where the member download re-checks the workspace capability. Share checks use the
+     * technical identity (whose mounts are read); the audit actor stays the portal account. Only PortalService
+     * calls this.
      *
+     * @internal
      * @param callable():void $authorize
      * @return array{content:string,name:string}
      */
     public function downloadForPortal(int $spaceId, string $evidenceId, string $subjectType, string $subjectId,
         string $readerUid, callable $authorize): array {
         $authorize();
-        return $this->deliver($spaceId, $evidenceId, $subjectType, $subjectId, $readerUid, $authorize);
+        // Only an active original of this very subject: any other id is 404 before any read or audit row, so a
+        // portal account learns nothing about evidence of other documents.
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+            ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
+            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subjectId)))
+            ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter(EvidenceReference::ORIGINAL)));
+        if ($q->executeQuery()->fetchOne() === false) {
+            throw new DomainException('evidence_not_found');
+        }
+        $previous = $this->portalReader;
+        $this->portalReader = $readerUid;
+        try {
+            return $this->deliver($spaceId, $evidenceId, $subjectType, $subjectId, $readerUid, $authorize);
+        } finally {
+            $this->portalReader = $previous;
+        }
     }
 
     /**
@@ -1355,6 +1380,14 @@ final class EvidenceService {
      * share recorded at approval is looked up by ID (a single read) and must still allow it.
      * It never depends on the approval-time result alone and fails closed.
      */
+    /**
+     * The account whose shares decide a download: the signed-in member, or the technical identity while a
+     * portal download reads through it. The audit actor stays the signed-in account.
+     */
+    private function readerUid(): string {
+        return $this->portalReader ?? $this->access->uid();
+    }
+
     private function grantHolds(File $locked, ?string $grant): bool {
         // null: no effective grant was found at approval. '': only storage that is not a Files
         // Sharing mount, and only while the mount does not deny download.
@@ -1366,7 +1399,7 @@ final class EvidenceService {
         }
         try {
             $share = $this->container->get(\OCP\Share\IManager::class)
-                ->getShareById($grant, $this->access->uid());
+                ->getShareById($grant, $this->readerUid());
             if ($share->getStatus() !== \OCP\Share\IShare::STATUS_ACCEPTED
                 || ($share->getPermissions() & \OCP\Constants::PERMISSION_READ) === 0
                 || $share->getAttributes()?->getAttribute('permissions', 'download') === false) {
@@ -1402,7 +1435,7 @@ final class EvidenceService {
 
     private function allowingShareId(File $node): ?string {
         try {
-            $uid = $this->access->uid();
+            $uid = $this->readerUid();
             $manager = $this->container->get(\OCP\Share\IManager::class);
         } catch (\Throwable) {
             return null; // Cannot determine: fail closed.

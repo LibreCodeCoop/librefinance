@@ -1308,8 +1308,21 @@ $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/docume
 $t->record('the portal account downloads the original bytes', $r['code'] === 200 && $r['body'] === $portalBytes
     && in_array('private, no-store', $r['cacheControl'], true), 'HTTP '.$r['code']);
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$hiddenEvidence);
-$t->record('a file of another document is not served through this one', in_array($r['code'], [404, 409], true)
-    && $r['body'] !== 'hidden '.$tag, 'HTTP '.$r['code']);
+$t->record('a file of another document is not served through this one', $r['code'] === 404
+    && (json_decode($r['body'], true)['error'] ?? null) === 'evidence_not_found', 'HTTP '.$r['code']);
+// The reader usually sees the files folder through a share (a Team folder or a shared folder): the share
+// checks follow the reader, not the portal account.
+$shareReaderUid = 'lfportalreader'.$tag;
+$shareReader = \OC::$server->get(\OCP\IUserManager::class)->createUser($shareReaderUid, bin2hex(random_bytes(16)).'Aa1!');
+$readerShare = $t->share($a, $portalFile, 0, $shareReaderUid);
+$t->record('share the file with a service account', ($readerShare['code'] ?? 0) === 200, 'OCS '.($readerShare['code'] ?? '?'));
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $shareReaderUid);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('a reader that sees the file through a share serves it', $r['code'] === 200 && $r['body'] === $portalBytes,
+    'HTTP '.$r['code']);
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$t->record('remove the service account share', $t->unshare($a, (int)($readerShare['id'] ?? 0)) === 200, 'OCS');
+$shareReader->delete();
 $t->check('a hidden document lists no files', $b, 'GET', $portalDocs.'/'.$draftId.'/files', null, 404,
     $notFound('portal_document_not_found'));
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$draftId.'/files/'.$hiddenEvidence);

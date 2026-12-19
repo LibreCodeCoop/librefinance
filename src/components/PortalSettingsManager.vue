@@ -73,7 +73,13 @@ async function load() {
     resetDraft()
   } catch (e) { if (token === sequence) problem.value = financeError(e) }
 }
-watch(activeId, () => load())
+watch(activeId, () => {
+  // Contacts found in the previous workspace never stay as options of this one.
+  searchSequence++
+  contactSearch.value = ''
+  found.value = []
+  load()
+})
 watch(profile, () => resetDraft())
 onMounted(() => load())
 onBeforeUnmount(() => clearTimeout(searchTimer))

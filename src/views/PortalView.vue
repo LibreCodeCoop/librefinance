@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
@@ -32,8 +32,9 @@ const widgets = ref(portalDefaultWidgets.map(item => ({ ...item })))
 const documents = ref([])
 const loading = ref(false)
 const problem = ref('')
-// Files of each document, loaded only when asked for: { [documentId]: { loading, error, downloadable, files } }.
+// Files of each document, loaded only when asked for: { [documentId]: { request, loading, error, downloadable, files } }.
 const files = ref({})
+let fileRequest = 0
 let sequence = 0
 
 const options = computed(() => props.grants.map(g => ({
@@ -57,9 +58,11 @@ const precisionOf = currency => documents.value.find(d => d.currency === currenc
 function money(minor, currency, precision) {
   return Number.isInteger(precision) ? formatLedgerMoney(minor, currency, undefined, precision) : minor + ' ' + currency
 }
+function localDay(date) {
+  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0')
+}
 function localToday() {
-  const now = new Date()
-  return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
+  return localDay(new Date())
 }
 
 function documentBase(grant, documentId) {
@@ -77,15 +80,18 @@ async function toggleFiles(doc) {
     return
   }
   const grant = current.value
-  const token = sequence
-  files.value = { ...files.value, [doc.id]: { loading: true, error: false, downloadable: false, files: [] } }
+  const request = ++fileRequest
+  const settle = entry => {
+    // Only the latest request of this document, while it is still shown, may fill it.
+    if (files.value[doc.id]?.request !== request) return
+    files.value = { ...files.value, [doc.id]: { request, loading: false, ...entry } }
+  }
+  files.value = { ...files.value, [doc.id]: { request, loading: true, error: false, downloadable: false, files: [] } }
   try {
     const { data } = await axios.get(generateUrl(documentBase(grant, doc.id)))
-    if (token !== sequence || !files.value[doc.id]) return
-    files.value = { ...files.value, [doc.id]: { loading: false, error: false, downloadable: data.downloadable, files: data.files } }
+    settle({ error: false, downloadable: data.downloadable, files: data.files })
   } catch {
-    if (token !== sequence || !files.value[doc.id]) return
-    files.value = { ...files.value, [doc.id]: { loading: false, error: true, downloadable: false, files: [] } }
+    settle({ error: true, downloadable: false, files: [] })
   }
 }
 
@@ -120,7 +126,6 @@ watch(selected, load)
 watch(() => props.grants, () => {
   if (!current.value) selected.value = options.value[0]?.value || ''
 }, { immediate: true })
-onMounted(() => { if (current.value && !loading.value) load() })
 </script>
 
 <template>
@@ -185,11 +190,11 @@ onMounted(() => { if (current.value && !loading.value) load() })
                     <p v-else-if="!files[doc.id].files.length" class="lf-muted">{{ t('librefinance', 'No files for this document.') }}</p>
                     <ul v-else>
                       <li v-for="file in files[doc.id].files" :key="file.evidenceId">
-                        <a v-if="files[doc.id].downloadable" :href="downloadUrl(doc.id, file.evidenceId)" download>
+                        <a v-if="files[doc.id].downloadable && file.name" :href="downloadUrl(doc.id, file.evidenceId)" download>
                           {{ file.name || t('librefinance', 'File') }}
                         </a>
                         <span v-else>{{ file.name || t('librefinance', 'File') }}</span>
-                        <span class="lf-muted"> · {{ formatLedgerDate(new Date(file.createdAt * 1000).toISOString().slice(0, 10)) }}</span>
+                        <span class="lf-muted"> · {{ formatLedgerDate(localDay(new Date(file.createdAt * 1000))) }}</span>
                       </li>
                     </ul>
                     <p v-if="!files[doc.id].loading && !files[doc.id].error && files[doc.id].files.length && !files[doc.id].downloadable"
