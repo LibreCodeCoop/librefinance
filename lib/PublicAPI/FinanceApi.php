@@ -1704,9 +1704,12 @@ class FinanceApi {
      * the source booking date, reported even when no journal was posted for them) and every other posted
      * journal with a non-zero net on bank/cash accounts ('journal'). A journal that is an allocation, or the
      * cash-basis 'hctx:' journal of an imported document payment, is never reported again as 'journal'.
+     * When the cash-basis journal of an imported payment is also allocated to a native document, the money
+     * is reported once, as the allocation, and the imported payment is not reported.
      * Historical transfer ('hctr:') and opening ('hcop:') journals, native opening-balance journals
-     * ('opening:', posted by LedgerService::confirmOpeningBalances) and bank-to-bank journals (zero bank net)
-     * are excluded. A reversed journal is flagged (reversed) and its reversal is a separate journal event
+     * ('opening:', posted by LedgerService::confirmOpeningBalances), reversals of any of those and
+     * bank-to-bank journals (zero bank net) are excluded, also when a document allocation claims them.
+     * A reversed journal is flagged (reversed) and its reversal is a separate journal event
      * (reversalOfJournalId); the module decides how to net them.
      *
      * Every event is in the book currency. An imported source payment recorded in another currency (legitimate:
@@ -1795,37 +1798,89 @@ class FinanceApi {
             'nextCursor' => $next];
     }
 
-    /** @return list<array<string,mixed>> */
+    /**
+     * Native document allocations of the window. An allocation whose journal is not a realized receipt or
+     * payment (a historical transfer or opening, a native opening balance, a reversal of one of those, or a
+     * bank-to-bank journal) is not an event: the same exclusions as journal events apply, and the scan goes
+     * on in bounded batches so excluded rows never end the source early.
+     *
+     * @return list<array<string,mixed>>
+     */
     private function allocationEvents(int $spaceId, string $from, string $through, int $afterId, int $max,
         string $currency): array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('al.id', 'al.invoice_id', 'al.bank_account_id', 'al.journal_id', 'al.amount_minor',
-            'j.effective_on', 'j.category_id', 'j.reversed_journal_id', 'i.kind')
-            ->from('lfi_allocations', 'al')
-            ->innerJoin('al', 'lf_journals', 'j', 'j.id = al.journal_id AND j.space_id = al.space_id')
-            ->innerJoin('al', 'lfi_invoices', 'i', 'i.id = al.invoice_id AND i.space_id = al.space_id')
-            ->where($q->expr()->eq('al.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
-            ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($from)))
-            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($through)))
-            ->andWhere($q->expr()->gt('al.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('al.id', 'ASC')
-            ->setMaxResults($max);
         $out = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $id = (int)$row['id'];
-            $out[] = ['_position' => $id, 'eventKey' => 'alloc:' . $id, 'source' => 'allocation',
-                'bookedOn' => (string)$row['effective_on'],
-                // Same sign rule as the allocation itself: a sale receives, a purchase pays.
-                'direction' => $row['kind'] === 'invoice' ? 'in' : 'out',
-                'amountMinor' => (int)$row['amount_minor'], 'currency' => $currency,
-                'documentId' => (int)$row['invoice_id'], 'journalId' => (int)$row['journal_id'],
-                'bankAccountId' => (int)$row['bank_account_id'],
-                'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
-                'reversed' => false,
-                'reversalOfJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id']];
+        $batch = max($max, 50);
+        while (count($out) < $max) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('al.id', 'al.invoice_id', 'al.bank_account_id', 'al.journal_id', 'al.amount_minor',
+                'j.effective_on', 'j.category_id', 'j.reversed_journal_id', 'i.kind')
+                ->from('lfi_allocations', 'al')
+                ->innerJoin('al', 'lf_journals', 'j', 'j.id = al.journal_id AND j.space_id = al.space_id')
+                ->innerJoin('al', 'lfi_invoices', 'i', 'i.id = al.invoice_id AND i.space_id = al.space_id')
+                ->where($q->expr()->eq('al.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+                ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($from)))
+                ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($through)))
+                ->andWhere($q->expr()->gt('al.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->orderBy('al.id', 'ASC')
+                ->setMaxResults($batch);
+            $this->excludeNonCashJournals($q, 'j');
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            if ($rows === []) {
+                break;
+            }
+            $afterId = (int)end($rows)['id'];
+            $bank = $this->bankNets($spaceId, array_values(array_unique(array_map(
+                static fn(array $r): int => (int)$r['journal_id'], $rows))));
+            foreach ($rows as $row) {
+                // A bank-to-bank journal moves no money in or out, even when a document claims it.
+                if (($bank[(int)$row['journal_id']]['net'] ?? 0) === 0) {
+                    continue;
+                }
+                $id = (int)$row['id'];
+                $out[] = ['_position' => $id, 'eventKey' => 'alloc:' . $id, 'source' => 'allocation',
+                    'bookedOn' => (string)$row['effective_on'],
+                    // Same sign rule as the allocation itself: a sale receives, a purchase pays.
+                    'direction' => $row['kind'] === 'invoice' ? 'in' : 'out',
+                    'amountMinor' => (int)$row['amount_minor'], 'currency' => $currency,
+                    'documentId' => (int)$row['invoice_id'], 'journalId' => (int)$row['journal_id'],
+                    'bankAccountId' => (int)$row['bank_account_id'],
+                    'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
+                    'reversed' => false,
+                    'reversalOfJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id']];
+                if (count($out) >= $max) {
+                    break;
+                }
+            }
+            if (count($rows) < $batch) {
+                break;
+            }
         }
         return $out;
+    }
+
+    /**
+     * Excludes, on the journal aliased $alias, the core journals that are never a realized receipt or
+     * payment: historical transfers ('hctr:') and openings ('hcop:'), native opening balances ('opening:')
+     * and a reversal of any of those (its original, through reversed_journal_id, carries the key). A
+     * reversal cannot itself be reversed, so one level is the whole chain.
+     */
+    private function excludeNonCashJournals(IQueryBuilder $q, string $alias): void {
+        $original = $alias . '_orig';
+        $q->leftJoin($alias, 'lf_journals', $original, $original . '.id = ' . $alias . '.reversed_journal_id AND '
+            . $original . '.space_id = ' . $alias . '.space_id');
+        $keep = [];
+        foreach ([$alias, $original] as $journal) {
+            $conditions = [];
+            foreach ([HistoricalCashPostingService::TRANSFER, HistoricalCashPostingService::OPENING,
+                self::NATIVE_OPENING_KEY_PREFIX] as $prefix) {
+                $conditions[] = $q->expr()->notLike($journal . '.external_key',
+                    $q->createNamedParameter($this->db->escapeLikeParameter($prefix) . '%'));
+            }
+            $keep[$journal] = $q->expr()->andX(...$conditions);
+        }
+        $q->andWhere($keep[$alias])
+            ->andWhere($q->expr()->orX($q->expr()->isNull($original . '.id'), $keep[$original]));
     }
 
     /**
@@ -1866,6 +1921,8 @@ class FinanceApi {
                 }
             }
             $journals = $keys === [] ? [] : $this->journalsByKey($spaceId, array_values($keys));
+            $allocated = $this->allocatedJournals($spaceId, array_values(array_map(
+                static fn(array $j): int => (int)$j['id'], $journals)));
             foreach ($rows as $row) {
                 $id = (int)$row['id'];
                 if (!isset($keys[$id])) {
@@ -1873,6 +1930,11 @@ class FinanceApi {
                     continue;
                 }
                 $journal = $journals[$keys[$id]] ?? null;
+                // The cash-basis journal of this payment was also allocated to a native document: the
+                // allocation already reports that money, so the imported payment is not reported again.
+                if ($journal !== null && isset($allocated[(int)$journal['id']])) {
+                    continue;
+                }
                 $out[] = ['_position' => $id, 'eventKey' => 'hist:' . $id, 'source' => 'historical_payment',
                     'bookedOn' => (string)$row['booking_date'],
                     'direction' => $row['direction'] === 'in' ? 'in' : 'out',
@@ -1924,6 +1986,26 @@ class FinanceApi {
         return $found;
     }
 
+    /**
+     * The journals among these that a native document allocation of this space claims.
+     *
+     * @param list<int> $journalIds
+     * @return array<int,true>
+     */
+    private function allocatedJournals(int $spaceId, array $journalIds): array {
+        $found = [];
+        foreach (array_chunk(array_values(array_unique($journalIds)), 500) as $part) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('journal_id')->from('lfi_allocations')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($part, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $found[(int)$row['journal_id']] = true;
+            }
+        }
+        return $found;
+    }
+
     /** @return list<array<string,mixed>> */
     private function journalEvents(int $spaceId, string $from, string $through, int $afterId, int $max,
         string $currency): array {
@@ -1940,16 +2022,12 @@ class FinanceApi {
                 ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($from)))
                 ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($through)))
                 ->andWhere($q->expr()->gt('j.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
-                    $this->db->escapeLikeParameter(HistoricalCashPostingService::TRANSFER) . '%')))
-                ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
-                    $this->db->escapeLikeParameter(HistoricalCashPostingService::OPENING) . '%')))
-                ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
-                    $this->db->escapeLikeParameter(self::NATIVE_OPENING_KEY_PREFIX) . '%')))
                 ->andWhere('NOT EXISTS (SELECT 1 FROM *PREFIX*lfi_allocations al WHERE al.space_id = j.space_id'
                     . ' AND al.journal_id = j.id)')
                 ->orderBy('j.id', 'ASC')
                 ->setMaxResults($batch);
+            // Historical transfers/openings, native openings and their reversals are not cash events.
+            $this->excludeNonCashJournals($q, 'j');
             $rows = $q->executeQuery()->fetchAllAssociative();
             if ($rows === []) {
                 break;

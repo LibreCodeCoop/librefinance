@@ -7,9 +7,11 @@ declare(strict_types=1);
 
 // Read-only financial API for extension modules (synthetic only): FinanceApi::cashEvents reports each
 // realized receipt/payment of a window once (native allocations, imported document payments with or
-// without their cash-basis journal, standalone journals), never historical transfers/openings or
-// bank-to-bank moves, skips and counts imported payments in a foreign currency, flags reversals and
-// pages with an opaque window-bound cursor; documents() exposes
+// without their cash-basis journal, standalone journals; an imported payment whose journal is also
+// allocated only as the allocation), never historical transfers/openings, native openings, their
+// reversals or bank-to-bank moves (also when a document allocation claims them), skips and counts
+// imported payments in a foreign currency, flags reversals and pages with an opaque window-bound
+// cursor; documents() exposes
 // the native and imported paid state (an imported paid document keeps paid_minor = 0); categoryTree()
 // and contactsByIds() return classification context. Every read is space-scoped and capability-gated.
 
@@ -474,5 +476,62 @@ $t->record('skipped rows across a page boundary are each counted once', $both['e
 $dh = $db->getQueryBuilder();
 $dh->delete('lfi_hist_payments')->where($dh->expr()->in('id', $dh->createNamedParameter($inserted,
     IQueryBuilder::PARAM_INT_ARRAY)))->executeStatement();
+
+// March 2027 window. An imported payment whose cash-basis 'hctx:' journal is also allocated to a native
+// document is reported once, as the allocation (the imported payment is not reported again).
+$dual = $document('dual-sale', 'invoice', $customer, '2027-03-31', 3000);
+$dualHist = $history($dual, 'tx-dual-' . $tag, '2027-03-05', 'in', 1000, $space);
+$dualJournal = $journal('dual-payment', '2027-03-05', $chart['1000'], $chart['4000'], 1000, $hctx('tx-dual-' . $tag));
+$allocate('imported payment journal', $dual, $dualJournal, 1000);
+// Allocations whose journal is not a realized receipt (a bank-to-bank move, a historical opening or a
+// historical transfer) are not events; an ordinary document payment allocation of the same document is.
+$odd = $document('odd-sale', 'invoice', $customer, '2027-03-31', 5000);
+$allocatedTransfer = $journal('allocated-bank-transfer', '2027-03-06', $chart['1000'], $chart['1100'], 500);
+$allocate('bank-to-bank journal', $odd, $allocatedTransfer, 500);
+$allocatedHcop = $journal('allocated-historical-opening', '2027-03-07', $chart['1000'], $chart['3000'], 400,
+    HistoricalCashPostingService::key(HistoricalCashPostingService::OPENING, $system, $company, 'op-alloc-' . $tag));
+$allocate('historical opening journal', $odd, $allocatedHcop, 400);
+$allocatedHctr = $journal('allocated-historical-transfer', '2027-03-08', $chart['1000'], $chart['1900'], 300,
+    HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSFER, $system, $company, 'tr-alloc-' . $tag));
+$allocate('historical transfer journal', $odd, $allocatedHctr, 300);
+$ordinary = $journal('ordinary-document-payment', '2027-03-09', $chart['1000'], $chart['4000'], 200);
+$allocate('ordinary document payment', $odd, $ordinary, 200);
+$mar = $walk('2027-03-01', '2027-03-31', 200);
+$marByKey = array_column($mar['events'], null, 'eventKey');
+$marJournals = array_values(array_filter(array_column($mar['events'], 'journalId')));
+$dualEvents = array_values(array_filter($mar['events'], static fn(array $e): bool => $e['journalId'] === $dualJournal));
+$t->record('an imported payment whose journal is also allocated is reported once, as the allocation',
+    count($dualEvents) === 1 && $dualEvents[0]['source'] === 'allocation' && $dualEvents[0]['documentId'] === $dual
+    && $dualEvents[0]['amountMinor'] === 1000 && !isset($marByKey['hist:' . $dualHist])
+    && !isset($marByKey['journal:' . $dualJournal]), 'allocation preferred over historical_payment',
+    ['events' => array_column($mar['events'], 'eventKey')]);
+$oddEvents = array_values(array_filter($mar['events'], static fn(array $e): bool => $e['documentId'] === $odd));
+$t->record('allocations of bank-to-bank, historical opening and transfer journals are not cash events',
+    !in_array($allocatedTransfer, $marJournals, true) && !in_array($allocatedHcop, $marJournals, true)
+    && !in_array($allocatedHctr, $marJournals, true) && count($oddEvents) === 1
+    && $oddEvents[0]['source'] === 'allocation' && $oddEvents[0]['journalId'] === $ordinary
+    && $oddEvents[0]['amountMinor'] === 200 && $oddEvents[0]['direction'] === 'in', 'allocation exclusions',
+    ['events' => array_column($mar['events'], 'eventKey')]);
+$t->record('the March window reports each journal once', count($marJournals) === count(array_unique($marJournals))
+    && count($mar['events']) === 2, 'march uniqueness', ['events' => array_column($mar['events'], 'eventKey')]);
+$marPaged = $walk('2027-03-01', '2027-03-31', 1);
+$t->record('excluded allocations never end the allocation source early', array_column($marPaged['events'], 'eventKey')
+    === array_column($mar['events'], 'eventKey') && $marPaged['pages'] === count($mar['events']), 'allocation paging',
+    ['pages' => $marPaged['pages']]);
+
+// Reversals of excluded journals (native opening balance, historical opening and transfer) are not cash
+// events either; the reversal of a real receipt still is.
+foreach (['native opening balance' => $nativeOpening, 'historical opening' => $hcop,
+    'historical transfer' => $hctr] as $label => $excluded) {
+    $t->check('reverse ' . $label, $a, 'POST', $base . '/journals/' . $excluded . '/reverse', null, 200);
+}
+$final = $walk('2000-01-01', '2099-12-31', 200);
+$finalJournals = array_values(array_filter(array_column($final['events'], 'journalId')));
+$finalReversals = array_values(array_filter(array_column($final['events'], 'reversalOfJournalId')));
+$t->record('reversals of excluded journals are not cash events, a receipt reversal still is',
+    !in_array($nativeOpening, $finalReversals, true) && !in_array($hcop, $finalReversals, true)
+    && !in_array($hctr, $finalReversals, true) && in_array($toReverse, $finalReversals, true)
+    && count($finalJournals) === count(array_unique($finalJournals)), 'excluded reversals',
+    ['reversalOf' => $finalReversals]);
 
 $t->finish();
