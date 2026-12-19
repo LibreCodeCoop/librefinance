@@ -54,8 +54,9 @@ class PayeeDestinationService {
             $q->andWhere($q->expr()->isNull('archived_at'));
         }
         $rows = $q->executeQuery()->fetchAllAssociative();
-        usort($rows, static fn (array $a, array $b): int => [(bool)$b['is_preferred'], $a['archived_at'] === null, (int)$b['id']]
-            <=> [(bool)$a['is_preferred'], $b['archived_at'] === null, (int)$a['id']]);
+        // Preferred first, then active before archived, then newest.
+        $rank = static fn (array $row): array => [(bool)$row['is_preferred'], $row['archived_at'] === null, (int)$row['id']];
+        usort($rows, static fn (array $a, array $b): int => $rank($b) <=> $rank($a));
         return [
             'destinations' => array_map(static fn (array $row): array => PayeeDestinations::present($row, $full), $rows),
             'full' => $full,

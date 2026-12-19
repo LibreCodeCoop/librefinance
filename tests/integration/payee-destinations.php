@@ -81,8 +81,9 @@ $t->check('an archived destination cannot be changed', $a, 'PUT', $url . '/' . $
     static fn(array $v): bool => ($v['error'] ?? null) === 'payee_destination_archived');
 $t->check('archived destinations are hidden by default', $a, 'GET', $url, null, 200,
     static fn(array $v): bool => count($v['destinations']) === 2 && !in_array($tid, array_column($v['destinations'], 'id'), true));
-$t->check('and listed on request', $a, 'GET', $url . '?includeArchived=1', null, 200,
-    static fn(array $v): bool => count($v['destinations']) === 3);
+$t->check('and listed on request, preferred first and archived last', $a, 'GET', $url . '?includeArchived=1', null, 200,
+    static fn(array $v): bool => count($v['destinations']) === 3 && $v['destinations'][0]['preferred'] === true
+        && $v['destinations'][2]['id'] === $tid && $v['destinations'][2]['archivedAt'] !== null);
 $t->check('an unknown destination is not found', $a, 'POST', $url . '/999999999/preferred', null, 404,
     static fn(array $v): bool => ($v['error'] ?? null) === 'payee_destination_not_found');
 $t->check('an unknown contact is not found', $a, 'GET', $base . '/contacts/999999999/payment-destinations', null, 404,
