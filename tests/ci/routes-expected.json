@@ -528,7 +528,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/return-to-draft",
       "request": "POST",
-      "route": "librefinance.paymentbatch.returnToDraft"
+      "route": "librefinance.paymentbatch.returntodraft"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/cancel",
@@ -548,12 +548,12 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules",
       "request": "PUT",
-      "route": "librefinance.paymentbatch.setRule"
+      "route": "librefinance.paymentbatch.setrule"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules/{connectionId}",
       "request": "DELETE",
-      "route": "librefinance.paymentbatch.deleteRule"
+      "route": "librefinance.paymentbatch.deleterule"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/reconciliation-candidates",
