@@ -374,11 +374,17 @@ final class PortalService {
             throw new DomainException('portal_upload_decided');
         }
         if ($status === 'accepted') {
-            // A file whose link a member already revoked cannot be accepted (the decision rolls back).
+            // A file whose link a member already revoked cannot be accepted (the decision rolls back). The evidence
+            // row is read with its lock (SELECT ... FOR UPDATE; on SQLite the update above already holds the
+            // database write lock), so a concurrent revocation either committed first and is seen here, or waits
+            // for this decision and revokes an accepted file.
             $e = $this->db->getQueryBuilder();
             $e->select('state')->from('lf_evidence')
                 ->where($e->expr()->eq('space_id', $e->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($e->expr()->eq('evidence_id', $e->createNamedParameter($evidenceId)));
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $e->forUpdate();
+            }
             if ($e->executeQuery()->fetchOne() !== 'active') {
                 throw new DomainException('portal_upload_withdrawn');
             }
