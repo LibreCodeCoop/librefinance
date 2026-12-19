@@ -195,7 +195,7 @@ final class ReportController extends Controller {
      * projected balance. The opening balance is the realized bank balance.
      *
      * @param int $spaceId Workspace identifier
-     * @param string $asOf Reference date (YYYY-MM-DD), empty for today
+     * @param string $asOf Reference date (YYYY-MM-DD, today or later), empty for today
      * @param int $months Number of months to project, from the reference month (1-24)
      * @param bool $includeDrafts Whether draft documents are part of the projection
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceProjectedCashFlow, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -203,7 +203,7 @@ final class ReportController extends Controller {
      * 200: Opening balance, overdue items, monthly projection and the items behind it
      * 403: Capability reports.read or obligations.read denied, or module disabled
      * 404: Workspace or module not found
-     * 422: Invalid date, period, too many items or money overflow
+     * 422: Invalid or past date, period, too many upcoming items or money overflow
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]

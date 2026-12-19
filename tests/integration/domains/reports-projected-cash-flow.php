@@ -22,13 +22,21 @@ $tag = bin2hex(random_bytes(6));
 $space = $t->check('create space for projected cash flow', $a, 'POST', '/spaces',
     ['name' => 'Synthetic projection ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
 $base = '/spaces/' . (int)$space['id'];
-$path = $base . '/projected-cash-flow?asOf=2026-12-10&months=3';
+// The projection only looks forward from today, so every date is relative to it.
+$now = new DateTimeImmutable(gmdate('Y-m-d'), new DateTimeZone('UTC'));
+$today = $now->format('Y-m-d');
+$m0 = $now->modify('first day of this month');
+$m1 = $m0->modify('+1 month');
+$m2 = $m0->modify('+2 months');
+$day = static fn(DateTimeImmutable $d, int $plus): string => $d->modify('+' . $plus . ' days')->format('Y-m-d');
+$path = $base . '/projected-cash-flow?months=3';
 
 $t->checkModule('empty projection is zero and marked as forecast', $a, $reportApp, 'GET', $path, null, 200,
     static fn(array $v): bool => ($v['openingMinor'] ?? null) === 0
-        && ($v['closingMinor'] ?? null) === 0
-        && array_column($v['months'] ?? [], 'month') === ['2026-12', '2027-01', '2027-02']
-        && ($v['through'] ?? null) === '2027-02-28'
+        && ($v['closingMinor'] ?? null) === 0 && ($v['overdueItemsTruncated'] ?? true) === false
+        && array_column($v['months'] ?? [], 'month') === [$m0->format('Y-m'), $m1->format('Y-m'), $m2->format('Y-m')]
+        && ($v['through'] ?? null) === $m2->modify('last day of this month')->format('Y-m-d')
+        && ($v['asOf'] ?? null) === $today
         && ($v['items'] ?? null) === []
         && ($v['isForecast'] ?? false) === true);
 
@@ -36,58 +44,56 @@ $chart = [];
 foreach ($t->check('read chart', $a, 'GET', $base . '/accounts', null, 200)['accounts'] as $acc) {
     $chart[(string)$acc['code']] = (int)$acc['id'];
 }
-$t->check('bank receipt before the reference date', $a, 'POST', $base . '/journals',
+$t->check('bank receipt today', $a, 'POST', $base . '/journals',
     ['debitId' => $chart['1000'], 'creditId' => $chart['4000'], 'amountMinor' => 10000,
-        'date' => '2026-12-01', 'memo' => 'Synthetic opening', 'externalKey' => 'pcf:' . $tag . ':open'], 201);
-$t->check('bank receipt after the reference date', $a, 'POST', $base . '/journals',
-    ['debitId' => $chart['1000'], 'creditId' => $chart['4000'], 'amountMinor' => 777,
-        'date' => '2026-12-15', 'memo' => 'Synthetic later', 'externalKey' => 'pcf:' . $tag . ':later'], 201);
+        'date' => $today, 'memo' => 'Synthetic opening', 'externalKey' => 'pcf:' . $tag . ':open'], 201);
 
 $contact = $t->check('create contact', $a, 'POST', $base . '/contacts',
     ['name' => 'Synthetic client ' . $tag, 'kind' => 'both'], 201);
 $cId = (int)$contact['id'];
-$title = static function (string $label, string $kind, int $amount, string $due) use ($t, $a, $titleApp, $base, $tag, $cId): int {
+$title = static function (string $label, string $kind, int $amount, string $due) use ($t, $a, $titleApp, $base, $tag, $cId, $now): int {
     $row = $t->checkModule('title ' . $label, $a, $titleApp, 'POST', $base . '/obligations', [
         'kind' => $kind, 'description' => 'Synthetic ' . $label, 'amountMinor' => $amount,
-        'issuedOn' => '2026-11-01', 'dueOn' => $due, 'reference' => 'PCF-' . $label . '-' . $tag,
+        'issuedOn' => $now->modify('-30 days')->format('Y-m-d'), 'dueOn' => $due, 'reference' => 'PCF-' . $label . '-' . $tag,
         'contactId' => $cId], 201);
     return (int)$row['id'];
 };
-$settle = static function (string $label, int $id, int $amount) use ($t, $a, $titleApp, $base, $tag): void {
+$settle = static function (string $label, int $id, int $amount) use ($t, $a, $titleApp, $base, $tag, $today): void {
     $t->checkModule('settle ' . $label, $a, $titleApp, 'POST', $base . '/obligations/' . $id . '/settlements',
-        ['amountMinor' => $amount, 'paidOn' => '2026-12-05', 'operationKey' => 'pcf:' . $label . ':' . $tag], 201);
+        ['amountMinor' => $amount, 'paidOn' => $today, 'operationKey' => 'pcf:' . $label . ':' . $tag], 201);
 };
-$r1 = $title('december', 'receivable', 10000, '2026-12-20');
-$r2 = $title('january-partial', 'receivable', 20000, '2027-01-15');
-$settle('january-partial', $r2, 5000);
-$r3 = $title('overdue', 'receivable', 3000, '2026-11-30');
-$title('supplier', 'payable', 7000, '2027-01-05');
-$paid = $title('paid', 'receivable', 4000, '2026-12-25');
+$title('this-month', 'receivable', 10000, $today);
+$r2 = $title('next-month-partial', 'receivable', 20000, $day($m1, 14));
+$settle('next-month-partial', $r2, 5000);
+$r3 = $title('overdue', 'receivable', 3000, $now->modify('-10 days')->format('Y-m-d'));
+$title('supplier', 'payable', 7000, $day($m1, 4));
+$paid = $title('paid', 'receivable', 4000, $today);
 $settle('paid', $paid, 4000);
-$cancelled = $title('cancelled', 'receivable', 6000, '2026-12-28');
+$cancelled = $title('cancelled', 'receivable', 6000, $today);
 $t->checkModule('cancel unpaid title', $a, $titleApp, 'POST', $base . '/obligations/' . $cancelled . '/cancel', null, 200);
-$title('beyond-horizon', 'payable', 500, '2027-06-01');
+$title('beyond-horizon', 'payable', 500, $day($m0->modify('+7 months'), 0));
 
-$doc = static function (string $label, string $kind, int $amount, string $due) use ($t, $a, $docApp, $base, $tag, $cId): int {
+$doc = static function (string $label, string $kind, int $amount, string $due) use ($t, $a, $docApp, $base, $tag, $cId, $today): int {
     $row = $t->checkModule('draft ' . $label, $a, $docApp, 'POST', $base . '/invoices', [
         'number' => 'PCF-' . $label . '-' . $tag, 'kind' => $kind, 'contactId' => $cId,
-        'issueOn' => '2026-12-01', 'dueOn' => $due, 'country' => 'BR',
+        'issueOn' => $today, 'dueOn' => $due, 'country' => 'BR',
         'lines' => [['description' => 'Synthetic ' . $label, 'quantity' => 1,
             'unitPriceMinor' => $amount, 'taxRuleId' => null]]], 201,
         static fn(array $v): bool => ($v['status'] ?? null) === 'draft');
     return (int)$row['id'];
 };
-$doc('draft-bill', 'bill', 1000, '2027-01-20');
-$doc('draft-sale', 'invoice', 5000, '2027-02-10');
-$issued = $doc('issued-sale', 'invoice', 8000, '2027-02-01');
+$doc('draft-bill', 'bill', 1000, $day($m1, 19));
+$doc('draft-sale', 'invoice', 5000, $day($m2, 9));
+$issued = $doc('issued-sale', 'invoice', 8000, $day($m2, 0));
 $t->checkModule('issue sale becomes a receivable title', $a, $docApp, 'POST',
     $base . '/invoices/' . $issued . '/issue', null, 200,
     static fn(array $v): bool => ($v['status'] ?? null) === 'issued');
 
-$realized = $t->checkModule('realized bank balance through the reference date', $a, $reportApp, 'GET',
-    $base . '/cash-flow?from=2026-12-11&through=2026-12-11', null, 200);
+$tomorrow = $now->modify('+1 day')->format('Y-m-d');
+$realized = $t->checkModule('realized bank balance through today', $a, $reportApp, 'GET',
+    $base . '/cash-flow?from=' . $tomorrow . '&through=' . $tomorrow, null, 200);
 $opening = (int)($realized['openingMinor'] ?? -1);
-$t->record('reference opening excludes the later bank receipt', $opening >= 10000 && $opening < 10777,
+$t->record('settling titles posts nothing to the bank, so the opening is the receipt', $opening === 10000,
     'opening ' . $opening, $realized);
 
 $month = static fn(array $v, int $i): array => $v['months'][$i] ?? [];
@@ -129,11 +135,14 @@ $t->checkModule('invalid month count rejected', $a, $reportApp, 'GET',
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_period');
 $t->checkModule('too long horizon rejected', $a, $reportApp, 'GET',
     $base . '/projected-cash-flow?months=25', null, 422);
+$t->checkModule('past reference date rejected', $a, $reportApp, 'GET',
+    $base . '/projected-cash-flow?asOf=' . $now->modify('-1 day')->format('Y-m-d'), null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_date');
 $t->checkModule('invalid reference date rejected', $a, $reportApp, 'GET',
     $base . '/projected-cash-flow?asOf=2026-02-30', null, 422,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_date');
 $t->checkModule('default reference date is today', $a, $reportApp, 'GET',
     $base . '/projected-cash-flow', null, 200,
-    static fn(array $v): bool => ($v['asOf'] ?? null) === gmdate('Y-m-d') && count($v['months'] ?? []) === 6);
+    static fn(array $v): bool => ($v['asOf'] ?? null) === $today && count($v['months'] ?? []) === 6);
 $t->checkModule('outsider cannot read the projection', $b, $reportApp, 'GET', $path, null, 404);
 $t->finish();

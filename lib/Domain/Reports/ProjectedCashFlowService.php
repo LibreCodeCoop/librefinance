@@ -36,6 +36,8 @@ final class ProjectedCashFlowService {
     private const INVOICING_MODULE = 'librefinance_invoicing';
     public const MAX_MONTHS = 24;
     public const MAX_ITEMS = 5000;
+    /** Overdue rows listed for review (most recent first); their totals are always complete. */
+    public const MAX_OVERDUE_ITEMS = 500;
     public const OVERDUE = 'overdue';
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db) {}
@@ -49,6 +51,11 @@ final class ProjectedCashFlowService {
         }
         $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $asOf, new \DateTimeZone('UTC'));
         if ($day === false || $day->format('Y-m-d') !== $asOf) {
+            throw new DomainException('invalid_date');
+        }
+        // Statuses and paid amounts are current, so a past reference date
+        // would mix today's settlements with an older bank balance.
+        if ($asOf < gmdate('Y-m-d')) {
             throw new DomainException('invalid_date');
         }
         if ($months < 1 || $months > self::MAX_MONTHS) {
@@ -77,13 +84,23 @@ final class ProjectedCashFlowService {
         $realized = $this->finance->cashFlow($spaceId, self::REPORTS_MODULE, $next, $next);
         $currency = (string)$realized['currency'];
 
-        $rows = $this->titles($spaceId, $through);
+        // Upcoming rows are fetched whole; overdue ones (possibly many stale
+        // old titles or drafts) are summed in SQL and only the most recent listed.
+        $rows = $this->titles($spaceId, $asOf, $through);
+        $overdueRows = $this->titles($spaceId, '', $asOf, self::MAX_OVERDUE_ITEMS);
+        $overdueTotals = $this->overdueTotals($spaceId, $asOf, 'lfob_obligations', 'amount_minor',
+            'title', ['open', 'partial']);
         if ($draftsAvailable) {
-            $rows = array_merge($rows, $this->drafts($spaceId, $through));
+            $rows = array_merge($rows, $this->drafts($spaceId, $asOf, $through));
+            $overdueRows = array_merge($overdueRows, $this->drafts($spaceId, '', $asOf, self::MAX_OVERDUE_ITEMS));
+            $overdueTotals = array_merge($overdueTotals, $this->overdueTotals($spaceId, $asOf, 'lfi_invoices',
+                'total_minor', 'draft', ['draft']));
         }
         if (count($rows) > self::MAX_ITEMS) {
             throw new DomainException('projection_scope_too_large');
         }
+        $overdueListed = count($overdueRows);
+        $rows = array_merge($rows, $overdueRows);
         $names = $this->contactNames($spaceId, array_values(array_unique(array_filter(
             array_map(static fn(array $r): ?int => $r['contactId'], $rows)))));
         foreach ($rows as &$row) {
@@ -91,7 +108,9 @@ final class ProjectedCashFlowService {
         }
         unset($row);
 
-        $result = self::aggregate($rows, $asOf, $monthKeys, (int)$realized['openingMinor'], $currency);
+        $result = self::aggregate($rows, $asOf, $monthKeys, (int)$realized['openingMinor'], $currency,
+            $overdueTotals);
+        $result['overdueItemsTruncated'] = $overdueListed < $result['overdue']['count'];
         return [
             'asOf' => $asOf,
             'through' => $through,
@@ -122,10 +141,12 @@ final class ProjectedCashFlowService {
      * @param list<array{source:string,id:int,direction:string,reference:string,description:string,
      *     contactId:?int,contactName?:?string,dueOn:string,openMinor:int,currency:string}> $rows
      * @param list<string> $monthKeys
+     * @param list<array{source:string,direction:string,currency:string,count:int,openMinor:int}>|null $overdueTotals
+     *     Complete overdue totals computed apart; when given, overdue rows only feed the item list.
      * @return array<string,mixed>
      */
     public static function aggregate(array $rows, string $asOf, array $monthKeys, int $openingMinor,
-        string $currency): array {
+        string $currency, ?array $overdueTotals = null): array {
         $empty = static fn(): array => ['receivableMinor' => 0, 'payableMinor' => 0,
             'draftReceivableMinor' => 0, 'draftPayableMinor' => 0, 'count' => 0];
         $buckets = [self::OVERDUE => $empty()];
@@ -149,14 +170,25 @@ final class ProjectedCashFlowService {
             $field = ($row['source'] === 'draft' ? 'draft' : '')
                 . ($row['direction'] === 'receivable' ? 'Receivable' : 'Payable') . 'Minor';
             $field = lcfirst($field);
-            $buckets[$period][$field] = self::add($buckets[$period][$field], $row['openMinor']);
-            $buckets[$period]['count']++;
+            if ($period !== self::OVERDUE || $overdueTotals === null) {
+                $buckets[$period][$field] = self::add($buckets[$period][$field], $row['openMinor']);
+                $buckets[$period]['count']++;
+            }
             $items[] = [
                 'source' => $row['source'], 'id' => $row['id'], 'direction' => $row['direction'],
                 'reference' => $row['reference'], 'description' => $row['description'],
                 'contactId' => $row['contactId'], 'contactName' => $row['contactName'] ?? null,
                 'dueOn' => $row['dueOn'], 'openMinor' => $row['openMinor'], 'period' => $period,
             ];
+        }
+        foreach ($overdueTotals ?? [] as $total) {
+            if ($total['currency'] !== $currency || $total['openMinor'] <= 0) {
+                continue;
+            }
+            $field = lcfirst(($total['source'] === 'draft' ? 'draft' : '')
+                . ($total['direction'] === 'receivable' ? 'Receivable' : 'Payable') . 'Minor');
+            $buckets[self::OVERDUE][$field] = self::add($buckets[self::OVERDUE][$field], $total['openMinor']);
+            $buckets[self::OVERDUE]['count'] += $total['count'];
         }
         usort($items, static fn(array $a, array $b): int =>
             [$a['dueOn'], $a['source'], $a['id']] <=> [$b['dueOn'], $b['source'], $b['id']]);
@@ -198,7 +230,7 @@ final class ProjectedCashFlowService {
     }
 
     /** @return list<array<string,mixed>> */
-    private function titles(int $spaceId, string $through): array {
+    private function titles(int $spaceId, string $from, string $before, int $limit = self::MAX_ITEMS + 1): array {
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'kind', 'reference', 'description', 'contact_id', 'amount_minor', 'paid_minor',
             'currency', 'due_on')
@@ -206,9 +238,8 @@ final class ProjectedCashFlowService {
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('status', $q->createNamedParameter(['open', 'partial'],
                 IQueryBuilder::PARAM_STR_ARRAY)))
-            ->andWhere($q->expr()->lte('due_on', $q->createNamedParameter($through)))
-            ->orderBy('id', 'ASC')
-            ->setMaxResults(self::MAX_ITEMS + 1);
+            ->andWhere($q->expr()->gt('amount_minor', 'paid_minor'));
+        $this->dueWindow($q, $from, $before, $limit);
         $out = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
             $out[] = [
@@ -225,15 +256,14 @@ final class ProjectedCashFlowService {
     }
 
     /** @return list<array<string,mixed>> */
-    private function drafts(int $spaceId, string $through): array {
+    private function drafts(int $spaceId, string $from, string $before, int $limit = self::MAX_ITEMS + 1): array {
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'kind', 'number', 'contact_id', 'total_minor', 'paid_minor', 'currency', 'due_on')
             ->from('lfi_invoices')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('status', $q->createNamedParameter('draft')))
-            ->andWhere($q->expr()->lte('due_on', $q->createNamedParameter($through)))
-            ->orderBy('id', 'ASC')
-            ->setMaxResults(self::MAX_ITEMS + 1);
+            ->andWhere($q->expr()->gt('total_minor', 'paid_minor'));
+        $this->dueWindow($q, $from, $before, $limit);
         $out = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
             $out[] = [
@@ -245,6 +275,49 @@ final class ProjectedCashFlowService {
                 'openMinor' => (int)$r['total_minor'] - (int)$r['paid_minor'],
                 'currency' => (string)$r['currency'],
             ];
+        }
+        return $out;
+    }
+
+    /**
+     * Upcoming window [$from, $through] (inclusive, ascending) when $from is
+     * given; otherwise the overdue window due_on < $before, most recent first.
+     */
+    private function dueWindow(IQueryBuilder $q, string $from, string $before, int $limit): void {
+        if ($from !== '') {
+            $q->andWhere($q->expr()->gte('due_on', $q->createNamedParameter($from)))
+                ->andWhere($q->expr()->lte('due_on', $q->createNamedParameter($before)))
+                ->orderBy('id', 'ASC');
+        } else {
+            $q->andWhere($q->expr()->lt('due_on', $q->createNamedParameter($before)))
+                ->orderBy('due_on', 'DESC')->addOrderBy('id', 'DESC');
+        }
+        $q->setMaxResults($limit);
+    }
+
+    /**
+     * Complete overdue totals by kind and currency, summed in SQL.
+     *
+     * @param list<string> $statuses
+     * @return list<array{source:string,direction:string,currency:string,count:int,openMinor:int}>
+     */
+    private function overdueTotals(int $spaceId, string $asOf, string $table, string $amountColumn,
+        string $source, array $statuses): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('kind', 'currency')
+            ->selectAlias($q->func()->count('*'), 'n')
+            ->selectAlias($q->createFunction('SUM(' . $amountColumn . ' - paid_minor)'), 'open_minor')
+            ->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('status', $q->createNamedParameter($statuses, IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($q->expr()->gt($amountColumn, 'paid_minor'))
+            ->andWhere($q->expr()->lt('due_on', $q->createNamedParameter($asOf)))
+            ->groupBy('kind', 'currency');
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $out[] = ['source' => $source,
+                'direction' => in_array($r['kind'], ['payable', 'bill'], true) ? 'payable' : 'receivable',
+                'currency' => (string)$r['currency'], 'count' => (int)$r['n'], 'openMinor' => (int)$r['open_minor']];
         }
         return $out;
     }

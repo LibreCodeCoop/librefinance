@@ -51,7 +51,10 @@ async function load() {
       period.value = result.months[0]?.month ?? ''
     }
   } catch (e) {
-    if (token === generation) error.value = financeError(e)
+    if (token === generation) {
+      data.value = null
+      error.value = financeError(e)
+    }
   } finally {
     if (token === generation) busy.value = false
   }
@@ -145,6 +148,7 @@ onBeforeUnmount(() => { generation++ })
           </tr></tbody>
         </table></div>
         <NcEmptyContent v-else :name="t('librefinance', 'Nothing expected in this period')" />
+        <p v-if="period === 'overdue' && data.overdueItemsTruncated" class="lf-muted">{{ t('librefinance', 'Only the most recent overdue items are listed; the totals above include all of them.') }}</p>
       </template>
     </template>
   </section>

@@ -518,6 +518,7 @@ namespace OCA\LibreFinance;
  *     closingMinor: int,
  *     otherCurrencyCount: int,
  *     items: list<LibreFinanceProjectedCashFlowItem>,
+ *     overdueItemsTruncated: bool,
  *     basis: string,
  *     isForecast: bool,
  * }

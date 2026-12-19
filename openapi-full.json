@@ -13178,6 +13178,7 @@
                     "closingMinor",
                     "otherCurrencyCount",
                     "items",
+                    "overdueItemsTruncated",
                     "basis",
                     "isForecast"
                 ],
@@ -13240,6 +13241,9 @@
                         "items": {
                             "$ref": "#/components/schemas/ProjectedCashFlowItem"
                         }
+                    },
+                    "overdueItemsTruncated": {
+                        "type": "boolean"
                     },
                     "basis": {
                         "type": "string"
@@ -48235,7 +48239,7 @@
                     {
                         "name": "asOf",
                         "in": "query",
-                        "description": "Reference date (YYYY-MM-DD), empty for today",
+                        "description": "Reference date (YYYY-MM-DD, today or later), empty for today",
                         "schema": {
                             "type": "string",
                             "default": ""
@@ -48303,7 +48307,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid date, period, too many items or money overflow",
+                        "description": "Invalid or past date, period, too many upcoming items or money overflow",
                         "content": {
                             "application/json": {
                                 "schema": {

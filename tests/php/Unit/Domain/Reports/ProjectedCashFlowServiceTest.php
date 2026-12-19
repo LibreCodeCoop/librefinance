@@ -61,6 +61,23 @@ final class ProjectedCashFlowServiceTest extends TestCase {
         self::assertSame('2027-02', end($r['items'])['period']);
     }
 
+    public function testSeparateOverdueTotalsWinOverTheListedOverdueRows(): void {
+        $rows = [
+            self::row('title', 1, 'receivable', '2026-11-30', 3000),   // listed overdue row
+            self::row('title', 2, 'payable', '2026-12-20', 400),
+        ];
+        $totals = [
+            ['source' => 'title', 'direction' => 'receivable', 'currency' => 'BRL', 'count' => 7, 'openMinor' => 9000],
+            ['source' => 'draft', 'direction' => 'payable', 'currency' => 'BRL', 'count' => 2, 'openMinor' => 150],
+            ['source' => 'title', 'direction' => 'payable', 'currency' => 'USD', 'count' => 1, 'openMinor' => 50],
+        ];
+        $r = ProjectedCashFlowService::aggregate($rows, '2026-12-19', ['2026-12'], 1000, 'BRL', $totals);
+        self::assertSame(['receivableMinor' => 9000, 'payableMinor' => 0,
+            'draftReceivableMinor' => 0, 'draftPayableMinor' => 150, 'count' => 9], $r['overdue']);
+        self::assertSame(600, $r['closingMinor']);
+        self::assertSame(['overdue', '2026-12'], array_column($r['items'], 'period'));
+    }
+
     public function testItemsBeyondTheHorizonAreIgnored(): void {
         $r = ProjectedCashFlowService::aggregate([self::row('title', 1, 'payable', '2027-06-01', 500)],
             '2026-12-19', ProjectedCashFlowService::monthKeys('2026-12-19', 2), 0, 'BRL');

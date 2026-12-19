@@ -2941,6 +2941,7 @@
     "Draft purchases" : "Compras em rascunho",
     "Projected balance" : "Saldo projetado",
     "Items ({count})" : "Itens ({count})",
-    "Nothing expected in this period" : "Nada previsto neste período"
+    "Nothing expected in this period" : "Nada previsto neste período",
+    "Only the most recent overdue items are listed; the totals above include all of them." : "Somente os vencidos mais recentes são listados; os totais acima incluem todos."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }
