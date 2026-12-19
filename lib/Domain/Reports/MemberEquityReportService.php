@@ -24,7 +24,9 @@ use OCP\IDBConnection;
 
 /**
  * Read-only member capital and reserve report from EXPLICIT attribution rows
- * (lf_member_equity). Nothing is inferred from a description, a payment date or
+ * (lf_member_equity). Rows classified `retained_pending` (module journals,
+ * FinanceApi::postModuleJournals) are attributions of capital still to be
+ * regularized: they are neither counted nor reported as unattributed. Nothing is inferred from a description, a payment date or
  * a ledger category (intentional difference from the Akaunting references, which
  * classify by description regular expressions, category and item-name prefixes).
  *
@@ -366,6 +368,10 @@ final class MemberEquityReportService {
             ->leftJoin('m', 'lf_contacts', 'c', 'c.id = m.contact_id AND c.space_id = m.space_id')
             ->where($q->expr()->eq('m.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('m.competence_year', $q->createNamedParameter($year, IQueryBuilder::PARAM_INT)))
+            // A module journal's member attribution (retained_pending: capital retained from production, still
+            // to be regularized) is neither capital nor reserve: it is not counted, and its posting is attributed.
+            ->andWhere($q->expr()->neq('m.classification',
+                $q->createNamedParameter(\OCA\LibreFinance\Domain\Accounting\ModuleJournalRequest::CLASSIFICATION)))
             ->orderBy('m.id', 'ASC')
             ->setMaxResults(self::MAX_ROWS + 1);
         if ($contactId > 0) {
