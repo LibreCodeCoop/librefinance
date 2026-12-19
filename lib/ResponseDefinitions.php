@@ -1417,6 +1417,7 @@ namespace OCA\LibreFinance;
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *         controls: list<array{control: string, currency: string, scale: int, minor: string}>,
  *         closings?: list<LibreFinanceStatementClosingEffect>,
+ *         memberCapital?: list<LibreFinanceMemberCapitalEffect>,
  *     },
  *     writes: bool,
  * }
@@ -1431,6 +1432,7 @@ namespace OCA\LibreFinance;
  *         settlements: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         reconciliations: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         closings?: array{created: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         memberCapital?: array{created: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *     },
  *     unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  * }
@@ -1503,6 +1505,40 @@ namespace OCA\LibreFinance;
  *     status: 'matched'|'difference'|'unknown',
  * }
  *
+ * @psalm-type LibreFinanceMemberCapitalEffect = array{
+ *     sourceId: string,
+ *     contactSourceId: string,
+ *     asOf: string,
+ *     subscribedMinor: int,
+ *     paidInMinor: int,
+ *     currency: string,
+ *     subscribedAccountCode: string,
+ *     unpaidAccountCode: string,
+ *     counterAccountCode: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberCapitalPosition = array{
+ *     id: int,
+ *     contactId: int,
+ *     contactName: ?string,
+ *     asOf: string,
+ *     subscribedMinor: string,
+ *     paidInMinor: string,
+ *     unpaidMinor: string,
+ *     currency: string,
+ *     journalId: int,
+ *     sourceSystem: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberCapitalPositionList = array{
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     positions: list<LibreFinanceMemberCapitalPosition>,
+ *     hasMore: bool,
+ *     nextCursor: ?int,
+ *     totals: array{count: int, subscribedMinor: string, paidInMinor: string, unpaidMinor: string},
+ * }
+ *
  * @psalm-type LibreFinanceStatementClosingList = array{
  *     accountId: int,
  *     currency: string,
@@ -1529,8 +1565,9 @@ namespace OCA\LibreFinance;
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *         closings?: list<LibreFinanceStatementClosingEffect>,
+ *         memberCapital?: list<LibreFinanceMemberCapitalEffect>,
  *     },
- *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int},
+ *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int, memberCapital?: int},
  *     sourceAttested: bool,
  *     writes: bool,
  *     applyAuthorized: bool,
@@ -1554,12 +1591,13 @@ namespace OCA\LibreFinance;
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *         closings?: list<LibreFinanceStatementClosingEffect>,
+ *         memberCapital?: list<LibreFinanceMemberCapitalEffect>,
  *     },
- *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int},
+ *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int, memberCapital?: int},
  *     sourceAttested: bool,
  *     writes: bool,
  *     applyAuthorized: bool,
- *     plan: array{effectsHash: string, movements: int, transfers: int, unresolved: int, ready: bool, closings?: int},
+ *     plan: array{effectsHash: string, movements: int, transfers: int, unresolved: int, ready: bool, closings?: int, memberCapital?: int},
  * }
  *
  * @psalm-type LibreFinanceStagedEffectsApplied = array{
@@ -1580,8 +1618,9 @@ namespace OCA\LibreFinance;
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *         closings?: list<LibreFinanceStatementClosingEffect>,
+ *         memberCapital?: list<LibreFinanceMemberCapitalEffect>,
  *     },
- *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int},
+ *     counts: array{movements: int, transfers: int, unresolved: int, closings?: int, memberCapital?: int},
  *     sourceAttested: bool,
  *     writes: bool,
  *     applyAuthorized: bool,
@@ -1590,6 +1629,7 @@ namespace OCA\LibreFinance;
  *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         ledger: array{posted: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         closings?: array{created: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         memberCapital?: array{created: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *     },
  *     complete: bool,
  * }

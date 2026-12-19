@@ -36,7 +36,7 @@ final class NeutralRecordLayout {
     public const MAX_SOURCE_ID = 80;
     public const RELATIONSHIPS = ['attachments'];
     /** Read-only staged bank history layouts, kept out of resources() so its established order is unchanged. */
-    public const HISTORY_EVIDENCE = ['statement_closings'];
+    public const HISTORY_EVIDENCE = ['statement_closings', 'member_capital_positions'];
     public const HISTORICAL_PAYMENT_LAYOUT = 'librefinance.neutral.historical_payment.v1';
 
     /**
@@ -390,6 +390,21 @@ final class NeutralRecordLayout {
                 ],
                 'money' => ['closing' => $amount(true, true)],
                 'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
+            ],
+            // Source member capital position (cota parte) on a date: what the member subscribed and paid in up to
+            // it. Applied as ONE historical journal (unpaid contra-equity against subscribed capital, paid in
+            // against the counter account, all named by code) attributed to the member contact.
+            'member_capital_positions' => [
+                'id' => 'librefinance.neutral.member_capital_position.v1', 'kind' => 'accounting_entry',
+                'destination' => 'MemberCapitalPositionService::importHistorical', 'states' => ['active'],
+                'fields' => [
+                    'origin_id' => $origin, 'as_of' => $date(true),
+                    'subscribed_account_code' => $text(true, 32, '/^[A-Z0-9._-]{1,32}$/D'),
+                    'unpaid_account_code' => $text(true, 32, '/^[A-Z0-9._-]{1,32}$/D'),
+                    'counter_account_code' => $text(true, 32, '/^[A-Z0-9._-]{1,32}$/D'),
+                ],
+                'money' => ['subscribed' => $amount(true, false, true), 'paid_in' => $amount(true)],
+                'references' => ['member' => $ref('contacts', 'reference', 1, 1)],
             ],
         ];
     }

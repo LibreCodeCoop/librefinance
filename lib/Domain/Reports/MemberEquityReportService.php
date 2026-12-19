@@ -375,8 +375,14 @@ final class MemberEquityReportService {
         if (count($raw) > self::MAX_ROWS) {
             throw new DomainException('report_scope_too_large');
         }
-        $active = $this->evidence->activeEvidenceIds($spaceId, array_map(
-            static fn(array $r): string => (string)$r['evidence_id'], $raw));
+        $evidenceIds = array_map(static fn(array $r): string => (string)$r['evidence_id'], $raw);
+        $active = $this->evidence->activeEvidenceIds($spaceId, $evidenceIds);
+        // An imported member capital position is its own evidence ("import:hmcp:..."), available while it exists.
+        if (array_filter($evidenceIds, static fn(string $id): bool
+            => str_starts_with($id, MemberCapitalPositionService::EVIDENCE_PREFIX)) !== []) {
+            $active += \OCP\Server::get(MemberCapitalPositionService::class)->availableImportEvidence($spaceId,
+                $evidenceIds);
+        }
         $rows = [];
         foreach ($raw as $r) {
             $amount = null;

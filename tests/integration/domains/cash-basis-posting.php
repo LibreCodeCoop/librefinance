@@ -8,7 +8,8 @@ declare(strict_types=1);
 // Cash-basis ledger posting of a staged capture's history (synthetic only): every movement is one journal
 // on its own date against its category's account and is matched to its statement row; every transfer pair
 // is one journal bound to the pair; an inactive (archived) bank account receives its history without being
-// reactivated; an uncategorized movement keeps its evidence and is reported; a re-apply only replays.
+// reactivated; an uncategorized movement keeps its evidence and is reported; a re-apply only replays. Member
+// capital positions (cota parte) post one attributed journal each.
 
 if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
     fwrite(STDERR, "BLOCKED: requires the disposable integration lab\n");
@@ -40,6 +41,13 @@ $expense = (int)$t->check('create imported expense account', $a, 'POST', $base .
     ['code' => 'AKA-DESPESAS', 'name' => 'Synthetic imported expense', 'class' => 'expense', 'isBank' => false], 201)['id'];
 $transit = (int)$t->check('create transfers-in-transit account', $a, 'POST', $base . '/accounts',
     ['code' => 'AKA-TRANSITO', 'name' => 'Synthetic transfers in transit', 'class' => 'asset', 'isBank' => false], 201)['id'];
+// Member capital (cota parte): subscribed capital, its unpaid contra account and the counter of the paid-in part.
+$capSub = (int)$t->check('create subscribed capital account', $a, 'POST', $base . '/accounts',
+    ['code' => 'CAP-SUB', 'name' => 'Synthetic subscribed capital', 'class' => 'equity', 'isBank' => false], 201)['id'];
+$capUnpaid = (int)$t->check('create unpaid capital account', $a, 'POST', $base . '/accounts',
+    ['code' => 'CAP-UNPAID', 'name' => 'Synthetic unpaid capital', 'class' => 'equity', 'isBank' => false], 201)['id'];
+$capOpen = (int)$t->check('create paid-in counter account', $a, 'POST', $base . '/accounts',
+    ['code' => 'CAP-OPEN', 'name' => 'Synthetic paid-in counter', 'class' => 'equity', 'isBank' => false], 201)['id'];
 $session = Server::get(IUserSession::class);
 $users = Server::get(IUserManager::class);
 $previous = $session->getUser();
@@ -99,7 +107,15 @@ $closing = static function (string $rid, string $bank, ?string $from, string $th
     }
     return $r;
 };
+$position = static fn(string $rid, string $member, string $subscribed, string $paid, string $unpaidCode = 'CAP-UNPAID'): array =>
+    $record('member_capital_positions', $rid, ['origin_id' => $rid, 'as_of' => '2026-11-30',
+        'subscribed_account_code' => 'CAP-SUB', 'unpaid_account_code' => $unpaidCode, 'counter_account_code' => 'CAP-OPEN'],
+        [$ref('contacts', $member, 'member')], [$money('subscribed', $subscribed), $money('paid_in', $paid)]);
 $records = [
+    'contacts' => [
+        $record('contacts', 'm1', ['name' => 'Synthetic member one', 'contact_kind' => 'customer']),
+        $record('contacts', 'm2', ['name' => 'Synthetic member two', 'contact_kind' => 'customer']),
+    ],
     'accounts' => [$account('bank-a', 'CASH-A', true, '5000'), $account('bank-z', 'CASH-Z', false, '0')],
     'categories' => [
         $record('categories', 'inc-root', ['code' => 'CASH-INC', 'name' => 'Synthetic income',
@@ -128,6 +144,13 @@ $records = [
         $closing('rc2', 'bank-a', null, '2026-03-02', '7', true, '2026-04-01T10:00:00Z'),
         $closing('rc3', 'bank-z', '2026-03-01', '2026-03-31', '60', false),
     ],
+    // Member capital positions: partly paid, unpaid, paid above subscribed, and a non-equity unpaid account.
+    'member_capital_positions' => [
+        $position('mc1', 'm1', '300000', '12000'),
+        $position('mc2', 'm2', '300000', '0'),
+        $position('mc3', 'm2', '100', '200'),
+        $position('mc4', 'm1', '100', '0', 'AKA-RECEITAS'),
+    ],
 ];
 $id = null;
 try {
@@ -152,7 +175,7 @@ try {
     $bindings->confirmCapture($space, $id, $bindings->inspectCaptureEvidence($space, $id)['evidenceDigest']);
     $stage->retain($space, $id, $run['chainSha256'], true);
     $applied = [];
-    foreach (['accounts', 'categories'] as $resource) {
+    foreach (['accounts', 'contacts', 'categories'] as $resource) {
         $after = 0;
         do {
             $review = $apply->review($space, $id, $resource, $after);
@@ -278,6 +301,107 @@ try {
     $missing = $t->request($a, 'GET', $base . '/bank-accounts/' . $revenue . '/statement-closings');
     $t->record('a non-bank account has no statement closings', $missing['code'] === 404
         && $missing['body'] === ['error' => 'bank_account_not_found'], json_encode($missing));
+    // Member capital positions: one journal each, attributed to the member; the report's capital is the paid in.
+    $positions = static function () use ($apply, $space, &$id): array {
+        $sum = ['created' => 0, 'replayed' => 0, 'unresolved' => []];
+        $after = 0;
+        do {
+            $review = $apply->effectsReview($space, $id, 'member_capital_positions', $after);
+            if (($review['counts']['memberCapital'] ?? 0) > 0) {
+                $plan = $apply->effectsPlan($space, $id, 'member_capital_positions', $after, $review['mappingHash']);
+                $r = $apply->effectsApply($space, $id, 'member_capital_positions', $after, $review['mappingHash'],
+                    $plan['plan']['effectsHash'], true)['result']['memberCapital'] ?? [];
+                $sum['created'] += $r['created'] ?? 0;
+                $sum['replayed'] += $r['replayed'] ?? 0;
+                array_push($sum['unresolved'], ...($r['unresolved'] ?? []));
+            }
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+        return $sum;
+    };
+    $p1 = $positions();
+    $p2 = $positions();
+    $expectUnresolved = [['sourceId' => 'mc3', 'reason' => 'amount_invalid'],
+        ['sourceId' => 'mc4', 'reason' => 'account_class_incompatible']];
+    $t->record('member capital positions post one journal each, replay exactly and report invalid rows',
+        $p1 === ['created' => 2, 'replayed' => 0, 'unresolved' => $expectUnresolved]
+        && $p2 === ['created' => 0, 'replayed' => 2, 'unresolved' => $expectUnresolved]
+        && $journals('hmcp:') === 2
+        && $balance($capSub) === -600000 && $balance($capUnpaid) === 288000 + 300000 && $balance($capOpen) === 12000
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_member_equity WHERE space_id = ?', [$space]) === 4,
+        json_encode([$p1, $p2, $balance($capSub), $balance($capUnpaid), $balance($capOpen)]));
+    $positionsList = $t->request($a, 'GET', $base . '/member-capital/positions');
+    $shapeP = static fn(array $rows): array => array_map(static fn(array $r): array => [$r['contactName'], $r['asOf'],
+        $r['subscribedMinor'], $r['paidInMinor'], $r['unpaidMinor']], $rows);
+    $t->record('positions are listed with subscribed, paid in, unpaid and workspace totals',
+        $positionsList['code'] === 200 && $shapeP($positionsList['body']['positions']) === [
+            ['Synthetic member one', '2026-11-30', '300000', '12000', '288000'],
+            ['Synthetic member two', '2026-11-30', '300000', '0', '300000']]
+        && $positionsList['body']['totals'] === ['count' => 2, 'subscribedMinor' => '600000',
+            'paidInMinor' => '12000', 'unpaidMinor' => '588000'] && $positionsList['body']['hasMore'] === false,
+        json_encode($positionsList));
+    $badLimit = $t->request($a, 'GET', $base . '/member-capital/positions?limit=0');
+    $t->record('a position page outside 1..200 is refused', $badLimit['code'] === 422
+        && $badLimit['body'] === ['error' => 'invalid_limit'], json_encode($badLimit));
+    $equityReport = $t->request($a, 'GET', $base . '/member-equity?year=2026');
+    $capitalOf = [];
+    foreach ($equityReport['body']['members'] ?? [] as $member) {
+        $capitalOf[$member['name']] = $member['capitalMinor'];
+    }
+    ksort($capitalOf);
+    $t->record('the member equity report counts the imported attribution: capital equals the paid in',
+        $equityReport['code'] === 200
+        && $capitalOf === ['Synthetic member one' => '12000', 'Synthetic member two' => '0']
+        && !in_array('evidence_unavailable', array_column($equityReport['body']['unresolved'] ?? [], 'reason'), true),
+        json_encode([$equityReport['code'], $capitalOf, array_column($equityReport['body']['unresolved'] ?? [], 'reason')]));
+    // Review fixes: an exact replay is never denied by a mutable state (here an archived counter account).
+    $db->executeStatement('UPDATE *PREFIX*lf_accounts SET active = ? WHERE space_id = ? AND id = ?',
+        [false, $space, $capOpen], [IQueryBuilder::PARAM_BOOL, IQueryBuilder::PARAM_INT, IQueryBuilder::PARAM_INT]);
+    $p3 = $positions();
+    $db->executeStatement('UPDATE *PREFIX*lf_accounts SET active = ? WHERE space_id = ? AND id = ?',
+        [true, $space, $capOpen], [IQueryBuilder::PARAM_BOOL, IQueryBuilder::PARAM_INT, IQueryBuilder::PARAM_INT]);
+    $t->record('an exact position replay is still replayed after its counter account was archived',
+        $p3 === ['created' => 0, 'replayed' => 2, 'unresolved' => $expectUnresolved] && $journals('hmcp:') === 2,
+        json_encode($p3));
+    $mcp = Server::get(\OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService::class);
+    $direct = static fn(string $company, string $sourceId, string $asOf = '2026-11-30'): array => [
+        'key' => \OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService::key('akaunting', $company, $sourceId),
+        'sourceSystem' => 'akaunting', 'sourceCompanyId' => $company, 'sourceId' => $sourceId,
+        'contactId' => $target('contact', 'm1'), 'asOf' => $asOf, 'subscribedMinor' => 300000, 'paidInMinor' => 12000,
+        'currency' => 'BRL', 'subscribedAccountCode' => 'CAP-SUB', 'unpaidAccountCode' => 'CAP-UNPAID',
+        'counterAccountCode' => 'CAP-OPEN', 'memo' => 'Synthetic member capital'];
+    // The source identity includes the source company: the same record id of another company is its own position.
+    $db->beginTransaction();
+    try {
+        $other = $mcp->importHistorical($space, [$direct('other-company:1', 'mc1'), $direct('other-company:1', 'mc9', '1999-12-31')]);
+        $otherAgain = $mcp->importHistorical($space, [$direct('other-company:1', 'mc1')]);
+        $db->commit();
+    } catch (\Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    $t->record('a position of another source company with the same record id is posted, then replayed; old dates are refused',
+        $other === ['created' => 1, 'replayed' => 0, 'unresolved' => [['sourceId' => 'mc9', 'reason' => 'date_out_of_range']]]
+        && $otherAgain === ['created' => 0, 'replayed' => 1, 'unresolved' => []] && $journals('hmcp:') === 3
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_member_capital_positions WHERE space_id = ? AND source_company_id = ?',
+            [$space, 'other-company:1']) === 1,
+        json_encode([$other, $otherAgain]));
+    // Attributions are written only under the member equity gate: with the reports module disabled nothing is posted.
+    $modules = Server::get(\OCA\LibreFinance\Service\ModuleService::class);
+    $modules->toggle($space, 'librefinance_reports', false);
+    $db->beginTransaction();
+    try {
+        $gated = $mcp->importHistorical($space, [$direct('gated-company:1', 'mc1')]);
+        $db->commit();
+    } catch (\Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    } finally {
+        $modules->toggle($space, 'librefinance_reports', true);
+    }
+    $t->record('without the member equity gate a position is reported and nothing is written',
+        $gated === ['created' => 0, 'replayed' => 0, 'unresolved' => [['sourceId' => 'mc1', 'reason' => 'member_equity_permission_denied']]]
+        && $journals('hmcp:') === 3, json_encode($gated));
     // Opening balances: one journal per non-zero source opening, against an explicit equity account.
     $equity = (int)$t->check('create opening equity account', $a, 'POST', $base . '/accounts',
         ['code' => 'AKA-SALDOS', 'name' => 'Synthetic opening balances', 'class' => 'equity', 'isBank' => false], 201)['id'];

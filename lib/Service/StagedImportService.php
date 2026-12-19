@@ -31,7 +31,8 @@ final class StagedImportService {
      * Bounded staged financial-effect pages: qualified movements, same-currency transfer legs and the
      * read-only statement closings (reconciliation checkpoints) of the accounts.
      */
-    private const EFFECT_PAGE = ['movements' => 25, 'transfer_legs' => 20, 'statement_closings' => 25];
+    private const EFFECT_PAGE = ['movements' => 25, 'transfer_legs' => 20, 'statement_closings' => 25,
+        'member_capital_positions' => 25];
     public const EFFECTS_FORMAT = 'librefinance.staged-effects.v1';
     private const GROUP_BYTES = 4194304;
     private const GROUP_ROWS = 250;
@@ -137,7 +138,8 @@ final class StagedImportService {
         return $this->presentEffects($m) + ['plan' => ['effectsHash' => $m['effectsHash'],
             'movements' => count($m['effects']['movements']), 'transfers' => count($m['effects']['transfers']),
             'unresolved' => count($m['effects']['unresolved']), 'ready' => true]
-            + (isset($m['effects']['closings']) ? ['closings' => count($m['effects']['closings'])] : [])];
+            + (isset($m['effects']['closings']) ? ['closings' => count($m['effects']['closings'])] : [])
+            + (isset($m['effects']['memberCapital']) ? ['memberCapital' => count($m['effects']['memberCapital'])] : [])];
     }
 
     /**
@@ -167,12 +169,14 @@ final class StagedImportService {
         $result = $run['result'];
         $complete = $m['withheld'] === 0 && $result['movements']['unresolved'] === []
             && $result['transfers']['unresolved'] === [] && $m['effects']['unresolved'] === []
-            && ($result['closings']['unresolved'] ?? []) === [];
+            && ($result['closings']['unresolved'] ?? []) === []
+            && ($result['memberCapital']['unresolved'] ?? []) === [];
         // `complete` keeps its meaning (all evidence of the page applied); the ledger outcome is separate.
         return $this->presentEffects($m) + ['result' => ['movements' => $result['movements'],
             'transfers' => $result['transfers'],
             'ledger' => $result['ledger'] ?? ['posted' => 0, 'replayed' => 0, 'unresolved' => []]]
-            + (isset($result['closings']) ? ['closings' => $result['closings']] : []),
+            + (isset($result['closings']) ? ['closings' => $result['closings']] : [])
+            + (isset($result['memberCapital']) ? ['memberCapital' => $result['memberCapital']] : []),
             'complete' => $complete];
     }
 
@@ -225,9 +229,28 @@ final class StagedImportService {
      * leg referenced by any leg other than its own counterpart blocks that pair.
      */
     private function effectGroups(int $space, string $capture, string $resource, array $primary, array $coverage): array {
-        $groups = [$resource => $primary, 'accounts' => []];
         $blocked = [];
         $ids = array_map(static fn(array $entry): string => $entry['record']->id, $primary);
+        if ($resource === 'member_capital_positions') {
+            $groups = [$resource => $primary, 'contacts' => []];
+            if (!array_key_exists('contacts', $coverage)) {
+                foreach ($ids as $id) $blocked[$resource][$id] = 'capture_mapping_dependency_unavailable';
+                return [$groups, $blocked];
+            }
+            $members = [];
+            foreach ($primary as $entry) {
+                foreach ($entry['record']->references as $ref) {
+                    if ($ref->role === 'member' && $ref->resource === 'contacts') $members[] = $ref->id;
+                }
+            }
+            foreach (array_chunk(array_values(array_unique($members)), 25) as $part) {
+                foreach ($this->staging->lookup($space, $capture, 'contacts', $part) as $found) {
+                    $groups['contacts'][] = $found;
+                }
+            }
+            return [$groups, $blocked];
+        }
+        $groups = [$resource => $primary, 'accounts' => []];
         $counterpartOf = static function (object $record): array {
             $out = [];
             foreach ($record->references as $ref) {
@@ -285,7 +308,7 @@ final class StagedImportService {
         }
         if (!hash_equals($m['mappingHash'], $mappingHash)) throw new DomainException('import_mapping_stale');
         if ($m['effects']['movements'] === [] && $m['effects']['transfers'] === []
-            && ($m['effects']['closings'] ?? []) === []) {
+            && ($m['effects']['closings'] ?? []) === [] && ($m['effects']['memberCapital'] ?? []) === []) {
             throw new DomainException('capture_page_no_mapping');
         }
     }
@@ -293,12 +316,14 @@ final class StagedImportService {
     private function presentEffects(array $m): array {
         $fx = $m['effects'];
         $effects = ['movements' => $fx['movements'], 'transfers' => $fx['transfers'], 'unresolved' => $fx['unresolved']]
-            + (isset($fx['closings']) ? ['closings' => $fx['closings']] : []);
+            + (isset($fx['closings']) ? ['closings' => $fx['closings']] : [])
+            + (isset($fx['memberCapital']) ? ['memberCapital' => $fx['memberCapital']] : []);
         unset($m['effects'], $m['system'], $m['companyId'], $m['instanceId'], $m['effectsHash']);
         return ['format' => self::EFFECTS_FORMAT] + $m + ['effects' => $effects,
             'counts' => ['movements' => count($effects['movements']), 'transfers' => count($effects['transfers']),
                 'unresolved' => count($effects['unresolved'])]
-                + (isset($effects['closings']) ? ['closings' => count($effects['closings'])] : []),
+                + (isset($effects['closings']) ? ['closings' => count($effects['closings'])] : [])
+                + (isset($effects['memberCapital']) ? ['memberCapital' => count($effects['memberCapital'])] : []),
             'sourceAttested' => false, 'writes' => false, 'applyAuthorized' => false];
     }
 
