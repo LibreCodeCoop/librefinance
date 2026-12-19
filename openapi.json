@@ -13011,6 +13011,243 @@
                     }
                 }
             },
+            "ProjectedCashFlow": {
+                "type": "object",
+                "required": [
+                    "asOf",
+                    "through",
+                    "currency",
+                    "currencyPrecision",
+                    "currencyMetadataVersion",
+                    "includeDrafts",
+                    "draftsAvailable",
+                    "openingMinor",
+                    "overdue",
+                    "months",
+                    "inflowMinor",
+                    "outflowMinor",
+                    "closingMinor",
+                    "otherCurrencyCount",
+                    "items",
+                    "basis",
+                    "isForecast"
+                ],
+                "properties": {
+                    "asOf": {
+                        "type": "string"
+                    },
+                    "through": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currencyMetadataVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "includeDrafts": {
+                        "type": "boolean"
+                    },
+                    "draftsAvailable": {
+                        "type": "boolean"
+                    },
+                    "openingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "overdue": {
+                        "$ref": "#/components/schemas/ProjectedCashFlowBucket"
+                    },
+                    "months": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProjectedCashFlowMonth"
+                        }
+                    },
+                    "inflowMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outflowMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "closingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "otherCurrencyCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProjectedCashFlowItem"
+                        }
+                    },
+                    "basis": {
+                        "type": "string"
+                    },
+                    "isForecast": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ProjectedCashFlowBucket": {
+                "type": "object",
+                "required": [
+                    "receivableMinor",
+                    "payableMinor",
+                    "draftReceivableMinor",
+                    "draftPayableMinor",
+                    "count"
+                ],
+                "properties": {
+                    "receivableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "payableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "draftReceivableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "draftPayableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "ProjectedCashFlowItem": {
+                "type": "object",
+                "required": [
+                    "source",
+                    "id",
+                    "direction",
+                    "reference",
+                    "description",
+                    "contactId",
+                    "contactName",
+                    "dueOn",
+                    "openMinor",
+                    "period"
+                ],
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "enum": [
+                            "title",
+                            "draft"
+                        ]
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": [
+                            "receivable",
+                            "payable"
+                        ]
+                    },
+                    "reference": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "contactName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "openMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "period": {
+                        "type": "string"
+                    }
+                }
+            },
+            "ProjectedCashFlowMonth": {
+                "type": "object",
+                "required": [
+                    "month",
+                    "receivableMinor",
+                    "payableMinor",
+                    "draftReceivableMinor",
+                    "draftPayableMinor",
+                    "count",
+                    "inflowMinor",
+                    "outflowMinor",
+                    "netMinor",
+                    "balanceMinor"
+                ],
+                "properties": {
+                    "month": {
+                        "type": "string"
+                    },
+                    "receivableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "payableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "draftReceivableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "draftPayableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "inflowMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outflowMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "netMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "RateSelection": {
                 "type": "object",
                 "required": [
@@ -47790,6 +48027,134 @@
                     },
                     "422": {
                         "description": "Invalid date, period, account or money overflow",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/projected-cash-flow": {
+            "get": {
+                "operationId": "report-projected-cash-flow",
+                "summary": "Get the projected monthly cash flow from open titles and draft documents",
+                "description": "Open and partially settled payables and receivables count by due date for their outstanding amount; draft sales and purchase documents are reported apart. Items already past due are listed as overdue and kept out of the projected balance. The opening balance is the realized bank balance.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "asOf",
+                        "in": "query",
+                        "description": "Reference date (YYYY-MM-DD), empty for today",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "months",
+                        "in": "query",
+                        "description": "Number of months to project, from the reference month (1-24)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 6
+                        }
+                    },
+                    {
+                        "name": "includeDrafts",
+                        "in": "query",
+                        "description": "Whether draft documents are part of the projection",
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Opening balance, overdue items, monthly projection and the items behind it",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProjectedCashFlow"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or obligations.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, period, too many items or money overflow",
                         "content": {
                             "application/json": {
                                 "schema": {
