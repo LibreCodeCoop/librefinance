@@ -257,31 +257,36 @@ final class PortalService {
             throw new DomainException('portal_files_unavailable');
         }
         // A document waits for at most MAX_PENDING files: the folder and the review queue stay bounded.
-        $c = $this->db->getQueryBuilder();
-        $c->select($c->func()->count('*'))->from('lf_portal_uploads')
-            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($c->expr()->eq('invoice_id', $c->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($c->expr()->eq('status', $c->createNamedParameter('pending')));
-        if ((int)$c->executeQuery()->fetchOne() >= self::MAX_PENDING) {
-            throw new DomainException('portal_upload_limit');
-        }
-        $stored = $this->files->storeForPortal($spaceId, $documentId, $writer, $originalName, $content, $authorize);
-        $evidenceId = (string)$stored['evidence']['evidenceId'];
+        $this->requirePendingRoom($spaceId, $documentId);
+        $uid = $this->access->uid();
         $row = null;
-        try {
-            $this->db->insertIgnoreConflict('lf_portal_uploads', ['space_id' => $spaceId, 'invoice_id' => $documentId,
-                'evidence_id' => $evidenceId, 'uid' => $this->access->uid(), 'status' => 'pending', 'created_at' => time()]);
+        // The evidence link and its review row commit together: a failure (or a crash) before the commit leaves
+        // neither, so no linked file can stay outside the review queue. Whatever this throws also deletes the
+        // file just written; a crash after the write but before the commit can only leave an unlinked file. The
+        // review row is written inside the link's write transaction, which reads no file content.
+        $begin = static function (): void {};
+        $record = function (string $evidenceId) use ($spaceId, $documentId, $uid, &$row): void {
+            $i = $this->db->getQueryBuilder();
+            $i->insert('lf_portal_uploads')->values([
+                'space_id' => $i->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT),
+                'invoice_id' => $i->createNamedParameter($documentId, IQueryBuilder::PARAM_INT),
+                'evidence_id' => $i->createNamedParameter($evidenceId),
+                'uid' => $i->createNamedParameter($uid),
+                'status' => $i->createNamedParameter('pending'),
+                'created_at' => $i->createNamedParameter(time(), IQueryBuilder::PARAM_INT),
+            ])->executeStatement();
             $row = $this->uploadRow($spaceId, null, $evidenceId);
-        } catch (\Throwable) {
-            $row = null;
-        }
+            if ($row === null) {
+                throw new DomainException('file_write_failed');
+            }
+        };
+        $stored = $this->files->storeForPortal($spaceId, $documentId, $writer, $originalName, $content, $authorize,
+            $begin, $record);
         if ($row === null) {
-            // Never leave a linked file outside the review queue: withdraw the link and the file.
-            $this->evidence->withdrawForPortal($spaceId, $evidenceId, $writer);
             throw new DomainException('file_write_failed');
         }
-        return ['upload' => ['id' => (int)$row['id'], 'evidenceId' => $evidenceId, 'status' => (string)$row['status'],
-            'createdAt' => (int)$row['created_at']]];
+        return ['upload' => ['id' => (int)$row['id'], 'evidenceId' => (string)$stored['evidence']['evidenceId'],
+            'status' => (string)$row['status'], 'createdAt' => (int)$row['created_at']]];
     }
 
     /**
@@ -374,6 +379,17 @@ final class PortalService {
         }
         if ($status === 'rejected') {
             $this->evidence->revoke($spaceId, $evidenceId);
+        }
+    }
+
+    private function requirePendingRoom(int $spaceId, int $documentId): void {
+        $c = $this->db->getQueryBuilder();
+        $c->select($c->func()->count('*'))->from('lf_portal_uploads')
+            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('invoice_id', $c->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('status', $c->createNamedParameter('pending')));
+        if ((int)$c->executeQuery()->fetchOne() >= self::MAX_PENDING) {
+            throw new DomainException('portal_upload_limit');
         }
     }
 

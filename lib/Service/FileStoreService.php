@@ -140,13 +140,17 @@ final class FileStoreService {
      * ($writerUid, who needs to create files in the root folder) at the portal_upload layout path (root: its own,
      * else the receipts root) and linked as evidence of that document. The caller has checked the portal grant
      * and the document; $authorize re-checks them wherever a member link re-checks the workspace role.
+     * $begin and $record run inside the link's write transaction (see EvidenceService::linkForPortal()), so the
+     * review row commits with the link or not at all; whatever they throw also deletes the written file.
      *
      * @internal
      * @param callable():void $authorize
+     * @param callable():void $begin
+     * @param callable(string):void $record
      * @return array{path:string,evidence:array<string,mixed>}
      */
     public function storeForPortal(int $spaceId, int $invoiceId, string $writerUid, string $originalName,
-        string $content, callable $authorize): array {
+        string $content, callable $authorize, callable $begin, callable $record): array {
         $extension = self::extension($originalName);
         if (!in_array($extension, self::PORTAL_EXTENSIONS, true)) {
             throw new DomainException('invalid_file_type');
@@ -169,7 +173,7 @@ final class FileStoreService {
         $subjectId = 'invoice:' . $invoiceId;
         return $this->writeAndLink($spaceId, $writerUid, 'portal_upload', 'document', $subjectId, $values, $extension,
             $content, fn(int $fileId): array => $this->evidence->linkForPortal($spaceId, $fileId, 'document', $subjectId,
-                $writerUid, $authorize));
+                $writerUid, $authorize, $begin, $record));
     }
 
     /**

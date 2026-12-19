@@ -74,12 +74,18 @@ final class EvidenceService {
      * technical identity that wrote it (the portal account has no access to the folder); $authorize re-checks
      * the portal grant wherever a member link re-checks the workspace role. Only PortalService calls this.
      *
+     * Both hooks run inside the link's own write transaction (which reads no file content): $begin as its first
+     * statement (PortalService takes its document lock there), $record right before the commit with the new
+     * evidence ID (PortalService writes the review row there). Whatever they throw rolls the link back.
+     *
      * @internal
      * @param callable():void $authorize
+     * @param callable():void $begin
+     * @param callable(string):void $record
      * @return array<string,mixed>
      */
     public function linkForPortal(int $spaceId, int $fileId, string $subjectType, string $subjectId,
-        string $readerUid, callable $authorize): array {
+        string $readerUid, callable $authorize, callable $begin, callable $record): array {
         $previous = $this->portalReader;
         $this->portalReader = $readerUid;
         try {
@@ -87,43 +93,25 @@ final class EvidenceService {
                 null, null, $readerUid, static function () use ($authorize): string {
                     $authorize();
                     return 'portal';
-                });
+                }, $begin, $record);
         } finally {
             $this->portalReader = $previous;
         }
     }
 
     /**
-     * Undo a portal link whose review row could not be written: the link is revoked (audited) and the file the
-     * technical identity just wrote is deleted. Best effort, never throws. Only PortalService calls this.
-     *
-     * @internal
-     */
-    public function withdrawForPortal(int $spaceId, string $evidenceId, string $writerUid): void {
-        try {
-            $row = $this->require($spaceId, $evidenceId);
-            $q = $this->db->getQueryBuilder();
-            $q->update('lf_evidence')->set('state', $q->createNamedParameter('revoked'))
-                ->set('revoked_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
-                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
-                ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')));
-            if ($q->executeStatement() === 1) {
-                $this->audit($spaceId, $row, 'evidence.revoked');
-            }
-            $this->root->getUserFolder($writerUid)->getFirstNodeById((int)$row['file_id'])?->delete();
-        } catch (\Throwable) {
-            // Nothing more can be undone here.
-        }
-    }
-
-    /**
      * @param callable():string $authorize Re-checks the caller's right to link; returns the role it holds.
+     * @param ?callable():void $begin Runs as the first statement of the write transaction (portal links only).
+     * @param ?callable(string):void $record Runs with the new evidence ID right before the commit (portal links only).
      * @return array<string,mixed>
      */
     private function linkAs(int $spaceId, int $fileId, string $subjectType, string $subjectId, string $kind,
         ?string $derivativeId, ?string $expectedRevision, ?string $approvedWorkspace, ?string $sourceOrigin,
-        string $uid, callable $authorize): array {
+        string $uid, callable $authorize, ?callable $begin = null, ?callable $record = null): array {
+        if (($begin !== null || $record !== null) && ($expectedRevision !== null || $derivativeId !== null)) {
+            // The hooks are for plain originals; a bulk confirmation keeps its own first-statement lock.
+            throw new DomainException('invalid_evidence_reference');
+        }
         $authorize();
         // The source origin is an internal argument (never an HTTP item field) and only applies
         // to a confirmed original; it is bound or checked under the workspace lock below.
@@ -208,6 +196,9 @@ final class EvidenceService {
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
         try {
+            if ($begin !== null) {
+                $begin();
+            }
             $duplicate = null;
             if ($derivativeId === null && $expectedRevision !== null) {
                 // A confirmed bulk original is idempotent: the workspace row lock (same-value
@@ -353,6 +344,9 @@ final class EvidenceService {
                 }
                 $row = $this->require($spaceId, $evidenceId);
                 $this->audit($spaceId, $row, 'evidence.linked');
+            }
+            if ($record !== null) {
+                $record((string)$row['evidence_id']);
             }
             $this->db->commit();
             // A real insert or origin adoption counts as a write of this call; a reused duplicate does not.
