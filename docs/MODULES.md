@@ -351,6 +351,75 @@ effective policy. Report and import operations additionally require their
 own canonical domain to be enabled, independently of the caller module.
 No unknown role or capability is implicitly a viewer.
 
+### Read-only financial data for modules
+
+Extension modules that compute over realized money (for example a cooperative
+production calculation) read it through PHP, never through `lf*`/`lfi*` tables.
+Every method is read-only, scoped to one space, starts with
+`requireModuleCapability` and returns money as integer minor units of the book
+currency with `currency`, `currencyPrecision` (`null` = unknown) and
+`currencyMetadataVersion`. The caller converts at its own boundary (no float).
+
+- `cashEvents(spaceId, moduleId, from, through, ?cursor, limit = 200)`
+  (`ledger.read` + `invoice.read`): every realized receipt or payment whose
+  booking date is in `[from, through]`, each economic event exactly once:
+  `allocation` (native document allocation, dated by its journal, key
+  `alloc:<id>`), `historical_payment` (an imported document's source payment,
+  `hist:<id>`, reported even when no journal was posted for it; the cash-basis
+  `hctx:` journal of that payment is its `journalId` and is never reported
+  again) and `journal` (any other posted journal with a non-zero net on
+  bank/cash accounts, `journal:<id>`). When that `hctx:` journal is also
+  allocated to a native document, the money is reported once, as the
+  `allocation`, and the imported payment is not reported. Historical transfers
+  (`hctr:`), historical openings (`hcop:`), native opening balances (`opening:`,
+  confirmed opening balances), reversals of any of those and bank-to-bank
+  journals are excluded, also when a document allocation claims the journal
+  (such an allocation is not an event). `reversed` marks a journal
+  that has a posted reversal; the reversal itself is a `journal` event with
+  `reversalOfJournalId`. `direction` is `in`/`out` and `amountMinor` is the
+  magnitude. The cursor is opaque and bound to the window (`invalid_cursor`
+  otherwise); `nextCursor: null` means the walk is complete. Every event is in
+  the book currency: an imported source payment recorded in another currency
+  (legitimate, for example a USD bank account in a BRL book) is never
+  converted or mixed in. It is skipped, and each page reports
+  `skippedForeignCurrency` (how many such rows that page walked past; summed
+  over the whole walk each row counts exactly once) and
+  `skippedForeignCurrencyKeys` (their `hist:<id>` keys in walk order, at most
+  50 per page). Skipped rows advance the cursor, so a window holding only such
+  rows ends normally. A module that must not compute over a partial window
+  refuses or warns when the total is non-zero. Errors: `invalid_date`,
+  `invalid_period`, `invalid_limit` (1..200).
+  Paging is **not a snapshot**: every page reads the current state, so a
+  posting, allocation, reversal or import committed mid-walk may be missed or
+  change an event already returned (for example its `reversed` flag). When a
+  consistent total matters and a write may have happened during the walk,
+  re-walk the window from the start.
+  Known overlap: an imported document payment without a posted cash-basis
+  journal is a `historical_payment` with `journalId: null`; if the same cash
+  was also imported as a separate bank movement (its own journal, not linked
+  to the document), that journal is also a `journal` event and the money is
+  counted twice. The core cannot tell them apart; the module reconciles them.
+- `documents(spaceId, moduleId, ids = [], ?kind, ?dueFrom, ?dueThrough, ?statuses, afterId = 0)`
+  (`invoice.read`; also `obligations.read` unless `kind = 'invoice'`): sales
+  invoices and bills with lines, by up to 500 ids (foreign or unknown ids are
+  absent) or by due-date window (50 per page, `nextAfterId`). `paidMinor` is
+  the native allocated amount. An imported document keeps its source paid
+  amount as evidence only: `historical`, `sourceStatus`, `evidencePaidMinor`
+  (`source_paid_minor`) and `historicalPaymentsMinor` (dated source payments
+  in the document's direction). An imported fully paid document is `paid` with
+  `paidMinor = 0`; use the evidence fields. `archived` (deleted in the source
+  system) is returned with `archived: true`; `removed` draft tombstones never.
+- `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
+  category with `parentId` and `active`, parents and inactive imported
+  categories included (100 per page).
+- `contactsByIds(spaceId, moduleId, ids)` (`contacts.read`): up to 500 contacts
+  as a list ordered by `id` (foreign or unknown ids are absent), each with `id`,
+  `name`, `kind`, `taxId` and `active`.
+
+The caller module's own minimum role, enablement and policy apply. The owning
+domains (`librefinance_invoicing`, `librefinance_obligations`) are not yet
+required to be enabled for these reads; that mapping is a separate decision.
+
 ### Module descriptor version negotiation
 
 The existing constructor of ModuleDescriptor defaults to contract version 1.
