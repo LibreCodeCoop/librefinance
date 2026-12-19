@@ -45,10 +45,19 @@ const openTotals = computed(() => {
   return Object.entries(totals)
 })
 const overdue = computed(() => {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localToday()
   return open.value.filter(d => d.dueOn < today).length
 })
 const visibleWidgets = computed(() => widgets.value.filter(w => w.visible))
+const precisionOf = currency => documents.value.find(d => d.currency === currency)?.currencyPrecision
+// Amounts follow the currency's own decimals; an unknown currency shows its raw minor units, never a guess.
+function money(minor, currency, precision) {
+  return Number.isInteger(precision) ? formatLedgerMoney(minor, currency, undefined, precision) : minor + ' ' + currency
+}
+function localToday() {
+  const now = new Date()
+  return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
+}
 
 async function load() {
   const grant = current.value
@@ -58,13 +67,15 @@ async function load() {
   problem.value = ''
   try {
     const base = '/apps/librefinance/api/portal/spaces/' + Number(grant.spaceId)
-    const [layout, docs] = await Promise.all([
+    const [layout, docs] = await Promise.allSettled([
       axios.get(generateUrl(base + '/layout')),
       axios.get(generateUrl(base + '/contacts/' + Number(grant.contactId) + '/documents')),
     ])
     if (token !== sequence) return
-    widgets.value = layout.data.widgets
-    documents.value = docs.data.documents
+    // Without the layout the documents still show, in the default order.
+    widgets.value = layout.status === 'fulfilled' ? layout.value.data.widgets : portalDefaultWidgets.map(item => ({ ...item }))
+    if (docs.status === 'rejected') throw docs.reason
+    documents.value = docs.value.data.documents
   } catch {
     if (token === sequence) {
       documents.value = []
@@ -78,7 +89,7 @@ watch(selected, load)
 watch(() => props.grants, () => {
   if (!current.value) selected.value = options.value[0]?.value || ''
 }, { immediate: true })
-onMounted(load)
+onMounted(() => { if (current.value && !loading.value) load() })
 </script>
 
 <template>
@@ -102,7 +113,7 @@ onMounted(load)
         <template v-if="widget.id === 'portalSummary'">
           <p v-if="!openTotals.length" class="lf-muted">{{ t('librefinance', 'Nothing open.') }}</p>
           <p v-for="[currency, total] in openTotals" :key="currency" class="lf-portal__total">
-            {{ formatLedgerMoney(total, currency) }}
+            {{ money(total, currency, precisionOf(currency)) }}
           </p>
           <p class="lf-muted">
             {{ t('librefinance', '{open} open, {overdue} overdue', { open: open.length, overdue }) }}
@@ -126,7 +137,7 @@ onMounted(load)
                 <td>{{ kindLabels[doc.kind] || doc.kind }} {{ doc.number }}</td>
                 <td>{{ formatLedgerDate(doc.issueOn) }}</td>
                 <td>{{ formatLedgerDate(doc.dueOn) }}</td>
-                <td>{{ formatLedgerMoney(widget.id === 'portalOpen' ? doc.remainingMinor : doc.totalMinor, doc.currency) }}</td>
+                <td>{{ money(widget.id === 'portalOpen' ? doc.remainingMinor : doc.totalMinor, doc.currency, doc.currencyPrecision) }}</td>
                 <td v-if="widget.id === 'portalHistory'">{{ statusLabels[doc.status] || doc.status }}</td>
               </tr>
             </tbody>

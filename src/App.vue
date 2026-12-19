@@ -557,10 +557,10 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
           </NcButton>
         </div>
         <component :is="SpacesView" v-else-if="!space && readyView==='spaces'" />
-        <PortalView v-else-if="!space && portalGrants.length" :grants="portalGrants" />
         <NcEmptyContent v-else-if="!space && contextOptions.length > 1"
           :name="t('librefinance', 'Select a financial environment')"
           :description="t('librefinance', 'Choose an authorized environment before opening its financial workspaces.')" />
+        <PortalView v-else-if="!space && portalGrants.length" :grants="portalGrants" />
         <NcEmptyContent v-else-if="!space" :name="t('librefinance', 'Start organizing your finances')"
           :description="t('librefinance', 'Activate an authorized SaaS environment, create a personal workspace, or restore an archived workspace. Group administration does not grant financial access.')">
           <template #action>

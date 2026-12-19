@@ -3536,6 +3536,7 @@ namespace OCA\LibreFinance;
  *     totalMinor: int,
  *     paidMinor: int,
  *     remainingMinor: int,
+ *     currencyPrecision: ?int,
  * }
  *
  * @psalm-type LibreFinancePortalDocuments = array{

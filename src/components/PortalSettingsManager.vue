@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
@@ -32,8 +32,28 @@ const saved = ref('')
 const busy = ref(false)
 let sequence = 0
 
-const contactOptions = computed(() => contacts.value.filter(c => c.active !== false)
-  .map(c => ({ value: Number(c.id), label: c.name })))
+// The workspace store holds only the first page of contacts: search the whole list on the server.
+const contactSearch = ref('')
+const found = ref([])
+let searchSequence = 0
+let searchTimer = null
+const contactOptions = computed(() => {
+  const seen = new Set()
+  return [...found.value, ...contacts.value].filter(c => c.active !== false && !seen.has(Number(c.id)) && seen.add(Number(c.id)))
+    .map(c => ({ value: Number(c.id), label: c.name }))
+})
+watch(contactSearch, value => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(async () => {
+    const token = ++searchSequence
+    const query = value.trim().slice(0, 120)
+    if (!query) { found.value = []; return }
+    try {
+      const r = await financeApi('librefinance', Number(activeId.value), '/contacts?search=' + encodeURIComponent(query))
+      if (token === searchSequence) found.value = r.contacts
+    } catch { if (token === searchSequence) found.value = [] }
+  }, 300)
+})
 const profileOptions = computed(() => profiles.value.map(p => ({ value: p.profile, label: profileLabels[p.profile] || p.profile })))
 const current = computed(() => profiles.value.find(p => p.profile === profile.value) || null)
 const labels = computed(() => profile.value === 'portal' ? portalWidgetLabels() : memberWidgetLabels())
@@ -56,6 +76,7 @@ async function load() {
 watch(activeId, () => load())
 watch(profile, () => resetDraft())
 onMounted(() => load())
+onBeforeUnmount(() => clearTimeout(searchTimer))
 
 function resetDraft() {
   draft.value = (current.value?.widgets || []).map(item => ({ ...item }))
@@ -154,6 +175,7 @@ function resetSet() {
       <p v-else class="lf-muted">{{ t('librefinance', 'No account has portal access yet.') }}</p>
       <form class="lf-portal-settings__grant" @submit.prevent="addGrant">
         <NcTextField v-model="uid" :label="t('librefinance', 'Nextcloud account (user ID)')" />
+        <NcTextField v-model="contactSearch" :label="t('librefinance', 'Search contacts')" />
         <LfSelect id="lf-portal-contact" v-model="contactId" :options="contactOptions"
           :label="t('librefinance', 'Contact')" />
         <NcButton type="submit" variant="primary" :disabled="busy || !uid.trim() || !contactId">

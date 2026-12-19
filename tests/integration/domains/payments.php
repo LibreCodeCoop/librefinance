@@ -1272,7 +1272,7 @@ $t->check('the portal lists exactly the contact\'s issued documents', $b, 'GET',
         return $ids === $expectedDocs && in_array($invoiceId, $ids, true)
             && array_intersect([$draftId, $removedId, $archivedId], $ids) === []
             && array_diff(array_keys($r['documents'][0]), ['id', 'kind', 'number', 'status', 'currency', 'issueOn',
-                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor']) === [];
+                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor', 'currencyPrecision']) === [];
     });
 $t->check('another contact stays hidden from the account', $b, 'GET',
     '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));
@@ -1344,6 +1344,8 @@ $t->check('without invoicing the portal hides the workspace', $b, 'GET', '/porta
     static fn(array $r): bool => !in_array($id, array_column($r['grants'] ?? [], 'spaceId'), true));
 $t->check('without invoicing the portal shows no documents', $b, 'GET', $portalDocs, null, 404,
     static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$t->check('without invoicing there is no portal layout', $b, 'GET', '/portal/spaces/'.$id.'/layout', null, 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
 $t->check('turn the invoicing module back on', $a, 'PUT', $base.'/modules/librefinance_invoicing', ['enabled' => true], 200);
 $t->check('reset the owner set', $a, 'DELETE', $profiles.'/owner', null, 200,
     static fn(array $r): bool => $r['profiles'][4]['isDefault'] === true && $r['profiles'][5]['isDefault'] === false);
@@ -1354,5 +1356,26 @@ foreach ($regrant['grants'] as $g) {
         $t->check('revoke the portal again', $a, 'DELETE', $grants.'/'.$g['id'], null, 200);
     }
 }
+
+// A member who is not a manager follows the set of their role and cannot change any set.
+$t->check('make the second account a viewer', $a, 'POST', $base.'/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->check('a viewer cannot read the sets', $b, 'GET', $profiles, null, 403,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'permission_denied');
+$t->check('a viewer cannot change a set', $b, 'PUT', $profiles.'/viewer', ['widgets' => $ownerSet], 403,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'permission_denied');
+$t->check('a viewer cannot reset a set', $b, 'DELETE', $profiles.'/portal', null, 403,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'permission_denied');
+$viewerSet = [['id' => 'quickActions', 'width' => 2, 'visible' => true], ['id' => 'summary', 'width' => 2, 'visible' => true],
+    ['id' => 'cashflow', 'width' => 1, 'visible' => false], ['id' => 'bankAccounts', 'width' => 1, 'visible' => false],
+    ['id' => 'recentActivity', 'width' => 1, 'visible' => true]];
+$t->check('save the viewer set', $a, 'PUT', $profiles.'/viewer', ['widgets' => $viewerSet], 200,
+    static fn(array $r): bool => ($r['profiles'][0]['widgets'] ?? null) === $viewerSet);
+$t->check('the viewer home follows the viewer set', $b, 'GET', $base.'/dashboard-layout', null, 200,
+    static fn(array $r): bool => ($r['widgets'] ?? null) === $viewerSet);
+$t->check('the owner home ignores the viewer set', $a, 'GET', $base.'/dashboard-layout', null, 200,
+    static fn(array $r): bool => ($r['widgets'] ?? null) !== $viewerSet);
+$t->check('saving one profile keeps the others', $a, 'GET', $profiles, null, 200,
+    static fn(array $r): bool => ($r['profiles'][5]['widgets'] ?? null) === $portalSet && $r['profiles'][0]['isDefault'] === false);
+$t->check('remove the viewer', $a, 'DELETE', $base.'/members/'.$b, null, 200);
 
 $t->finish();

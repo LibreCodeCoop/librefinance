@@ -12222,7 +12222,8 @@
                     "dueOn",
                     "totalMinor",
                     "paidMinor",
-                    "remainingMinor"
+                    "remainingMinor",
+                    "currencyPrecision"
                 ],
                 "properties": {
                     "id": {
@@ -12258,6 +12259,11 @@
                     "remainingMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },

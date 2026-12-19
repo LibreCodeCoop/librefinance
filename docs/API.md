@@ -217,7 +217,8 @@ conta no Nextcloud apaga os acessos de portal dela.
 - `GET /portal/spaces/1/contacts/7/documents`: documentos emitidos do contato (`issued`, `partially_paid`,
   `paid`, `cancelled`), mais recentes primeiro; rascunhos, rascunhos removidos e histórico arquivado nunca aparecem: `{"documents":[{"id":10,"kind":"invoice","number":"...","status":"issued",
   "currency":"BRL","issueOn":"2026-11-21","dueOn":"2026-12-21","totalMinor":10000,"paidMinor":0,
-  "remainingMinor":10000}]}`. Sem acesso da conta a esse contato: 404 `portal_grant_not_found`, a mesma
+  "remainingMinor":10000,"currencyPrecision":2}]}` (`currencyPrecision` são as casas decimais da moeda,
+  `null` se desconhecida). Sem acesso da conta a esse contato: 404 `portal_grant_not_found`, a mesma
   resposta de um contato que não existe.
 
 - `GET /portal/spaces/1/layout`: os widgets do portal desse espaço (`{"widgets":[{"id":"portalSummary",

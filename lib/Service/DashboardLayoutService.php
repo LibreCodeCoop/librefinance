@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Service;
 
 use DomainException;
+use OCP\IAppConfig;
 use OCP\IConfig;
 use OCP\IUserSession;
 
@@ -24,7 +25,7 @@ final class DashboardLayoutService {
     public const PROFILES = [...self::ROLE_PROFILES, 'portal'];
 
     public function __construct(private AccessService $access, private IConfig $config,
-        private IUserSession $session) {}
+        private IUserSession $session, private IAppConfig $appConfig) {}
 
     /** @return list<array{id:string,width:int,visible:bool}> */
     public static function defaults(): array {
@@ -87,9 +88,9 @@ final class DashboardLayoutService {
         $this->access->requireFinancialCapability($spaceId, 'workspace.configure');
         self::requireProfile($profile);
         self::validate($widgets, $profile === 'portal' ? self::PORTAL_IDS : self::IDS);
-        $sets = $this->storedSets($spaceId);
-        $sets[$profile] = $widgets;
-        $this->config->setAppValue(self::APP, self::profileKey($spaceId), json_encode($sets, JSON_THROW_ON_ERROR));
+        // One lazy value per profile: saving one profile never rewrites another, and nothing is preloaded.
+        $this->appConfig->setValueString(self::APP, self::profileKey($spaceId, $profile),
+            json_encode($widgets, JSON_THROW_ON_ERROR), lazy: true);
         return $this->profileView($spaceId);
     }
 
@@ -97,13 +98,7 @@ final class DashboardLayoutService {
     public function resetProfile(int $spaceId, string $profile): array {
         $this->access->requireFinancialCapability($spaceId, 'workspace.configure');
         self::requireProfile($profile);
-        $sets = $this->storedSets($spaceId);
-        unset($sets[$profile]);
-        if ($sets === []) {
-            $this->config->deleteAppValue(self::APP, self::profileKey($spaceId));
-        } else {
-            $this->config->setAppValue(self::APP, self::profileKey($spaceId), json_encode($sets, JSON_THROW_ON_ERROR));
-        }
+        $this->appConfig->deleteKey(self::APP, self::profileKey($spaceId, $profile));
         return $this->profileView($spaceId);
     }
 
@@ -118,31 +113,12 @@ final class DashboardLayoutService {
 
     /** @return ?list<array{id:string,width:int,visible:bool}> */
     private function profileSet(int $spaceId, string $profile): ?array {
-        $set = $this->storedSets($spaceId)[$profile] ?? null;
-        if (!is_array($set)) {
+        if (!in_array($profile, self::PROFILES, true)) {
             return null;
         }
-        try {
-            self::validate($set, $profile === 'portal' ? self::PORTAL_IDS : self::IDS);
-            return $set;
-        } catch (DomainException) {
-            // A set saved under an older registry never breaks a home: it falls back to the defaults.
-            return null;
-        }
-    }
-
-    /** @return array<string,mixed> */
-    private function storedSets(int $spaceId): array {
-        $value = $this->config->getAppValue(self::APP, self::profileKey($spaceId), '');
-        if ($value === '') {
-            return [];
-        }
-        try {
-            $sets = json_decode($value, true, 8, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
-        return is_array($sets) ? array_intersect_key($sets, array_flip(self::PROFILES)) : [];
+        $value = $this->appConfig->getValueString(self::APP, self::profileKey($spaceId, $profile), '', lazy: true);
+        // A missing, corrupt or older-registry set never breaks a home: it falls back to the defaults.
+        return $value === '' ? null : self::decode($value, $profile === 'portal' ? self::PORTAL_IDS : self::IDS);
     }
 
     /** @return array{profiles:list<array{profile:string,widgets:list<array{id:string,width:int,visible:bool}>,isDefault:bool}>} */
@@ -166,8 +142,8 @@ final class DashboardLayoutService {
         return 'dashboard_layout_v1_' . $spaceId;
     }
 
-    private static function profileKey(int $spaceId): string {
-        return 'dashboard_profiles_v1_' . $spaceId;
+    private static function profileKey(int $spaceId, string $profile): string {
+        return 'dashboard_profile_v1_' . $spaceId . '_' . $profile;
     }
 
     private function uid(): string {

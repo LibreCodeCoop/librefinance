@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Service;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -105,7 +106,7 @@ final class PortalService {
      * out. Without a grant of the caller for that contact the answer is the same as for a contact that does
      * not exist.
      *
-     * @return array{documents:list<array{id:int,kind:string,number:string,status:string,currency:string,issueOn:string,dueOn:string,totalMinor:int,paidMinor:int,remainingMinor:int}>}
+     * @return array{documents:list<array{id:int,kind:string,number:string,status:string,currency:string,issueOn:string,dueOn:string,totalMinor:int,paidMinor:int,remainingMinor:int,currencyPrecision:?int}>}
      */
     public function documents(int $spaceId, int $contactId): array {
         $this->requireGrant($spaceId, $contactId);
@@ -124,7 +125,8 @@ final class PortalService {
             $out[] = ['id' => (int)$r['id'], 'kind' => (string)$r['kind'], 'number' => (string)$r['number'],
                 'status' => (string)$r['status'], 'currency' => (string)$r['currency'],
                 'issueOn' => (string)$r['issue_on'], 'dueOn' => (string)$r['due_on'], 'totalMinor' => $total,
-                'paidMinor' => $paid, 'remainingMinor' => $r['status'] === 'cancelled' ? 0 : max(0, $total - $paid)];
+                'paidMinor' => $paid, 'remainingMinor' => $r['status'] === 'cancelled' ? 0 : max(0, $total - $paid),
+                'currencyPrecision' => self::precision((string)$r['currency'])];
         }
         return ['documents' => $out];
     }
@@ -140,6 +142,15 @@ final class PortalService {
             throw new DomainException('portal_grant_not_found');
         }
         return ['widgets' => $this->layouts->portalSet($spaceId)];
+    }
+
+    /** Minor-unit digits of a currency; null when unknown, so the client never guesses. */
+    private static function precision(string $currency): ?int {
+        try {
+            return CurrencyMetadata::precision($currency);
+        } catch (DomainException) {
+            return null;
+        }
     }
 
     /** The caller holds a grant for this contact in an open workspace, and the contact is still active. */
