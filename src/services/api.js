@@ -5,6 +5,7 @@ import { t } from '@nextcloud/l10n'
 
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
+import { projectedCashFlowQuery } from '../projectedCashFlow.js'
 
 const invalidRequestMessage = () => t('librefinance', 'Invalid financial request')
 
@@ -495,6 +496,11 @@ export function ageingDetail(spaceId, scope, afterId = 0, limit = 50) {
 export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
   return financeApi('librefinance_reports', spaceId,
     '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
+}
+
+/** Projected cash flow from today: open titles and (optionally) drafts by due month. */
+export function projectedCashFlow(spaceId, options = {}) {
+  return financeApi('librefinance_reports', spaceId, '/projected-cash-flow?' + projectedCashFlowQuery(options))
 }
 
 function memberEquityQuery(scope, extra = {}) {
