@@ -61,10 +61,14 @@ final class OutboundPaymentException extends DomainException {
     /**
      * Normalize anything a provider threw. Outside the contract, a send becomes
      * PAYMENT_UNKNOWN (it may have reached the bank) and a read becomes
-     * PAYMENT_PROVIDER_UNAVAILABLE. A read can never claim PAYMENT_UNKNOWN.
+     * PAYMENT_PROVIDER_UNAVAILABLE. A read can never claim PAYMENT_UNKNOWN, and
+     * a send can never claim PAYMENT_PROVIDER_UNAVAILABLE: that read-only code
+     * does not say whether the request reached the bank, so it becomes
+     * PAYMENT_UNKNOWN.
      */
     public static function normalize(Throwable $e, bool $sending): self {
-        if ($e instanceof self && ($sending || !$e->outcomeUnknown())) {
+        if ($e instanceof self
+            && ($sending ? $e->code() !== self::PAYMENT_PROVIDER_UNAVAILABLE : !$e->outcomeUnknown())) {
             return $e;
         }
         return new self($sending ? self::PAYMENT_UNKNOWN : self::PAYMENT_PROVIDER_UNAVAILABLE, $e);
