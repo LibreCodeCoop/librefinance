@@ -1,0 +1,381 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+// Read-only financial API for extension modules (synthetic only): FinanceApi::cashEvents reports each
+// realized receipt/payment of a window once (native allocations, imported document payments with or
+// without their cash-basis journal, standalone journals), never historical transfers/openings or
+// bank-to-bank moves, flags reversals and pages with an opaque window-bound cursor; documents() exposes
+// the native and imported paid state (an imported paid document keeps paid_minor = 0); categoryTree()
+// and contactsByIds() return classification context. Every read is space-scoped and capability-gated.
+
+if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
+    fwrite(STDERR, "BLOCKED: requires the disposable integration lab\n");
+    exit(2);
+}
+require_once dirname(__DIR__, 5) . '/lib/base.php';
+require_once dirname(__DIR__) . '/TestHarness.php';
+
+use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\HistoricalCashPostingService;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Server;
+
+$t = new TestHarness();
+$a = 'lfmaintestA';
+$b = 'lfmaintestB';
+$inv = 'librefinance_invoicing';
+$caller = 'librefinance_reports';
+$tag = bin2hex(random_bytes(5));
+$qInt = IQueryBuilder::PARAM_INT;
+$db = Server::get(IDBConnection::class);
+$session = Server::get(IUserSession::class);
+$users = Server::get(IUserManager::class);
+$api = Server::get(FinanceApi::class);
+
+$space = (int)$t->check('create production read workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic production read ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$base = '/spaces/' . $space;
+$chart = [];
+foreach ($t->check('read production chart', $a, 'GET', $base . '/accounts', null, 200)['accounts'] as $acc) {
+    $chart[(string)$acc['code']] = (int)$acc['id'];
+}
+$chart['1100'] = (int)$t->check('add second bank', $a, 'POST', $base . '/accounts',
+    ['code' => '1100', 'name' => 'Synthetic second bank', 'class' => 'asset', 'isBank' => true], 201)['id'];
+$chart['1900'] = (int)$t->check('add transfers-in-transit account', $a, 'POST', $base . '/accounts',
+    ['code' => '1900', 'name' => 'Synthetic transit', 'class' => 'asset', 'isBank' => false], 201)['id'];
+
+// Category tree: an income parent with a leaf, an expense leaf ("customer costs") and an inactive leaf.
+$incomeRoot = (int)$t->check('income parent category', $a, 'POST', $base . '/categories',
+    ['code' => 'PRD_IN_' . $tag, 'name' => 'Synthetic production income', 'kind' => 'income',
+        'accountId' => $chart['4000']], 201)['id'];
+$incomeLeaf = (int)$t->check('income leaf category', $a, 'POST', $base . '/categories',
+    ['code' => 'PRD_SVC_' . $tag, 'name' => 'Synthetic services', 'kind' => 'income', 'parentId' => $incomeRoot], 201)['id'];
+$costLeaf = (int)$t->check('customer cost category', $a, 'POST', $base . '/categories',
+    ['code' => 'PRD_CC_' . $tag, 'name' => 'Synthetic customer costs', 'kind' => 'expense',
+        'accountId' => $chart['5000']], 201)['id'];
+$inactive = (int)$t->check('archived category', $a, 'POST', $base . '/categories',
+    ['code' => 'PRD_OLD_' . $tag, 'name' => 'Synthetic archived', 'kind' => 'income', 'parentId' => $incomeRoot], 201)['id'];
+$dc = $db->getQueryBuilder();
+$dc->update('lf_categories')->set('active', $dc->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))
+    ->where($dc->expr()->eq('id', $dc->createNamedParameter($inactive, $qInt)))->executeStatement();
+
+$customer = (int)$t->check('customer contact with tax id', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic customer', 'kind' => 'both', 'taxId' => 'SYN-TAX-0001'], 201)['id'];
+$vendor = (int)$t->check('vendor contact', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic vendor', 'kind' => 'vendor'], 201)['id'];
+
+$journal = static function (string $label, string $date, int $debit, int $credit, int $minor,
+    ?string $key = null, ?int $category = null) use ($t, $a, $base, $tag): int {
+    $body = ['debitId' => $debit, 'creditId' => $credit, 'amountMinor' => $minor, 'date' => $date,
+        'memo' => 'Synthetic ' . $label, 'externalKey' => $key ?? ('prd:' . $label . ':' . $tag)];
+    if ($category !== null) {
+        $body['categoryId'] = $category;
+    }
+    return (int)$t->check('post journal ' . $label, $a, 'POST', $base . '/journals', $body, 201)['id'];
+};
+$document = static function (string $label, string $kind, int $contact, string $due, int $minor, bool $issue = true)
+    use ($t, $a, $inv, $base, $tag): int {
+    $draft = $t->checkModule($label . ' draft', $a, $inv, 'POST', $base . '/invoices', [
+        'number' => 'PRD-' . $label . '-' . $tag, 'kind' => $kind, 'contactId' => $contact,
+        'issueOn' => '2026-10-01', 'dueOn' => $due, 'country' => 'GB',
+        'lines' => [['description' => 'Synthetic line ' . $label, 'quantity' => 1,
+            'unitPriceMinor' => $minor, 'taxRuleId' => null]]], 201);
+    $id = (int)$draft['id'];
+    if ($issue) {
+        $t->checkModule($label . ' issues', $a, $inv, 'POST', $base . '/invoices/' . $id . '/issue',
+            ['expectedVersion' => 0], 200);
+    }
+    return $id;
+};
+$allocate = static function (string $label, int $doc, int $journalId, int $minor) use ($t, $a, $inv, $base, $chart): void {
+    $t->checkModule('allocate ' . $label, $a, $inv, 'POST', $base . '/invoices/' . $doc . '/allocations',
+        ['journalId' => $journalId, 'bankAccountId' => $chart['1000'], 'amountMinor' => $minor], 201);
+};
+$setStatus = static function (int $doc, string $status) use ($db, $qInt): void {
+    $q = $db->getQueryBuilder();
+    $q->update('lfi_invoices')->set('status', $q->createNamedParameter($status))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($doc, $qInt)))->executeStatement();
+};
+$origin = static function (int $doc, string $sourceStatus, int $total, int $paid) use ($db, $qInt, $space, $tag): void {
+    $o = $db->getQueryBuilder();
+    $o->insert('lfi_bill_origins')->values([
+        'space_id' => $o->createNamedParameter($space, $qInt), 'invoice_id' => $o->createNamedParameter($doc, $qInt),
+        'source_status' => $o->createNamedParameter($sourceStatus),
+        'source_reference' => $o->createNamedParameter('synthetic:prd:' . $tag),
+        'source_total_minor' => $o->createNamedParameter($total, $qInt),
+        'source_paid_minor' => $o->createNamedParameter($paid, $qInt),
+        'outstanding_minor' => $o->createNamedParameter($total - $paid, $qInt),
+        'created_by' => $o->createNamedParameter('lfmaintestA'), 'created_at' => $o->createNamedParameter(time(), $qInt),
+    ])->executeStatement();
+};
+$system = 'synthetic';
+$company = 'synthetic-company-' . $tag;
+$history = static function (int $doc, string $tx, string $day, string $direction, int $minor, int $rowSpace)
+    use ($db, $qInt, $chart, $system, $company, $tag): int {
+    $h = $db->getQueryBuilder();
+    $h->insert('lfi_hist_payments')->values([
+        'space_id' => $h->createNamedParameter($rowSpace, $qInt), 'invoice_id' => $h->createNamedParameter($doc, $qInt),
+        'source_tx_id' => $h->createNamedParameter($tx), 'booking_date' => $h->createNamedParameter($day),
+        'direction' => $h->createNamedParameter($direction), 'amount_minor' => $h->createNamedParameter($minor, $qInt),
+        'currency' => $h->createNamedParameter('BRL'), 'scale' => $h->createNamedParameter(2, $qInt),
+        'account_id' => $h->createNamedParameter($chart['1000'], $qInt),
+        'source_system' => $h->createNamedParameter($system), 'source_company_id' => $h->createNamedParameter($company),
+        'source_instance_id' => $h->createNamedParameter('synthetic-instance'),
+        'claim_hash' => $h->createNamedParameter(hash('sha256', 'prd|' . $rowSpace . '|' . $tx . '|' . $tag)),
+        'created_by' => $h->createNamedParameter('lfmaintestA'), 'created_at' => $h->createNamedParameter(time(), $qInt),
+    ])->executeStatement();
+    return (int)$db->lastInsertId('*PREFIX*lfi_hist_payments');
+};
+$hctx = static fn(string $tx): string => HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION,
+    $system, $company, $tx);
+
+// Native sale paid by two partial allocations in two months.
+$native = $document('native-sale', 'invoice', $customer, '2026-11-30', 10000);
+$dep1 = $journal('native-deposit-1', '2026-11-10', $chart['1000'], $chart['4000'], 4000);
+$dep2 = $journal('native-deposit-2', '2026-12-05', $chart['1000'], $chart['4000'], 6000);
+$allocate('native first part', $native, $dep1, 4000);
+$allocate('native second part', $native, $dep2, 6000);
+// Native bill paid once (customer cost).
+$bill = $document('native-bill', 'bill', $vendor, '2026-11-15', 2500);
+$billPay = $journal('native-bill-payment', '2026-11-16', $chart['5000'], $chart['1000'], 2500);
+$t->checkModule('allocate native bill', $a, $inv, 'POST', $base . '/invoices/' . $bill . '/allocations',
+    ['journalId' => $billPay, 'bankAccountId' => $chart['1000'], 'amountMinor' => 2500], 201);
+// Imported sale, paid in the source: evidence only (paid_minor 0) with two dated source payments, one
+// with its cash-basis journal and one whose journal was never posted (e.g. unmapped category).
+$imported = $document('imported-paid', 'invoice', $customer, '2026-11-20', 9000);
+$setStatus($imported, 'paid');
+$origin($imported, 'paid', 9000, 9000);
+$hist1 = $history($imported, 'tx-1-' . $tag, '2026-11-21', 'in', 5000, $space);
+$hist2 = $history($imported, 'tx-2-' . $tag, '2026-12-02', 'in', 4000, $space);
+$histJournal = $journal('imported-payment-1', '2026-11-21', $chart['1000'], $chart['4000'], 5000, $hctx('tx-1-' . $tag));
+// A stray history row stored under another space never attaches to this space's document.
+$history($imported, 'tx-x-' . $tag, '2026-11-22', 'in', 777, $space + 1000000);
+// Imported archived (deleted at source), cancelled and unpaid issued documents.
+$archived = $document('imported-archived', 'invoice', $customer, '2026-11-25', 1200, false);
+$setStatus($archived, 'archived');
+$origin($archived, 'open', 1200, 0);
+$cancelled = $document('cancelled', 'invoice', $customer, '2026-11-26', 1300);
+$setStatus($cancelled, 'cancelled');
+$unpaid = $document('unpaid', 'invoice', $customer, '2026-12-10', 1400);
+// Standalone journals: general income above 2^31 minor, an expense with category, a bank-to-bank
+// transfer, a historical transfer and opening (excluded by key even with a non-zero bank net), a
+// standalone imported movement (hctx without document payment) and a reversed journal.
+$big = 5000000000;
+$income = $journal('general-income', '2026-11-05', $chart['1000'], $chart['4000'], $big, null, $incomeLeaf);
+$expense = $journal('customer-cost', '2026-11-06', $chart['5000'], $chart['1000'], 700, null, $costLeaf);
+$journal('bank-transfer', '2026-11-07', $chart['1100'], $chart['1000'], 300);
+$hctr = $journal('historical-transfer', '2026-11-08', $chart['1000'], $chart['1900'], 800,
+    HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSFER, $system, $company, 'tr-' . $tag));
+$hcop = $journal('historical-opening', '2026-11-01', $chart['1000'], $chart['3000'], 900,
+    HistoricalCashPostingService::key(HistoricalCashPostingService::OPENING, $system, $company, 'op-' . $tag));
+$movement = $journal('imported-movement', '2026-11-09', $chart['1000'], $chart['4000'], 650, $hctx('mv-' . $tag));
+$toReverse = $journal('reversed-income', '2026-11-11', $chart['1000'], $chart['4000'], 1100);
+$reversal = (int)$t->check('reverse standalone income', $a, 'POST', $base . '/journals/' . $toReverse . '/reverse', null, 200)['id'];
+
+$as = static function (string $uid, callable $fn) use ($session, $users): mixed {
+    $previous = $session->getUser();
+    $session->setUser($users->get($uid));
+    try {
+        return $fn();
+    } finally {
+        $session->setUser($previous);
+    }
+};
+$code = static function (string $uid, callable $fn) use ($as): string {
+    try {
+        $as($uid, $fn);
+        return 'ok';
+    } catch (\DomainException $e) {
+        return $e->getMessage();
+    }
+};
+$walk = static function (string $from, string $through, int $limit) use ($as, $api, $a, $space, $caller): array {
+    $events = [];
+    $cursor = null;
+    $pages = 0;
+    do {
+        $page = $as($a, fn() => $api->cashEvents($space, $caller, $from, $through, $cursor, $limit));
+        if (count($page['events']) > $limit || ++$pages > 1000) {
+            return ['events' => [], 'pages' => -1];
+        }
+        array_push($events, ...$page['events']);
+        $cursor = $page['nextCursor'];
+    } while ($cursor !== null);
+    return ['events' => $events, 'pages' => $pages];
+};
+
+$all = $walk('2000-01-01', '2099-12-31', 200);
+$byKey = [];
+foreach ($all['events'] as $e) {
+    $byKey[$e['eventKey']] = $e;
+}
+$journalIds = array_values(array_filter(array_column($all['events'], 'journalId')));
+$t->record('every economic event is reported exactly once', count($byKey) === count($all['events'])
+    && count($journalIds) === count(array_unique($journalIds)) && $all['pages'] === 1,
+    'unique event keys and journals', ['events' => count($all['events'])]);
+$sources = array_count_values(array_column($all['events'], 'source'));
+$t->record('three native allocations, two imported payments and five standalone journals',
+    ($sources['allocation'] ?? 0) === 3 && ($sources['historical_payment'] ?? 0) === 2 && ($sources['journal'] ?? 0) === 5,
+    'source counts', $sources);
+$t->record('imported payment journal is reported once, as the document payment', isset($byKey['hist:' . $hist1])
+    && $byKey['hist:' . $hist1]['journalId'] === $histJournal && $byKey['hist:' . $hist1]['documentId'] === $imported
+    && !isset($byKey['journal:' . $histJournal]), 'hctx dedup');
+$t->record('imported payment without a journal is still evidence of the receipt', isset($byKey['hist:' . $hist2])
+    && $byKey['hist:' . $hist2]['journalId'] === null && $byKey['hist:' . $hist2]['amountMinor'] === 4000
+    && $byKey['hist:' . $hist2]['direction'] === 'in' && $byKey['hist:' . $hist2]['bookedOn'] === '2026-12-02', 'evidence only');
+$t->record('allocated journals are reported only as allocations', !isset($byKey['journal:' . $dep1])
+    && !isset($byKey['journal:' . $dep2]) && !isset($byKey['journal:' . $billPay])
+    && count(array_filter($all['events'], static fn(array $e): bool => $e['source'] === 'allocation'
+        && $e['documentId'] === $native)) === 2, 'allocation dedup');
+$billEvent = array_values(array_filter($all['events'], static fn(array $e): bool => $e['documentId'] === $bill))[0] ?? null;
+$t->record('a bill allocation is an outflow', $billEvent !== null && $billEvent['direction'] === 'out'
+    && $billEvent['amountMinor'] === 2500, 'bill payment');
+$t->record('historical transfers, openings and bank-to-bank moves are excluded', !isset($byKey['journal:' . $hctr])
+    && !isset($byKey['journal:' . $hcop]) && count(array_filter($all['events'],
+        static fn(array $e): bool => $e['amountMinor'] === 300)) === 0, 'exclusions');
+$t->record('a standalone imported movement stays a journal event', isset($byKey['journal:' . $movement])
+    && $byKey['journal:' . $movement]['documentId'] === null, 'hctx without document payment');
+$t->record('reversed journal is flagged and its reversal points back', ($byKey['journal:' . $toReverse]['reversed'] ?? null) === true
+    && ($byKey['journal:' . $reversal]['reversalOfJournalId'] ?? null) === $toReverse
+    && ($byKey['journal:' . $reversal]['direction'] ?? null) === 'out'
+    && ($byKey['journal:' . $income]['reversed'] ?? null) === false, 'reversal flags');
+$t->record('money above 2^31 minor stays an exact integer with category and bank', ($byKey['journal:' . $income]['amountMinor'] ?? null) === $big
+    && is_int($byKey['journal:' . $income]['amountMinor']) && $byKey['journal:' . $income]['categoryId'] === $incomeLeaf
+    && $byKey['journal:' . $income]['bankAccountId'] === $chart['1000']
+    && ($byKey['journal:' . $expense]['direction'] ?? null) === 'out' && $byKey['journal:' . $expense]['categoryId'] === $costLeaf,
+    'bigint round trip');
+$t->record('foreign-space history rows are never reported', count(array_filter($all['events'],
+    static fn(array $e): bool => $e['amountMinor'] === 777)) === 0, 'space filter');
+
+// Window: the cash-flow report of the same window equals the journal-backed events plus the excluded
+// historical transfer and opening (bank-to-bank moves are neutral in both).
+$nov = $walk('2026-11-01', '2026-11-30', 200);
+$signed = 0;
+foreach ($nov['events'] as $e) {
+    if ($e['journalId'] !== null) {
+        $signed += $e['direction'] === 'in' ? $e['amountMinor'] : -$e['amountMinor'];
+    }
+}
+$flow = $as($a, fn() => $api->cashFlow($space, $caller, '2026-11-01', '2026-11-30'));
+$t->record('journal-backed events reconcile with cashFlow minus historical transfers and openings',
+    $flow['netMinor'] === $signed + 800 + 900, 'cash-flow parity', ['net' => $flow['netMinor'], 'events' => $signed]);
+$t->record('the window excludes events booked outside it', !in_array('2026-12-05', array_column($nov['events'], 'bookedOn'), true)
+    && !in_array('2026-12-02', array_column($nov['events'], 'bookedOn'), true)
+    && in_array('hist:' . $hist1, array_column($nov['events'], 'eventKey'), true), 'window filter');
+$first = $as($a, fn() => $api->cashEvents($space, $caller, '2000-01-01', '2099-12-31'));
+$t->record('cash events carry the book currency and its precision', $first['currency'] === 'BRL'
+    && $first['currencyPrecision'] === 2 && $first['nextCursor'] === null, 'BRL scale 2');
+
+$order = array_column($all['events'], 'eventKey');
+foreach ([1, 2, 3, 7] as $limit) {
+    $paged = $walk('2000-01-01', '2099-12-31', $limit);
+    $t->record('paging with limit ' . $limit . ' walks every event once in a stable order',
+        array_column($paged['events'], 'eventKey') === $order
+        && $paged['pages'] === (int)ceil(count($order) / $limit), 'paging', ['pages' => $paged['pages']]);
+}
+$page = $as($a, fn() => $api->cashEvents($space, $caller, '2000-01-01', '2099-12-31', null, 2));
+$t->record('a cursor of another window is refused', $code($a, fn() => $api->cashEvents($space, $caller,
+    '2000-01-01', '2098-12-31', $page['nextCursor'], 2)) === 'invalid_cursor', 'window-bound cursor');
+$t->record('a malformed cursor is refused', $code($a, fn() => $api->cashEvents($space, $caller,
+    '2000-01-01', '2099-12-31', 'eyJ2IjoyfQ', 2)) === 'invalid_cursor', 'malformed cursor');
+$t->record('a reversed period is refused', $code($a, fn() => $api->cashEvents($space, $caller,
+    '2026-12-01', '2026-11-01')) === 'invalid_period', 'invalid_period');
+$t->record('an impossible date is refused', $code($a, fn() => $api->cashEvents($space, $caller,
+    '2026-02-30', '2026-03-01')) === 'invalid_date', 'invalid_date');
+
+// Documents.
+$docs = $as($a, fn() => $api->documents($space, $caller, [$native, $bill, $imported, $archived, $cancelled, $unpaid]));
+$d = [];
+foreach ($docs['documents'] as $row) {
+    $d[$row['id']] = $row;
+}
+$t->record('documents by id return all requested kinds and statuses', count($d) === 6 && $docs['nextAfterId'] === null
+    && $docs['currencyPrecision'] === 2, 'by ids');
+$t->record('native paid sale: paidMinor from allocations, no evidence', ($d[$native]['status'] ?? null) === 'paid'
+    && $d[$native]['paidMinor'] === 10000 && $d[$native]['evidencePaidMinor'] === 0 && $d[$native]['historical'] === false
+    && $d[$native]['totalMinor'] === 10000 && $d[$native]['subtotalMinor'] === 10000
+    && count($d[$native]['lines']) === 1 && $d[$native]['lines'][0]['baseMinor'] === 10000
+    && $d[$native]['contactId'] === $customer, 'native paid');
+$t->record('imported paid sale keeps paidMinor 0 and exposes its evidence', ($d[$imported]['status'] ?? null) === 'paid'
+    && $d[$imported]['paidMinor'] === 0 && $d[$imported]['evidencePaidMinor'] === 9000
+    && $d[$imported]['historicalPaymentsMinor'] === 9000 && $d[$imported]['historical'] === true
+    && $d[$imported]['sourceStatus'] === 'paid', 'paid_minor = 0 trap');
+$t->record('archived document is returned and flagged', ($d[$archived]['archived'] ?? null) === true
+    && $d[$archived]['status'] === 'archived' && $d[$archived]['historical'] === true
+    && ($d[$cancelled]['status'] ?? null) === 'cancelled' && $d[$cancelled]['archived'] === false
+    && ($d[$unpaid]['status'] ?? null) === 'issued' && $d[$unpaid]['paidMinor'] === 0, 'statuses');
+$t->record('bill is an obligation document', ($d[$bill]['kind'] ?? null) === 'bill' && $d[$bill]['paidMinor'] === 2500
+    && $d[$bill]['contactId'] === $vendor, 'bill');
+$window = $as($a, fn() => $api->documents($space, $caller, [], 'invoice', '2026-11-20', '2026-12-31',
+    ['issued', 'partially_paid', 'paid']));
+$t->record('due window with statuses returns only matching sales', array_column($window['documents'], 'id') === [$native, $imported, $unpaid],
+    'due window', ['ids' => array_column($window['documents'], 'id')]);
+$walked = [];
+$after = 0;
+do {
+    $p = $as($a, fn() => $api->documents($space, $caller, [], null, null, null, null, $after));
+    array_push($walked, ...array_column($p['documents'], 'id'));
+    $after = $p['nextAfterId'] ?? 0;
+} while ($p['nextAfterId'] !== null);
+$t->record('afterId walk returns every document of the space once', count($walked) === 6
+    && count(array_unique($walked)) === 6, 'afterId');
+
+// Classification context.
+$tree = $as($a, fn() => $api->categoryTree($space, $caller));
+$cat = [];
+foreach ($tree['categories'] as $row) {
+    $cat[$row['id']] = $row;
+}
+$t->record('category tree includes parents and inactive categories', ($cat[$incomeLeaf]['parentId'] ?? null) === $incomeRoot
+    && array_key_exists($incomeRoot, $cat) && $cat[$incomeRoot]['parentId'] === null && ($cat[$inactive]['active'] ?? null) === false
+    && ($cat[$costLeaf]['kind'] ?? null) === 'expense' && $tree['nextAfterId'] === null, 'category tree');
+$contacts = $as($a, fn() => $api->contactsByIds($space, $caller, [$customer, $vendor, 999999999]))['contacts'];
+$t->record('contacts by ids return tax id and kind, unknown ids absent', count($contacts) === 2
+    && ($contacts[$customer]['taxId'] ?? null) !== null && ($contacts[$vendor]['kind'] ?? null) === 'vendor', 'contacts');
+
+// Cross-space isolation: ids of another space are silently absent.
+$other = (int)$t->check('create a second space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic other space ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$foreignDoc = $as($a, fn() => $api->documents($other, $caller, [$native, $imported]));
+$foreignContacts = $as($a, fn() => $api->contactsByIds($other, $caller, [$customer]));
+$foreignEvents = $as($a, fn() => $api->cashEvents($other, $caller, '2000-01-01', '2099-12-31'));
+$t->record('another space sees none of these documents, contacts or events', $foreignDoc['documents'] === []
+    && $foreignContacts['contacts'] === [] && $foreignEvents['events'] === [], 'cross-space');
+
+// Authorization and availability.
+$t->record('a non-member is refused', $code($b, fn() => $api->cashEvents($space, $caller, '2026-01-01', '2026-12-31'))
+    !== 'ok', 'non-member');
+$t->check('grant B viewer', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->record('a viewer may read through a viewer-level module', $code($b, fn() => $api->cashEvents($space, $caller,
+    '2026-01-01', '2026-12-31')) === 'ok' && $code($b, fn() => $api->documents($space, $caller, [$native])) === 'ok', 'viewer');
+$t->record('a viewer is refused through a module requiring a higher role', $code($b, fn() => $api->cashEvents($space,
+    'librefinance_import', '2026-01-01', '2026-12-31')) === 'permission_denied', 'module role');
+$t->record('an unknown module is refused', $code($a, fn() => $api->documents($space, 'librefinance_unknown_' . $tag,
+    [$native])) === 'module_not_found', 'module_not_found');
+$t->check('disable the calling module in the space', $a, 'PUT', $base . '/modules/' . $caller, ['enabled' => false], 200);
+$t->record('a disabled calling module is refused', $code($a, fn() => $api->cashEvents($space, $caller, '2026-01-01',
+    '2026-12-31')) === 'module_disabled' && $code($a, fn() => $api->categoryTree($space, $caller)) === 'module_disabled',
+    'module_disabled');
+$t->check('re-enable the calling module', $a, 'PUT', $base . '/modules/' . $caller, ['enabled' => true], 200);
+$t->check('revoke B', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+
+// Read-only: nothing above changed the ledger or the documents.
+$count = static function (string $table) use ($db, $space): int {
+    $r = $db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*' . $table . '` WHERE `space_id` = ?', [$space]);
+    try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+};
+$before = [$count('lf_journals'), $count('lf_postings'), $count('lfi_allocations'), $count('lfi_invoices')];
+$walk('2000-01-01', '2099-12-31', 3);
+$as($a, fn() => $api->documents($space, $caller, [$native, $imported]));
+$t->record('module reads never write', $before === [$count('lf_journals'), $count('lf_postings'),
+    $count('lfi_allocations'), $count('lfi_invoices')], 'read-only');
+
+$t->finish();
