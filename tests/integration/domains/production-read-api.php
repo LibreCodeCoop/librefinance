@@ -25,6 +25,7 @@ require_once dirname(__DIR__) . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\HistoricalCashPostingService;
+use OCA\LibreFinance\Service\LedgerService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -84,7 +85,22 @@ $vendor = (int)$t->check('vendor contact', $a, 'POST', $base . '/contacts',
     ['name' => 'Synthetic vendor', 'kind' => 'vendor'], 201)['id'];
 
 $journal = static function (string $label, string $date, int $debit, int $credit, int $minor,
-    ?string $key = null, ?int $category = null) use ($t, $a, $base, $tag): int {
+    ?string $key = null, ?int $category = null) use ($t, $a, $base, $tag, $space, $session, $users): int {
+    if ($key !== null && preg_match('/^(hctx|hctr|hcop):/i', $key) === 1) {
+        // Historical cash-posting keys are reserved to the import's historical posting path.
+        $previous = $session->getUser();
+        $session->setUser($users->get($a));
+        try {
+            $posted = Server::get(LedgerService::class)->postHistoricalJournal($space, $date, 'Synthetic ' . $label, $key, [
+                ['accountId' => $debit, 'functionalMinor' => $minor, 'kind' => 'conversion'],
+                ['accountId' => $credit, 'functionalMinor' => -$minor, 'kind' => 'conversion'],
+            ], $category);
+        } finally {
+            $session->setUser($previous);
+        }
+        $t->record('post historical journal ' . $label, (int)($posted['id'] ?? 0) > 0, 'journal id');
+        return (int)$posted['id'];
+    }
     $body = ['debitId' => $debit, 'creditId' => $credit, 'amountMinor' => $minor, 'date' => $date,
         'memo' => 'Synthetic ' . $label, 'externalKey' => $key ?? ('prd:' . $label . ':' . $tag)];
     if ($category !== null) {

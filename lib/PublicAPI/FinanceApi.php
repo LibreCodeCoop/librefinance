@@ -398,6 +398,7 @@ class FinanceApi {
     private const IMPORT_CUSTOM_ENTITIES = [
         'contact' => ['lf_contacts', null], 'item' => ['lf_items', null],
         'bill' => ['lfi_invoices', 'bill'], 'invoice' => ['lfi_invoices', 'invoice'],
+        'journal' => ['lf_journals', null],
     ];
 
     private function customFields(): \OCA\LibreFinance\Service\CustomFieldService {
