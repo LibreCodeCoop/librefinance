@@ -10,6 +10,7 @@ namespace OCA\LibreFinance\Service;
 use DomainException;
 use JsonException;
 use OCA\LibreFinance\Domain\Banking\StatementClosingService;
+use OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
@@ -60,7 +61,7 @@ final class NeutralBundleImportService {
     private const MAX_CUSTOM_DEFINITIONS = 30;
     /** Financial-effect layouts: applied only by effectsApply, never through the normalized batches. */
     public const EFFECTS = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations',
-        'statement_closings'];
+        'statement_closings', 'member_capital_positions'];
     public const EFFECTS_FORMAT = 'librefinance.neutral-effects.v1';
     /** Dependency order of the normalized sections: tax rules always precede bills and sales invoices. */
     private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3,
@@ -846,7 +847,23 @@ final class NeutralBundleImportService {
                 'closingMinor' => (int)$closing['minor'], 'currency' => $closing['currency'],
                 'reconciled' => (bool)$v['reconciled'], 'sourceDeletedAt' => $v['source_deleted_at'] ?? null];
         }
-        foreach (['movements', 'transfers', 'settlements', 'reconciliations', 'closings'] as $section) {
+        foreach ($good['member_capital_positions'] ?? [] as $id => $v) {
+            $money = [];
+            foreach ($v['money'] as $row) {
+                $money[$row['role']] = $row;
+            }
+            if (!isset($money['subscribed'], $money['paid_in'])
+                || $money['subscribed']['currency'] !== $money['paid_in']['currency']) {
+                throw new DomainException('invalid_import_bundle');
+            }
+            // Present only when the bundle has positions, so every other effects shape (and hash) is unchanged.
+            $out['memberCapital'][] = ['sourceId' => (string)$id, 'contactSourceId' => (string)$ref($v, 'member'),
+                'asOf' => $v['as_of'], 'subscribedMinor' => (int)$money['subscribed']['minor'],
+                'paidInMinor' => (int)$money['paid_in']['minor'], 'currency' => $money['subscribed']['currency'],
+                'subscribedAccountCode' => $v['subscribed_account_code'],
+                'unpaidAccountCode' => $v['unpaid_account_code'], 'counterAccountCode' => $v['counter_account_code']];
+        }
+        foreach (['movements', 'transfers', 'settlements', 'reconciliations', 'closings', 'memberCapital'] as $section) {
             if (isset($out[$section])) {
                 usort($out[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
             }
@@ -1212,7 +1229,8 @@ final class NeutralBundleImportService {
      */
     public function mapStagedEffects(array $groups, string $resource, array $primaryIds, array $blocked,
         string $system, string $workspaceId): array {
-        if (!in_array($resource, ['movements', 'transfer_legs', 'statement_closings'], true) || !array_is_list($primaryIds)
+        if (!in_array($resource, ['movements', 'transfer_legs', 'statement_closings', 'member_capital_positions'], true)
+            || !array_is_list($primaryIds)
             || count($primaryIds) > self::MAX_RECORDS) {
             throw new DomainException('invalid_capture_scope');
         }
@@ -1221,7 +1239,8 @@ final class NeutralBundleImportService {
         $diag = [];
         $total = 0;
         foreach ($groups as $kind => $entries) {
-            if (!in_array($kind, ['accounts', 'movements', 'transfer_legs', 'statement_closings'], true)
+            if (!in_array($kind, ['accounts', 'contacts', 'movements', 'transfer_legs', 'statement_closings',
+                'member_capital_positions'], true)
                 || !array_is_list($entries)) {
                 throw new DomainException('invalid_capture_scope');
             }
@@ -1256,7 +1275,15 @@ final class NeutralBundleImportService {
         $effects = ['format' => self::EFFECTS_FORMAT, 'movements' => [], 'transfers' => [], 'settlements' => [],
             'reconciliations' => [], 'unresolved' => [], 'controls' => [], 'transferLegs' => []];
         $mapped = [];
-        if ($resource === 'statement_closings') {
+        if ($resource === 'member_capital_positions') {
+            $effects['memberCapital'] = [];
+            foreach ($fx['memberCapital'] ?? [] as $row) {
+                if (isset($primary[$row['sourceId']])) {
+                    $effects['memberCapital'][] = $row;
+                    $mapped[$row['sourceId']] = true;
+                }
+            }
+        } elseif ($resource === 'statement_closings') {
             $effects['closings'] = [];
             foreach ($fx['closings'] ?? [] as $row) {
                 if (isset($primary[$row['sourceId']])) {
@@ -1300,7 +1327,7 @@ final class NeutralBundleImportService {
         }
         ksort($unresolved, SORT_STRING);
         $effects['unresolved'] = array_values($unresolved);
-        foreach (['movements', 'transfers', 'closings'] as $section) {
+        foreach (['movements', 'transfers', 'closings', 'memberCapital'] as $section) {
             if (isset($effects[$section])) {
                 usort($effects[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
             }
@@ -1321,7 +1348,8 @@ final class NeutralBundleImportService {
     public function stagedEffectsApply(int $spaceId, array $effects, string $system, string $workspaceId,
         string $instanceId, string $mappingHash, string $effectsHash): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
-        if ($effects['movements'] === [] && $effects['transfers'] === [] && ($effects['closings'] ?? []) === []) {
+        if ($effects['movements'] === [] && $effects['transfers'] === [] && ($effects['closings'] ?? []) === []
+            && ($effects['memberCapital'] ?? []) === []) {
             throw new DomainException('no_financial_effects');
         }
         if ($effects['settlements'] !== [] || $effects['reconciliations'] !== []) {
@@ -1509,6 +1537,30 @@ final class NeutralBundleImportService {
         return $out;
     }
 
+    /**
+     * Source member capital positions of imported member contacts become one historical journal each, attributed
+     * to the member (MemberCapitalPositionService); a position whose member was never imported is reported.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @return array{created:int,replayed:int,unresolved:list<array{sourceId:string,reason:string}>}
+     */
+    private function importMemberCapital(int $spaceId, string $system, string $company, array $rows): array {
+        $contacts = $this->movements()->targets($spaceId, $system, $company, 'contact',
+            array_values(array_unique(array_column($rows, 'contactSourceId'))));
+        $ready = [];
+        foreach ($rows as $row) {
+            $ready[] = ['key' => MemberCapitalPositionService::key($system, $company, (string)$row['sourceId']),
+                'sourceSystem' => $system, 'sourceId' => (string)$row['sourceId'],
+                'contactId' => $contacts[(string)$row['contactSourceId']] ?? null, 'asOf' => (string)$row['asOf'],
+                'subscribedMinor' => (int)$row['subscribedMinor'], 'paidInMinor' => (int)$row['paidInMinor'],
+                'currency' => (string)$row['currency'], 'subscribedAccountCode' => (string)$row['subscribedAccountCode'],
+                'unpaidAccountCode' => (string)$row['unpaidAccountCode'],
+                'counterAccountCode' => (string)$row['counterAccountCode'],
+                'memo' => HistoricalCashPostingService::memo('Cota parte em ' . $row['asOf'], 'Cota parte')];
+        }
+        return \OCP\Server::get(MemberCapitalPositionService::class)->importHistorical($spaceId, $ready);
+    }
+
     private function closings(): StatementClosingService {
         return \OCP\Server::get(StatementClosingService::class);
     }
@@ -1659,6 +1711,9 @@ final class NeutralBundleImportService {
         if (array_key_exists('closings', $fx)) {
             $result['closings'] = $this->importClosings($spaceId, $system, $company, $fx['closings'], $known,
                 $accountReason);
+        }
+        if (array_key_exists('memberCapital', $fx)) {
+            $result['memberCapital'] = $this->importMemberCapital($spaceId, $system, $company, $fx['memberCapital']);
         }
         if ($m['postCash'] ?? false) {
             $result['ledger'] = $this->postCashHistory($spaceId, $system, $company, $movementRows, $transferRows,

@@ -16,6 +16,7 @@ use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
 use OCA\LibreFinance\Domain\Reports\CutoverReconciliationService;
 use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\Domain\Reports\LedgerControlService;
+use OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService;
 use OCA\LibreFinance\Domain\Reports\MemberEquityReportService;
 use OCA\LibreFinance\Domain\Reports\AuditInconsistenciesService;
 use OCA\LibreFinance\ResponseDefinitions;
@@ -51,7 +52,8 @@ final class ReportController extends Controller {
         private MigrationControlTotalsService $controlTotals,
         private LedgerControlService $ledgerControls, private MemberEquityReportService $memberEquity,
         private FinancialSummaryService $summaries, private CutoverReconciliationService $cutover,
-        private AuditInconsistenciesService $auditInconsistencies) {
+        private AuditInconsistenciesService $auditInconsistencies,
+        private MemberCapitalPositionService $memberCapital) {
         parent::__construct($appName, $request);
     }
 
@@ -439,6 +441,31 @@ final class ReportController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-equity')]
     public function memberEquity(int $spaceId, int $year, int $contactId = 0): JSONResponse {
         return $this->respond(fn() => $this->memberEquity->summary($spaceId, $year, $contactId));
+    }
+
+    /**
+     * List imported member capital positions (cota parte): subscribed, paid in and unpaid per member
+     *
+     * Each position was posted as one historical journal and attributed to the member, so the member's net
+     * capital in the member equity report is the paid-in amount. Read-only; amounts are exact minor-unit
+     * strings and the totals cover the whole workspace.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $afterId Cursor: only positions with a greater identifier
+     * @param string $limit Page size, 1 to 200 (validated: 422 outside the range)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberCapitalPositionList, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of positions and workspace totals
+     * 403: Capability reports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cursor or limit
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-capital/positions')]
+    public function memberCapitalPositions(int $spaceId, string $afterId = '0', string $limit = '200'): JSONResponse {
+        return $this->respond(fn() => $this->memberCapital->list($spaceId,
+            $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit')));
     }
 
     /**
