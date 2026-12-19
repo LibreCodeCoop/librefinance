@@ -1381,6 +1381,51 @@ $portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
 $r = $portalSend($b, $invoiceId, 'a.pdf', 'x');
 $t->record('without a reader nothing is sent', $r['code'] === 409
     && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
+// A reader that cannot create files in the root folder (it does not see the folder, or sees it through a
+// read-only share) sends nothing: a clean 409, and no file, link or review row is left behind.
+$noWriteUid = 'lfportalnowrite'.$tag;
+$noWrite = \OC::$server->get(\OCP\IUserManager::class)->createUser($noWriteUid, bin2hex(random_bytes(16)).'Aa1!');
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $noWriteUid);
+$portalTrace = static function () use ($dbc, $id, $invoiceId, $rootFolder, $a, $folderName, $tag): array {
+    $count = static function (string $table, string $column, string $value) use ($dbc, $id): int {
+        $q = $dbc->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq($column, $q->createNamedParameter($value)));
+        return (int)$q->executeQuery()->fetchOne();
+    };
+    $files = 0;
+    $walk = static function ($folder) use (&$walk, &$files, $tag): void {
+        foreach ($folder->getDirectoryListing() as $node) {
+            if ($node instanceof \OCP\Files\Folder) {
+                $walk($node);
+            } elseif ($node->getContent() === 'synthetic refused receipt '.$tag) {
+                $files++;
+            }
+        }
+    };
+    $walk($rootFolder->getUserFolder($a)->get($folderName));
+    return ['evidence' => $count('lf_evidence', 'subject_id', 'invoice:'.$invoiceId),
+        'uploads' => $count('lf_portal_uploads', 'invoice_id', (string)$invoiceId), 'files' => $files];
+};
+$traceBefore = $portalTrace();
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'synthetic refused receipt '.$tag);
+$t->record('a reader that does not see the root folder sends nothing', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
+$t->record('nothing is left behind when the reader does not see the folder', $portalTrace() === $traceBefore
+    && $traceBefore['files'] === 0, json_encode($portalTrace()));
+$noWriteShare = $t->share($a, $folderName, 0, $noWriteUid);
+$t->record('share the root folder read-only with the reader', ($noWriteShare['code'] ?? 0) === 200,
+    'OCS '.($noWriteShare['code'] ?? '?'));
+$t->record('the read-only reader sees the root folder', $rootFolder->getUserFolder($noWriteUid)
+    ->getFirstNodeById($rootId)?->isCreatable() === false, 'node');
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'synthetic refused receipt '.$tag);
+$t->record('a reader without create permission in the root folder sends nothing', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
+$t->record('nothing is left behind when the reader cannot create files', $portalTrace() === $traceBefore,
+    json_encode($portalTrace()));
+$t->record('remove the read-only share', $t->unshare($a, (int)($noWriteShare['id'] ?? 0)) === 200, 'OCS');
+$noWrite->delete();
 $portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$hiddenEvidence);
 $t->record('a file of another document is not served through this one', $r['code'] === 404
