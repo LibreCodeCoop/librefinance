@@ -75,7 +75,12 @@ $pxMake = static fn(\OCA\LibreFinance\Domain\Banking\BankConnectionService $conn
 $px = $pxMake($pxConnections);
 $bcActAs($a);
 $pxConn = (int)$pxConnections->create($bcId, $bcBank, 'lfsynthpix', 'BRL', 'lfsynthpix/space-' . $bcId . '/account-' . $bcBank)['id'];
-$pxPlain = (int)$pxConnections->create($bcId, $bcBank, 'lfsynthbank', 'BRL', 'lfsynthbank/space-' . $bcId . '/account-' . $bcBank)['id'];
+// A provider without Pix: reuse the live statement-only connection of this account when the suite left one.
+$pxPlain = (int)$fxDb->executeQuery('SELECT id FROM *PREFIX*lfb_connections WHERE space_id = ? AND bank_account_id = ? '
+    . 'AND provider_id = ? AND status = ? ORDER BY id DESC', [$bcId, $bcBank, 'lfsynthbank', 'active'])->fetchOne();
+if ($pxPlain < 1) {
+    $pxPlain = (int)$pxConnections->create($bcId, $bcBank, 'lfsynthbank', 'BRL', 'lfsynthbank/space-' . $bcId . '/account-' . $bcBank)['id'];
+}
 $pxToday = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
 $pxKey = 'pxkey' . bin2hex(random_bytes(6));
 
