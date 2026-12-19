@@ -165,13 +165,36 @@ class PixLiveService {
             $this->recordState($spaceId, $connectionId, false, $code);
             throw new DomainException($code);
         }
+        // Only Pix not recorded yet are inserted: each poll re-reads two days, and a failed
+        // insert per known Pix would flood the database log every minute.
+        $known = $this->knownEndToEndIds($connectionId, array_map(static fn (ReceivedPix $p): string => $p->endToEndId, $items));
         $created = 0;
         foreach ($items as $pix) {
-            $created += $this->record($spaceId, $connectionId, $context->bankAccountId, $pix, $now) ? 1 : 0;
+            if (!isset($known[$pix->endToEndId])) {
+                $created += $this->record($spaceId, $connectionId, $context->bankAccountId, $pix, $now) ? 1 : 0;
+            }
         }
         $linked = $this->link($spaceId, $context->bankAccountId);
         $this->recordState($spaceId, $connectionId, true, null);
         return ['created' => $created, 'linked' => $linked];
+    }
+
+    /**
+     * @param list<string> $ids
+     * @return array<string,true>
+     */
+    private function knownEndToEndIds(int $connectionId, array $ids): array {
+        $known = [];
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('end_to_end_id')->from('lfb_pix_received')
+                ->where($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('end_to_end_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchFirstColumn() as $id) {
+                $known[(string)$id] = true;
+            }
+        }
+        return $known;
     }
 
     private function record(int $spaceId, int $connectionId, int $accountId, ReceivedPix $pix, int $now): bool {
