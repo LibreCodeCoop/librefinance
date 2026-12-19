@@ -216,7 +216,7 @@ $t->record('the earlier Pix takes the earlier line and the other line is left al
 $pxRows = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class)->list($bcId, $bcBank, 'all', $pxLines[0] - 1)['transactions'];
 $pxByLine = array_column($pxRows, null, 'id');
 $t->record('the statement list shows who paid next to a linked line', ($pxByLine[$pxLines[1]]['pix']['payerName'] ?? null) === 'Live payer A'
-    && ($pxByLine[$pxLines[2]]['pix']['endToEndId'] ?? null) === $pxLiveB && ($pxByLine[$pxLines[0]]['pix'] ?? 'x') === null, 'list');
+    && ($pxByLine[$pxLines[2]]['pix']['endToEndId'] ?? null) === $pxLiveB && array_key_exists('pix', $pxByLine[$pxLines[0]] ?? []) && $pxByLine[$pxLines[0]]['pix'] === null, 'list', $pxRows);
 $t->record('linking again changes nothing', $pxLive->link($bcId, $bcBank) === 0, 'relink');
 $pxAll = $pxLive->pollAll();
 $t->record('the scheduled pass runs without failures', $pxAll['failed'] === 0, 'pollAll', $pxAll);
