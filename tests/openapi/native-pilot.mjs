@@ -199,6 +199,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     // Bank connection lifecycle (#332): secret references only, optimistic versions.
     'librefinance.banking.connections': ['200', ['401', '403', '404', '422'], ['connections', 'nextAfterId'],
       [['spaceId', true], ['afterId', false]], null],
+    'librefinance.banking.bankbalance': ['200', ['401', '403', '404', '409', '422', '429', '503'],
+      ['bankAccountId', 'currency', 'balanceMinor', 'blockedMinor', 'limitMinor', 'asOf', 'date', 'pixNotInStatementMinor'],
+      [['spaceId', true], ['connectionId', true]], null],
     'librefinance.banking.connection': ['200', ['401', '403', '404', '422'], ['connection', 'events', 'nextEventAfterId'],
       [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
     'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],

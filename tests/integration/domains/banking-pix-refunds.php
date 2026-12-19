@@ -239,4 +239,4 @@ $bcExpect('a provider without balance support is refused', static fn() => $pxBal
 $bcActAs($b);
 $t->record('a viewer may read the bank balance (bank.read)', $pxBalances->current($bcId, $pxConn)['balanceMinor'] === 123456, 'viewer balance');
 $bcActAs($a);
-$t->checkModule('the bank balance over HTTP', $b, $app, 'GET', $bcBase . '/connections/' . $pxConn . '/bank-balance', null, 200);
+$t->checkModule('the bank balance of an unknown connection is 404 over HTTP', $b, $app, 'GET', $bcBase . '/connections/999999999/bank-balance', null, 404);
