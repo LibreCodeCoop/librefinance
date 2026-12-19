@@ -256,15 +256,21 @@ final class PortalService {
         if ($writer === null) {
             throw new DomainException('portal_files_unavailable');
         }
-        // A document waits for at most MAX_PENDING files: the folder and the review queue stay bounded.
+        // A document waits for at most MAX_PENDING files: the folder and the review queue stay bounded. Checked
+        // here so a full queue writes nothing, and again under the document lock before anything commits.
         $this->requirePendingRoom($spaceId, $documentId);
         $uid = $this->access->uid();
         $row = null;
         // The evidence link and its review row commit together: a failure (or a crash) before the commit leaves
         // neither, so no linked file can stay outside the review queue. Whatever this throws also deletes the
-        // file just written; a crash after the write but before the commit can only leave an unlinked file. The
-        // review row is written inside the link's write transaction, which reads no file content.
-        $begin = static function (): void {};
+        // file just written; a crash after the write but before the commit can only leave an unlinked file. Both
+        // hooks run inside the link's write transaction, which reads no file content.
+        $begin = function () use ($spaceId, $documentId): void {
+            // First statement of the transaction: concurrent uploads for the same document queue here, and the
+            // count sees every review row committed by an upload that was waited for.
+            $this->lockDocument($spaceId, $documentId);
+            $this->requirePendingRoom($spaceId, $documentId);
+        };
         $record = function (string $evidenceId) use ($spaceId, $documentId, $uid, &$row): void {
             $i = $this->db->getQueryBuilder();
             $i->insert('lf_portal_uploads')->values([
@@ -391,6 +397,20 @@ final class PortalService {
         if ((int)$c->executeQuery()->fetchOne() >= self::MAX_PENDING) {
             throw new DomainException('portal_upload_limit');
         }
+    }
+
+    /**
+     * Row lock on the document for the current transaction: a same-value update (as the workspace lock in
+     * EvidenceService), which takes the exclusive row lock on PostgreSQL, MySQL and MariaDB and the database
+     * write lock on SQLite, so no FOR UPDATE support is needed. The link step re-checks the grant and the
+     * document after the lock, so a document cancelled meanwhile refuses the upload.
+     */
+    private function lockDocument(int $spaceId, int $documentId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfi_invoices')->set('id', 'id')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
     }
 
     /** @return ?array<string,mixed> */
