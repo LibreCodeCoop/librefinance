@@ -548,6 +548,35 @@ service or states an authorization. Installed paired qualification against the e
 final module and core revisions is owned by the coordinator and is not yet claimed
 as passed.
 
+### Cooperative production screens (`librefinance_coop_production`)
+
+The optional cooperative production app has a JSON API only; its screens live
+in the core shell, like NFS-e. The view `cooperativeProduction`
+(`src/views/CoopProductionView.vue`, components in `src/components/coop/`) calls
+`/apps/librefinance_coop_production/api/spaces/{spaceId}/...` through
+`financeApi()` with the request token and the selected financial context
+(`src/services/coopProductionApi.js`). The menu entry "Produção cooperativista"
+is shown only when the server lists the module as enabled for the workspace;
+the module descriptor requires the manager role, so the core does not list it
+for other roles, and the entry is also manager-only. The PHP gate of the module
+stays authoritative on every route. The module's page route redirects to
+`?view=cooperativeProduction`.
+
+| Section | Module routes | Legacy report it replaces |
+| --- | --- | --- |
+| Closings | `GET /runs`, `POST /competences/{m}/runs`, `POST /runs/{id}/approve` (`supersede`), `POST /runs/{id}/publish`, `POST /runs/{id}/unpublish`, `GET /runs/{id}/publication` | Fechamento mensal (`acoes/make_producao`) |
+| Calculation memory | `GET /runs/{id}`: blockers, warnings, indicators with formulas, members (CSV export), input lines counted or excluded with their reason (document lines open the documents screen), publication bills | Memória de cálculo, Produção por cooperado, Entradas e saídas, Faturas para conferência (excluded `draft`/`unpaid` lines) |
+| Statement | `GET /runs/{id}/members/{memberId}`, printable, CSV | Demonstrativo do cooperado |
+| Hours | `GET /hours/{m}`, CSV and Kimai imports, manual contracted hours, customer mappings | Horas por cooperado, Apontamentos detalhados (per member and customer, not per timesheet entry) |
+| Members | `GET`/`POST /members`, versions, Kimai links | Configuração do cooperado |
+| Overrides | `GET`/`PUT`/`DELETE /overrides` | Akaunting custom fields of entries |
+| Historical closings | `POST /closings/import` (CSV or JSON file read in the browser), result per competence or row errors | — |
+| Settings | production settings and category roles, publication settings, Kimai connection | Configuração, Categorias |
+
+Error codes are mapped to closed messages; an unknown `422` code is shown as
+the code, never the response body. CSV exports are built in the browser with
+formula-neutralized text cells and exact cents.
+
 ### Optional-app qualification and handoff
 
 Delivered, as test source (execution is done by CI, not claimed here):

@@ -1,0 +1,311 @@
+// SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Client of the optional cooperative production module
+// (librefinance_coop_production). Every call goes through financeApi(): the
+// module's own routes under /apps/librefinance_coop_production/api/spaces/{id},
+// with the Nextcloud request token (@nextcloud/axios) and the selected
+// financial context. The PHP module gate stays authoritative.
+
+import { t } from '@nextcloud/l10n'
+import { financeApi, financeError } from './api.js'
+import { neutralizeCsvText } from '../reportCsv.js'
+
+export const COOP_PRODUCTION_APP = 'librefinance_coop_production'
+
+const competencePattern = /^[0-9]{4}-(0[1-9]|1[0-2])$/
+
+function invalid() {
+  return new Error(t('librefinance', 'Invalid financial request'))
+}
+function competence(value) {
+  if (typeof value !== 'string' || !competencePattern.test(value)) throw invalid()
+  return value
+}
+function id(value) {
+  const number = Number(value)
+  if (!Number.isSafeInteger(number) || number < 1) throw invalid()
+  return number
+}
+
+/** True for a worked month in the canonical YYYY-MM form. */
+export function isCompetence(value) {
+  return typeof value === 'string' && competencePattern.test(value)
+}
+
+/** The month before today's month, the usual competence being closed. */
+export function previousCompetence(today = new Date()) {
+  const year = today.getFullYear()
+  const month = today.getMonth() // 0-based: the previous month, 1-based
+  return month === 0 ? (year - 1) + '-12' : year + '-' + String(month).padStart(2, '0')
+}
+
+/** Bound client of one workspace. Arguments are validated before any request. */
+export function coopProductionApi(spaceId) {
+  const call = (route, method = 'GET', data) => financeApi(COOP_PRODUCTION_APP, spaceId, route, method, data)
+  const query = value => value ? '?competence=' + competence(value) : ''
+  return {
+    settings: () => call('/settings'),
+    saveSettings: body => call('/settings', 'PUT', body),
+    publicationSettings: () => call('/settings/publication'),
+    savePublicationSettings: body => call('/settings/publication', 'PUT', body),
+    kimai: () => call('/kimai'),
+    saveKimai: body => call('/kimai', 'PUT', body),
+    kimaiLinks: () => call('/kimai/links'),
+    linkKimai: (memberId, kimaiUser) => call('/members/' + id(memberId) + '/kimai', 'PUT',
+      { kimaiUser: kimaiUser === '' ? null : kimaiUser }),
+    members: (month = null) => call('/members' + query(month)),
+    member: memberId => call('/members/' + id(memberId)),
+    createMember: body => call('/members', 'POST', body),
+    addMemberVersion: (memberId, body) => call('/members/' + id(memberId) + '/versions', 'POST', body),
+    hours: month => call('/hours/' + competence(month)),
+    importHoursCsv: (month, csv) => call('/hours/' + competence(month) + '/csv', 'POST', { csv: String(csv) }),
+    importHoursKimai: (month, contracted = true) => call('/hours/' + competence(month) + '/kimai', 'POST',
+      { contracted: Boolean(contracted) }),
+    saveContracted: (month, contracts) => call('/hours/' + competence(month) + '/contracted', 'PUT', { contracts }),
+    customerMappings: (source = null) => call('/customer-mappings'
+      + (source === null ? '' : '?source=' + (['csv', 'kimai'].includes(source) ? source : (() => { throw invalid() })()))),
+    saveCustomerMapping: body => call('/customer-mappings', 'PUT', body),
+    deleteCustomerMapping: mappingId => call('/customer-mappings/' + id(mappingId), 'DELETE'),
+    overrides: () => call('/overrides'),
+    saveOverride: body => call('/overrides', 'PUT', body),
+    deleteOverride: overrideId => call('/overrides/' + id(overrideId), 'DELETE'),
+    runs: (month = null) => call('/runs' + query(month)),
+    run: runId => call('/runs/' + id(runId)),
+    statement: (runId, memberId) => call('/runs/' + id(runId) + '/members/' + id(memberId)),
+    calculate: month => call('/competences/' + competence(month) + '/runs', 'POST'),
+    approve: (runId, supersede = false) => call('/runs/' + id(runId) + '/approve', 'POST', { supersede: Boolean(supersede) }),
+    publications: runId => call('/runs/' + id(runId) + '/publication'),
+    publish: runId => call('/runs/' + id(runId) + '/publish', 'POST'),
+    unpublish: (runId, reason) => {
+      const text = String(reason ?? '').trim()
+      if (text === '') throw invalid()
+      return call('/runs/' + id(runId) + '/unpublish', 'POST', { reason: text })
+    },
+    importClosings: body => call('/closings/import', 'POST', body),
+  }
+}
+
+/**
+ * Body of a historical closings import from an uploaded file: JSON files carry
+ * `closings` (an array, or an object with `closings`), anything else is CSV.
+ */
+export function closingsImportBody(source, fileName, text, { competence: month = '', externalKey = '' } = {}) {
+  const body = { source: String(source).trim() }
+  if (/\.json$/i.test(String(fileName))) {
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new Error(t('librefinance', 'The file is not valid JSON.'))
+    }
+    const closings = Array.isArray(parsed) ? parsed : parsed?.closings
+    if (!Array.isArray(closings)) throw new Error(t('librefinance', 'The JSON file must contain a list of closings.'))
+    body.closings = closings
+    return body
+  }
+  body.csv = String(text)
+  if (month) body.competence = competence(month)
+  if (String(externalKey).trim()) body.externalKey = String(externalKey).trim()
+  return body
+}
+
+const messages = {
+  module_disabled: () => t('librefinance', 'The cooperative production module is disabled in this workspace.'),
+  permission_denied: () => t('librefinance', 'Only workspace managers can use cooperative production.'),
+  run_not_found: () => t('librefinance', 'Run not found. Refresh the list.'),
+  member_not_found: () => t('librefinance', 'Member not found.'),
+  member_conflict: () => t('librefinance', 'This contact or tax ID is already a member.'),
+  version_not_after_latest: () => t('librefinance', 'New terms must start after the latest terms of the member.'),
+  concurrent_change: () => t('librefinance', 'Someone else changed this competence at the same time. Refresh and try again.'),
+  competence_closed: () => t('librefinance', 'The competence is closed by an approved run.'),
+  run_blocked: () => t('librefinance', 'A blocked run cannot be approved. Resolve the blockers and calculate again.'),
+  run_already_approved: () => t('librefinance', 'This run is already approved.'),
+  run_superseded: () => t('librefinance', 'This run was superseded by a newer run.'),
+  inputs_changed: () => t('librefinance', 'The financial data changed since the calculation. Calculate the competence again before approving.'),
+  competence_already_approved: () => t('librefinance', 'The competence already has an approved run. Confirm the replacement to supersede it.'),
+  import_conflict: () => t('librefinance', 'A closing with the same key and different content was already imported.'),
+  over_appropriated: () => t('librefinance', 'A receipt would be distributed beyond its face value across competences.'),
+  run_not_approved: () => t('librefinance', 'Only approved runs can be published.'),
+  run_imported: () => t('librefinance', 'Imported historical closings are not published.'),
+  competence_already_published: () => t('librefinance', 'Another run of this competence is published. Withdraw that publication first.'),
+  tax_year_boundary: () => t('librefinance', 'The payment date falls in another tax year than the worked month. Publication is refused.'),
+  invoice_not_cancellable: () => t('librefinance', 'A bill of this publication was already paid or settled and cannot be voided.'),
+  invoice_has_dependents: () => t('librefinance', 'A bill of this publication has allocations and cannot be voided.'),
+  invoice_number_conflict: () => t('librefinance', 'A bill number of this publication is already used.'),
+  fiscal_period_closed: () => t('librefinance', 'The fiscal period is closed.'),
+  publication_not_configured: () => t('librefinance', 'Configure the publication settings first.'),
+  invalid_tax_id: () => t('librefinance', 'The CPF or CNPJ is invalid.'),
+  invalid_competence: () => t('librefinance', 'The competence must be a month in the form YYYY-MM.'),
+  settings_not_configured: () => t('librefinance', 'Save the production settings first.'),
+  overlapping_category_roles: () => t('librefinance', 'A category has more than one role, or sits inside the category of another role.'),
+  kimai_token_required: () => t('librefinance', 'Changing the Kimai address requires the API token again.'),
+  kimai_not_configured: () => t('librefinance', 'Configure the Kimai connection first.'),
+  kimai_user_conflict: () => t('librefinance', 'This Kimai user is already linked to another member.'),
+  kimai_request_failed: () => t('librefinance', 'Kimai did not respond.'),
+  kimai_unauthorized: () => t('librefinance', 'Kimai refused the API token.'),
+  kimai_invalid_response: () => t('librefinance', 'Kimai answered in an unexpected format.'),
+  kimai_too_many_pages: () => t('librefinance', 'Kimai returned too many pages of timesheets.'),
+  invalid_import: () => t('librefinance', 'The file has errors. Nothing was imported.'),
+  core_read_api_unavailable: () => t('librefinance', 'This LibreFinance version cannot provide data to the module.'),
+  core_bill_api_unavailable: () => t('librefinance', 'This LibreFinance version cannot create bills for the module.'),
+  publication_not_found: () => t('librefinance', 'Publication not found.'),
+  override_not_found: () => t('librefinance', 'Override not found.'),
+  mapping_not_found: () => t('librefinance', 'Customer mapping not found.'),
+  contact_not_found: () => t('librefinance', 'Contact not found or inactive.'),
+  category_not_found: () => t('librefinance', 'Category not found.'),
+}
+
+/** Closed mapping of module error codes; unknown codes fall back to the core messages. */
+export function coopProductionError(error) {
+  const code = error?.response?.data?.error
+  if (typeof code === 'string' && Object.hasOwn(messages, code)) return messages[code]()
+  if (typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code)
+    && Number(error?.response?.status) === 422) {
+    return t('librefinance', 'The request was refused: {code}', { code }, { escape: false, sanitize: false })
+  }
+  return financeError(error)
+}
+
+/** Row errors of a refused import (`invalid_import`), never the raw body. */
+export function importErrorRows(error) {
+  const rows = error?.response?.data?.errors
+  if (!Array.isArray(rows)) return []
+  return rows.filter(row => row && Number.isSafeInteger(row.row) && typeof row.code === 'string')
+    .slice(0, 200)
+    .map(row => ({
+      row: row.row,
+      column: typeof row.column === 'string' ? row.column : '',
+      code: row.code,
+      reference: typeof row.reference === 'string' ? row.reference : '',
+    }))
+}
+
+/** Worked seconds as h:mm. */
+export function formatSeconds(seconds) {
+  const value = Number(seconds)
+  if (!Number.isFinite(value)) return '—'
+  const sign = value < 0 ? '-' : ''
+  const minutes = Math.round(Math.abs(value) / 60)
+  return sign + Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2, '0')
+}
+
+/** h:mm[:ss] or decimal hours to seconds; null when not a valid duration. */
+export function parseHours(text) {
+  const value = String(text ?? '').trim().replace(',', '.')
+  if (value === '') return null
+  const clock = /^([0-9]{1,5}):([0-5][0-9])(?::([0-5][0-9]))?$/.exec(value)
+  if (clock) return Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3] || 0)
+  if (/^[0-9]{1,5}(\.[0-9]{1,4})?$/.test(value)) return Math.round(Number(value) * 3600)
+  return null
+}
+
+export const LINE_KINDS = Object.freeze(['receipt', 'general_income', 'customer_cost', 'internal_expense',
+  'surplus', 'work', 'excluded'])
+
+/** Input lines grouped by kind in the memory's order; unknown kinds go last. */
+export function groupRunLines(lines) {
+  const groups = new Map()
+  for (const line of Array.isArray(lines) ? lines : []) {
+    // Hours of customers without a countable receipt are excluded work lines.
+    const kind = line?.kind === 'excluded' && line?.detail?.reason === 'no_countable_income' ? 'work_excluded' : line?.kind
+    if (!groups.has(kind)) groups.set(kind, [])
+    groups.get(kind).push(line)
+  }
+  const order = [...LINE_KINDS, 'work_excluded']
+  return [...groups].sort(([a], [b]) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b)
+    return (ia < 0 ? order.length : ia) - (ib < 0 ? order.length : ib)
+  }).map(([kind, rows]) => ({
+    kind, lines: rows,
+    totalCents: rows.reduce((sum, line) => sum + (Number.isSafeInteger(line.amountCents) ? line.amountCents : 0), 0),
+  }))
+}
+
+/**
+ * Core document behind an input line, for the documents screen: receipts are
+ * invoices and costs/expenses are bills. Other lines have no known direction.
+ */
+export function lineDocument(line) {
+  const documentId = Number(line?.documentId)
+  if (!Number.isSafeInteger(documentId) || documentId < 1) return null
+  if (['receipt', 'general_income'].includes(line.kind)) return { id: documentId, kind: 'invoice' }
+  if (['customer_cost', 'internal_expense'].includes(line.kind)) return { id: documentId, kind: 'bill' }
+  return null
+}
+
+/** Actions a manager can take on a run, from its status and source. */
+export function runActions(run, { approvedRunId = null, published = false } = {}) {
+  const calculated = run?.source !== 'imported'
+  return {
+    approve: run?.status === 'calculated',
+    supersede: run?.status === 'calculated' && approvedRunId !== null && approvedRunId !== run.id,
+    publish: run?.status === 'approved' && calculated && !published,
+    unpublish: run?.status === 'approved' && calculated && published,
+  }
+}
+
+function cents(value) {
+  if (value === null || value === undefined) return ''
+  if (!Number.isSafeInteger(value)) throw new Error('Invalid cents')
+  const sign = value < 0 ? '-' : ''
+  const abs = Math.abs(value)
+  return sign + Math.floor(abs / 100) + '.' + String(abs % 100).padStart(2, '0')
+}
+function csvCell(value) {
+  const text = neutralizeCsvText(value)
+  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text
+}
+
+export const MEMBER_COLUMNS = Object.freeze(['seconds', 'productionCents', 'surplusCents', 'frraCents',
+  'allowanceCents', 'grossCents', 'inssCents', 'irpfCents', 'otherDiscountsCents', 'capitalCents',
+  'discountsCents', 'netCents'])
+
+/**
+ * Production per member of a run (legacy "Produção por cooperado") as CSV:
+ * decimal amounts with a dot, hours as h:mm, empty cells for values that do
+ * not apply (never zero). Names are formula-neutralized.
+ */
+export function runMembersCsv(run, members, nameOf = () => '') {
+  const header = ['competence', 'memberId', 'name', 'taxId', 'hours', 'production', 'surplus', 'frra',
+    'allowance', 'gross', 'inss', 'irpf', 'otherDiscounts', 'capital', 'discounts', 'net']
+  const rows = [header.join(',')]
+  for (const member of Array.isArray(members) ? members : []) {
+    rows.push([
+      csvCell(run?.competence ?? ''), id(member.memberId), csvCell(nameOf(member.memberId) ?? ''),
+      csvCell(member.taxId), formatSeconds(member.seconds),
+      ...MEMBER_COLUMNS.slice(1).map(key => cents(member[key])),
+    ].join(','))
+  }
+  return rows.join('\r\n') + '\r\n'
+}
+
+/** One member's statement as label,value CSV rows (amounts as decimals). */
+export function statementCsv(run, member, name = '', labels = {}) {
+  const rows = [['field', 'value'].join(',')]
+  rows.push('competence,' + csvCell(run?.competence ?? ''))
+  rows.push('revenueCompetence,' + csvCell(run?.revenueCompetence ?? ''))
+  rows.push('runId,' + id(run?.id))
+  rows.push('member,' + csvCell(name))
+  rows.push('taxId,' + csvCell(member?.taxId ?? ''))
+  rows.push('hours,' + formatSeconds(member?.seconds))
+  for (const key of MEMBER_COLUMNS.slice(1)) {
+    rows.push(csvCell(labels[key] ?? key) + ',' + cents(member?.[key] ?? null))
+  }
+  return rows.join('\r\n') + '\r\n'
+}
+
+/** Save text as a downloaded file (browser only). */
+export function downloadText(text, fileName, type = 'text/csv;charset=utf-8') {
+  const blob = new Blob(['\ufeff' + text], { type })
+  const url = URL.createObjectURL(blob)
+  try {
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = fileName
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}

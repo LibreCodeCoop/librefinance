@@ -23,6 +23,7 @@ export const PAGE_NAMES = Object.freeze({
   taxes: t('librefinance', 'Tax rules'),
   exchangeRates: t('librefinance', 'Exchange rates'),
   nfse: t('librefinance', 'Brazilian NFS-e'),
+  cooperativeProduction: t('librefinance', 'Cooperative production'),
   contacts: t('librefinance', 'Customers and suppliers'),
   items: t('librefinance', 'Products and services'),
   categories: t('librefinance', 'Categories'),
@@ -58,6 +59,10 @@ export const MENU_STRUCTURE = Object.freeze([
     ] },
     { id: 'reports', icon: 'reports', module: 'librefinance_reports',
       keywords: t('librefinance', 'reports statements cash flow results profit and loss trial balance') },
+    // Optional external module (librefinance_coop_production): listed by the
+    // server only when enabled for the space and the user has its manager role.
+    { id: 'cooperativeProduction', icon: 'production', module: 'librefinance_coop_production', managerOnly: true,
+      keywords: t('librefinance', 'cooperative production members hours withdrawals closing calculation memory') },
     { id: 'management', label: t('librefinance', 'Manage'), icon: 'settings', children: [
       { id: 'spaces', icon: 'spaces', group: 'workspaces', groupLabel: t('librefinance', 'Financial workspaces'),
         keywords: t('librefinance', 'workspaces finance areas create rename archive restore organization personal') },

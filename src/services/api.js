@@ -49,6 +49,8 @@ const accepted = new Set([
   'librefinance', 'librefinance_reports', 'librefinance_banking',
   'librefinance_invoicing', 'librefinance_obligations',
   'librefinance_import', 'librefinance_nfse',
+  // Optional external module: its own app routes, gated by the core module check.
+  'librefinance_coop_production',
 ])
 
 /**
