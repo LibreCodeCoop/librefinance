@@ -322,6 +322,46 @@ Resposta 201: objeto de contato com id, nome, tipo, email, tax_id e ativo.
 Omitir active mantém o estado atual; false arquiva e true restaura explicitamente.
 Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma verificação fiscal de CPF/CNPJ. IDs de outro espaço retornam 404.
 
+### Dados de pagamento do favorecido
+
+Cada contato pode ter destinos de pagamento: chaves Pix e contas bancárias para onde o espaço paga esse
+contato (por exemplo a produção de cada cooperado ou um fornecedor). Cadastrar um destino não move dinheiro;
+é a base dos pagamentos e lotes feitos pelo LibreFinance. Na interface: Clientes e fornecedores > editar ou
+ver um contato > "Dados de pagamento".
+
+| Rota | Capacidade | Efeito |
+|---|---|---|
+| `GET /spaces/{spaceId}/contacts/{contactId}/payment-destinations` | `contacts.read` | Destinos ativos, o preferencial primeiro (`includeArchived=1` lista também os arquivados). Responde `full` (vê os dados completos) e `canManage` |
+| `POST .../payment-destinations` | `payees.manage` | Cria. `method`: `pix_key` (com `keyType` `cpf`, `cnpj`, `email`, `phone` ou `evp` e `pixKey`), `pix_account` (Pix por dados bancários), `ted` ou `internal` (transferência no mesmo banco), estes com `ispb`, `bankCode` (obrigatório em `ted`), `branch`, `account`, `accountDigit`, `accountType` (`checking`, `savings`, `payment`, `salary`), `holderName` e `holderTaxId`. `preferred=true` o torna preferencial; o primeiro destino ativo do contato sempre é |
+| `PUT .../payment-destinations/{destinationId}` | `payees.manage` | Troca a chave ou a conta de um destino ativo; uma mudança real apaga a verificação |
+| `DELETE .../payment-destinations/{destinationId}` | `payees.manage` | Arquiva (nunca apaga: pagamentos passados continuam apontando para ele); deixa de ser preferencial |
+| `POST .../payment-destinations/{destinationId}/preferred` | `payees.manage` | Torna preferencial; qualquer outro do contato deixa de ser |
+| `POST .../payment-destinations/{destinationId}/verify` | `payees.manage` e `bank.read` | Consulta a chave Pix no DICT pelo banco de uma conexão (`connectionId` opcional; sem ele, a primeira conexão ativa capaz) e grava o nome do titular e se o CPF/CNPJ mascarado do titular confere com o do contato |
+
+Validação: CPF e CNPJ (inclusive o alfanumérico) pelo dígito verificador, e-mail em minúsculas até 77
+caracteres, celular `+55` com DDD, chave aleatória (EVP) em minúsculas, agência até 4 dígitos e conta até 20
+dígitos sem dígito, ISPB de 8 e código COMPE de 3 dígitos. Pontuação digitada (CPF com pontos, celular sem
+`+55`) é aceita e removida. Erros: 422 `invalid_pix_key` ou `invalid_payment_destination`; 409
+`payee_destination_duplicate` (o contato já tem esse destino ativo) ou `payee_destination_archived`; 404
+`contact_not_found` ou `payee_destination_not_found`.
+
+Verificação opcional: só funciona com um provedor bancário que implemente `OutboundPaymentProviderInterface`
+com a capacidade `pix_key_lookup`. Sem ele, e para destinos que não são chave Pix, a resposta é 422
+`payment_capability_unsupported` sem chamar banco algum (o Sicoob, primeiro banco integrado, não oferece a
+consulta). Outros erros: 422 `pix_key_not_found`, 429 `payment_rate_limited`, 503 `payment_provider_unavailable`.
+
+Permissões e LGPD: `contacts.read` (todos os papéis) vê os destinos **mascarados**: `pixKey`, `account`,
+`accountDigit` e `holderTaxId` vêm nulos e só aparecem `masked` (por exemplo `***.982.247-**` ou
+`756 ag 0001 cc ****5678-9`) e `holderTaxIdMasked`. `payees.read` (auditor, operador, gerente e dono) vê os
+dados completos; `payees.manage` (gerente e dono) cria, altera, arquiva, define o preferencial e verifica.
+Cada criação, alteração, preferência, verificação e arquivamento grava `lf_audit` (entidade
+`payee_destination`, ações `payee_destination.created`, `.updated`, `.preferred`, `.verified` e `.archived`,
+com o usuário e o horário).
+
+Sugestões a partir do histórico: o núcleo não guarda a chave Pix nem os dados bancários da contraparte de
+lançamentos de extrato (`lfb_transactions` tem só data, valor e uma descrição livre de até 255 caracteres) nem
+de pagamentos importados, então ainda não há sugestão automática. Os destinos são cadastrados à mão.
+
 ## Catálogo de produtos e serviços
 
 `GET /spaces/1/items?afterId=0` lista de forma paginada.
