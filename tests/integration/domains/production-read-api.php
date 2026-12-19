@@ -8,7 +8,8 @@ declare(strict_types=1);
 // Read-only financial API for extension modules (synthetic only): FinanceApi::cashEvents reports each
 // realized receipt/payment of a window once (native allocations, imported document payments with or
 // without their cash-basis journal, standalone journals), never historical transfers/openings or
-// bank-to-bank moves, flags reversals and pages with an opaque window-bound cursor; documents() exposes
+// bank-to-bank moves, skips and counts imported payments in a foreign currency, flags reversals and
+// pages with an opaque window-bound cursor; documents() exposes
 // the native and imported paid state (an imported paid document keeps paid_minor = 0); categoryTree()
 // and contactsByIds() return classification context. Every read is space-scoped and capability-gated.
 
@@ -406,14 +407,72 @@ $as($a, fn() => $api->documents($space, $caller, [$native, $imported]));
 $t->record('module reads never write', $before === [$count('lf_journals'), $count('lf_postings'),
     $count('lfi_allocations'), $count('lfi_invoices')], 'read-only');
 
-// An imported payment recorded in another currency is never mixed into book-currency events: the
-// window that holds it is refused, a window without it still reads.
-$foreignCurrency = $history($imported, 'tx-usd-' . $tag, '2027-01-15', 'in', 333, $space, 'USD');
-$t->record('an imported payment in another currency refuses the window', $code($a, fn() => $api->cashEvents($space,
-    $caller, '2027-01-01', '2027-01-31')) === 'currency_not_functional'
-    && $code($a, fn() => $api->cashEvents($space, $caller, '2026-11-01', '2026-11-30')) === 'ok', 'currency_not_functional');
+// An imported payment recorded in another currency (legitimate: e.g. a USD bank account in a BRL book) is
+// never mixed into book-currency events: it is skipped and counted, the book-currency rows of the same
+// window are still returned, and skipped rows advance the cursor exactly once.
+$inserted = [];
+$usd = [];
+$brl = [];
+foreach (['USD', 'BRL', 'USD', 'BRL', 'USD'] as $i => $rowCurrency) {
+    $id = $history($imported, 'tx-mixed-' . $i . '-' . $tag, '2027-01-1' . $i, 'in', 330 + $i, $space, $rowCurrency);
+    $inserted[] = $id;
+    if ($rowCurrency === 'USD') {
+        $usd[] = 'hist:' . $id;
+    } else {
+        $brl[] = 'hist:' . $id;
+    }
+}
+$jan = $as($a, fn() => $api->cashEvents($space, $caller, '2027-01-01', '2027-01-31'));
+$t->record('an imported payment in another currency is skipped and counted, book-currency rows still read',
+    array_column($jan['events'], 'eventKey') === $brl && $jan['skippedForeignCurrency'] === 3
+    && $jan['skippedForeignCurrencyKeys'] === $usd && $jan['nextCursor'] === null
+    && count(array_filter($jan['events'], static fn(array $e): bool => $e['currency'] !== 'BRL')) === 0,
+    'skippedForeignCurrency', ['events' => array_column($jan['events'], 'eventKey'),
+        'skipped' => $jan['skippedForeignCurrencyKeys']]);
+$t->record('a window without foreign rows reports none skipped', $first['skippedForeignCurrency'] === 0
+    && $first['skippedForeignCurrencyKeys'] === [], 'no skip');
+$skipWalk = static function (string $from, string $through, int $limit) use ($as, $api, $a, $space, $caller): array {
+    $events = [];
+    $skipped = [];
+    $count = 0;
+    $cursor = null;
+    $pages = 0;
+    do {
+        $page = $as($a, fn() => $api->cashEvents($space, $caller, $from, $through, $cursor, $limit));
+        if (++$pages > 1000 || count($page['skippedForeignCurrencyKeys']) > FinanceApi::CASH_EVENTS_SKIPPED_KEYS_MAX) {
+            return ['events' => [], 'skipped' => [], 'count' => -1, 'pages' => -1];
+        }
+        array_push($events, ...array_column($page['events'], 'eventKey'));
+        array_push($skipped, ...$page['skippedForeignCurrencyKeys']);
+        $count += $page['skippedForeignCurrency'];
+        $cursor = $page['nextCursor'];
+    } while ($cursor !== null);
+    return ['events' => $events, 'skipped' => $skipped, 'count' => $count, 'pages' => $pages];
+};
+foreach ([1, 2] as $limit) {
+    $paged = $skipWalk('2027-01-01', '2027-01-31', $limit);
+    $t->record('paging with limit ' . $limit . ' counts every skipped row exactly once', $paged['events'] === $brl
+        && $paged['skipped'] === $usd && $paged['count'] === 3 && $paged['pages'] === (int)ceil(count($brl) / $limit),
+        'skip paging', $paged);
+}
+// A window holding only foreign rows, more than the key cap: one page, no event, never stalls.
+$febUsd = [];
+for ($i = 0; $i < FinanceApi::CASH_EVENTS_SKIPPED_KEYS_MAX + 5; $i++) {
+    $id = $history($imported, 'tx-usd-only-' . $i . '-' . $tag, '2027-02-15', 'out', 900 + $i, $space, 'USD');
+    $inserted[] = $id;
+    $febUsd[] = 'hist:' . $id;
+}
+$feb = $as($a, fn() => $api->cashEvents($space, $caller, '2027-02-01', '2027-02-28', null, 1));
+$t->record('a window of only foreign rows is walked in one page, the key list capped', $feb['events'] === []
+    && $feb['nextCursor'] === null && $feb['skippedForeignCurrency'] === count($febUsd)
+    && $feb['skippedForeignCurrencyKeys'] === array_slice($febUsd, 0, FinanceApi::CASH_EVENTS_SKIPPED_KEYS_MAX),
+    'skip cap', ['count' => $feb['skippedForeignCurrency'], 'next' => $feb['nextCursor']]);
+$both = $skipWalk('2027-01-01', '2027-02-28', 1);
+$t->record('skipped rows across a page boundary are each counted once', $both['events'] === $brl
+    && $both['count'] === 3 + count($febUsd) && count($both['skipped']) === count(array_unique($both['skipped'])),
+    'skip across pages', ['count' => $both['count'], 'pages' => $both['pages']]);
 $dh = $db->getQueryBuilder();
-$dh->delete('lfi_hist_payments')->where($dh->expr()->eq('id', $dh->createNamedParameter($foreignCurrency, $qInt)))
-    ->executeStatement();
+$dh->delete('lfi_hist_payments')->where($dh->expr()->in('id', $dh->createNamedParameter($inserted,
+    IQueryBuilder::PARAM_INT_ARRAY)))->executeStatement();
 
 $t->finish();

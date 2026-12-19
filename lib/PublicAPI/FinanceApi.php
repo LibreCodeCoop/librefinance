@@ -1076,6 +1076,20 @@ class FinanceApi {
         }
     }
 
+    /** Journal key prefixes the core reserves for its own journals; a module key never starts with one. */
+    private const RESERVED_JOURNAL_KEY_PREFIXES = [self::NATIVE_OPENING_KEY_PREFIX,
+        HistoricalCashPostingService::OPENING, HistoricalCashPostingService::TRANSFER,
+        HistoricalCashPostingService::TRANSACTION];
+
+    /** Case-insensitive: the exclusions of cashEvents use LIKE, which is case-insensitive on MySQL. */
+    private static function requireUnreservedJournalKey(string $externalKey): void {
+        foreach (self::RESERVED_JOURNAL_KEY_PREFIXES as $prefix) {
+            if (strncasecmp($externalKey, $prefix, strlen($prefix)) === 0) {
+                throw new DomainException('reserved_journal_key');
+            }
+        }
+    }
+
     private function journalKeyExists(int $spaceId, string $externalKey): bool {
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_journals')
@@ -1091,11 +1105,16 @@ class FinanceApi {
      * explicit, verified code of the bundle and is never inferred. Returns the journal ID; an
      * exact retry under the same key returns the original journal.
      *
+     * The key must not start with a prefix the core reserves for its own journals ('opening:', 'hcop:',
+     * 'hctr:', 'hctx:', compared case-insensitively): such a journal would be hidden from cashEvents or
+     * mistaken for imported history, so it is refused with reserved_journal_key.
+     *
      * @return array{journalId:int,replayed:bool}
      */
     public function postImportedPaymentJournal(int $spaceId, string $moduleId, string $date, string $memo,
         string $externalKey, int $bankAccountId, string $counteraccountCode, int $amountMinor, bool $inflow): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        self::requireUnreservedJournalKey($externalKey);
         if ($this->journalKeyExists($spaceId, $externalKey)) {
             // An exact retry replays the original journal: the capability is still required and
             // the account must be a bank account of this space, but it may have been deactivated
@@ -1665,6 +1684,8 @@ class FinanceApi {
     }
 
     public const CASH_EVENTS_MAX_LIMIT = 200;
+    /** At most this many skipped event keys are listed per cashEvents page; the count is never capped. */
+    public const CASH_EVENTS_SKIPPED_KEYS_MAX = 50;
     public const DOCUMENTS_MAX_IDS = 500;
     private const DOCUMENTS_PAGE = 50;
     /** Document statuses a module may read; the audited 'removed' draft tombstone is never returned. */
@@ -1688,8 +1709,12 @@ class FinanceApi {
      * are excluded. A reversed journal is flagged (reversed) and its reversal is a separate journal event
      * (reversalOfJournalId); the module decides how to net them.
      *
-     * Every event is in the book currency. An imported source payment of the window recorded in another
-     * currency is never converted nor mixed in: the read fails with currency_not_functional.
+     * Every event is in the book currency. An imported source payment recorded in another currency (legitimate:
+     * e.g. a USD bank account in a BRL book) is never converted nor mixed in: it is skipped, and the page
+     * reports skippedForeignCurrency (how many such rows this page walked past; summed over the whole walk,
+     * each row is counted exactly once) and skippedForeignCurrencyKeys (their 'hist:<id>' event keys in walk
+     * order, at most CASH_EVENTS_SKIPPED_KEYS_MAX per page), so a module can warn or refuse to compute.
+     * Skipped rows advance the cursor like any other row.
      *
      * Authorized by ledger.read and invoice.read for the calling module. The cursor is opaque and bound to
      * the requested window; nextCursor null means the walk is complete.
@@ -1707,7 +1732,8 @@ class FinanceApi {
      * @return array{from:string,through:string,currency:string,currencyPrecision:?int,
      *     currencyMetadataVersion:int,events:list<array{eventKey:string,source:string,bookedOn:string,
      *     direction:string,amountMinor:int,currency:string,documentId:?int,journalId:?int,
-     *     bankAccountId:?int,categoryId:?int,reversed:bool,reversalOfJournalId:?int}>,nextCursor:?string}
+     *     bankAccountId:?int,categoryId:?int,reversed:bool,reversalOfJournalId:?int}>,
+     *     skippedForeignCurrency:int,skippedForeignCurrencyKeys:list<string>,nextCursor:?string}
      */
     public function cashEvents(int $spaceId, string $moduleId, string $from, string $through,
         ?string $cursor = null, int $limit = self::CASH_EVENTS_MAX_LIMIT): array {
@@ -1726,11 +1752,13 @@ class FinanceApi {
         $meta = CurrencyMetadata::readMetadata($currency);
         // Collect one event more than the page so nextCursor is null exactly when the walk is complete.
         $events = [];
+        /** @var list<int> $skipped ids of the imported payments in another currency walked past, in walk order */
+        $skipped = [];
         for (; $source < count(self::CASH_SOURCES) && count($events) <= $limit; $source++, $afterId = 0) {
             $want = $limit + 1 - count($events);
             $found = match ($source) {
                 0 => $this->allocationEvents($spaceId, $from, $through, $afterId, $want, $currency),
-                1 => $this->historicalPaymentEvents($spaceId, $from, $through, $afterId, $want, $currency),
+                1 => $this->historicalPaymentEvents($spaceId, $from, $through, $afterId, $want, $currency, $skipped),
                 default => $this->journalEvents($spaceId, $from, $through, $afterId, $want, $currency),
             };
             foreach ($found as $event) {
@@ -1742,6 +1770,15 @@ class FinanceApi {
             $events = array_slice($events, 0, $limit);
             [$lastSource, $last] = end($events);
             $next = self::encodeCashCursor($lastSource, (int)$last['_position'], $from, $through);
+            // The next page resumes after the last returned event: a skipped row beyond it is walked
+            // past again there, so it is counted on that page only. Skipped rows all belong to the
+            // historical_payment source; those before the cursor are the ones this page consumed.
+            $skipped = match (true) {
+                $lastSource < 1 => [],
+                $lastSource === 1 => array_values(array_filter($skipped,
+                    static fn(int $id): bool => $id < (int)$last['_position'])),
+                default => $skipped,
+            };
         }
         $out = [];
         foreach ($events as [, $event]) {
@@ -1752,7 +1789,10 @@ class FinanceApi {
         return ['from' => $from, 'through' => $through, 'currency' => $currency,
             'currencyPrecision' => $meta['currencyPrecision'],
             'currencyMetadataVersion' => $meta['currencyMetadataVersion'],
-            'events' => $out, 'nextCursor' => $next];
+            'events' => $out, 'skippedForeignCurrency' => count($skipped),
+            'skippedForeignCurrencyKeys' => array_map(static fn(int $id): string => 'hist:' . $id,
+                array_slice($skipped, 0, self::CASH_EVENTS_SKIPPED_KEYS_MAX)),
+            'nextCursor' => $next];
     }
 
     /** @return list<array<string,mixed>> */
@@ -1788,56 +1828,79 @@ class FinanceApi {
         return $out;
     }
 
-    /** @return list<array<string,mixed>> */
+    /**
+     * Imported document payments of the window, in the book currency only. A row in another currency is
+     * not an event: its id is appended to $skipped and the scan goes on in bounded batches until $max
+     * events are found or the window is exhausted, so a run of skipped rows never stalls the cursor.
+     *
+     * @param list<int> $skipped
+     * @return list<array<string,mixed>>
+     */
     private function historicalPaymentEvents(int $spaceId, string $from, string $through, int $afterId,
-        int $max, string $currency): array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('h.id', 'h.invoice_id', 'h.source_tx_id', 'h.booking_date', 'h.direction', 'h.amount_minor',
-            'h.currency', 'h.account_id', 'h.source_system', 'h.source_company_id')
-            ->from('lfi_hist_payments', 'h')
-            // The document must be of the same space: a stray row never attaches to another space's document.
-            ->innerJoin('h', 'lfi_invoices', 'i', 'i.id = h.invoice_id AND i.space_id = h.space_id')
-            ->where($q->expr()->eq('h.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->gte('h.booking_date', $q->createNamedParameter($from)))
-            ->andWhere($q->expr()->lte('h.booking_date', $q->createNamedParameter($through)))
-            ->andWhere($q->expr()->gt('h.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('h.id', 'ASC')
-            ->setMaxResults($max);
-        $rows = $q->executeQuery()->fetchAllAssociative();
-        $keys = [];
-        foreach ($rows as $row) {
-            self::requireBookCurrency((string)$row['currency'], $currency);
-            $keys[(int)$row['id']] = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION,
-                (string)$row['source_system'], (string)$row['source_company_id'], (string)$row['source_tx_id']);
-        }
-        $journals = $this->journalsByKey($spaceId, array_values($keys));
+        int $max, string $currency, array &$skipped): array {
         $out = [];
-        foreach ($rows as $row) {
-            $id = (int)$row['id'];
-            $journal = $journals[$keys[$id]] ?? null;
-            $out[] = ['_position' => $id, 'eventKey' => 'hist:' . $id, 'source' => 'historical_payment',
-                'bookedOn' => (string)$row['booking_date'],
-                'direction' => $row['direction'] === 'in' ? 'in' : 'out',
-                'amountMinor' => (int)$row['amount_minor'], 'currency' => $currency,
-                'documentId' => (int)$row['invoice_id'],
-                'journalId' => $journal === null ? null : (int)$journal['id'],
-                'bankAccountId' => (int)$row['account_id'],
-                'categoryId' => $journal === null || $journal['category_id'] === null ? null : (int)$journal['category_id'],
-                'reversed' => false,
-                'reversalOfJournalId' => null];
+        $batch = max($max, 50);
+        while (count($out) < $max) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('h.id', 'h.invoice_id', 'h.source_tx_id', 'h.booking_date', 'h.direction', 'h.amount_minor',
+                'h.currency', 'h.account_id', 'h.source_system', 'h.source_company_id')
+                ->from('lfi_hist_payments', 'h')
+                // The document must be of the same space: a stray row never attaches to another space's document.
+                ->innerJoin('h', 'lfi_invoices', 'i', 'i.id = h.invoice_id AND i.space_id = h.space_id')
+                ->where($q->expr()->eq('h.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->gte('h.booking_date', $q->createNamedParameter($from)))
+                ->andWhere($q->expr()->lte('h.booking_date', $q->createNamedParameter($through)))
+                ->andWhere($q->expr()->gt('h.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->orderBy('h.id', 'ASC')
+                ->setMaxResults($batch);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            if ($rows === []) {
+                break;
+            }
+            $afterId = (int)end($rows)['id'];
+            $keys = [];
+            foreach ($rows as $row) {
+                if (self::isBookCurrency((string)$row['currency'], $currency)) {
+                    $keys[(int)$row['id']] = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION,
+                        (string)$row['source_system'], (string)$row['source_company_id'], (string)$row['source_tx_id']);
+                }
+            }
+            $journals = $keys === [] ? [] : $this->journalsByKey($spaceId, array_values($keys));
+            foreach ($rows as $row) {
+                $id = (int)$row['id'];
+                if (!isset($keys[$id])) {
+                    $skipped[] = $id;
+                    continue;
+                }
+                $journal = $journals[$keys[$id]] ?? null;
+                $out[] = ['_position' => $id, 'eventKey' => 'hist:' . $id, 'source' => 'historical_payment',
+                    'bookedOn' => (string)$row['booking_date'],
+                    'direction' => $row['direction'] === 'in' ? 'in' : 'out',
+                    'amountMinor' => (int)$row['amount_minor'], 'currency' => $currency,
+                    'documentId' => (int)$row['invoice_id'],
+                    'journalId' => $journal === null ? null : (int)$journal['id'],
+                    'bankAccountId' => (int)$row['account_id'],
+                    'categoryId' => $journal === null || $journal['category_id'] === null ? null : (int)$journal['category_id'],
+                    'reversed' => false,
+                    'reversalOfJournalId' => null];
+                if (count($out) >= $max) {
+                    break;
+                }
+            }
+            if (count($rows) < $batch) {
+                break;
+            }
         }
         return $out;
     }
 
     /**
      * Every cash event is in the book currency. An imported source payment recorded in another currency
-     * is refused (currency_not_functional) instead of being reported, so a module never sums mixed
-     * currencies; the space's imported payments must be corrected before the window can be read.
+     * (exact, case-sensitive comparison) is skipped instead of being reported, so a module never sums mixed
+     * currencies.
      */
-    private static function requireBookCurrency(string $rowCurrency, string $bookCurrency): void {
-        if ($rowCurrency !== $bookCurrency) {
-            throw new DomainException('currency_not_functional');
-        }
+    private static function isBookCurrency(string $rowCurrency, string $bookCurrency): bool {
+        return $rowCurrency === $bookCurrency;
     }
 
     /**

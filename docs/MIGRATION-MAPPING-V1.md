@@ -819,7 +819,9 @@ and scale), comparable with the `receivable_outstanding` control.
 payment omits it: after the authorized, hash-bound confirmation the destination journal is posted
 through `LedgerService::postJournal` (`FinanceApi::postImportedPaymentJournal`) from the verified
 bank-account mapping and the explicit, existing and active `counteraccount` code, under a key bound
-to the source payment identity, so a replay returns the same journal. A missing or unusable
+to the source payment identity, so a replay returns the same journal. A key that starts with a
+prefix reserved for core journals (`opening:`, `hcop:`, `hctr:`, `hctx:`, any case) is refused with
+`reserved_journal_key`. A missing or unusable
 counteraccount (unknown, inactive or non-postable group account) leaves the settlement unresolved
 (`counteraccount_unresolved`). The payment's own `date` must equal its settlement date; otherwise the
 settlement stays unresolved (`settlement_date_mismatch`) and no journal is posted. A source-only

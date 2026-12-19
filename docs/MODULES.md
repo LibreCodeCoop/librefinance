@@ -367,10 +367,16 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `reversalOfJournalId`. `direction` is `in`/`out` and `amountMinor` is the
   magnitude. The cursor is opaque and bound to the window (`invalid_cursor`
   otherwise); `nextCursor: null` means the walk is complete. Every event is in
-  the book currency: an imported source payment of the window recorded in
-  another currency is never converted or mixed in, and the read fails with
-  `currency_not_functional`. Other errors: `invalid_date`, `invalid_period`,
-  `invalid_limit` (1..200).
+  the book currency: an imported source payment recorded in another currency
+  (legitimate, for example a USD bank account in a BRL book) is never
+  converted or mixed in. It is skipped, and each page reports
+  `skippedForeignCurrency` (how many such rows that page walked past; summed
+  over the whole walk each row counts exactly once) and
+  `skippedForeignCurrencyKeys` (their `hist:<id>` keys in walk order, at most
+  50 per page). Skipped rows advance the cursor, so a window holding only such
+  rows ends normally. A module that must not compute over a partial window
+  refuses or warns when the total is non-zero. Errors: `invalid_date`,
+  `invalid_period`, `invalid_limit` (1..200).
   Paging is **not a snapshot**: every page reads the current state, so a
   posting, allocation, reversal or import committed mid-walk may be missed or
   change an event already returned (for example its `reversed` flag). When a

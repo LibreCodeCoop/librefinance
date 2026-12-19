@@ -220,18 +220,48 @@ class FinanceApiTest extends TestCase {
         }
     }
 
-    /** An imported payment in another currency is refused instead of being mixed into book-currency events. */
-    public function testHistoricalPaymentInAnotherCurrencyIsRefused(): void {
-        $guard = new \ReflectionMethod(FinanceApi::class, 'requireBookCurrency');
-        $guard->invoke(null, 'BRL', 'BRL');
+    /** An imported payment in another currency is not an event of the book currency: it is skipped. */
+    public function testHistoricalPaymentInAnotherCurrencyIsNotABookCurrencyEvent(): void {
+        $guard = new \ReflectionMethod(FinanceApi::class, 'isBookCurrency');
+        self::assertTrue($guard->invoke(null, 'BRL', 'BRL'));
         foreach (['USD', 'brl', ''] as $currency) {
+            self::assertFalse($guard->invoke(null, $currency, 'BRL'), 'currency ' . $currency . ' accepted for a BRL book');
+        }
+    }
+
+    /** @return array<string,array{string}> */
+    public static function reservedJournalKeys(): array {
+        return [
+            'native opening' => ['opening:2026-01-01'],
+            'historical opening' => ['hcop:abc'],
+            'historical transfer' => ['hctr:abc'],
+            'historical transaction' => ['hctx:abc'],
+            'upper case' => ['HCTX:abc'],
+            'mixed case' => ['Opening:x'],
+        ];
+    }
+
+    /** A module key with a core-reserved prefix is refused before any collaborator is reached. */
+    #[DataProvider('reservedJournalKeys')]
+    public function testImportedPaymentJournalRefusesAReservedKeyPrefix(string $key): void {
+        try {
+            $this->api()->postImportedPaymentJournal(1, 'm', '2026-01-01', 'memo', $key, 1, '4000', 100, true);
+            self::fail('reserved key accepted');
+        } catch (DomainException $e) {
+            self::assertSame('reserved_journal_key', $e->getMessage());
+        }
+    }
+
+    public function testImportedPaymentJournalAcceptsAnUnreservedKeyAtTheGuard(): void {
+        foreach (['neutralpay:abc', 'my-opening:x', 'hct:abc', 'hctx', ''] as $key) {
             try {
-                $guard->invoke(null, $currency, 'BRL');
-                self::fail('currency ' . $currency . ' accepted for a BRL book');
-            } catch (DomainException $e) {
-                self::assertSame('currency_not_functional', $e->getMessage());
+                $this->api()->postImportedPaymentJournal(1, 'm', '2026-01-01', 'memo', $key, 1, '4000', 100, true);
+            } catch (Throwable $e) {
+                // Past the guard the uninitialised collaborators fail; only the guard's code would be a regression.
+                self::assertNotSame('reserved_journal_key', $e->getMessage(), $key);
             }
         }
+        self::assertTrue(true);
     }
 
     /** The cursor is opaque, round-trips its position and is bound to its window. */
