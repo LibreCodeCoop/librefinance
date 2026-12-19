@@ -417,10 +417,11 @@ final class CustomFieldService {
         }
     }
 
-    /** Entity tables per kind: kind => [table, invoice kind or null]. Company/journal have no import mapping. */
+    /** Entity tables per kind: kind => [table, invoice kind or null]. Company has no import mapping. */
     private const POPULATION_TABLES = [
         'contact' => ['lf_contacts', null], 'item' => ['lf_items', null],
         'bill' => ['lfi_invoices', 'bill'], 'invoice' => ['lfi_invoices', 'invoice'],
+        'journal' => ['lf_journals', null],
     ];
 
     /** Locking current read: whether any entity of the kind exists (caller holds lockWorkspace). */

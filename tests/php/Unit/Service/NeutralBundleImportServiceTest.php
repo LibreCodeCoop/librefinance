@@ -2115,6 +2115,66 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['verified' => 6, 'mapped' => 1, 'withheld' => 5], $mapped['records']['custom_field_values']);
     }
 
+    public function testJournalCustomFieldsLeaveTheirEntityToThePlan(): void {
+        // A journal value names a source cash transaction: its journal is posted by the effects,
+        // so the mapping never requires it in the bundle and the plan resolves it.
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'custom_field_definitions' => [self::cfDefinition('d-month', 'transaction_of_month', 'text', 'journal')],
+            'custom_field_values' => [self::cfValue('v-month', 'tx-1', 'transaction_of_month', '2026-03', 'journal'),
+                self::cfValue('v-blank', 'tx-2', 'transaction_of_month', ' 2026-03', 'journal')],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['d-month'], self::sourceIds($mapped, 'customFieldDefinitions'));
+        self::assertSame(['v-month'], self::sourceIds($mapped, 'customFieldValues'));
+        self::assertSame([], self::codes($mapped, 'custom_field_entity_unmapped'));
+    }
+
+    public function testStagedCustomFieldPagesMapDefinitionsAndValuesWithoutTheirEntities(): void {
+        $entry = static function (array $record): array {
+            $bytes = self::enc($record);
+            return ['record' => json_decode($bytes), 'sha256' => hash('sha256', $bytes)];
+        };
+        $mapper = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        $definitions = [
+            self::cfDefinition('d-pct', 'discount_percentage', 'number', 'invoice'),
+            self::cfDefinition('d-flag', 'archive', 'boolean', 'bill'),
+            self::cfDefinition('d-mode', 'production_treatment', 'select', 'invoice',
+                ['options' => ['Synthetic automatic', 'Synthetic include', 'Synthetic ignore']]),
+            self::cfDefinition('d-month', 'transaction_of_month', 'text', 'journal'),
+        ];
+        $page = $mapper->mapStagedPage(['custom_field_definitions' => array_map($entry, $definitions)],
+            'custom_field_definitions', ['d-flag', 'd-mode', 'd-month', 'd-pct'], [], 'akaunting', 'co-a');
+        self::assertSame(4, $page['mapped'], json_encode($page['diagnostics']));
+        self::assertSame(['customFieldDefinitions' => 4], $page['batch']['counts']);
+        $values = [
+            self::cfValue('v-pct', 'inv-1', 'discount_percentage', '30', 'invoice'),
+            self::cfValue('v-flag', 'bill-1', 'archive', 'true', 'bill'),
+            self::cfValue('v-mode', 'inv-1', 'production_treatment', 'Synthetic ignore', 'invoice'),
+            self::cfValue('v-month', 'tx-1', 'transaction_of_month', '2026-03', 'journal'),
+            self::cfValue('v-bad', 'inv-2', 'discount_percentage', '30%', 'invoice'),
+            self::cfValue('v-gone', 'inv-3', 'discount_percentage', '10', 'invoice'),
+        ];
+        $groups = ['custom_field_values' => array_map($entry, $values),
+            'custom_field_definitions' => array_map($entry, $definitions)];
+        $blocked = ['custom_field_values' => ['v-gone' => 'custom_field_entity_not_imported']];
+        $ids = ['v-bad', 'v-flag', 'v-gone', 'v-mode', 'v-month', 'v-pct'];
+        $first = $mapper->mapStagedPage($groups, 'custom_field_values', $ids, $blocked, 'akaunting', 'co-a');
+        $second = $mapper->mapStagedPage($groups, 'custom_field_values', $ids, $blocked, 'akaunting', 'co-a');
+        self::assertSame(4, $first['mapped'], json_encode($first['diagnostics']));
+        self::assertSame($first['batch']['json'], $second['batch']['json']);
+        $batch = json_decode($first['batch']['json'], true);
+        self::assertArrayNotHasKey('customFieldDefinitions', $batch, 'only the page values are applied');
+        $byId = array_column($batch['customFieldValues'], null, 'sourceId');
+        self::assertSame(['v-flag', 'v-mode', 'v-month', 'v-pct'], array_keys($byId));
+        self::assertTrue($byId['v-flag']['value']);
+        self::assertSame('30', $byId['v-pct']['value']);
+        self::assertSame('d-pct', $byId['v-pct']['definitionSourceId']);
+        self::assertSame(['journal', 'tx-1'], [$byId['v-month']['entityKind'], $byId['v-month']['entitySourceId']]);
+        $codes = array_map(static fn(array $d): string => $d['code'] . '/' . $d['recordId'], $first['diagnostics']);
+        self::assertContains('unqualified_field/v-bad', $codes);
+        self::assertContains('capture_mapping_conflict/v-gone', $codes);
+    }
+
     public function testCustomFieldDefinitionLimitAndAmbiguousKeysAreReported(): void {
         $definitions = [];
         for ($i = 1; $i <= 31; $i++) {

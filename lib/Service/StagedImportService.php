@@ -26,7 +26,12 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
 final class StagedImportService {
     private const MODULE = 'librefinance_import';
     private const PAGE = ['accounts' => 20, 'contacts' => 50, 'categories' => 1,
-        'items' => 5, 'tax_rules' => 20, 'bills' => 1, 'invoices' => 1];
+        'items' => 5, 'tax_rules' => 20, 'bills' => 1, 'invoices' => 1,
+        // Optional custom fields: definitions first, then values (after their entities and, for a
+        // journal value, after the cash effects that posted its journal).
+        'custom_field_definitions' => 30, 'custom_field_values' => 25];
+    /** Every definition of the capture travels with a value page (6 entity kinds x 30 native fields). */
+    private const MAX_CUSTOM_DEFINITIONS = 180;
     /**
      * Bounded staged financial-effect pages: qualified movements, same-currency transfer legs and the
      * read-only statement closings (reconciliation checkpoints) of the accounts.
@@ -357,6 +362,14 @@ final class StagedImportService {
         while (true) {
             $page = $this->staging->read($spaceId, $captureId, $resource, $after, $limit);
             [$groups, $blocked, $groupDiagnostics, $history] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts'], $run);
+            if ($resource === 'custom_field_values') {
+                // A value whose entity has no destination yet (withheld, never imported, or a cash
+                // transaction without a posted journal) is withheld with its reason; it never blocks
+                // the other values of the page. Re-reviewing after the entity is imported carries it.
+                foreach ($this->unresolvedCustomEntities($spaceId, $source, $page['records']) as $valueId) {
+                    $blocked['custom_field_values'][$valueId] = 'custom_field_entity_not_imported';
+                }
+            }
             foreach ($groups as $kind => $entries) {
                 if ($kind === 'contacts' || in_array($kind, ['bill_lines', 'invoice_lines'], true) || $entries === []) continue;
                 // A document's category chain is checked too: a category withheld on its own page for a duplicate
@@ -412,6 +425,28 @@ final class StagedImportService {
         $blocked = [];
         $diagnostics = [];
         $history = [];
+        if ($resource === 'custom_field_values' && $primary !== []) {
+            // A value names its definition by entity kind and key: every captured definition is
+            // part of the group (bounded by the native per-kind limit), so the identity is exact.
+            if (!array_key_exists('custom_field_definitions', $coverage)) {
+                return [$groups, $blocked, $diagnostics, $history];
+            }
+            $definitions = [];
+            $after = 0;
+            do {
+                $page = $this->staging->read($space, $capture, 'custom_field_definitions', $after, 100);
+                array_push($definitions, ...$page['records']);
+                $after = $page['nextAfter'];
+            } while ($after !== null && count($definitions) <= self::MAX_CUSTOM_DEFINITIONS);
+            if (count($definitions) > self::MAX_CUSTOM_DEFINITIONS) {
+                foreach ($primary as $entry) {
+                    $blocked[$resource][$entry['record']->id] = 'capture_mapping_group_limit';
+                }
+                return [$groups, $blocked, $diagnostics, $history];
+            }
+            $groups['custom_field_definitions'] = $definitions;
+            return [$groups, $blocked, $diagnostics, $history];
+        }
         if ($primary === [] || !in_array($resource, ['categories', 'bills', 'invoices'], true)) {
             return [$groups, $blocked, $diagnostics, $history];
         }
@@ -666,6 +701,38 @@ final class StagedImportService {
         if ((string)$sum !== $paid->minor) throw new DomainException('capture_mapping_history_sum');
         usort($rows, static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
         return ['kind' => $resource === 'bills' ? 'bill' : 'salesInvoice', 'sourceId' => $id, 'rows' => $rows];
+    }
+
+    /**
+     * Values of a page whose entity has no destination in this verified source namespace.
+     * Records the mapper rejects on its own (no layout, unsupported kind) are left to it.
+     *
+     * @param list<array{record:object}> $entries
+     * @return list<string> value record IDs
+     */
+    private function unresolvedCustomEntities(int $spaceId, array $source, array $entries): array {
+        $wanted = [];
+        foreach ($entries as $entry) {
+            $fields = $entry['record']->fields ?? null;
+            $kind = $fields->entity_kind ?? null;
+            $entity = $fields->entity_id ?? null;
+            if (!isset($fields->layout) || !is_string($kind) || !is_string($entity) || $entity === ''
+                || !in_array($kind, ImportService::customEntityKinds(), true)) {
+                continue;
+            }
+            $wanted[$kind][(string)$entry['record']->id] = $entity;
+        }
+        $unresolved = [];
+        foreach ($wanted as $kind => $byValue) {
+            $found = $this->import->customEntityTargets($spaceId, $source['system'], $source['workspaceId'],
+                $source['instanceId'], (string)$kind, array_values(array_unique($byValue)));
+            foreach ($byValue as $valueId => $entity) {
+                if (!isset($found[$entity])) {
+                    $unresolved[] = (string)$valueId;
+                }
+            }
+        }
+        return $unresolved;
     }
 
     /** Bounded exact lookup; split byte-heavy sets, never turn them into missing references. */

@@ -48,11 +48,13 @@ final class ImportService {
     private const UNRESOLVED_RESOURCES = ['journal_entries', 'documents', 'settlements',
         'workforce', 'fiscal_artifacts'];
     /**
-     * Native custom-field entity kind => durable mapping kind of the entity. Company and
-     * journal fields have no source mapping here, so they are never imported.
+     * Native custom-field entity kind => durable mapping kind of the entity. A company field
+     * has no source mapping here, so it is never imported. A journal field targets the
+     * historical journal of an imported source cash transaction, found by its deterministic
+     * journal key (HistoricalCashPostingService::key), never by inference.
      */
     private const CUSTOM_ENTITIES = ['contact' => 'contact', 'item' => 'item',
-        'bill' => 'bill', 'invoice' => 'salesInvoice'];
+        'bill' => 'bill', 'invoice' => 'salesInvoice', 'journal' => 'journal'];
     private const MAX_CUSTOM_DEFINITIONS = 30;
 
     public function __construct(
@@ -2712,7 +2714,88 @@ final class ImportService {
         if ($instanceId !== null) {
             $this->assertOriginsProven($spaceId, $batch, $result, $instanceId);
         }
+        // A journal value resolves only the historical journal posted for the source cash
+        // transaction of this same source namespace (its key binds system and company). It is
+        // not an origin mapping of this importer, so it is never adopted, rewritten or proven
+        // as one; it only names the entity that receives the value.
+        $journals = [];
+        foreach (($batch['customFieldValues'] ?? []) as $customValue) {
+            if ($customValue['entityKind'] === 'journal') {
+                $journals[] = $customValue['entitySourceId'];
+            }
+        }
+        $result['journal'] = [];
+        foreach ($this->journalTargets($spaceId, $batch['source']['system'], $batch['source']['companyId'],
+            $journals) as $sourceId => $journalId) {
+            $result['journal'][$sourceId] = ['source_record_id' => $sourceId, 'target_id' => $journalId,
+                'payload_hash' => null, 'created_at' => null];
+        }
         return $result;
+    }
+
+    /**
+     * Historical journals of source cash transactions (see HistoricalCashPostingService::key).
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,int> source transaction ID => journal ID
+     */
+    private function journalTargets(int $spaceId, string $system, string $companyId, array $sourceIds): array {
+        $byKey = [];
+        foreach (array_values(array_unique($sourceIds)) as $sourceId) {
+            $byKey[HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION, $system,
+                $companyId, (string)$sourceId)] = (string)$sourceId;
+        }
+        $out = [];
+        foreach (array_chunk(array_keys($byKey), 500) as $keys) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'external_key')->from('lf_journals')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('external_key', $q->createNamedParameter($keys, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[$byKey[(string)$row['external_key']]] = (int)$row['id'];
+            }
+        }
+        return $out;
+    }
+
+    /** @return list<string> Custom-field entity kinds an import may carry values for. */
+    public static function customEntityKinds(): array {
+        return array_keys(self::CUSTOM_ENTITIES);
+    }
+
+    /**
+     * Read-only: which of the given source entities of one custom-field entity kind already
+     * have a destination in this source namespace (journals by their historical key; other
+     * kinds by an origin mapping of the verified instance). Used by the staged review to
+     * withhold a value whose entity was not imported instead of blocking its whole page.
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,int> source entity ID => destination ID
+     */
+    public function customEntityTargets(int $spaceId, string $system, string $companyId, string $instanceId,
+        string $entityKind, array $sourceIds): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        if (!isset(self::CUSTOM_ENTITIES[$entityKind]) || $sourceIds === []) {
+            return [];
+        }
+        if ($entityKind === 'journal') {
+            return $this->journalTargets($spaceId, $system, $companyId, $sourceIds);
+        }
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('strval', $sourceIds))), 500) as $ids) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'target_id')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($system)))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($companyId)))
+                ->andWhere($q->expr()->eq('source_instance_id', $q->createNamedParameter($instanceId)))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter(self::CUSTOM_ENTITIES[$entityKind])))
+                ->andWhere($q->expr()->in('source_record_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[(string)$row['source_record_id']] = (int)$row['target_id'];
+            }
+        }
+        return $out;
     }
 
     /**
