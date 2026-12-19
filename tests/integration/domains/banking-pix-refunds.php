@@ -51,7 +51,7 @@ $pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
             throw new \DomainException('pix_refund_rejected');
         }
         $status = $description === 'lose the answer' ? PxRefund::PROCESSING : PxRefund::REFUNDED;
-        $this->refunds[$refundId] = new PxRefund($refundId, $amountCents, $status, 'D00000000' . $refundId);
+        $this->refunds[$refundId] = new PxRefund($refundId, $amountCents, $status, 'D' . substr($refundId, 0, 31));
         if ($status === PxRefund::PROCESSING) {
             throw new \RuntimeException('timeout after the request reached the bank');
         }
