@@ -29,10 +29,10 @@ import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
-  listBankConnections, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
+  listBankConnections, listLivePix, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
-import { parseContextMoney } from '../money.js'
+import { formatLedgerMoney, parseContextMoney } from '../money.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
 const navigate=inject('lfNavigate')
@@ -802,7 +802,27 @@ async function loadSyncStatuses() {
     try { next[connection.id]=await bankSyncStatus(activeId.value,connection.id) } catch { /* status stays unknown */ }
   }
   if (token===connectionGeneration) syncStatuses.value=next
+  await loadLivePix()
 }
+// Received Pix seen live, before the statement (provisional; never counted in balances).
+const livePix=ref({})
+async function loadLivePix() {
+  const token=connectionGeneration
+  const next={}
+  for (const connection of connections.value) {
+    if (connection.status!=='active') continue
+    try { next[connection.id]=await listLivePix(activeId.value,connection.id) } catch { /* no Pix support or no access */ }
+  }
+  if (token===connectionGeneration) livePix.value=next
+}
+function livePixSummary(connectionId) {
+  const live=livePix.value[connectionId]
+  if (!live?.pending?.length) return ''
+  const connection=connections.value.find(c=>c.id===connectionId)
+  return t('librefinance', 'Pix not in the statement yet: {count} ({amount})',
+    {count:live.pending.length, amount:formatLedgerMoney(live.pendingTotalCents, connection?.currency ?? 'BRL')})
+}
+let livePixTimer=null
 const syncHasMore=ref({})
 async function synchronizeConnection(connection) {
   if (connectionBusy.value || !canManageConnections.value) return
@@ -996,8 +1016,8 @@ const transferSections = computed(() => [
 ].filter(section => section.rows.length))
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog })
-onMounted(() => { load(); loadConnections() })
-onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
+onMounted(() => { load(); loadConnections(); livePixTimer=setInterval(()=>{ if (!document.hidden) loadLivePix() }, 60000) })
+onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(livePixTimer) })
 </script>
 <template>
   <div class="lf-view">
@@ -1230,7 +1250,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           <tbody><tr v-for="row in orderedRows" :key="row.id">
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
             <td>{{bankName(row.bank_account_id)}}</td>
-            <td><strong>{{row.description}}</strong></td>
+            <td><strong>{{row.description}}</strong>
+              <div v-if="row.pix" class="lf-muted" :data-pix-payer="row.id">{{ row.pix.payerName
+                ? t('librefinance', 'Pix from {payer}', {payer: row.pix.payerName}) : t('librefinance', 'Pix') }}</div></td>
             <td class="lf-numeric">{{money(row.amount_minor, row)}}</td>
             <td><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
               {{row.status==='matched'?t('librefinance', 'Reconciled'):t('librefinance', 'Pending')}}</span></td>
@@ -1330,7 +1352,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
                 ? t('librefinance', 'Authorized provider account: {mask}', {mask:connection.providerAccountMask})
                 : t('librefinance', 'No provider account binding') }}</div>
               <NcButton v-if="connection.status==='active'" variant="tertiary" :data-pix-open="connection.id"
-                @click="pixConnection=connection">{{ t('librefinance', 'Pix received') }}</NcButton></td>
+                @click="pixConnection=connection">{{ t('librefinance', 'Pix received') }}</NcButton>
+              <div v-if="livePixSummary(connection.id)" class="lf-muted" :data-pix-pending="connection.id">{{ livePixSummary(connection.id) }}</div></td>
             <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span>
               <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div>
               <div v-if="syncHasMore[connection.id]" class="lf-muted" :data-sync-more="connection.id">{{ t('librefinance', 'More history remains to be synchronized.') }}</div></td>
@@ -1483,7 +1506,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
     <PixReceivedDialog :open="Boolean(pixConnection)" :space-id="Number(activeId)"
       :connection-id="pixConnection ? pixConnection.id : 0"
       :account-name="pixConnection ? bankName(pixConnection.bankAccountId) : ''"
-      :can-refund="canManageConnections" @close="pixConnection=null" />
+      :can-refund="canManageConnections" @close="pixConnection=null"
+      @live="result=>{ if (pixConnection) livePix={...livePix,[pixConnection.id]:result} }" />
     <BankMatchReleaseDialog :open="Boolean(releaseRow)" :space-id="Number(activeId)"
       :transaction-id="Number(releaseRow?.id ?? 0)"
       :expected-journal-id="Number(releaseRow?.matched_journal_id ?? 0)" :description="releaseRow?.description ?? ''"

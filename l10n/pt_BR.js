@@ -2884,6 +2884,17 @@ OC.L10N.register(
     "This sends money back to the payer through the bank. It cannot be undone." : "Isto devolve dinheiro ao pagador pelo banco. Não pode ser desfeito.",
     "To" : "Até",
     "Up to {amount} can be refunded." : "Pode ser devolvido até {amount}.",
-    "The refund was not made. No money left the account." : "A devolução não foi feita. Nenhum dinheiro saiu da conta."
+    "The refund was not made. No money left the account." : "A devolução não foi feita. Nenhum dinheiro saiu da conta.",
+    "Pix not in the statement yet: {count} ({amount})" : "Pix ainda fora do extrato: {count} ({amount})",
+    "Pix from {payer}" : "Pix de {payer}",
+    "Pix" : "Pix",
+    "Not in the statement yet" : "Ainda fora do extrato",
+    "Pix the bank already reported but the statement does not show yet. They are not counted in balances and are matched to the statement line automatically when it arrives." : "Pix que o banco já informou, mas que o extrato ainda não mostra. Não entram nos saldos e são ligados automaticamente à linha do extrato quando ela chegar.",
+    "Last checked: {when}" : "Última verificação: {when}",
+    "The last automatic check failed. Use \"Check now\" to try again." : "A última verificação automática falhou. Use \"Verificar agora\" para tentar de novo.",
+    "Still not in the statement after 3 days" : "Ainda fora do extrato após 3 dias",
+    "None: every Pix received is already in the statement." : "Nenhum: todo Pix recebido já está no extrato.",
+    "Check now" : "Verificar agora",
+    "Pix received by period" : "Pix recebidos por período"
 },
 "nplurals=2; plural=(n > 1);");
