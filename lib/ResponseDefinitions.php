@@ -206,6 +206,39 @@ namespace OCA\LibreFinance;
  *     updatedAt: int,
  * }
  *
+ * @psalm-type LibreFinanceCharge = array{
+ *     id: int,
+ *     connectionId: int,
+ *     invoiceId: int,
+ *     method: string,
+ *     chargeId: string,
+ *     reference: string,
+ *     amountCents: int,
+ *     issuedOn: string,
+ *     dueOn: ?string,
+ *     expiresInSeconds: int,
+ *     counterAccountId: int,
+ *     status: string,
+ *     failureCode: ?string,
+ *     providerRef: ?string,
+ *     pixCopyPaste: ?string,
+ *     boletoLine: ?string,
+ *     barcode: ?string,
+ *     paidCents: ?int,
+ *     paidAt: ?int,
+ *     paymentRef: ?string,
+ *     settlement: string,
+ *     settlementCode: ?string,
+ *     journalId: ?int,
+ *     requestedBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceChargeList = array{
+ *     charges: list<LibreFinanceCharge>,
+ * }
+ *
  * @psalm-type LibreFinancePixRefundList = array{
  *     refunds: list<LibreFinancePixRefund>,
  * }

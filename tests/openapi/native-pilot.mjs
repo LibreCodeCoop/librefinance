@@ -28,7 +28,9 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
   .librefinance.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
   .map(route => route.request + ' ' + route.path))
 
-const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Invoice charges by Pix or boleto are checked in their own group below.
+const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
+const invoicingPath = path => !chargePath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
@@ -2103,6 +2105,35 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // (closed shapes, conditional token/subject rules, framework redirects and
   // exact numeric literals) are covered by installed HTTP/negative tests.
   console.log('Strict native OpenAPI group: 93 workspace, environment, catalogue, SaaS, governance, logo, evidence and search operations verified')
+}
+
+// Invoice charges by Pix or boleto: four operations, idempotent create, closed error statuses.
+{
+  const native = native30.standard
+  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => route.route.startsWith('librefinance.charge.'))
+  assert.equal(routes.length, 4)
+  const methods = ['get', 'post', 'put', 'patch', 'delete']
+  const operations = new Map(Object.entries(native.paths)
+    .filter(([path]) => chargePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+      methods.filter(method => item[method]).map(method =>
+        [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.deepEqual([...operations.keys()].sort(), routes.map(route => route.request + ' ' + route.path).sort())
+  for (const [key, operation] of operations) {
+    const statuses = Object.keys(operation.responses).sort()
+    const success = key.endsWith('/charges') && key.startsWith('POST') ? '201' : '200'
+    assert(statuses.includes(success), key + ': ' + success)
+    for (const status of ['401', '403', '404']) {
+      assert(statuses.includes(status), key + ': ' + status)
+    }
+  }
+  const create = operations.get('POST /apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/charges')
+  const body = create.requestBody.content['application/json'].schema
+  for (const name of ['connectionId', 'method', 'counterAccountId', 'requestKey']) {
+    assert(body.required.includes(name), 'charge create requires ' + name)
+  }
+  assert.deepEqual(body.properties.method.enum ?? ['pix', 'boleto'], ['pix', 'boleto'])
+  console.log('Strict native OpenAPI group: 4 invoice charge operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).

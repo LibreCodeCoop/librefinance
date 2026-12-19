@@ -224,6 +224,36 @@ export function refundPix(spaceId, connectionId, endToEndId, { amountCents, desc
     { amountCents: Number(amountCents), description: String(description), requestKey: String(requestKey) })
 }
 
+/** Bank charges (Pix or boleto) issued for a sales invoice, newest first. */
+export function listInvoiceCharges(spaceId, invoiceId) {
+  return financeApi('librefinance_invoicing', spaceId, '/invoices/' + Number(invoiceId) + '/charges')
+}
+
+/** New idempotency key for one charge attempt (keep it while retrying the same attempt). */
+export function newChargeKey() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  return 'charge-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** Issue a Pix or boleto charge for what is still open on an issued sales invoice. Nothing leaves the account. */
+export function createInvoiceCharge(spaceId, invoiceId, { connectionId, method, dueOn, counterAccountId, requestKey }) {
+  if (!['pix', 'boleto'].includes(method) || (dueOn && !/^\d{4}-\d{2}-\d{2}$/.test(dueOn))) throw new Error(invalidRequestMessage())
+  return financeApi('librefinance_invoicing', spaceId, '/invoices/' + Number(invoiceId) + '/charges', 'POST', {
+    connectionId: Number(connectionId), method, counterAccountId: Number(counterAccountId),
+    requestKey: String(requestKey), ...(dueOn ? { dueOn } : {}),
+  })
+}
+
+/** Ask the bank again about a charge; the invoice is settled when the bank reports it paid. */
+export function refreshInvoiceCharge(spaceId, chargeId) {
+  return financeApi('librefinance_invoicing', spaceId, '/charges/' + Number(chargeId) + '/refresh', 'POST', {})
+}
+
+/** Cancel an open charge at the bank so it can no longer be paid. */
+export function cancelInvoiceCharge(spaceId, chargeId) {
+  return financeApi('librefinance_invoicing', spaceId, '/charges/' + Number(chargeId) + '/cancel', 'POST', {})
+}
+
 /** Ask the bank again for a refund that is still processing. */
 export function refreshPixRefund(spaceId, connectionId, refundId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix-refunds/' + Number(refundId) + '/refresh', 'POST', {})
@@ -810,6 +840,35 @@ export function bankSyncFailureMessage(code) {
   }
 }
 
+export function chargeFailureMessage(code) {
+  switch (code) {
+  case 'charge_unsupported':
+  case 'charge_method_unavailable':
+    return t('librefinance', 'This bank connection cannot issue this kind of charge.')
+  case 'charge_due_date_invalid':
+    return t('librefinance', 'Choose a due date from today on. A boleto always needs one.')
+  case 'charge_payer_invalid':
+    return t('librefinance', 'The customer needs a valid CPF or CNPJ and, for a boleto, a complete billing address.')
+  case 'charge_already_open':
+    return t('librefinance', 'This invoice already has an open charge. Cancel it before issuing another one.')
+  case 'charge_nothing_due':
+    return t('librefinance', 'Nothing is left to receive on this invoice.')
+  case 'charge_rejected':
+    return t('librefinance', 'The bank refused the charge. Nothing was created.')
+  case 'charge_not_confirmed':
+    return t('librefinance', 'The bank has not confirmed this charge yet. Check it again first.')
+  case 'charge_access_rejected':
+    return t('librefinance', 'The bank rejected access to charges for this connection.')
+  case 'charge_rate_limited':
+    return t('librefinance', 'The bank limited requests. Try again in a moment.')
+  case 'charge_provider_unavailable':
+  case 'charge_not_sent':
+    return t('librefinance', 'The bank is temporarily unavailable. Try again later.')
+  default:
+    return ''
+  }
+}
+
 export function pixFailureMessage(code) {
   switch (code) {
   case 'pix_unsupported':
@@ -863,6 +922,10 @@ export function financeError(error) {
   const pixMessage = pixFailureMessage(code)
   if (pixMessage && [404, 422, 429, 503].includes(status)) {
     return pixMessage
+  }
+  const chargeMessage = chargeFailureMessage(code)
+  if (chargeMessage && [409, 422, 429, 503].includes(status)) {
+    return chargeMessage
   }
   const syncMessage = bankSyncFailureMessage(code)
   if (syncMessage && [422, 429, 503].includes(status)) {

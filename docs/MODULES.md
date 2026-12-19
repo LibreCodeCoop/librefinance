@@ -729,3 +729,16 @@ review with it for today (coverage from the first day of the month unless set)
 and runs the usual read-only comparison with the ledger. The note next to it
 shows the received Pix that are not in the statement yet (already in the
 bank's balance) and any amount the bank holds blocked.
+## Charges by Pix or boleto (invoicing + banking)
+
+A bank provider may also implement `ChargeProviderInterface`: an issued sales
+invoice can then be charged by Pix (immediate, or with a due date) or by
+boleto through an active connection. The charge is recorded in `lfb_charges`
+before the provider is called, with ids that stay the same on every retry, so a
+lost answer is checked at the bank before anything is sent again. When the
+bank reports the charge paid (manual check, a webhook hint from the provider
+app, or the 5-minute `ChargeRefreshJob`), the invoice is settled once through
+the regular cash payment workflow in the name of the user who issued the
+charge. When that workflow refuses (taxed invoice, closed period, different
+amount paid), the charge stays paid with settlement `manual` for a person to
+record. Nothing ever leaves the account.
