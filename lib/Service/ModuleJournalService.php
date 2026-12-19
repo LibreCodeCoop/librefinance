@@ -24,10 +24,12 @@ use OCP\IDBConnection;
  * module, its key and the journal's position (ModuleJournalRequest::journalKey). Each journal gets an
  * lf_module_journals row; the module's key and the request hash decide a replay (same journals, nothing
  * written) or idempotency_conflict. Lines may only use active leaf accounts of the book currency that are
- * NOT bank accounts (bank_account_not_allowed): bank balances never change. A line with memberContactId
- * is attributed to that contact in lf_member_equity with the classification `retained_pending`, which the
- * member equity report does not count as capital or reserve and the imported capital positions
- * (lf_member_capital_positions) never read.
+ * NOT bank accounts (bank_account_not_allowed): bank balances never change. A line with memberContactId on
+ * an equity-class account (the member's capital leg, the same rule as imported capital positions) is
+ * attributed to that contact in lf_member_equity with the classification `retained_pending`, so the
+ * member's attributions sum to the retention; memberContactId on any other leg (for example the liability
+ * counter leg) is validated but not attributed. The member equity report does not count retained_pending
+ * as capital or reserve and the imported capital positions (lf_member_capital_positions) never read it.
  */
 final class ModuleJournalService {
     private const TABLE = 'lf_module_journals';
@@ -79,7 +81,7 @@ final class ModuleJournalService {
             foreach ($ids as $id) {
                 $this->accounts->reserve($spaceId, $id);
             }
-            $this->requireAccounts($spaceId, $ids, $currency);
+            $equity = $this->requireAccounts($spaceId, $ids, $currency);
             $this->requireContacts($spaceId, array_keys($members));
             $now = time();
             foreach ($journals as $seq => $journal) {
@@ -96,7 +98,9 @@ final class ModuleJournalService {
                     'reference' => $journal['reference'], 'created_by' => $uid, 'created_at' => $now]);
                 $postings = $this->postingIds($spaceId, $journalId);
                 foreach ($journal['lines'] as $index => $line) {
-                    if ($line['memberContactId'] !== null) {
+                    // Only the member's capital leg (an equity account) is attributed, as for imported capital
+                    // positions: a member on the counter leg would cancel the retention in a per-member sum.
+                    if ($line['memberContactId'] !== null && isset($equity[$line['accountId']])) {
                         $this->attribute($spaceId, $postings[$index], $line['memberContactId'], $journal['date'],
                             $ledgerKey, $uid, $now);
                     }
@@ -223,16 +227,18 @@ final class ModuleJournalService {
      * and never a bank account.
      *
      * @param list<int> $ids
+     * @return array<int,true> the equity-class accounts among them
      */
-    private function requireAccounts(int $spaceId, array $ids, string $currency): void {
+    private function requireAccounts(int $spaceId, array $ids, string $currency): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'active', 'currency', 'kind', 'is_bank')->from('lf_accounts')
+        $q->select('id', 'active', 'currency', 'kind', 'is_bank', 'class')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
         $found = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $a) {
             $found[(int)$a['id']] = $a;
         }
+        $equity = [];
         foreach ($ids as $id) {
             $a = $found[$id] ?? null;
             if ($a === null || !(bool)$a['active']) {
@@ -247,7 +253,11 @@ final class ModuleJournalService {
             if ((string)$a['currency'] !== $currency) {
                 throw new DomainException('account_currency_mismatch');
             }
+            if ((string)$a['class'] === 'equity') {
+                $equity[$id] = true;
+            }
         }
+        return $equity;
     }
 
     /** @param list<int> $ids */
