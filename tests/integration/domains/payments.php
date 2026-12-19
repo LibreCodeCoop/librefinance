@@ -1554,6 +1554,12 @@ $t->check('without invoicing the portal shows no documents', $b, 'GET', $portalD
     static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
 $t->check('without invoicing there is no portal layout', $b, 'GET', '/portal/spaces/'.$id.'/layout', null, 404,
     static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$r = $readerCommand([]);
+$t->record('the reader command names a workspace without invoicing but checks no folder there', $r['code'] === 0
+    && preg_match('/^Workspace '.$id.' "[^\n]*": invoicing disabled, no portal$/m', $r['out']) === 1
+    && !str_contains($r['out'], ': root '.$rootId.':'), $r['out']);
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
 $t->check('turn the invoicing module back on', $a, 'PUT', $base.'/modules/librefinance_invoicing', ['enabled' => true], 200);
 $t->check('reset the owner set', $a, 'DELETE', $profiles.'/owner', null, 200,
     static fn(array $r): bool => $r['profiles'][4]['isDefault'] === true && $r['profiles'][5]['isDefault'] === false);

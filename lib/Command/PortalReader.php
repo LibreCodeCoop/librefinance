@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Command;
 
 use OCA\LibreFinance\Service\FileLayoutService;
+use OCA\LibreFinance\Service\ModuleService;
 use OCA\LibreFinance\Service\PortalService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\Folder;
@@ -24,12 +25,14 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Show, set or clear the portal's technical file reader (app value portal_file_reader) and report, for every open
- * workspace that can have a portal, whether that account can read and create files in each configured root folder.
- * Setting refuses an account that does not exist or is disabled, and changes nothing then.
+ * workspace that can have a portal, whether that account can read and create files in each configured root folder
+ * (a workspace without invoicing has no portal and is only named). Setting refuses an account that does not exist
+ * or is disabled, and changes nothing then.
  */
 final class PortalReader extends Command {
     public function __construct(private IAppConfig $appConfig, private IUserManager $users,
-        private IRootFolder $root, private IDBConnection $db, private FileLayoutService $layouts) {
+        private IRootFolder $root, private IDBConnection $db, private FileLayoutService $layouts,
+        private ModuleService $modules) {
         parent::__construct();
     }
 
@@ -107,7 +110,13 @@ final class PortalReader extends Command {
         }
         foreach ($spaces as $space) {
             $spaceId = (int)$space['id'];
-            $output->writeln('Workspace ' . $spaceId . ' "' . OutputFormatter::escape((string)$space['name']) . '":');
+            $heading = 'Workspace ' . $spaceId . ' "' . OutputFormatter::escape((string)$space['name']) . '":';
+            if (!$this->modules->isEnabledInSpace($spaceId, 'librefinance_invoicing')) {
+                // The portal shows nothing of a workspace without invoicing, whatever the reader can do.
+                $output->writeln($heading . ' invoicing disabled, no portal');
+                continue;
+            }
+            $output->writeln($heading);
             foreach (FileLayoutService::KINDS as $kind) {
                 $rootId = $this->layouts->target($spaceId, $kind)['rootFileId'];
                 $label = $kind;
