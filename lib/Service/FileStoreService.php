@@ -33,12 +33,15 @@ use OCP\Lock\LockedException;
  * - receipt: a posted journal (subject movement / journal:<id>) that has a receipt number;
  * - supplier_document: a purchase document (subject document / invoice:<id> of kind bill).
  * NFS-e files are never uploaded here: the NFS-e module writes them through storeGenerated().
+ * Files a portal account sends (portal_upload) are written by storeForPortal() through the technical identity.
  */
 final class FileStoreService {
     public const KINDS = ['receipt', 'supplier_document'];
     /** Kinds written by extension modules, with the placeholders each may fill. */
     public const GENERATED_VALUES = ['nfse' => ['date', 'nfse_number', 'chave_acesso', 'rps_number', 'cnpj',
         'customer_name', 'customer_tax_id', 'description']];
+    /** File types a portal account may send. */
+    public const PORTAL_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'xml'];
     /** File extensions each generated kind may have. */
     public const GENERATED_EXTENSIONS = ['nfse' => ['xml', 'pdf']];
     private const MAX_COLLISIONS = 100;
@@ -131,13 +134,52 @@ final class FileStoreService {
     }
 
     /**
+     * Store a file a portal account sent for a document of its granted contact, written by the technical identity
+     * ($writerUid, who needs to create files in the root folder) at the portal_upload layout path (root: its own,
+     * else the receipts root) and linked as evidence of that document. The caller has checked the portal grant
+     * and the document; $authorize re-checks them wherever a member link re-checks the workspace role.
+     *
+     * @internal
+     * @param callable():void $authorize
+     * @return array{path:string,evidence:array<string,mixed>}
+     */
+    public function storeForPortal(int $spaceId, int $invoiceId, string $writerUid, string $originalName,
+        string $content, callable $authorize): array {
+        $extension = self::extension($originalName);
+        if (!in_array($extension, self::PORTAL_EXTENSIONS, true)) {
+            throw new DomainException('invalid_file_type');
+        }
+        if ($content === '') {
+            throw new DomainException('file_empty');
+        }
+        if (strlen($content) > EvidenceService::MAX_BYTES) {
+            throw new DomainException('evidence_too_large');
+        }
+        $document = $this->document($spaceId, $invoiceId);
+        if ($document === null) {
+            throw new DomainException('file_subject_not_found');
+        }
+        $values = ['date' => date('Y-m-d'), 'document_number' => (string)$document['number'],
+            'contact' => $document['contact'] ?? null, 'contact_tax_id' => $document['contact_tax_id'] ?? null,
+            'category' => $document['category'] ?? null, 'kind' => 'enviado pelo portal'];
+        $subjectId = 'invoice:' . $invoiceId;
+        return $this->writeAndLink($spaceId, $writerUid, 'portal_upload', 'document', $subjectId, $values, $extension,
+            $content, fn(int $fileId): array => $this->evidence->linkForPortal($spaceId, $fileId, 'document', $subjectId,
+                $writerUid, $authorize));
+    }
+
+    /**
      * @param array<string,?string> $values
+     * @param ?callable(int):array<string,mixed> $link Links the written file; a member link by default.
      * @return array{path:string,evidence:array<string,mixed>}
      */
     private function writeAndLink(int $spaceId, string $uid, string $kind, string $subjectType, string $subjectId,
-        array $values, string $extension, string $content): array {
+        array $values, string $extension, string $content, ?callable $link = null): array {
         $values['space'] = $this->spaceName($spaceId);
         $target = $this->layouts->target($spaceId, $kind);
+        if ($target['rootFileId'] === null && $kind === 'portal_upload') {
+            $target['rootFileId'] = $this->layouts->target($spaceId, 'receipt')['rootFileId'];
+        }
         if ($target['rootFileId'] === null) {
             throw new DomainException('file_root_not_configured');
         }
@@ -170,7 +212,8 @@ final class FileStoreService {
             throw new DomainException('file_write_failed');
         }
         try {
-            $evidence = $this->evidence->link($spaceId, $file->getId(), $subjectType, $subjectId);
+            $evidence = $link === null ? $this->evidence->link($spaceId, $file->getId(), $subjectType, $subjectId)
+                : $link($file->getId());
         } catch (\Throwable $e) {
             try {
                 $file->delete();

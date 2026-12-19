@@ -47,6 +47,7 @@ final class PortalService {
         private EvidenceService $evidence,
         private IAppConfig $appConfig,
         private IRootFolder $root,
+        private FileStoreService $files,
     ) {}
 
     /** @return array{grants:list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}>} */
@@ -189,7 +190,22 @@ final class PortalService {
             } catch (\Throwable) {
                 $name = null;
             }
-            $out[] = ['evidenceId' => (string)$r['evidence_id'], 'name' => $name, 'createdAt' => (int)$r['created_at']];
+            $out[] = ['evidenceId' => (string)$r['evidence_id'], 'name' => $name, 'createdAt' => (int)$r['created_at'],
+                'review' => null];
+        }
+        // Files sent through the portal carry their review state (pending or accepted; a rejected file is revoked).
+        if ($out !== []) {
+            $u = $this->db->getQueryBuilder();
+            $u->select('evidence_id', 'status')->from('lf_portal_uploads')
+                ->where($u->expr()->eq('space_id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($u->expr()->eq('invoice_id', $u->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)));
+            $review = [];
+            foreach ($u->executeQuery()->fetchAllAssociative() as $row) {
+                $review[(string)$row['evidence_id']] = (string)$row['status'];
+            }
+            foreach ($out as $i => $file) {
+                $out[$i]['review'] = $review[$file['evidenceId']] ?? null;
+            }
         }
         return ['downloadable' => $folder !== null, 'files' => $out];
     }
@@ -224,18 +240,135 @@ final class PortalService {
         return ['content' => $result['content'], 'name' => $name ?? $result['name']];
     }
 
+    /**
+     * A file the portal account sends for a document of its granted contact (not a cancelled one), written by
+     * the technical identity at the portal_upload layout path, linked to the document and kept waiting for the
+     * finance team's review.
+     *
+     * @return array{upload:array{id:int,evidenceId:string,status:string,createdAt:int}}
+     */
+    public function upload(int $spaceId, int $contactId, int $documentId, string $originalName, string $content): array {
+        $authorize = fn() => $this->requireDocument($spaceId, $contactId, $documentId, true);
+        $authorize();
+        $writer = $this->reader();
+        if ($writer === null) {
+            throw new DomainException('portal_files_unavailable');
+        }
+        $stored = $this->files->storeForPortal($spaceId, $documentId, $writer, $originalName, $content, $authorize);
+        $evidenceId = (string)$stored['evidence']['evidenceId'];
+        $now = time();
+        $this->db->insertIgnoreConflict('lf_portal_uploads', ['space_id' => $spaceId, 'invoice_id' => $documentId,
+            'evidence_id' => $evidenceId, 'uid' => $this->access->uid(), 'status' => 'pending', 'created_at' => $now]);
+        $row = $this->uploadRow($spaceId, null, $evidenceId);
+        if ($row === null) {
+            throw new DomainException('file_write_failed');
+        }
+        return ['upload' => ['id' => (int)$row['id'], 'evidenceId' => $evidenceId, 'status' => (string)$row['status'],
+            'createdAt' => (int)$row['created_at']]];
+    }
+
+    /**
+     * Files sent through the portal, newest first, for members who read evidence.
+     *
+     * @return array{uploads:list<array{id:int,documentId:int,documentNumber:string,contactId:int,contactName:string,evidenceId:string,uid:string,displayName:string,status:string,createdAt:int,reviewedBy:?string,reviewedAt:?int}>}
+     */
+    public function uploads(int $spaceId, ?string $status): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        if ($status !== null && !in_array($status, ['pending', 'accepted', 'rejected'], true)) {
+            throw new DomainException('invalid_portal_upload_status');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('u.id', 'u.invoice_id', 'u.evidence_id', 'u.uid', 'u.status', 'u.created_at', 'u.reviewed_by',
+            'u.reviewed_at', 'i.number', 'i.contact_id', 'c.name')
+            ->from('lf_portal_uploads', 'u')
+            ->innerJoin('u', 'lfi_invoices', 'i', $q->expr()->andX(
+                $q->expr()->eq('i.id', 'u.invoice_id'), $q->expr()->eq('i.space_id', 'u.space_id')))
+            ->leftJoin('i', 'lf_contacts', 'c', $q->expr()->andX(
+                $q->expr()->eq('c.id', 'i.contact_id'), $q->expr()->eq('c.space_id', 'i.space_id')))
+            ->where($q->expr()->eq('u.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('u.created_at', 'DESC')->addOrderBy('u.id', 'DESC')->setMaxResults(200);
+        if ($status !== null) {
+            $q->andWhere($q->expr()->eq('u.status', $q->createNamedParameter($status)));
+        }
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $out[] = ['id' => (int)$r['id'], 'documentId' => (int)$r['invoice_id'], 'documentNumber' => (string)$r['number'],
+                'contactId' => (int)$r['contact_id'], 'contactName' => (string)($r['name'] ?? ''),
+                'evidenceId' => (string)$r['evidence_id'], 'uid' => (string)$r['uid'],
+                'displayName' => $this->users->getDisplayName((string)$r['uid']) ?? (string)$r['uid'],
+                'status' => (string)$r['status'], 'createdAt' => (int)$r['created_at'],
+                'reviewedBy' => $r['reviewed_by'] === null ? null : (string)$r['reviewed_by'],
+                'reviewedAt' => $r['reviewed_at'] === null ? null : (int)$r['reviewed_at']];
+        }
+        return ['uploads' => $out];
+    }
+
+    /**
+     * Accept or reject a pending file sent through the portal. Rejecting revokes its evidence link (the file stays
+     * in the folder for the record); a decided file cannot be decided again.
+     *
+     * @return array{uploads:list<array<string,mixed>>}
+     */
+    public function review(int $spaceId, int $uploadId, string $decision): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.revoke');
+        $status = match ($decision) {
+            'accept' => 'accepted',
+            'reject' => 'rejected',
+            default => throw new DomainException('invalid_portal_upload_decision'),
+        };
+        $row = $this->uploadRow($spaceId, $uploadId, null);
+        if ($row === null) {
+            throw new DomainException('portal_upload_not_found');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->update('lf_portal_uploads')
+            ->set('status', $q->createNamedParameter($status))
+            ->set('reviewed_by', $q->createNamedParameter($this->access->uid()))
+            ->set('reviewed_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('id', $q->createNamedParameter($uploadId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')));
+        // Only the request that moves it out of pending decides it.
+        if ($q->executeStatement() !== 1) {
+            throw new DomainException('portal_upload_decided');
+        }
+        if ($status === 'rejected') {
+            $this->evidence->revoke($spaceId, (string)$row['evidence_id']);
+        }
+        return $this->uploads($spaceId, null);
+    }
+
+    /** @return ?array<string,mixed> */
+    private function uploadRow(int $spaceId, ?int $uploadId, ?string $evidenceId): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'evidence_id', 'status', 'created_at')->from('lf_portal_uploads')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        if ($uploadId !== null) {
+            $q->andWhere($q->expr()->eq('id', $q->createNamedParameter($uploadId, IQueryBuilder::PARAM_INT)));
+        }
+        if ($evidenceId !== null) {
+            $q->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)));
+        }
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row === false ? null : $row;
+    }
+
     /** A document of the granted contact that the portal shows (issued statuses only). */
-    private function requireDocument(int $spaceId, int $contactId, int $documentId): void {
+    private function requireDocument(int $spaceId, int $contactId, int $documentId, bool $forUpload = false): void {
         $this->requireGrant($spaceId, $contactId);
         $q = $this->db->getQueryBuilder();
-        $q->select('id')->from('lfi_invoices')
+        $q->select('status')->from('lfi_invoices')
             ->where($q->expr()->eq('id', $q->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('status', $q->createNamedParameter(self::VISIBLE_STATUSES,
                 IQueryBuilder::PARAM_STR_ARRAY)));
-        if ($q->executeQuery()->fetchOne() === false) {
+        $status = $q->executeQuery()->fetchOne();
+        if ($status === false) {
             throw new DomainException('portal_document_not_found');
+        }
+        if ($forUpload && $status === 'cancelled') {
+            throw new DomainException('portal_document_closed');
         }
     }
 

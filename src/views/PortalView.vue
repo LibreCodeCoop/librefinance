@@ -35,6 +35,12 @@ const problem = ref('')
 // Files of each document, loaded only when asked for: { [documentId]: { request, loading, error, downloadable, files } }.
 const files = ref({})
 let fileRequest = 0
+const sending = ref(0)
+const sendMessage = ref('')
+const reviewLabels = {
+  pending: t('librefinance', 'Waiting for review'),
+  accepted: t('librefinance', 'Accepted'),
+}
 let sequence = 0
 
 const options = computed(() => props.grants.map(g => ({
@@ -95,6 +101,37 @@ async function toggleFiles(doc) {
   }
 }
 
+// A file sent for a document goes to the finance team for review; the list then shows it.
+async function send(doc, event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  const grant = current.value
+  const token = sequence
+  sending.value = doc.id
+  sendMessage.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    await axios.post(generateUrl(documentBase(grant, doc.id)), form)
+    if (token !== sequence) return
+    sendMessage.value = t('librefinance', 'File sent. The finance team will review it.')
+    const next = { ...files.value }
+    delete next[doc.id]
+    files.value = next
+    await toggleFiles(doc)
+  } catch (e) {
+    if (token !== sequence) return
+    const code = e?.response?.data?.error
+    sendMessage.value = code === 'invalid_file_type'
+      ? t('librefinance', 'Send a PDF, image or XML file.')
+      : code === 'evidence_too_large' ? t('librefinance', 'The file is too large.')
+        : t('librefinance', 'The file could not be sent. Try again later or ask the finance team.')
+  } finally {
+    if (token === sequence) sending.value = 0
+  }
+}
+
 async function load() {
   const grant = current.value
   if (!grant) return
@@ -102,6 +139,7 @@ async function load() {
   loading.value = true
   problem.value = ''
   files.value = {}
+  sendMessage.value = ''
   try {
     const base = '/apps/librefinance/api/portal/spaces/' + Number(grant.spaceId)
     const [layout, docs] = await Promise.allSettled([
@@ -138,6 +176,7 @@ watch(() => props.grants, () => {
       :label="t('librefinance', 'Contact')" />
     <p v-else-if="current" class="lf-portal__contact">{{ current.contactName }}</p>
     <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
+    <NcNoteCard v-if="sendMessage" type="info" role="status">{{ sendMessage }}</NcNoteCard>
     <div v-if="loading" class="lf-loading" role="status">
       <NcLoadingIcon :size="44" />
       <p>{{ t('librefinance', 'Loading financial data…') }}</p>
@@ -181,6 +220,12 @@ watch(() => props.grants, () => {
                     <NcButton variant="tertiary" :aria-expanded="files[doc.id] ? 'true' : 'false'" @click="toggleFiles(doc)">
                       {{ files[doc.id] ? t('librefinance', 'Hide files') : t('librefinance', 'Show files') }}
                     </NcButton>
+                    <label v-if="doc.status !== 'cancelled'" class="lf-portal__send">
+                      <NcLoadingIcon v-if="sending === doc.id" :size="20" />
+                      <span v-else>{{ t('librefinance', 'Send file') }}</span>
+                      <input type="file" class="hidden-visually" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml"
+                        :disabled="sending !== 0" @change="send(doc, $event)">
+                    </label>
                   </td>
                 </tr>
                 <tr v-if="widget.id === 'portalHistory' && files[doc.id]" class="lf-portal__files">
@@ -195,6 +240,7 @@ watch(() => props.grants, () => {
                         </a>
                         <span v-else>{{ file.name || t('librefinance', 'File') }}</span>
                         <span class="lf-muted"> · {{ formatLedgerDate(localDay(new Date(file.createdAt * 1000))) }}</span>
+                        <span v-if="file.review" class="lf-muted"> · {{ reviewLabels[file.review] || file.review }}</span>
                       </li>
                     </ul>
                     <p v-if="!files[doc.id].loading && !files[doc.id].error && files[doc.id].files.length && !files[doc.id].downloadable"
@@ -216,5 +262,6 @@ watch(() => props.grants, () => {
 .lf-portal { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 4); }
 .lf-portal__contact { font-weight: bold; }
 .lf-portal__total { font-size: 1.6em; font-weight: bold; margin: 0; }
+.lf-portal__send { cursor: pointer; text-decoration: underline; margin-inline-start: var(--default-grid-baseline); }
 .lf-portal__files ul { margin: 0; padding-inline-start: 1.2em; list-style: disc; }
 </style>

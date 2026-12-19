@@ -243,6 +243,26 @@ conta no Nextcloud apaga os acessos de portal dela.
 - Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
   removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
 
+### Arquivos enviados pelo portal
+
+- `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo
+  `file`: pdf, png, jpg, jpeg, webp ou xml) — a conta do portal envia um arquivo para um documento visível do
+  contato liberado (não cancelado). A identidade técnica (`portal_file_reader`, que precisa poder criar
+  arquivos na pasta) grava o arquivo no caminho do tipo `portal_upload` (padrão
+  `{year}_Comprovantes de Pagamento/{month} - {month_name}/Portal/{document_number} - {contact?cliente}_{yyyymmdd}`,
+  com a pasta raiz própria ou, sem ela, a dos comprovantes), vincula como evidência do documento e deixa
+  `pending`. 201 `{upload: {id, evidenceId, status, createdAt}}`; 404 `portal_grant_not_found`,
+  `portal_document_not_found`; 409 `portal_document_closed`, `portal_files_unavailable` (sem identidade técnica
+  ou pasta), `file_path_conflict`, `file_write_failed`; 422 `file_required`, `file_empty`, `invalid_file_type`,
+  `evidence_too_large`.
+- A lista de arquivos do documento no portal traz `review` (`pending`, `accepted` ou `null` para arquivos do
+  financeiro). Arquivo rejeitado sai da lista.
+- `GET /api/spaces/{spaceId}/portal-uploads?status=pending|accepted|rejected` (`evidence.read`) — os envios,
+  do mais novo para o mais antigo (até 200), com documento, contato, conta que enviou e conferência.
+- `POST /api/spaces/{spaceId}/portal-uploads/{uploadId}/review` `{decision: accept|reject}`
+  (`evidence.revoke`) — decide uma vez só (409 `portal_upload_decided`); rejeitar revoga o vínculo da
+  evidência e o arquivo fica na pasta. 404 `portal_upload_not_found`; 422 `invalid_portal_upload_decision`.
+
 ### Widgets da página inicial por perfil
 
 Quem configura o espaço (`workspace.configure`) escolhe um conjunto de widgets para cada papel (`viewer`,

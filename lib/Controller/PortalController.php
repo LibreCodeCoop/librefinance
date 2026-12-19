@@ -30,6 +30,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinancePortalDocuments from ResponseDefinitions
  * @psalm-import-type LibreFinanceDashboardLayout from ResponseDefinitions
  * @psalm-import-type LibreFinancePortalFiles from ResponseDefinitions
+ * @psalm-import-type LibreFinancePortalUploaded from ResponseDefinitions
+ * @psalm-import-type LibreFinancePortalUploads from ResponseDefinitions
  */
 final class PortalController extends ApiController {
     public function __construct(string $appName, IRequest $request, private PortalService $portal) {
@@ -209,5 +211,102 @@ final class PortalController extends ApiController {
         $response->addHeader('Cache-Control', 'private, no-store');
         $response->addHeader('X-Content-Type-Options', 'nosniff');
         return $response;
+    }
+
+    /**
+     * Send a file for a document of a contact the caller was granted
+     *
+     * Multipart form with the field `file` (pdf, png, jpg, jpeg, webp or xml). The file is written by the
+     * technical identity at the portal_upload layout path, linked to the document and waits for the finance
+     * team's review.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Granted contact
+     * @param int $documentId Document of that contact
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinancePortalUploaded, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Saved, linked and waiting for review
+     * 401: Authentication required
+     * 404: No grant of the caller for this contact, or no such document of the contact
+     * 409: Cancelled document, file reader or folder not configured or not writable, no free file name, or the storage is busy
+     * 422: Missing, empty, too large file, or a file type that is not accepted
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files')]
+    public function upload(int $spaceId, int $contactId, int $documentId): JSONResponse {
+        try {
+            $upload = $this->request->getUploadedFile('file');
+            if (!is_array($upload) || is_array($upload['tmp_name'] ?? null)
+                || (int)($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
+                || !is_string($upload['tmp_name'] ?? null) || !is_uploaded_file($upload['tmp_name'])) {
+                $tooLarge = is_array($upload) && in_array((int)($upload['error'] ?? 0), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
+                throw new DomainException($tooLarge ? 'evidence_too_large' : 'file_required');
+            }
+            $content = file_get_contents($upload['tmp_name']);
+            if ($content === false) {
+                throw new DomainException('file_required');
+            }
+            return new JSONResponse($this->portal->upload($spaceId, $contactId, $documentId,
+                (string)($upload['name'] ?? ''), $content), Http::STATUS_CREATED);
+        } catch (DomainException $e) {
+            $code = $e->getMessage();
+            $status = match ($code) {
+                'authentication_required' => Http::STATUS_UNAUTHORIZED,
+                'portal_grant_not_found', 'portal_document_not_found', 'file_subject_not_found' => Http::STATUS_NOT_FOUND,
+                'portal_document_closed', 'portal_files_unavailable', 'file_root_not_configured', 'file_root_unavailable',
+                'file_path_conflict', 'file_write_failed' => Http::STATUS_CONFLICT,
+                default => Http::STATUS_UNPROCESSABLE_ENTITY,
+            };
+            // Folder problems are the finance team's to fix: the portal account learns only that sending failed.
+            if (in_array($code, ['file_root_not_configured', 'file_root_unavailable'], true)) {
+                $code = 'portal_files_unavailable';
+            }
+            return new JSONResponse(['error' => $code], $status);
+        }
+    }
+
+    /**
+     * List the files sent through the portal
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string|null $status pending, accepted or rejected; all when omitted
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalUploads, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Newest first, at most 200
+     * 401: Authentication required
+     * 403: Capability evidence.read denied
+     * 404: Workspace not found
+     * 422: Invalid status
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/portal-uploads')]
+    public function uploads(int $spaceId, ?string $status = null): JSONResponse {
+        return $this->respond(fn() => $this->portal->uploads($spaceId, $status));
+    }
+
+    /**
+     * Accept or reject a file sent through the portal
+     *
+     * Rejecting revokes the file's link to the document; the file stays in the folder.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $uploadId Sent file
+     * @param string $decision accept or reject
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalUploads, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Decided; the updated list
+     * 401: Authentication required
+     * 403: Capability evidence.revoke denied
+     * 404: Workspace or sent file not found
+     * 409: Already decided
+     * 422: Invalid decision
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/portal-uploads/{uploadId}/review')]
+    public function review(int $spaceId, int $uploadId, string $decision = ''): JSONResponse {
+        return $this->respond(fn() => $this->portal->review($spaceId, $uploadId, $decision));
     }
 }

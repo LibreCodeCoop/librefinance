@@ -64,8 +64,43 @@ final class EvidenceService {
         string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null,
         ?string $expectedRevision = null, ?string $approvedWorkspace = null,
         ?string $sourceOrigin = null): array {
-        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
-        $uid = $this->access->uid();
+        $authorize = fn(): string => $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        return $this->linkAs($spaceId, $fileId, $subjectType, $subjectId, $kind, $derivativeId, $expectedRevision,
+            $approvedWorkspace, $sourceOrigin, $this->access->uid(), $authorize);
+    }
+
+    /**
+     * Link a file a portal account just sent for a document of its granted contact. The file is read through the
+     * technical identity that wrote it (the portal account has no access to the folder); $authorize re-checks
+     * the portal grant wherever a member link re-checks the workspace role. Only PortalService calls this.
+     *
+     * @internal
+     * @param callable():void $authorize
+     * @return array<string,mixed>
+     */
+    public function linkForPortal(int $spaceId, int $fileId, string $subjectType, string $subjectId,
+        string $readerUid, callable $authorize): array {
+        $previous = $this->portalReader;
+        $this->portalReader = $readerUid;
+        try {
+            return $this->linkAs($spaceId, $fileId, $subjectType, $subjectId, EvidenceReference::ORIGINAL, null, null,
+                null, null, $readerUid, static function () use ($authorize): string {
+                    $authorize();
+                    return 'portal';
+                });
+        } finally {
+            $this->portalReader = $previous;
+        }
+    }
+
+    /**
+     * @param callable():string $authorize Re-checks the caller's right to link; returns the role it holds.
+     * @return array<string,mixed>
+     */
+    private function linkAs(int $spaceId, int $fileId, string $subjectType, string $subjectId, string $kind,
+        ?string $derivativeId, ?string $expectedRevision, ?string $approvedWorkspace, ?string $sourceOrigin,
+        string $uid, callable $authorize): array {
+        $authorize();
         // The source origin is an internal argument (never an HTTP item field) and only applies
         // to a confirmed original; it is bound or checked under the workspace lock below.
         if ($sourceOrigin !== null
@@ -144,7 +179,7 @@ final class EvidenceService {
             throw new DomainException('file_not_found');
         }
         // The workspace grant is re-checked after the storage work and before anything commits.
-        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $authorize();
         // Row and audit record commit together: a failed audit leaves no active
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
@@ -162,11 +197,11 @@ final class EvidenceService {
                 $wl->executeStatement();
             }
             // The grant must hold when the reference (original or derivative) becomes durable.
-            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            $authorize();
             if ($derivativeId === null && $expectedRevision !== null) {
                 // The lock may have been waited for: re-check the grant before anything is written,
                 // and the role the batch was approved under (a changed role refuses this item).
-                $roleLocked = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                $roleLocked = $authorize();
                 if ($approvedWorkspace !== null
                     && !hash_equals($this->workspaceRevision($spaceId, $roleLocked), $approvedWorkspace)) {
                     throw new DomainException('evidence_stale_workspace');
@@ -198,7 +233,7 @@ final class EvidenceService {
                     ->andWhere($lock->expr()->eq('state', $lock->createNamedParameter('active')));
                 $lock->executeStatement();
                 // The lock may have been waited for: re-check the grant before anything is written.
-                $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                $authorize();
                 // Native access to the original is re-checked under the lock with the cheap
                 // metadata-only lookup (no stream read while the row lock is held).
                 $parentRow = $this->find($spaceId, $derivativeId);
@@ -277,7 +312,7 @@ final class EvidenceService {
                     'kind' => $reference->kind,
                     'derivative_id' => $reference->derivativeId,
                     'state' => 'active',
-                    'created_by' => $uid,
+                    'created_by' => $this->access->uid(),
                     'created_at' => $now,
                 ];
                 if ($sourceOrigin !== null) {
@@ -318,7 +353,7 @@ final class EvidenceService {
         // removed during that read still discloses nothing.
         $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
         try {
-            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            $authorize();
         } catch (\Throwable) {
             $disclosable = false;
         }

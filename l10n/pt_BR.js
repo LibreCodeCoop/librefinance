@@ -2509,6 +2509,19 @@ OC.L10N.register(
     "The files could not be loaded." : "Não foi possível carregar os arquivos.",
     "No files for this document." : "Nenhum arquivo neste documento.",
     "File" : "Arquivo",
-    "Downloads are not available yet. Ask the finance team." : "Os downloads ainda não estão disponíveis. Fale com o financeiro."
+    "Downloads are not available yet. Ask the finance team." : "Os downloads ainda não estão disponíveis. Fale com o financeiro.",
+    "Waiting for review" : "Aguardando conferência",
+    "File sent. The finance team will review it." : "Arquivo enviado. O financeiro vai conferir.",
+    "Send a PDF, image or XML file." : "Envie um arquivo PDF, imagem ou XML.",
+    "The file could not be sent. Try again later or ask the finance team." : "Não foi possível enviar o arquivo. Tente mais tarde ou fale com o financeiro.",
+    "Send file" : "Enviar arquivo",
+    "File accepted." : "Arquivo aceito.",
+    "File rejected." : "Arquivo rejeitado.",
+    "Files sent through the portal" : "Arquivos enviados pelo portal",
+    "Files cooperative members and clients sent for their documents. Accept to keep them on the document; reject to remove them from it (the file stays in the folder)." : "Arquivos que cooperados e clientes enviaram para os seus documentos. Aceite para manter no documento; rejeite para tirar do documento (o arquivo fica na pasta).",
+    "Sent by" : "Enviado por",
+    "Reject" : "Rejeitar",
+    "No file waiting for review." : "Nenhum arquivo aguardando conferência.",
+    "Sent through the portal (waiting for review)" : "Enviados pelo portal (aguardando conferência)"
 },
 "nplurals=2; plural=(n > 1);");
