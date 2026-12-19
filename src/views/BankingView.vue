@@ -26,6 +26,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
+import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
@@ -698,6 +699,7 @@ const connectionStatusLabel=status=>({
 const showConnections=computed(()=>automaticProviders.value.length>0 || connections.value.length>0)
 // Connection changes need bank.manage (manager or owner); reading stays open to operators.
 const canManageConnections=computed(()=>Boolean(w.manager.value))
+const pixConnection=ref(null)
 const canCreateConnection=computed(()=>canManageConnections.value && !connectionBusy.value
   && connectionProvider.value!=='' && Number(connectionAccount.value)>0 && providerAccountValid.value)
 let connectionGeneration=0
@@ -1326,7 +1328,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}
               <div class="lf-muted" :data-provider-account="connection.id">{{ connection.providerAccountBound
                 ? t('librefinance', 'Authorized provider account: {mask}', {mask:connection.providerAccountMask})
-                : t('librefinance', 'No provider account binding') }}</div></td>
+                : t('librefinance', 'No provider account binding') }}</div>
+              <NcButton v-if="connection.status==='active'" variant="tertiary" :data-pix-open="connection.id"
+                @click="pixConnection=connection">{{ t('librefinance', 'Pix received') }}</NcButton></td>
             <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span>
               <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div>
               <div v-if="syncHasMore[connection.id]" class="lf-muted" :data-sync-more="connection.id">{{ t('librefinance', 'More history remains to be synchronized.') }}</div></td>
@@ -1476,6 +1480,10 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
         </div>
       </form>
     </NcDialog>
+    <PixReceivedDialog :open="Boolean(pixConnection)" :space-id="Number(activeId)"
+      :connection-id="pixConnection ? pixConnection.id : 0"
+      :account-name="pixConnection ? bankName(pixConnection.bankAccountId) : ''"
+      :can-refund="canManageConnections" @close="pixConnection=null" />
     <BankMatchReleaseDialog :open="Boolean(releaseRow)" :space-id="Number(activeId)"
       :transaction-id="Number(releaseRow?.id ?? 0)"
       :expected-journal-id="Number(releaseRow?.matched_journal_id ?? 0)" :description="releaseRow?.description ?? ''"

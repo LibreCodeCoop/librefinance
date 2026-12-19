@@ -190,6 +190,30 @@ export function runBankSync(spaceId, connectionId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/sync', 'POST', {})
 }
 
+/** Pix received by the connection's account between two Brasília dates (live bank read, at most 7 days). */
+export function listReceivedPix(spaceId, connectionId, from, to) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error(invalidRequestMessage())
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix?from=' + from + '&to=' + to)
+}
+
+/** New idempotency key for one Pix refund attempt (keep it while retrying the same attempt). */
+export function newPixRefundKey() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  return 'pixrefund-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** Refund (devolução) part or all of a received Pix. Moves money; the server checks bank.manage and the remaining amount. */
+export function refundPix(spaceId, connectionId, endToEndId, { amountCents, description, requestKey }) {
+  if (!/^[ED][0-9]{20}[A-Za-z0-9]{11}$/.test(endToEndId)) throw new Error(invalidRequestMessage())
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix/' + endToEndId + '/refunds', 'POST',
+    { amountCents: Number(amountCents), description: String(description), requestKey: String(requestKey) })
+}
+
+/** Ask the bank again for a refund that is still processing. */
+export function refreshPixRefund(spaceId, connectionId, refundId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix-refunds/' + Number(refundId) + '/refresh', 'POST', {})
+}
+
 /**
  * Commercial cancellation of an issued, unpaid invoice or bill and its linked
  * obligation. The server validates the revision and reason; nothing is posted,
@@ -771,6 +795,31 @@ export function bankSyncFailureMessage(code) {
   }
 }
 
+export function pixFailureMessage(code) {
+  switch (code) {
+  case 'pix_unsupported':
+    return t('librefinance', 'This bank connection does not support Pix.')
+  case 'pix_window_invalid':
+    return t('librefinance', 'Choose up to 7 days, ending today at the latest.')
+  case 'pix_refund_amount_exceeded':
+    return t('librefinance', 'The amount is more than what can still be refunded for this Pix.')
+  case 'pix_refund_amount_invalid':
+    return t('librefinance', 'Enter an amount greater than zero.')
+  case 'pix_refund_description_invalid':
+    return t('librefinance', 'Enter a reason of up to 140 characters.')
+  case 'pix_not_found':
+    return t('librefinance', 'The bank did not find this Pix.')
+  case 'pix_access_rejected':
+    return t('librefinance', 'The bank rejected access to Pix for this connection.')
+  case 'pix_rate_limited':
+    return t('librefinance', 'The bank limited requests. Nothing was refunded; try again later.')
+  case 'pix_provider_unavailable':
+    return t('librefinance', 'The bank is temporarily unavailable. Try again later.')
+  default:
+    return ''
+  }
+}
+
 /**
  * Map a failed request to a localized, safe message. Response bodies, raw
  * server strings and identifiers are never echoed: only the HTTP status and a
@@ -795,6 +844,10 @@ export function financeError(error) {
     return code
   }
   // Closed provider-facing synchronization codes: stable messages, never the body.
+  const pixMessage = pixFailureMessage(code)
+  if (pixMessage && [404, 422, 429, 503].includes(status)) {
+    return pixMessage
+  }
   const syncMessage = bankSyncFailureMessage(code)
   if (syncMessage && [422, 429, 503].includes(status)) {
     return syncMessage

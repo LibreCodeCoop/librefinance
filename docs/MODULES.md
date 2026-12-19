@@ -619,3 +619,13 @@ Assumption: these rules describe current `AccessService` semantics and must be
 requalified against the final integrated governance contract before publication.
 The Playwright check uses a mocked module list for presentation states; real
 discovery and authorization are covered by the integration suite.
+
+## Pix received and refunds (banking)
+
+A bank provider may also implement `PixProviderInterface` (standard Pix API):
+the Banking screen then shows, per active connection, the Pix received in a
+window of up to 7 days, read live from the bank, and a manager (`bank.manage`)
+can refund part or all of one. Refunds move money: each request is recorded in
+`lfb_pix_refunds` before the provider is called, carries an idempotency key and
+a bank-side refund id, and never exceeds what is still refundable. An unknown
+outcome stays `processing` until it is checked again with the bank.
