@@ -151,6 +151,23 @@ $records = [
         $position('mc3', 'm2', '100', '200'),
         $position('mc4', 'm1', '100', '0', 'AKA-RECEITAS'),
     ],
+    // Custom fields: a journal value names its source cash transaction (posted, unposted, unknown).
+    'custom_field_definitions' => [
+        $record('custom_field_definitions', 'cfd-month', ['key' => 'transaction_of_month',
+            'label' => 'Synthetic month', 'field_type' => 'text', 'entity_kind' => 'journal', 'required' => false]),
+        $record('custom_field_definitions', 'cfd-code', ['key' => 'member_code', 'label' => 'Synthetic code',
+            'field_type' => 'text', 'entity_kind' => 'contact', 'required' => false]),
+    ],
+    'custom_field_values' => [
+        $record('custom_field_values', 'cfv-mv1', ['entity_kind' => 'journal', 'entity_id' => 'mv1',
+            'definition_key' => 'transaction_of_month', 'value' => '2026-03']),
+        $record('custom_field_values', 'cfv-mv5', ['entity_kind' => 'journal', 'entity_id' => 'mv5',
+            'definition_key' => 'transaction_of_month', 'value' => '2026-03']),
+        $record('custom_field_values', 'cfv-ghost', ['entity_kind' => 'journal', 'entity_id' => 'mv-ghost',
+            'definition_key' => 'transaction_of_month', 'value' => '2026-02']),
+        $record('custom_field_values', 'cfv-m1', ['entity_kind' => 'contact', 'entity_id' => 'm1',
+            'definition_key' => 'member_code', 'value' => 'SYN-1']),
+    ],
 ];
 $id = null;
 try {
@@ -215,6 +232,34 @@ try {
         } while ($after !== null);
         return $sum;
     };
+    // Custom-field pages: every page reviewed, planned and applied; withheld values keep their reason.
+    $customPages = static function (string $resource) use ($apply, $space, &$id): array {
+        $out = ['mapped' => 0, 'withheld' => [], 'applied' => 0];
+        $after = 0;
+        do {
+            $review = $apply->review($space, $id, $resource, $after);
+            $out['mapped'] += $review['mapped'];
+            foreach ($review['diagnostics'] as $d) {
+                if ($d['code'] === 'capture_mapping_conflict') $out['withheld'][$d['recordId']] = $d['detail'];
+            }
+            if ($review['mapped'] > 0) {
+                $plan = $apply->plan($space, $id, $resource, $after, $review['mappingHash']);
+                $apply->apply($space, $id, $resource, $after, $review['mappingHash'], $plan['plan']['planHash'], true);
+                ++$out['applied'];
+            }
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+        ksort($out['withheld']);
+        return $out;
+    };
+    $early = $apply->review($space, $id, 'custom_field_values', 0);
+    $earlyWithheld = [];
+    foreach ($early['diagnostics'] as $d) {
+        if ($d['code'] === 'capture_mapping_conflict') $earlyWithheld[] = $d['recordId'];
+    }
+    sort($earlyWithheld);
+    $t->record('before the cash effects a journal value is withheld, never guessed onto another entity',
+        $early['mapped'] === 1 && $earlyWithheld === ['cfv-ghost', 'cfv-mv1', 'cfv-mv5'], json_encode($early['diagnostics']));
     $m1 = $effects('movements');
     $t1 = $effects('transfer_legs');
     $ledger = $m1['result']['ledger'] ?? [];
@@ -258,6 +303,25 @@ try {
         && ($t2['result']['ledger']['replayed'] ?? 0) >= 1 && ($t2['result']['ledger']['posted'] ?? null) === 0
         && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $before
         && $balance($bankA) === 665 && $balance($bankZ) === 60, json_encode([$m2['result']['ledger'] ?? null]));
+    $customValue = static fn(string $kind, int $entity): mixed => $scalar('SELECT v.value_json FROM *PREFIX*lf_custom_values v'
+        . ' JOIN *PREFIX*lf_custom_fields f ON f.id = v.field_id AND f.space_id = v.space_id'
+        . ' WHERE v.space_id = ? AND v.entity_kind = ? AND v.entity_id = ?', [$space, $kind, $entity]);
+    $journalOf = static fn(string $mv): int => (int)$scalar('SELECT matched_journal_id FROM *PREFIX*lfb_transactions'
+        . ' WHERE space_id = ? AND id = ?', [$space, $target('transaction', $mv)]);
+    $cfd = $customPages('custom_field_definitions');
+    $cfv = $customPages('custom_field_values');
+    $valueCount = (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_custom_values WHERE space_id = ?', [$space]);
+    $t->record('staged custom fields carry the journal of a posted cash transaction and the contact value',
+        $cfd === ['mapped' => 2, 'withheld' => [], 'applied' => 1]
+        && $cfv === ['mapped' => 2, 'withheld' => ['cfv-ghost' => 'custom_field_entity_not_imported',
+            'cfv-mv5' => 'custom_field_entity_not_imported'], 'applied' => 1]
+        && $journalOf('mv1') > 0 && $customValue('journal', $journalOf('mv1')) === '"2026-03"'
+        && $customValue('contact', $target('contact', 'm1')) === '"SYN-1"' && $valueCount === 2,
+        json_encode([$cfd, $cfv, $valueCount]));
+    $cfv2 = $customPages('custom_field_values');
+    $t->record('an exact re-apply of the custom-field values changes nothing',
+        $cfv2 === $cfv && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_custom_values WHERE space_id = ?', [$space]) === 2
+        && $customValue('journal', $journalOf('mv1')) === '"2026-03"', json_encode($cfv2));
     // Statement closings: imported as read-only history (nothing posted), listed with the ledger balance.
     $closings = static function () use ($apply, $space, &$id): array {
         $sum = ['created' => 0, 'replayed' => 0, 'unresolved' => []];
