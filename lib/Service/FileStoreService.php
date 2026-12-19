@@ -32,10 +32,13 @@ use OCP\Lock\LockedException;
  * Records:
  * - receipt: a posted journal (subject movement / journal:<id>) that has a receipt number;
  * - supplier_document: a purchase document (subject document / invoice:<id> of kind bill).
- * NFS-e files are written by the NFS-e integration, not uploaded here.
+ * NFS-e files are never uploaded here: the NFS-e module writes them through storeGenerated().
  */
 final class FileStoreService {
     public const KINDS = ['receipt', 'supplier_document'];
+    /** Kinds written by extension modules, with the placeholders each may fill. */
+    public const GENERATED_VALUES = ['nfse' => ['date', 'nfse_number', 'chave_acesso', 'rps_number', 'cnpj',
+        'customer_name', 'customer_tax_id', 'description']];
     private const MAX_COLLISIONS = 100;
 
     public function __construct(
@@ -73,13 +76,63 @@ final class FileStoreService {
         if ($description !== null && trim($description) !== '') {
             $values['description'] = $description;
         }
+        return $this->writeAndLink($spaceId, $uid, $kind, $subjectType, $subjectId, $values,
+            self::extension($originalName), $content);
+    }
+
+    /**
+     * Store a file an extension module generated (today: the NFS-e XML and printable PDF) where the kind's
+     * layout says, written as the person whose action produced it, and link it as evidence of the module's
+     * own record. The module passes the placeholder values; only the kind's own placeholders are accepted.
+     *
+     * @param array<string,?string> $values
+     * @return array{path:string,evidence:array<string,mixed>}
+     */
+    public function storeGenerated(int $spaceId, string $kind, string $subjectType, string $subjectId,
+        array $values, string $extension, string $content): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        $allowed = self::GENERATED_VALUES[$kind] ?? null;
+        if ($allowed === null) {
+            throw new DomainException('invalid_file_kind');
+        }
+        if (preg_match('/^[a-z0-9]{1,10}$/D', $extension) !== 1) {
+            throw new DomainException('invalid_file_values');
+        }
+        if ($content === '') {
+            throw new DomainException('file_empty');
+        }
+        if (strlen($content) > EvidenceService::MAX_BYTES) {
+            throw new DomainException('evidence_too_large');
+        }
+        $clean = ['kind' => $kind];
+        foreach ($values as $key => $value) {
+            if (!in_array($key, $allowed, true)) {
+                throw new DomainException('invalid_file_values');
+            }
+            if ($value === null) {
+                continue;
+            }
+            if (!is_string($value) || mb_strlen($value) > 255 || preg_match('/[\p{Cc}]/u', $value) === 1) {
+                throw new DomainException('invalid_file_values');
+            }
+            $clean[$key] = $value;
+        }
+        return $this->writeAndLink($spaceId, $uid, $kind, $subjectType, $subjectId, $clean, $extension, $content);
+    }
+
+    /**
+     * @param array<string,?string> $values
+     * @return array{path:string,evidence:array<string,mixed>}
+     */
+    private function writeAndLink(int $spaceId, string $uid, string $kind, string $subjectType, string $subjectId,
+        array $values, string $extension, string $content): array {
         $values['space'] = $this->spaceName($spaceId);
         $target = $this->layouts->target($spaceId, $kind);
         if ($target['rootFileId'] === null) {
             throw new DomainException('file_root_not_configured');
         }
         $segments = PathTemplate::render($target['template'], $values);
-        $extension = self::extension($originalName);
 
         try {
             $node = $this->root->getUserFolder($uid)->getFirstNodeById($target['rootFileId']);

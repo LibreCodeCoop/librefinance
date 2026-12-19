@@ -1154,4 +1154,51 @@ $r = $upload($a, 'supplier_document', $receiptSubject, 'nota.xml', '<nota/>');
 $t->record('a supplier document needs a document subject', $r['code'] === 422
     && ($r['body']['error'] ?? null) === 'invalid_file_subject', 'HTTP '.$r['code'], $r['body']);
 
+// Files an extension module generates (NFS-e XML and PDF): written at the nfse layout path as the signed-in
+// person and linked to the module's own record (subject type = module id), never to a core record.
+$fileSession = \OC::$server->get(\OCP\IUserSession::class);
+$fileSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+try {
+    $financeApi = \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class);
+    $tryStore = static function (array $values, string $ext = 'xml', string $content = '<nfse/>', string $kind = 'nfse')
+        use ($financeApi, $id, $app): array {
+        try {
+            return ['ok' => $financeApi->storeModuleFile($id, $app, $kind, 'draft:1', $values, $ext, $content)];
+        } catch (\Throwable $e) {
+            return ['error' => $e->getMessage()];
+        }
+    };
+    $nfseValues = ['date' => '2025-04-10', 'nfse_number' => '2025000042', 'customer_name' => 'Cliente Sintetico',
+        'cnpj' => '00000000000000'];
+    $r = $tryStore($nfseValues);
+    $t->record('a generated NFS-e file needs a configured root folder',
+        ($r['error'] ?? null) === 'file_root_not_configured', 'file_root_not_configured', $r);
+    $t->check('configure the NFS-e root folder', $a, 'PUT', $layouts.'/nfse',
+        ['template' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/NFSe/{nfse_number}', 'rootFileId' => $rootId], 200);
+    $nfsePath = '/'.$folderName.'/2025_Comprovantes de Pagamento/04 - Abril/NFSe/2025000042';
+    $r = $tryStore($nfseValues);
+    $t->record('the NFS-e XML is saved at its layout path and linked to the module record',
+        ($r['ok']['path'] ?? null) === $nfsePath.'.xml'
+        && ($r['ok']['evidence']['subjectType'] ?? null) === $app && ($r['ok']['evidence']['subjectId'] ?? null) === 'draft:1'
+        && $homeA->get(ltrim($nfsePath.'.xml', '/'))->getContent() === '<nfse/>', 'saved', $r);
+    $r = $tryStore($nfseValues, 'pdf', '%PDF-synthetic');
+    $t->record('the printable PDF is saved beside the XML', ($r['ok']['path'] ?? null) === $nfsePath.'.pdf', 'saved', $r);
+    $filesBefore = $countFiles();
+    foreach ([[['password' => 'x'] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [$nfseValues, 'x/y', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [['customer_name' => "two\nlines"] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [$nfseValues, 'xml', '', 'nfse', 'file_empty'],
+        [$nfseValues, 'xml', '<nfse/>', 'receipt', 'invalid_file_kind'],
+        [['nfse_number' => '1'], 'xml', '<nfse/>', 'nfse', 'file_date_required']] as [$values, $ext, $content, $kind, $code]) {
+        $r = $tryStore($values, $ext, $content, $kind);
+        $t->record('a generated file is refused: '.$code, ($r['error'] ?? null) === $code, $code, $r);
+    }
+    $fileSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($b));
+    $r = $tryStore($nfseValues);
+    $t->record('another user cannot store a module file in this workspace and nothing is written',
+        isset($r['error']) && $countFiles() === $filesBefore, 'refused', $r);
+} finally {
+    $fileSession->setUser(null);
+}
+
 $t->finish();
