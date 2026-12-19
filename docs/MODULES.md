@@ -800,3 +800,17 @@ payment with that key; only then is another send with the same key safe.
 `tests/php/Unit/Domain/Banking/Providers/FakeOutboundPaymentProvider.php` is a
 deterministic in-memory implementation for tests, including the
 "reached the bank, then timed out" case.
+
+## Charges by Pix or boleto (invoicing + banking)
+
+A bank provider may also implement `ChargeProviderInterface`: an issued sales
+invoice can then be charged by Pix (immediate, or with a due date) or by
+boleto through an active connection. The charge is recorded in `lfb_charges`
+before the provider is called, with ids that stay the same on every retry, so a
+lost answer is checked at the bank before anything is sent again. When the
+bank reports the charge paid (manual check, a webhook hint from the provider
+app, or the 5-minute `ChargeRefreshJob`), the invoice is settled once through
+the regular cash payment workflow in the name of the user who issued the
+charge. When that workflow refuses (taxed invoice, closed period, different
+amount paid), the charge stays paid with settlement `manual` for a person to
+record. Nothing ever leaves the account.
