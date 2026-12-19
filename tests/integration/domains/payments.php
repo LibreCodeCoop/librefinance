@@ -1443,6 +1443,9 @@ $noWrite->setEnabled(false);
 $r = $readerCommand(['uid' => $noWriteUid]);
 $t->record('the reader command refuses a disabled account', $r['code'] === 1
     && str_contains($r['out'], 'disabled'), $r['out']);
+$r = $readerCommand([]);
+$t->record('the reader command fails for a configured but disabled account', $r['code'] === 1
+    && str_contains($r['out'], 'Portal file reader: '.$noWriteUid) && str_contains($r['out'], 'disabled'), $r['out']);
 $t->record('remove the read-only share', $t->unshare($a, (int)($noWriteShare['id'] ?? 0)) === 200, 'OCS');
 $noWrite->delete();
 $r = $readerCommand(['--clear' => true]);
@@ -1470,6 +1473,17 @@ $portalAppConfig->setValueString('librefinance', 'portal_file_reader', $shareRea
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
 $t->record('a reader that sees the file through a share serves it', $r['code'] === 200 && $r['body'] === $portalBytes,
     'HTTP '.$r['code']);
+// A disabled reader is no reader: the portal behaves as if none were configured.
+$shareReader->setEnabled(false);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('a disabled reader downloads nothing', $r['code'] === 409
+    && (json_decode($r['body'], true)['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code']);
+$t->check('a disabled reader lists no file names', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => ($r['downloadable'] ?? null) === false && isset($r['files'][0])
+        && array_key_exists('name', $r['files'][0]) && $r['files'][0]['name'] === null);
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'synthetic refused receipt '.$tag);
+$t->record('a disabled reader sends nothing', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
 $portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
 $t->record('remove the service account share', $t->unshare($a, (int)($readerShare['id'] ?? 0)) === 200, 'OCS');
 $shareReader->delete();

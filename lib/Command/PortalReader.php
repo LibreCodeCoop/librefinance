@@ -27,7 +27,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  * Show, set or clear the portal's technical file reader (app value portal_file_reader) and report, for every open
  * workspace that can have a portal, whether that account can read and create files in each configured root folder
  * (a workspace without invoicing has no portal and is only named). Setting refuses an account that does not exist
- * or is disabled, and changes nothing then.
+ * or is disabled, and changes nothing then; showing fails when the configured account is missing or disabled.
  */
 final class PortalReader extends Command {
     public function __construct(private IAppConfig $appConfig, private IUserManager $users,
@@ -82,7 +82,10 @@ final class PortalReader extends Command {
                 return self::FAILURE;
             }
             if (!$user->isEnabled()) {
-                $output->writeln('<comment>The configured account is disabled.</comment>');
+                // The portal treats a disabled reader as no reader at all; the access report still helps.
+                $output->writeln('<error>The configured account is disabled: the portal offers no files.</error>');
+                $this->report($uid, $output);
+                return self::FAILURE;
             }
         }
         $this->report($uid, $output);

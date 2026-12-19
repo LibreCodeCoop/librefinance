@@ -455,10 +455,15 @@ final class PortalService {
         }
     }
 
-    /** The configured technical identity, when it names an existing account. */
+    /** The configured technical identity, when it names an existing, enabled account. */
     private function reader(): ?string {
         $uid = trim($this->appConfig->getValueString('librefinance', self::FILE_READER_KEY, ''));
-        return $uid !== '' && $this->users->userExists($uid) ? $uid : null;
+        if ($uid === '') {
+            return null;
+        }
+        // A disabled account is no reader: the portal behaves as if none were configured.
+        $user = $this->users->get($uid);
+        return $user !== null && $user->isEnabled() ? $user->getUID() : null;
     }
 
     /** Minor-unit digits of a currency; null when unknown, so the client never guesses. */
