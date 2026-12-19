@@ -30,6 +30,8 @@ final class PortalService {
      *  any status added later stay hidden. */
     private const VISIBLE_STATUSES = ['issued', 'partially_paid', 'paid', 'cancelled'];
     private const INVOICING = 'librefinance_invoicing';
+    /** Files a document may have waiting for review at once. */
+    private const MAX_PENDING = 20;
     /**
      * App value naming the technical identity that reads document files for the portal: a Nextcloud account
      * with read access to the files folder (for example a service account in the finance Team folder). Set
@@ -254,13 +256,28 @@ final class PortalService {
         if ($writer === null) {
             throw new DomainException('portal_files_unavailable');
         }
+        // A document waits for at most MAX_PENDING files: the folder and the review queue stay bounded.
+        $c = $this->db->getQueryBuilder();
+        $c->select($c->func()->count('*'))->from('lf_portal_uploads')
+            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('invoice_id', $c->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('status', $c->createNamedParameter('pending')));
+        if ((int)$c->executeQuery()->fetchOne() >= self::MAX_PENDING) {
+            throw new DomainException('portal_upload_limit');
+        }
         $stored = $this->files->storeForPortal($spaceId, $documentId, $writer, $originalName, $content, $authorize);
         $evidenceId = (string)$stored['evidence']['evidenceId'];
-        $now = time();
-        $this->db->insertIgnoreConflict('lf_portal_uploads', ['space_id' => $spaceId, 'invoice_id' => $documentId,
-            'evidence_id' => $evidenceId, 'uid' => $this->access->uid(), 'status' => 'pending', 'created_at' => $now]);
-        $row = $this->uploadRow($spaceId, null, $evidenceId);
+        $row = null;
+        try {
+            $this->db->insertIgnoreConflict('lf_portal_uploads', ['space_id' => $spaceId, 'invoice_id' => $documentId,
+                'evidence_id' => $evidenceId, 'uid' => $this->access->uid(), 'status' => 'pending', 'created_at' => time()]);
+            $row = $this->uploadRow($spaceId, null, $evidenceId);
+        } catch (\Throwable) {
+            $row = null;
+        }
         if ($row === null) {
+            // Never leave a linked file outside the review queue: withdraw the link and the file.
+            $this->evidence->withdrawForPortal($spaceId, $evidenceId, $writer);
             throw new DomainException('file_write_failed');
         }
         return ['upload' => ['id' => (int)$row['id'], 'evidenceId' => $evidenceId, 'status' => (string)$row['status'],
@@ -320,6 +337,29 @@ final class PortalService {
         if ($row === null) {
             throw new DomainException('portal_upload_not_found');
         }
+        // The decision and the revocation commit together: a failed revocation leaves the file pending.
+        $this->db->beginTransaction();
+        try {
+            $this->decide($spaceId, $uploadId, $status, (string)$row['evidence_id']);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $this->uploads($spaceId, null);
+    }
+
+    private function decide(int $spaceId, int $uploadId, string $status, string $evidenceId): void {
+        if ($status === 'accepted') {
+            // A file whose link a member already revoked cannot be accepted.
+            $e = $this->db->getQueryBuilder();
+            $e->select('state')->from('lf_evidence')
+                ->where($e->expr()->eq('space_id', $e->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($e->expr()->eq('evidence_id', $e->createNamedParameter($evidenceId)));
+            if ($e->executeQuery()->fetchOne() !== 'active') {
+                throw new DomainException('portal_upload_withdrawn');
+            }
+        }
         $q = $this->db->getQueryBuilder();
         $q->update('lf_portal_uploads')
             ->set('status', $q->createNamedParameter($status))
@@ -333,9 +373,8 @@ final class PortalService {
             throw new DomainException('portal_upload_decided');
         }
         if ($status === 'rejected') {
-            $this->evidence->revoke($spaceId, (string)$row['evidence_id']);
+            $this->evidence->revoke($spaceId, $evidenceId);
         }
-        return $this->uploads($spaceId, null);
     }
 
     /** @return ?array<string,mixed> */

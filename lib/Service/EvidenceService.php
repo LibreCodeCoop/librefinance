@@ -94,6 +94,29 @@ final class EvidenceService {
     }
 
     /**
+     * Undo a portal link whose review row could not be written: the link is revoked (audited) and the file the
+     * technical identity just wrote is deleted. Best effort, never throws. Only PortalService calls this.
+     *
+     * @internal
+     */
+    public function withdrawForPortal(int $spaceId, string $evidenceId, string $writerUid): void {
+        try {
+            $row = $this->require($spaceId, $evidenceId);
+            $q = $this->db->getQueryBuilder();
+            $q->update('lf_evidence')->set('state', $q->createNamedParameter('revoked'))
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+                ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')));
+            if ($q->executeStatement() === 1) {
+                $this->audit($spaceId, $row, 'evidence.revoked');
+            }
+            $this->root->getUserFolder($writerUid)->getFirstNodeById((int)$row['file_id'])?->delete();
+        } catch (\Throwable) {
+            // Nothing more can be undone here.
+        }
+    }
+
+    /**
      * @param callable():string $authorize Re-checks the caller's right to link; returns the role it holds.
      * @return array<string,mixed>
      */

@@ -2522,6 +2522,7 @@ OC.L10N.register(
     "Sent by" : "Enviado por",
     "Reject" : "Rejeitar",
     "No file waiting for review." : "Nenhum arquivo aguardando conferência.",
-    "Sent through the portal (waiting for review)" : "Enviados pelo portal (aguardando conferência)"
+    "Sent through the portal (waiting for review)" : "Enviados pelo portal (aguardando conferência)",
+    "This document already has many files waiting for review." : "Este documento já tem muitos arquivos aguardando conferência."
 },
 "nplurals=2; plural=(n > 1);");

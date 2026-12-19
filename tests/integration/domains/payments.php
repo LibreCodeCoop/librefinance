@@ -1321,6 +1321,9 @@ $t->record('the portal account sends a file for its document', $sent['code'] ===
     && ($sent['body']['upload']['status'] ?? null) === 'pending', 'HTTP '.$sent['code'], $sent['body']);
 $sentId = (int)($sent['body']['upload']['id'] ?? 0);
 $sentEvidence = (string)($sent['body']['upload']['evidenceId'] ?? '');
+$cb = $dbc->getQueryBuilder();
+$cb->select('created_by')->from('lf_evidence')->where($cb->expr()->eq('evidence_id', $cb->createNamedParameter($sentEvidence)));
+$t->record('the sent file is linked in the name of the portal account', $cb->executeQuery()->fetchOne() === $b, 'created_by');
 $t->check('the sent file is listed as waiting for review, next to the receipts', $b, 'GET', $docFiles, null, 200,
     static function (array $r) use ($sentEvidence): bool {
         foreach ($r['files'] ?? [] as $f) {

@@ -126,6 +126,7 @@ async function send(doc, event) {
     sendMessage.value = code === 'invalid_file_type'
       ? t('librefinance', 'Send a PDF, image or XML file.')
       : code === 'evidence_too_large' ? t('librefinance', 'The file is too large.')
+        : code === 'portal_upload_limit' ? t('librefinance', 'This document already has many files waiting for review.')
         : t('librefinance', 'The file could not be sent. Try again later or ask the finance team.')
   } finally {
     if (token === sequence) sending.value = 0
@@ -140,6 +141,7 @@ async function load() {
   problem.value = ''
   files.value = {}
   sendMessage.value = ''
+  sending.value = 0
   try {
     const base = '/apps/librefinance/api/portal/spaces/' + Number(grant.spaceId)
     const [layout, docs] = await Promise.allSettled([

@@ -262,6 +262,11 @@ conta no Nextcloud apaga os acessos de portal dela.
 - `POST /api/spaces/{spaceId}/portal-uploads/{uploadId}/review` `{decision: accept|reject}`
   (`evidence.revoke`) — decide uma vez só (409 `portal_upload_decided`); rejeitar revoga o vínculo da
   evidência e o arquivo fica na pasta. 404 `portal_upload_not_found`; 422 `invalid_portal_upload_decision`.
+  Aceitar um arquivo cujo vínculo um membro já revogou responde 409 `portal_upload_withdrawn`.
+- Limites: até 20 arquivos aguardando conferência por documento (409 `portal_upload_limit`) e 30 envios por hora
+  por conta. A data do caminho é o dia de quem envia (fuso da conta). Enquanto aguarda conferência, o arquivo já
+  é evidência original ativa do documento (criada em nome da conta do portal); a fila de conferência é a lista
+  acima. Falhas internas do envio respondem 409 `file_write_failed`, sem detalhes.
 
 ### Widgets da página inicial por perfil
 

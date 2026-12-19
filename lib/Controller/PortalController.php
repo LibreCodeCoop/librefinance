@@ -14,6 +14,8 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use DomainException;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCP\AppFramework\Http\Attribute\UserRateLimit;
+use Psr\Log\LoggerInterface;
 use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
@@ -34,7 +36,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinancePortalUploads from ResponseDefinitions
  */
 final class PortalController extends ApiController {
-    public function __construct(string $appName, IRequest $request, private PortalService $portal) {
+    public function __construct(string $appName, IRequest $request, private PortalService $portal,
+        private LoggerInterface $logger) {
         parent::__construct($appName, $request);
     }
 
@@ -228,11 +231,12 @@ final class PortalController extends ApiController {
      * 201: Saved, linked and waiting for review
      * 401: Authentication required
      * 404: No grant of the caller for this contact, or no such document of the contact
-     * 409: Cancelled document, file reader or folder not configured or not writable, no free file name, or the storage is busy
+     * 409: Cancelled document, too many files waiting for review, file reader or folder not configured or not writable, no free file name, or the storage is busy
      * 422: Missing, empty, too large file, or a file type that is not accepted
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
+    #[UserRateLimit(limit: 30, period: 3600)]
     #[FrontpageRoute(verb: 'POST', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files')]
     public function upload(int $spaceId, int $contactId, int $documentId): JSONResponse {
         try {
@@ -251,18 +255,28 @@ final class PortalController extends ApiController {
                 (string)($upload['name'] ?? ''), $content), Http::STATUS_CREATED);
         } catch (DomainException $e) {
             $code = $e->getMessage();
+            // Only the codes a portal account can act on leave as they are; anything else is a failed write.
+            if (!in_array($code, ['authentication_required', 'portal_grant_not_found', 'portal_document_not_found',
+                'portal_document_closed', 'portal_upload_limit', 'portal_files_unavailable', 'file_root_not_configured',
+                'file_root_unavailable', 'file_path_conflict', 'file_required', 'file_empty', 'invalid_file_type',
+                'evidence_too_large'], true)) {
+                $this->logger->warning('Portal upload failed: ' . $code, ['app' => 'librefinance']);
+                $code = 'file_write_failed';
+            }
             $status = match ($code) {
                 'authentication_required' => Http::STATUS_UNAUTHORIZED,
-                'portal_grant_not_found', 'portal_document_not_found', 'file_subject_not_found' => Http::STATUS_NOT_FOUND,
-                'portal_document_closed', 'portal_files_unavailable', 'file_root_not_configured', 'file_root_unavailable',
-                'file_path_conflict', 'file_write_failed' => Http::STATUS_CONFLICT,
-                default => Http::STATUS_UNPROCESSABLE_ENTITY,
+                'portal_grant_not_found', 'portal_document_not_found' => Http::STATUS_NOT_FOUND,
+                'file_required', 'file_empty', 'invalid_file_type', 'evidence_too_large' => Http::STATUS_UNPROCESSABLE_ENTITY,
+                default => Http::STATUS_CONFLICT,
             };
             // Folder problems are the finance team's to fix: the portal account learns only that sending failed.
             if (in_array($code, ['file_root_not_configured', 'file_root_unavailable'], true)) {
                 $code = 'portal_files_unavailable';
             }
             return new JSONResponse(['error' => $code], $status);
+        } catch (\Throwable $e) {
+            $this->logger->error('Portal upload failed', ['app' => 'librefinance', 'exception' => $e]);
+            return new JSONResponse(['error' => 'file_write_failed'], Http::STATUS_CONFLICT);
         }
     }
 
