@@ -2354,6 +2354,39 @@ class FinanceApi {
         return ['categories' => $categories, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
+    /** Tax rules returned per taxRules() page. */
+    public const TAX_RULES_PAGE = 200;
+
+    /**
+     * Read-only tax rules of ONE space, every dated revision included (past, current and future), by
+     * afterId keyset (TAX_RULES_PAGE per page, id ascending). rateBps is basis points (2000 = 20%);
+     * validFrom/validThrough are Y-m-d, validThrough null when open-ended. Authorized by invoice.read.
+     *
+     * @return array{rules:list<array{id:int,code:string,label:string,kind:string,rateBps:int,
+     *     inclusive:bool,validFrom:string,validThrough:?string}>,nextAfterId:?int}
+     */
+    public function taxRules(int $spaceId, string $moduleId, int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'invoice.read');
+        if ($afterId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'code', 'label', 'kind', 'rate_bps', 'inclusive', 'valid_from', 'valid_through')
+            ->from('lfi_tax_rules')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC')
+            ->setMaxResults(self::TAX_RULES_PAGE + 1);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > self::TAX_RULES_PAGE;
+        $rows = array_slice($rows, 0, self::TAX_RULES_PAGE);
+        $rules = array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'code' => (string)$r['code'],
+            'label' => (string)$r['label'], 'kind' => (string)$r['kind'], 'rateBps' => (int)$r['rate_bps'],
+            'inclusive' => (bool)$r['inclusive'], 'validFrom' => (string)$r['valid_from'],
+            'validThrough' => $r['valid_through'] === null ? null : (string)$r['valid_through']], $rows);
+        return ['rules' => $rules, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
     /**
      * Read-only contacts of ONE space by id (at most DOCUMENTS_MAX_IDS); unknown or foreign ids are
      * silently absent. Contacts are a list ordered by id, like the other module readers. Authorized by
