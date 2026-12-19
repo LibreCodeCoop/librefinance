@@ -2379,6 +2379,15 @@ final class NeutralBundleImportService {
     }
 
     /**
+     * A journal kind is accepted only on a staged page: there the destination plan resolves the
+     * historical journal of the source cash transaction. A direct bundle keeps rejecting it per
+     * record (custom_field_entity_unsupported), as before journal fields existed.
+     */
+    private static function customEntityAccepted(string $kind, bool $staged): bool {
+        return array_key_exists($kind, self::CUSTOM_ENTITIES) && ($staged || $kind !== 'journal');
+    }
+
+    /**
      * Custom-field definitions and typed values. Each unsupported type, unsupported or unmapped
      * entity, unmapped definition, required-field interaction, definition-limit overrun and
      * ambiguous key is a distinct diagnostic and withholds only that record. Values stay exact
@@ -2416,7 +2425,7 @@ final class NeutralBundleImportService {
             $options = $o['options'] ?? [];
             $key = (string)($o['key'] ?? '');
             self::leftovers($record, $resource, $d);
-            if (!array_key_exists($kind, self::CUSTOM_ENTITIES)) {
+            if (!self::customEntityAccepted($kind, $staged)) {
                 $d('custom_field_entity_unsupported', 'entity_kind', $kind);
                 continue;
             }
@@ -2481,7 +2490,7 @@ final class NeutralBundleImportService {
             $o = self::observed($record);
             self::leftovers($record, $resource, $d);
             $kind = (string)($o['entity_kind'] ?? '');
-            if (!array_key_exists($kind, self::CUSTOM_ENTITIES)) {
+            if (!self::customEntityAccepted($kind, $staged)) {
                 $d('custom_field_entity_unsupported', 'entity_kind', $kind);
                 continue;
             }
@@ -2491,7 +2500,7 @@ final class NeutralBundleImportService {
                 continue;
             }
             $entityId = (string)($o['entity_id'] ?? '');
-            if (!$staged && self::CUSTOM_ENTITIES[$kind] !== null && !isset($entities[$kind][$entityId])) {
+            if (!$staged && !isset($entities[$kind][$entityId])) {
                 $d('custom_field_entity_unmapped', 'entity_id', $entityId);
                 continue;
             }

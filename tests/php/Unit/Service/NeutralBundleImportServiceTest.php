@@ -2115,18 +2115,21 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['verified' => 6, 'mapped' => 1, 'withheld' => 5], $mapped['records']['custom_field_values']);
     }
 
-    public function testJournalCustomFieldsLeaveTheirEntityToThePlan(): void {
-        // A journal value names a source cash transaction: its journal is posted by the effects,
-        // so the mapping never requires it in the bundle and the plan resolves it.
+    public function testDirectBundleRejectsJournalCustomFieldsPerRecord(): void {
+        // A journal value names a source cash transaction whose journal only the staged plan can
+        // resolve. A direct bundle rejects the journal kind per record; the rest still maps.
         [$manifest, $chunks] = self::bundle(['co-a' => [
-            'custom_field_definitions' => [self::cfDefinition('d-month', 'transaction_of_month', 'text', 'journal')],
+            'contacts' => [self::contact('c-1')],
+            'custom_field_definitions' => [self::cfDefinition('d-month', 'transaction_of_month', 'text', 'journal'),
+                self::cfDefinition('d-code', 'supplier_code', 'text')],
             'custom_field_values' => [self::cfValue('v-month', 'tx-1', 'transaction_of_month', '2026-03', 'journal'),
-                self::cfValue('v-blank', 'tx-2', 'transaction_of_month', ' 2026-03', 'journal')],
+                self::cfValue('v-code', 'c-1', 'supplier_code', 'SUP-1')],
         ]]);
         $mapped = $this->build($manifest, $chunks, 'co-a');
-        self::assertSame(['d-month'], self::sourceIds($mapped, 'customFieldDefinitions'));
-        self::assertSame(['v-month'], self::sourceIds($mapped, 'customFieldValues'));
-        self::assertSame([], self::codes($mapped, 'custom_field_entity_unmapped'));
+        self::assertSame(['d-code'], self::sourceIds($mapped, 'customFieldDefinitions'));
+        self::assertSame(['v-code'], self::sourceIds($mapped, 'customFieldValues'));
+        self::assertSame(['custom_field_definitions/d-month/entity_kind', 'custom_field_values/v-month/entity_kind'],
+            self::codes($mapped, 'custom_field_entity_unsupported'));
     }
 
     public function testStagedCustomFieldPagesMapDefinitionsAndValuesWithoutTheirEntities(): void {
