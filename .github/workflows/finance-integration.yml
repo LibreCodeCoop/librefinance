@@ -119,16 +119,25 @@ jobs:
           ref: cbb574334318f44fa73922195f06ae5b1f8a40a7
           path: .ci-modules/librefinance_sicoob
           persist-credentials: false
+      - name: Checkout pinned cooperative production module
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LibreCodeCoop/librefinance-cooperative-production
+          ref: 4bd7c86a44546268584a601eab2328a811204d85
+          path: .ci-modules/librefinance_coop_production
+          persist-credentials: false
       - name: Set up PHP 8.5 for pinned Nextcloud
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
         with:
           php-version: '8.5'
-          extensions: soap
+          extensions: soap, bcmath
           coverage: none
       - name: Install Behat API test dependencies
         run: composer install --working-dir=tests/behat --no-interaction --prefer-dist --no-progress
       - name: Install pinned fiscal runtime dependencies
         run: composer install --working-dir=.ci-modules/librefinance_nfse --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
+      - name: Install pinned cooperative production runtime dependencies
+        run: composer install --working-dir=.ci-modules/librefinance_coop_production --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
       - name: Build isolated PHP runtime with SOAP
         # Registry pulls can be throttled; retry only the image build, never tests.
         run: |
@@ -155,6 +164,7 @@ jobs:
           LF_NEXTCLOUD_IMAGE: librefinance-ci-runtime:local
           LF_AKAUNTING_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_akaunting
           LF_SICOOB_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_sicoob
+          LF_COOP_PRODUCTION_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_coop_production
           LF_TEST_DATABASE: ${{ matrix.database }}
           LF_INTEGRATION_SHARD: ${{ matrix.shard }}
           LF_RUN_PLAYWRIGHT: '0'
