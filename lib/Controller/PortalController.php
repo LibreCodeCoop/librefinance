@@ -24,6 +24,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinancePortalGrants from ResponseDefinitions
  * @psalm-import-type LibreFinancePortalAccessList from ResponseDefinitions
  * @psalm-import-type LibreFinancePortalDocuments from ResponseDefinitions
+ * @psalm-import-type LibreFinanceDashboardLayout from ResponseDefinitions
  */
 final class PortalController extends ApiController {
     public function __construct(string $appName, IRequest $request, private PortalService $portal) {
@@ -129,5 +130,23 @@ final class PortalController extends ApiController {
     #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents')]
     public function documents(int $spaceId, int $contactId): JSONResponse {
         return $this->respond(fn() => $this->portal->documents($spaceId, $contactId));
+    }
+
+    /**
+     * Read the portal widget set of a workspace where the caller has portal access
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceDashboardLayout, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Portal widgets in display order
+     * 401: Authentication required
+     * 404: No portal access of the caller in this workspace
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/layout')]
+    public function layout(int $spaceId): JSONResponse {
+        return $this->respond(fn() => $this->portal->layout($spaceId));
     }
 }

@@ -46,6 +46,21 @@
       "route": "librefinance.dashboardlayout.reset"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dashboard-profiles",
+      "request": "GET",
+      "route": "librefinance.dashboardlayout.profiles"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dashboard-profiles/{profile}",
+      "request": "PUT",
+      "route": "librefinance.dashboardlayout.saveprofile"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dashboard-profiles/{profile}",
+      "request": "DELETE",
+      "route": "librefinance.dashboardlayout.resetprofile"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/groups",
       "request": "GET",
       "route": "librefinance.space.groups"
@@ -1004,6 +1019,11 @@
       "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents",
       "request": "GET",
       "route": "librefinance.portal.documents"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/layout",
+      "request": "GET",
+      "route": "librefinance.portal.layout"
     },
     {
       "path": "/apps/librefinance/api/spaces/archived",

@@ -51,6 +51,9 @@ import TaxRulesView from './views/TaxRulesView.vue'
 import ExchangeRatesView from './views/ExchangeRatesView.vue'
 import NfseView from './views/NfseView.vue'
 import ImportView from './views/ImportView.vue'
+import PortalView from './views/PortalView.vue'
+import axios from '@nextcloud/axios'
+import { generateUrl } from '@nextcloud/router'
 
 /**
  * ONE application shell. Back-end modules expose authorized REST capabilities,
@@ -113,6 +116,7 @@ const screens = {
   fields: SettingsView,
   paymentMethods: SettingsView,
   fileSettings: SettingsView,
+  portalSettings: SettingsView,
   modules: SettingsView,
   data: ImportView,
 }
@@ -140,6 +144,7 @@ const icons = {
   fields: mdiShapeOutline,
   paymentMethods: mdiBankOutline,
   fileSettings: mdiFileUploadOutline,
+  portalSettings: mdiFileUploadOutline,
   modules: mdiCogOutline,
   data: mdiFileUploadOutline,
   import: mdiFileUploadOutline,
@@ -284,7 +289,7 @@ const activeLocation = computed(() => {
 
 const initialQuery = new URLSearchParams(window.location.search)
 let pendingInitialView = canonicalView(initialQuery.get('view'), initialQuery.get('section'))
-const settingPanels = ['access', 'fields', 'paymentMethods', 'fileSettings', 'modules']
+const settingPanels = ['access', 'fields', 'paymentMethods', 'fileSettings', 'portalSettings', 'modules']
 function expandParent(view) {
   const id = parentOfView(availableNav.value, view)
   if (id !== null) setGroupOpen(id, true)
@@ -397,6 +402,15 @@ watch([modulesLoadedFor, activeId], () => {
   }
 })
 onMounted(() => window.addEventListener('popstate', onHistoryChange))
+// Portal access (a contact's documents) is not a workspace membership: it is read on its own.
+const portalGrants = ref([])
+onMounted(async () => {
+  try {
+    portalGrants.value = (await axios.get(generateUrl('/apps/librefinance/api/portal'))).data.grants || []
+  } catch {
+    portalGrants.value = []
+  }
+})
 onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
 </script>
 
@@ -546,6 +560,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
         <NcEmptyContent v-else-if="!space && contextOptions.length > 1"
           :name="t('librefinance', 'Select a financial environment')"
           :description="t('librefinance', 'Choose an authorized environment before opening its financial workspaces.')" />
+        <PortalView v-else-if="!space && portalGrants.length" :grants="portalGrants" />
         <NcEmptyContent v-else-if="!space" :name="t('librefinance', 'Start organizing your finances')"
           :description="t('librefinance', 'Activate an authorized SaaS environment, create a personal workspace, or restore an archived workspace. Group administration does not grant financial access.')">
           <template #action>

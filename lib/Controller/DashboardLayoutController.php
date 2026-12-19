@@ -16,6 +16,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceDashboardLayout from ResponseDefinitions
  * @psalm-import-type LibreFinanceDashboardWidget from ResponseDefinitions
+ * @psalm-import-type LibreFinanceDashboardProfiles from ResponseDefinitions
  */
 final class DashboardLayoutController extends ApiController {
     public function __construct(string $appName, IRequest $request,
@@ -58,12 +59,12 @@ final class DashboardLayoutController extends ApiController {
         return $this->respond(fn() => $this->layout->save($spaceId, $widgets));
     }
     /**
-     * Reset the caller's dashboard layout of a workspace to the defaults
+     * Reset the caller's dashboard layout of a workspace to the set of their role, else the defaults
      *
      * @param int $spaceId Workspace identifier
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceDashboardLayout, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Default layout restored
+     * 200: Layout of the caller's role (or the defaults) restored
      * 401: Authentication required
      * 403: Capability dashboard.configure denied
      * 404: Workspace not found
@@ -74,5 +75,67 @@ final class DashboardLayoutController extends ApiController {
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/dashboard-layout')]
     public function reset(int $spaceId): JSONResponse {
         return $this->respond(fn() => $this->layout->reset($spaceId));
+    }
+    /**
+     * List the widget set of every profile of a workspace
+     *
+     * One set per workspace role (viewer, auditor, operator, manager, owner) and one for portal accounts
+     * (portal). A member's home uses their own saved layout, else the set of their role, else the defaults.
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceDashboardProfiles, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Every profile, with its saved set or the defaults
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/dashboard-profiles')]
+    public function profiles(int $spaceId): JSONResponse {
+        return $this->respond(fn() => $this->layout->profiles($spaceId));
+    }
+    /**
+     * Save the widget set of one profile
+     *
+     * A set only arranges what the profile may already read; it grants nothing.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $profile viewer, auditor, operator, manager, owner or portal
+     * @param list<LibreFinanceDashboardWidget> $widgets Every widget of the profile's registry once (members: summary, cashflow, bankAccounts, recentActivity, quickActions; portal: portalSummary, portalOpen, portalHistory), width 1 or 2, at least one visible
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceDashboardProfiles, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Saved; every profile is returned
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace not found
+     * 422: Invalid profile or widget set
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/dashboard-profiles/{profile}')]
+    public function saveProfile(int $spaceId, string $profile, array $widgets): JSONResponse {
+        return $this->respond(fn() => $this->layout->saveProfile($spaceId, $profile, $widgets));
+    }
+    /**
+     * Reset the widget set of one profile to the defaults
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $profile viewer, auditor, operator, manager, owner or portal
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceDashboardProfiles, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Reset; every profile is returned
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace not found
+     * 422: Invalid profile
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/dashboard-profiles/{profile}')]
+    public function resetProfile(int $spaceId, string $profile): JSONResponse {
+        return $this->respond(fn() => $this->layout->resetProfile($spaceId, $profile));
     }
 }

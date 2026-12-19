@@ -2413,6 +2413,16 @@ namespace OCA\LibreFinance;
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }
  *
+ * @psalm-type LibreFinanceDashboardProfile = array{
+ *     profile: string,
+ *     widgets: list<LibreFinanceDashboardWidget>,
+ *     isDefault: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceDashboardProfiles = array{
+ *     profiles: list<LibreFinanceDashboardProfile>,
+ * }
+ *
  * @psalm-type LibreFinanceModule = array{
  *     id: string,
  *     name: string,
@@ -3526,6 +3536,7 @@ namespace OCA\LibreFinance;
  *     totalMinor: int,
  *     paidMinor: int,
  *     remainingMinor: int,
+ *     currencyPrecision: ?int,
  * }
  *
  * @psalm-type LibreFinancePortalDocuments = array{

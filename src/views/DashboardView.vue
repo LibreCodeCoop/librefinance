@@ -21,6 +21,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { journalDebitTotal, ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
+import { memberWidgetLabels } from '../portalWidgets.js'
 
 const store = inject('lfWorkspace')
 const navigate = inject('lfNavigate')
@@ -176,11 +177,7 @@ const defaultWidgets = [
   { id: 'recentActivity', width: 1, visible: true },
   { id: 'quickActions', width: 1, visible: true },
 ]
-const widgetLabels = {
-  summary: t('librefinance', 'Financial summary'), cashflow: t('librefinance', 'Cash movement'),
-  bankAccounts: t('librefinance', 'Financial accounts'), recentActivity: t('librefinance', 'Recent activity'),
-  quickActions: t('librefinance', 'Quick access'),
-}
+const widgetLabels = memberWidgetLabels()
 const widgets = ref(defaultWidgets.map(item => ({ ...item })))
 const editingWidgets = ref(false)
 const savingWidgets = ref(false)

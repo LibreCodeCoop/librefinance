@@ -217,11 +217,31 @@ conta no Nextcloud apaga os acessos de portal dela.
 - `GET /portal/spaces/1/contacts/7/documents`: documentos emitidos do contato (`issued`, `partially_paid`,
   `paid`, `cancelled`), mais recentes primeiro; rascunhos, rascunhos removidos e histórico arquivado nunca aparecem: `{"documents":[{"id":10,"kind":"invoice","number":"...","status":"issued",
   "currency":"BRL","issueOn":"2026-11-21","dueOn":"2026-12-21","totalMinor":10000,"paidMinor":0,
-  "remainingMinor":10000}]}`. Sem acesso da conta a esse contato: 404 `portal_grant_not_found`, a mesma
+  "remainingMinor":10000,"currencyPrecision":2}]}` (`currencyPrecision` são as casas decimais da moeda,
+  `null` se desconhecida). Sem acesso da conta a esse contato: 404 `portal_grant_not_found`, a mesma
   resposta de um contato que não existe.
 
-Arquivos dos documentos no portal (leitura e envio de comprovantes) e os widgets por perfil vêm nas próximas
-etapas.
+- `GET /portal/spaces/1/layout`: os widgets do portal desse espaço (`{"widgets":[{"id":"portalSummary",
+  "width":2,"visible":true}, ...]}`), para quem tem acesso de portal nele; sem acesso: 404 `portal_grant_not_found`.
+
+### Widgets da página inicial por perfil
+
+Quem configura o espaço (`workspace.configure`) escolhe um conjunto de widgets para cada papel (`viewer`,
+`auditor`, `operator`, `manager`, `owner`) e um para o portal (`portal`). A página inicial de um membro usa, nesta
+ordem: o layout que ele mesmo salvou, o conjunto do papel dele, o padrão. Um conjunto só organiza o que o perfil
+já pode ler; nunca dá acesso a nada. Widgets de membros: `summary`, `cashflow`, `bankAccounts`, `recentActivity`,
+`quickActions`; do portal: `portalSummary` (saldo em aberto), `portalOpen` (documentos em aberto),
+`portalHistory` (todos os documentos). Cada conjunto traz todos os widgets do seu perfil uma vez, largura 1 ou 2,
+pelo menos um visível.
+
+- `GET /spaces/1/dashboard-profiles`: `{"profiles":[{"profile":"viewer","widgets":[...],"isDefault":true}, ...]}`.
+- `PUT /spaces/1/dashboard-profiles/{profile}` com `widgets`; perfil desconhecido: 422 `invalid_dashboard_profile`;
+  conjunto inválido: 422 `invalid_dashboard_layout`.
+- `DELETE /spaces/1/dashboard-profiles/{profile}`: volta ao padrão.
+- `DELETE /spaces/1/dashboard-layout` (layout próprio) agora volta ao conjunto do papel, ou ao padrão.
+
+Na interface: Configurações > "Portal e widgets da página inicial". Quem só tem acesso de portal vê o portal ao
+abrir o app. Arquivos dos documentos no portal vêm na próxima etapa.
 
 ## Contatos de clientes e fornecedores
 
