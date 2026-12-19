@@ -17,6 +17,29 @@ contrato de pagamentos (`OutboundPaymentProviderInterface`, ver
 [MODULES.md](MODULES.md#outbound-payments-contract-banking-providers)). Sem
 isso o LibreFinance recusa o lote (`payments_unsupported`).
 
+## Na tela
+
+Menu **Finanças > Pagamentos** (aparece quando o módulo bancário está ativo):
+
+- **Novo lote de pagamento**: escolha a conexão, a descrição, a data e a hora
+  (horário de Brasília). **Adicionar contas a pagar em aberto** lista as contas
+  a pagar e faturas de fornecedor em aberto, com busca e "Selecionar todas";
+  as escolhidas entram com o valor em aberto (pode ser reduzido). Para cada
+  favorecido, escolha a forma de pagamento (chave Pix ou dados bancários). Se o
+  contato tem CPF/CNPJ, ele já vem como CPF/CNPJ do favorecido e como chave Pix
+  sugerida; o banco confirma se a chave existe. Contas a pagar exigem a conta
+  de despesa usada na baixa.
+- Em **Movimentações**, o botão **Pagar em lote** abre essa mesma tela já na
+  escolha das contas a pagar.
+- No detalhe do lote: **Enviar para aprovação**, **Editar** (volta para
+  rascunho e exige nova aprovação), **Aprovar pagamentos** (pede a confirmação
+  do total e da data), **Verificar situação com o banco** e **Cancelar lote**.
+  A situação de cada pagamento, a falha informada pelo banco e se a baixa foi
+  registrada aparecem por item.
+- **Regras de aprovação** (só o dono): regra do espaço inteiro ou de uma
+  conexão, número de aprovadores, valor a partir do qual exige dois, se quem
+  preparou pode aprovar e os membros que aprovam sozinhos.
+
 ## Fluxo
 
 ```
