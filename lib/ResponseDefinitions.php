@@ -235,6 +235,17 @@ namespace OCA\LibreFinance;
  *     to: string,
  * }
  *
+ * @psalm-type LibreFinanceBankLiveBalance = array{
+ *     bankAccountId: int,
+ *     currency: string,
+ *     balanceMinor: int,
+ *     blockedMinor: ?int,
+ *     limitMinor: ?int,
+ *     asOf: int,
+ *     date: string,
+ *     pixNotInStatementMinor: int,
+ * }
+ *
  * @psalm-type LibreFinanceLivePix = array{
  *     id: int,
  *     endToEndId: string,

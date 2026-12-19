@@ -719,3 +719,13 @@ line (same or next day) no other Pix claims. Lines mentioning Pix are preferred.
 Anything ambiguous stays provisional and, after 3 days, is flagged overdue. The
 Banking screen shows the provisional Pix and their total per connection, and
 the statement list shows who paid next to a linked line.
+
+### Current bank balance
+
+A provider may also implement `BalanceProviderInterface`: the statement balance
+review then offers "Compare with the bank balance now", which reads the
+account's balance live from the bank (read-only, never posted), fills the
+review with it for today (coverage from the first day of the month unless set)
+and runs the usual read-only comparison with the ledger. The note next to it
+shows the received Pix that are not in the statement yet (already in the
+bank's balance) and any amount the bank holds blocked.

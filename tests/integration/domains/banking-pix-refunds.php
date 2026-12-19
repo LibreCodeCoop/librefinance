@@ -25,7 +25,8 @@ use OCA\LibreFinance\Domain\Banking\Providers\ReceivedPix as PxReceived;
 $pxE2e = 'E00000000' . gmdate('YmdHi') . 'SYNTH' . strtoupper(bin2hex(random_bytes(3)));
 $pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
     \OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface,
-    \OCA\LibreFinance\Domain\Banking\Providers\PixProviderInterface {
+    \OCA\LibreFinance\Domain\Banking\Providers\PixProviderInterface,
+    \OCA\LibreFinance\Domain\Banking\Providers\BalanceProviderInterface {
     /** @var array<string,PxRefund> */
     public array $refunds = [];
     public int $refundCalls = 0;
@@ -58,6 +59,9 @@ $pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
             throw new \RuntimeException('timeout after the request reached the bank');
         }
         return $this->refunds[$refundId];
+    }
+    public function currentBalance(PxContext $context): \OCA\LibreFinance\Domain\Banking\Providers\ProviderBalance {
+        return new \OCA\LibreFinance\Domain\Banking\Providers\ProviderBalance(123456, time(), 700, 50000);
     }
     public function pixRefund(PxContext $context, string $endToEndId, string $refundId): PxRefund {
         $r = $this->refunds[$refundId] ?? throw new \DomainException('pix_not_found');
@@ -223,3 +227,16 @@ foreach ($pxLines as $pxLineId) {
     $fxDb->executeStatement('DELETE FROM *PREFIX*lfb_transactions WHERE id = ?', [$pxLineId]);
 }
 $pxStub->live = [];
+
+// Current bank balance (read-only, never posted).
+$pxBalances = new \OCA\LibreFinance\Domain\Banking\BankBalanceService($pxConnections, $bcRegistry->withEnabledApps([$bcStubApp]), $fxDb);
+$pxBalance = $pxBalances->current($bcId, $pxConn);
+$t->record('the bank balance is read live with its blocked amount, limit and Brasília date', $pxBalance['balanceMinor'] === 123456
+    && $pxBalance['blockedMinor'] === 700 && $pxBalance['limitMinor'] === 50000 && $pxBalance['bankAccountId'] === $bcBank
+    && $pxBalance['date'] === \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxBalance['asOf'])
+    && $pxBalance['pixNotInStatementMinor'] === 0, 'balance', $pxBalance);
+$bcExpect('a provider without balance support is refused', static fn() => $pxBalances->current($bcId, $pxPlain), 'balance_unsupported');
+$bcActAs($b);
+$t->record('a viewer may read the bank balance (bank.read)', $pxBalances->current($bcId, $pxConn)['balanceMinor'] === 123456, 'viewer balance');
+$bcActAs($a);
+$t->checkModule('the bank balance over HTTP', $b, $app, 'GET', $bcBase . '/connections/' . $pxConn . '/bank-balance', null, 200);
