@@ -262,9 +262,11 @@ final class PortalService {
         $uid = $this->access->uid();
         $row = null;
         // The evidence link and its review row commit together: a failure (or a crash) before the commit leaves
-        // neither, so no linked file can stay outside the review queue. Whatever this throws also deletes the
-        // file just written; a crash after the write but before the commit can only leave an unlinked file. Both
-        // hooks run inside the link's write transaction, which reads no file content.
+        // neither, so no linked file can stay outside the review queue. A failure before the commit also deletes
+        // the file just written; once the link has committed the file is referenced and is never deleted (the
+        // link answers a committed upload without throwing). A crash after the write but before the commit can
+        // only leave an unlinked file. Both hooks run inside the link's write transaction, which reads no file
+        // content.
         $begin = function () use ($spaceId, $documentId): void {
             // First statement of the transaction: concurrent uploads for the same document queue here, and the
             // count sees every review row committed by an upload that was waited for.

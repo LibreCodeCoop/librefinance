@@ -219,10 +219,16 @@ final class FileStoreService {
         } catch (LockedException|StorageNotAvailableException) {
             throw new DomainException('file_write_failed');
         }
+        $commits = $this->evidence->linkCommits();
         try {
             $evidence = $link === null ? $this->evidence->link($spaceId, $file->getId(), $subjectType, $subjectId)
                 : $link($file->getId());
         } catch (\Throwable $e) {
+            if ($this->evidence->linkCommits() !== $commits) {
+                // The link (and, for a portal upload, its review row) committed before something threw: the file
+                // is referenced now and stays. The failure is reported, never undone by deleting a linked file.
+                throw $e;
+            }
             try {
                 $file->delete();
             } catch (\Throwable) {
@@ -230,8 +236,13 @@ final class FileStoreService {
             }
             throw $e;
         }
-        $home = $this->root->getUserFolder($uid);
-        return ['path' => (string)$home->getRelativePath($file->getPath()), 'evidence' => $evidence];
+        try {
+            $path = (string)$this->root->getUserFolder($uid)->getRelativePath($file->getPath());
+        } catch (\Throwable) {
+            // The link is done: a path that cannot be read back now is not an error of the store.
+            $path = '';
+        }
+        return ['path' => $path, 'evidence' => $evidence];
     }
 
     /** @return array<string,?string> */

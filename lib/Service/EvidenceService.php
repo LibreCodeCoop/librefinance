@@ -43,6 +43,9 @@ final class EvidenceService {
     /** Set by link() after commit when this call inserted a row (false for a reused duplicate). */
     private bool $linkInserted = false;
 
+    /** Links committed by this instance; never reset, so a caller compares it before and after its own call. */
+    private int $linkCommits = 0;
+
     /** The technical identity while downloadForPortal() reads through it; null otherwise. */
     private ?string $portalReader = null;
 
@@ -355,9 +358,38 @@ final class EvidenceService {
             $this->db->rollBack();
             throw $e;
         }
+        $this->linkCommits++;
         // The reference keeps the observed historical version; its status is whatever a
         // fresh observation says now (the file may have changed while a derivative link
-        // waited for its parent's lock). A completed link is never turned into an error.
+        // waited for its parent's lock). A completed link is never turned into an error:
+        // nothing after the commit may throw, whatever storage or the grant checks do.
+        try {
+            return $this->committedView($row, $uid, $authorize);
+        } catch (\Throwable) {
+            return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+                'evidenceId' => (string)$row['evidence_id'], 'state' => (string)$row['state'],
+                'status' => EvidenceReference::UNAVAILABLE];
+        }
+    }
+
+    /**
+     * How many links this instance has committed. A caller that must undo its own side effects when a link
+     * fails reads it before and after the link: a change means the link is done, whatever was thrown later.
+     *
+     * @internal
+     */
+    public function linkCommits(): int {
+        return $this->linkCommits;
+    }
+
+    /**
+     * The answer for a link that already committed; it may throw only from the storage or grant reads.
+     *
+     * @param array<string,mixed> $row
+     * @param callable():string $authorize
+     * @return array<string,mixed>
+     */
+    private function committedView(array $row, string $uid, callable $authorize): array {
         try {
             [$status, , $accessible, $state] = $this->resolve($row, $uid, null, null, false);
         } catch (\Throwable) {
@@ -369,7 +401,11 @@ final class EvidenceService {
         // The live download grant (as in existingView()/listForSubject()) is evaluated first,
         // because it may block on storage; the workspace capability is checked last so a grant
         // removed during that read still discloses nothing.
-        $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
+        try {
+            $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
+        } catch (\Throwable) {
+            $disclosable = false;
+        }
         try {
             $authorize();
         } catch (\Throwable) {
