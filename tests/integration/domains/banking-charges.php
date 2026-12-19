@@ -159,6 +159,9 @@ $chResend = $ch->create($bcId, $chResendInv, $chConn, 'pix', null, $chRevenue, $
 unset($chStub->charges[$chResend['chargeId']]);
 $fxDb->executeStatement('UPDATE *PREFIX*lfb_charges SET status = ? WHERE id = ?', ['requested', $chResend['id']]);
 $chCalls = $chStub->createCalls;
+$t->record('a requested charge that may still be in flight is not sent again',
+    $ch->refresh($bcId, $chResend['id'])['status'] === 'requested' && $chStub->createCalls === $chCalls, 'in flight');
+$fxDb->executeStatement('UPDATE *PREFIX*lfb_charges SET updated_at = ? WHERE id = ?', [time() - 600, $chResend['id']]);
 $chResent = $ch->refresh($bcId, $chResend['id']);
 $t->record('a charge that never reached the bank is sent once with the same id', $chResent['status'] === ChCharge::OPEN
     && $chResent['chargeId'] === $chResend['chargeId'] && $chStub->createCalls === $chCalls + 1, 'resent', $chResent);

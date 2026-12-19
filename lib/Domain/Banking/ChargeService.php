@@ -54,6 +54,8 @@ class ChargeService {
     /** Default validity of a Pix charge without due date: 7 days. */
     public const DEFAULT_EXPIRES_IN = 604800;
     public const MAX_SCAN = 50;
+    /** A requested charge younger than this may still be in flight: never sent again before it. */
+    public const RESEND_AFTER_SECONDS = 120;
     private const KEY_PATTERN = '/^[A-Za-z0-9_-]{8,64}$/D';
     private const LIVE = [self::REQUESTED, ProviderCharge::OPEN];
     /** Provider answers that prove nothing was created at the bank. */
@@ -138,6 +140,13 @@ class ChargeService {
                 return $stored;
             }
             throw $e;
+        }
+        // Two creations with different keys can pass the live check together: the older row wins
+        // and the newer one is failed before anything reaches the bank.
+        $live = $this->liveCharge($spaceId, $invoiceId);
+        if ($live !== null && (int)$live['id'] !== $id) {
+            $this->fail($id, 'charge_already_open');
+            throw new DomainException('charge_already_open');
         }
         $this->submit($this->rowById($id), $context, $provider, $payer, $invoice);
         return self::row($this->rowById($id));
@@ -274,6 +283,10 @@ class ChargeService {
         $current = self::read(fn () => $provider->charge($context, $request, $ref));
         if ($current === null) {
             if ($row['status'] === self::REQUESTED) {
+                if ($this->time->getTime() - (int)$row['updated_at'] < self::RESEND_AFTER_SECONDS) {
+                    // The first request may still be on its way: wait before sending it again.
+                    return;
+                }
                 // Never reached the bank (or the bank does not know it): send it now with the same ids.
                 $this->submit($row, $context, $provider, $payer, null);
                 $this->settleIfPaid($id, $interactive);
@@ -294,14 +307,20 @@ class ChargeService {
         $id = (int)$row['id'];
         try {
             $request = $this->requestFor($row, $payer, $invoice);
+        } catch (\InvalidArgumentException) {
+            // Built before anything is sent, so nothing exists at the bank.
+            $this->fail($id, 'charge_payer_invalid');
+            return;
+        }
+        try {
             $result = $provider->createCharge($context, $request);
             if (!$result instanceof ProviderCharge) {
                 throw new DomainException('charge_unconfirmed');
             }
             $this->apply($id, $result);
-        } catch (\InvalidArgumentException) {
-            $this->fail($id, 'charge_payer_invalid');
         } catch (\Throwable $e) {
+            // After the call only the provider's closed codes prove nothing was created; anything
+            // else (including an answer that does not parse) leaves the charge requested.
             $code = $e instanceof DomainException ? $e->getMessage() : '';
             if (in_array($code, self::NOT_CREATED, true)) {
                 $this->fail($id, $code);
@@ -311,7 +330,10 @@ class ChargeService {
         }
     }
 
-    /** Store what the bank reported. A final state is never overwritten by a late answer. */
+    /**
+     * Store what the bank reported. A final state is never overwritten by a late answer; a failed
+     * row is, because the bank itself says the charge exists (a duplicate send refused first).
+     */
     private function apply(int $id, ProviderCharge $charge): void {
         $values = ['status' => $charge->status, 'failure_code' => null];
         foreach (['provider_ref' => $charge->providerRef, 'pix_copy_paste' => $charge->pixCopyPaste,
@@ -325,11 +347,12 @@ class ChargeService {
             $values['paid_at'] = $charge->paidAt;
             $values['payment_ref'] = $charge->paymentRef;
         }
-        $this->update($id, $values, self::LIVE);
+        $this->update($id, $values, [...self::LIVE, self::FAILED]);
     }
 
+    /** Only a charge still requested can fail: an open one exists at the bank. */
     private function fail(int $id, string $code): void {
-        $this->update($id, ['status' => self::FAILED, 'failure_code' => $code], self::LIVE);
+        $this->update($id, ['status' => self::FAILED, 'failure_code' => $code], [self::REQUESTED]);
     }
 
     /**
@@ -384,7 +407,10 @@ class ChargeService {
             ->set('journal_id', $q->createNamedParameter($journalId, $journalId === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_INT))
             ->set('updated_at', $q->createNamedParameter($this->time->getTime(), IQueryBuilder::PARAM_INT))
             ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('settlement', $q->createNamedParameter(self::SETTLEMENT_NONE)))
+            // A successful settlement also replaces a manual mark written by a concurrent attempt
+            // that failed, so nobody settles by hand what the workflow already posted.
+            ->andWhere($q->expr()->in('settlement', $q->createNamedParameter($state === self::SETTLEMENT_SETTLED
+                ? [self::SETTLEMENT_NONE, self::SETTLEMENT_MANUAL] : [self::SETTLEMENT_NONE], IQueryBuilder::PARAM_STR_ARRAY)))
             ->executeStatement();
     }
 
@@ -474,7 +500,7 @@ class ChargeService {
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('status', $q->createNamedParameter(self::LIVE, IQueryBuilder::PARAM_STR_ARRAY)))
-            ->setMaxResults(1);
+            ->orderBy('id', 'ASC')->setMaxResults(1);
         $row = $q->executeQuery()->fetchAssociative();
         return $row === false ? null : $row;
     }
