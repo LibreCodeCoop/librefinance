@@ -64,6 +64,11 @@ interface OutboundPaymentProviderInterface {
      * $scheduledFor in the bank's timezone (America/Sao_Paulo for Brazilian
      * banks) and ignores its time; core only passes $scheduledFor when that
      * time does not matter, and otherwise sends the payment itself at the time.
+     * A date that is today (or past) in the bank's timezone is sent as an
+     * immediate payment, since banks refuse a schedule that is not in the future.
+     *
+     * A bank that needs data the payment lacks (e.g. the payee's tax id for a
+     * Pix by key) throws payment_rejected without calling the bank.
      *
      * HTTP 429 or any other "slow down" answer throws payment_rate_limited;
      * core backs off and retries later with the same request key.
