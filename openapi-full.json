@@ -12189,6 +12189,580 @@
                     }
                 }
             },
+            "PaymentApprovalRule": {
+                "type": "object",
+                "required": [
+                    "connectionId",
+                    "requiredApprovals",
+                    "twoApprovalsFromCents",
+                    "preparerMayApprove",
+                    "exemptUserIds",
+                    "updatedBy",
+                    "updatedAt"
+                ],
+                "properties": {
+                    "connectionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "requiredApprovals": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "twoApprovalsFromCents": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "preparerMayApprove": {
+                        "type": "boolean"
+                    },
+                    "exemptUserIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "updatedBy": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentApprovalRules": {
+                "type": "object",
+                "required": [
+                    "global",
+                    "connections",
+                    "default"
+                ],
+                "properties": {
+                    "global": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PaymentApprovalRule"
+                            }
+                        ]
+                    },
+                    "connections": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentApprovalRule"
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/schemas/PaymentEffectiveRule"
+                    }
+                }
+            },
+            "PaymentBatch": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "connectionId",
+                    "bankAccountId",
+                    "description",
+                    "source",
+                    "status",
+                    "scheduledAt",
+                    "bankScheduling",
+                    "itemCount",
+                    "totalCents",
+                    "contentHash",
+                    "preparedBy",
+                    "submittedAt",
+                    "approvedAt",
+                    "startedAt",
+                    "completedAt",
+                    "cancelledBy",
+                    "lastError",
+                    "version",
+                    "createdAt",
+                    "updatedAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "connectionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bankAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "scheduledAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bankScheduling": {
+                        "type": "boolean"
+                    },
+                    "itemCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalCents": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contentHash": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "preparedBy": {
+                        "type": "string"
+                    },
+                    "submittedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "approvedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "startedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "completedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "cancelledBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lastError": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentBatchApproval": {
+                "type": "object",
+                "required": [
+                    "userId",
+                    "approvedAt"
+                ],
+                "properties": {
+                    "userId": {
+                        "type": "string"
+                    },
+                    "approvedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentBatchDetail": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "connectionId",
+                    "bankAccountId",
+                    "description",
+                    "source",
+                    "status",
+                    "scheduledAt",
+                    "bankScheduling",
+                    "itemCount",
+                    "totalCents",
+                    "contentHash",
+                    "preparedBy",
+                    "submittedAt",
+                    "approvedAt",
+                    "startedAt",
+                    "completedAt",
+                    "cancelledBy",
+                    "lastError",
+                    "version",
+                    "createdAt",
+                    "updatedAt",
+                    "items",
+                    "approvals",
+                    "rule",
+                    "requiredApprovals",
+                    "canApprove"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "connectionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bankAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "scheduledAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bankScheduling": {
+                        "type": "boolean"
+                    },
+                    "itemCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalCents": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contentHash": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "preparedBy": {
+                        "type": "string"
+                    },
+                    "submittedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "approvedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "startedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "completedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "cancelledBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lastError": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentBatchItem"
+                        }
+                    },
+                    "approvals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentBatchApproval"
+                        }
+                    },
+                    "rule": {
+                        "$ref": "#/components/schemas/PaymentEffectiveRule"
+                    },
+                    "requiredApprovals": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "canApprove": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "PaymentBatchItem": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "position",
+                    "contactId",
+                    "destinationRef",
+                    "destination",
+                    "destinationMasked",
+                    "payeeTaxId",
+                    "amountCents",
+                    "description",
+                    "obligationId",
+                    "invoiceId",
+                    "counterAccountId",
+                    "requestKey",
+                    "status",
+                    "bankReference",
+                    "failureCode",
+                    "bankMessage",
+                    "paidAt",
+                    "settledJournalId",
+                    "receiptNumber",
+                    "settlementError",
+                    "attempts",
+                    "updatedAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "position": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "destinationRef": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "destination": {
+                        "$ref": "#/components/schemas/PaymentDestination"
+                    },
+                    "destinationMasked": {
+                        "type": "string"
+                    },
+                    "payeeTaxId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "amountCents": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "obligationId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "counterAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "requestKey": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "bankReference": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "failureCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bankMessage": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "paidAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "settledJournalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "receiptNumber": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "settlementError": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "attempts": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentBatchList": {
+                "type": "object",
+                "required": [
+                    "batches",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "batches": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentBatch"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "PaymentDestination": {
+                "type": "object",
+                "required": [
+                    "method",
+                    "keyType",
+                    "key",
+                    "ispb",
+                    "bankCode",
+                    "branch",
+                    "account",
+                    "accountDigit",
+                    "accountType",
+                    "holderName",
+                    "holderTaxId"
+                ],
+                "properties": {
+                    "method": {
+                        "type": "string"
+                    },
+                    "keyType": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "key": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ispb": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bankCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "branch": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "account": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "accountDigit": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "accountType": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "holderName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "holderTaxId": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "PaymentEffectiveRule": {
+                "type": "object",
+                "required": [
+                    "requiredApprovals",
+                    "twoApprovalsFromCents",
+                    "preparerMayApprove",
+                    "exemptUserIds",
+                    "scope"
+                ],
+                "properties": {
+                    "requiredApprovals": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "twoApprovalsFromCents": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "preparerMayApprove": {
+                        "type": "boolean"
+                    },
+                    "exemptUserIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "scope": {
+                        "type": "string"
+                    }
+                }
+            },
             "PaymentMethod": {
                 "type": "object",
                 "required": [
@@ -42319,6 +42893,1769 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches": {
+            "get": {
+                "operationId": "payment_batch-index",
+                "summary": "List payment batches, newest first (50 per page)",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Only batches in this status",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Continue after this batch identifier (from nextAfterId)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batches",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "payment_batch-create",
+                "summary": "Create a draft payment batch. Nothing is sent: the batch must be submitted and approved first",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "connectionId",
+                                    "description",
+                                    "scheduledAt",
+                                    "items"
+                                ],
+                                "properties": {
+                                    "connectionId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Bank connection whose account pays; its provider must support outbound payments"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "description": "Batch description (1-140 characters)"
+                                    },
+                                    "scheduledAt": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "When to pay (UTC Unix seconds); a past moment pays as soon as approved"
+                                    },
+                                    "items": {
+                                        "type": "array",
+                                        "description": "1 to 1000 payments. destination is a Pix key (method pix_key, keyType, key) or bank data (method pix_account, ted or internal with ispb, bankCode, branch, account, accountDigit, accountType, holderName, holderTaxId). A payable (obligationId or invoiceId) needs counterAccountId and defaults amountCents to its open amount",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "destination"
+                                            ],
+                                            "properties": {
+                                                "destination": {
+                                                    "type": "object",
+                                                    "additionalProperties": {
+                                                        "type": "string",
+                                                        "nullable": true
+                                                    }
+                                                },
+                                                "amountCents": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "description": {
+                                                    "type": "string"
+                                                },
+                                                "contactId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "destinationRef": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "payeeTaxId": {
+                                                    "type": "string"
+                                                },
+                                                "obligationId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "invoiceId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "counterAccountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "bankScheduling": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Let the bank hold the payment when the scheduled day is later than today (date only: the time of day is not kept)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Draft batch with its items",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, connection, payable or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection not active, or a payable already in another batch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid batch, item, destination or amount, or a method the connection does not offer",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Provider unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}": {
+            "get": {
+                "operationId": "payment_batch-show",
+                "summary": "Show a payment batch with its items, approvals and the approval rule that applies",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or batch not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "payment_batch-update",
+                "summary": "Replace the description, schedule and items of a batch not sent yet; a submitted or approved batch goes back to draft",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion",
+                                    "description",
+                                    "scheduledAt",
+                                    "items"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version last read"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "description": "Batch description (1-140 characters)"
+                                    },
+                                    "scheduledAt": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "When to pay (UTC Unix seconds)"
+                                    },
+                                    "items": {
+                                        "type": "array",
+                                        "description": "1 to 1000 payments (each gets a new request key)",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "destination"
+                                            ],
+                                            "properties": {
+                                                "destination": {
+                                                    "type": "object",
+                                                    "additionalProperties": {
+                                                        "type": "string",
+                                                        "nullable": true
+                                                    }
+                                                },
+                                                "amountCents": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "description": {
+                                                    "type": "string"
+                                                },
+                                                "contactId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "destinationRef": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "payeeTaxId": {
+                                                    "type": "string"
+                                                },
+                                                "obligationId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "invoiceId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "counterAccountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "bankScheduling": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Let the bank hold the payment on a later day"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Draft batch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, batch, payable or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale version, batch already executing or finished, connection not active, or a payable in another batch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid batch, item, destination or amount",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Provider unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/submit": {
+            "post": {
+                "operationId": "payment_batch-submit",
+                "summary": "Submit a draft for approval: its content hash is frozen and approvers approve exactly that content",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version last read"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch waiting for approval",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, batch or payable not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale version, not a draft, connection not active or a payable in another batch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Payable no longer open or amount above it",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Provider unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/approve": {
+            "post": {
+                "operationId": "payment_batch-approve",
+                "summary": "Approve a submitted batch. When the approval rule is satisfied the batch is approved and is paid at its scheduled time",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "contentHash"
+                                ],
+                                "properties": {
+                                    "contentHash": {
+                                        "type": "string",
+                                        "description": "Content hash of the batch the approver reviewed"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch with the new approval",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.approve denied, module disabled, or the preparer may not approve",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or batch not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Batch changed since it was reviewed, not waiting for approval, or already approved by this user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/return-to-draft": {
+            "post": {
+                "operationId": "payment_batch-return-to-draft",
+                "summary": "Take a submitted or approved batch back to draft; its approvals no longer count",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version last read"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Draft batch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or batch not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale version or batch already executing or finished",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/cancel": {
+            "post": {
+                "operationId": "payment_batch-cancel",
+                "summary": "Cancel what was not sent: the whole batch before execution, the pending items while executing",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version last read"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch after cancellation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or batch not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale version or batch already finished",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/refresh": {
+            "post": {
+                "operationId": "payment_batch-refresh",
+                "summary": "Ask the bank again about every item not final yet and retry missing settlements; never sends a payment",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "batchId",
+                        "in": "path",
+                        "description": "Batch identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch with the bank's current states",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentBatchDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or batch not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Batch being processed right now; try again shortly",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules": {
+            "get": {
+                "operationId": "payment_batch-rules",
+                "summary": "Approval rules: the workspace's global rule, the per-connection overrides and the default",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rules",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentApprovalRules"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.prepare denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "payment_batch-set-rule",
+                "summary": "Set the global approval rule (connectionId 0) or the override of one bank connection",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "connectionId",
+                                    "requiredApprovals"
+                                ],
+                                "properties": {
+                                    "connectionId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "0 for the workspace's global rule, otherwise the bank connection"
+                                    },
+                                    "requiredApprovals": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Approvers needed (1 or 2)"
+                                    },
+                                    "twoApprovalsFromCents": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Batches with at least this total need 2 approvers"
+                                    },
+                                    "preparerMayApprove": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Whether the preparer's own approval counts"
+                                    },
+                                    "exemptUserIds": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Workspace members whose single approval approves a batch, also one they prepared",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Stored rule",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentApprovalRule"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.rules.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid rule or an exempt user who is not a member",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules/{connectionId}": {
+            "delete": {
+                "operationId": "payment_batch-delete-rule",
+                "summary": "Remove a connection's override (it follows the global rule again) or, with 0, the global rule (the default applies)",
+                "tags": [
+                    "payment_batch"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "connectionId",
+                        "in": "path",
+                        "description": "0 for the global rule, otherwise the bank connection",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Remaining rules",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentApprovalRules"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payments.rules.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-methods": {
             "get": {
                 "operationId": "payment_method-index",
@@ -57746,6 +60083,10 @@
         {
             "name": "movement",
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
+        },
+        {
+            "name": "payment_batch",
+            "description": "Payment batches (lotes de pagamento): prepare, approve and follow outbound payments sent by the background job through a bank connection."
         },
         {
             "name": "portal",

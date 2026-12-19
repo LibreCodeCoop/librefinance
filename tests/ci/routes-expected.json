@@ -496,6 +496,66 @@
       "route": "librefinance.pix.refresh"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches",
+      "request": "GET",
+      "route": "librefinance.paymentbatch.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches",
+      "request": "POST",
+      "route": "librefinance.paymentbatch.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}",
+      "request": "GET",
+      "route": "librefinance.paymentbatch.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}",
+      "request": "PUT",
+      "route": "librefinance.paymentbatch.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/submit",
+      "request": "POST",
+      "route": "librefinance.paymentbatch.submit"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/approve",
+      "request": "POST",
+      "route": "librefinance.paymentbatch.approve"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/return-to-draft",
+      "request": "POST",
+      "route": "librefinance.paymentbatch.returnToDraft"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/cancel",
+      "request": "POST",
+      "route": "librefinance.paymentbatch.cancel"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches/{batchId}/refresh",
+      "request": "POST",
+      "route": "librefinance.paymentbatch.refresh"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules",
+      "request": "GET",
+      "route": "librefinance.paymentbatch.rules"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules",
+      "request": "PUT",
+      "route": "librefinance.paymentbatch.setRule"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-approval-rules/{connectionId}",
+      "request": "DELETE",
+      "route": "librefinance.paymentbatch.deleteRule"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/reconciliation-candidates",
       "request": "GET",
       "route": "librefinance.reconciliation.candidates"

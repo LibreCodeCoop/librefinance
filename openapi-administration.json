@@ -1534,6 +1534,10 @@
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },
         {
+            "name": "payment_batch",
+            "description": "Payment batches (lotes de pagamento): prepare, approve and follow outbound payments sent by the background job through a bank connection."
+        },
+        {
             "name": "portal",
             "description": "The portal: Nextcloud accounts (guest or regular) that see only the documents of the contact they were granted. A grant is not a workspace membership and opens no other endpoint."
         },
