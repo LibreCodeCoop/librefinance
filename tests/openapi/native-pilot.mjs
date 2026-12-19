@@ -1629,7 +1629,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 97)
+  assert.equal(routes.length, 100)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -1684,6 +1684,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.dashboardlayout.index': ['200', std, 'widgets', 'spaceId', null],
     'librefinance.dashboardlayout.save': ['200', std, 'widgets', 'spaceId', 'widgets'],
     'librefinance.dashboardlayout.reset': ['200', std, 'widgets', 'spaceId', null],
+    'librefinance.dashboardlayout.profiles': ['200', std, 'profiles', 'spaceId', null],
+    'librefinance.dashboardlayout.saveprofile': ['200', std, 'profiles', 'spaceId,profile', 'widgets'],
+    'librefinance.dashboardlayout.resetprofile': ['200', std, 'profiles', 'spaceId,profile', null],
     'librefinance.environment.index': ['200', std, 'contractVersion,environments,nextCursor', '', null],
     'librefinance.environment.admingroups': ['200', std, 'groups,nextOffset', 'search?,offset?', null],
     'librefinance.environment.audit': ['200', std, 'contractVersion,environmentId,events,nextBeforeId', 'gid,beforeId?', null],

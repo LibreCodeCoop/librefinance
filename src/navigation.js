@@ -34,6 +34,7 @@ export const PAGE_NAMES = Object.freeze({
   fields: t('librefinance', 'Custom fields'),
   paymentMethods: t('librefinance', 'Payment methods'),
   fileSettings: t('librefinance', 'Files and receipt numbers'),
+  portalSettings: t('librefinance', 'Portal and home widgets'),
   modules: t('librefinance', 'Installed features'),
   data: t('librefinance', 'Data and migration'),
   import: t('librefinance', 'Data migration'),
@@ -88,6 +89,8 @@ export const MENU_STRUCTURE = Object.freeze([
 
       { id: 'access', icon: 'contacts', group: 'team', groupLabel: t('librefinance', 'Team and customization'), managerOnly: true,
         keywords: t('librefinance', 'access team permissions members users groups sharing') },
+      { id: 'portalSettings', icon: 'contacts', group: 'team', groupLabel: t('librefinance', 'Team and customization'), managerOnly: true,
+        keywords: t('librefinance', 'portal cooperative members clients guests widgets home profiles') },
       { id: 'fields', icon: 'categories', group: 'team', groupLabel: t('librefinance', 'Team and customization'), managerOnly: true,
         keywords: t('librefinance', 'custom fields forms entities') },
 

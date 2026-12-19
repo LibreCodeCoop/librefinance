@@ -1,0 +1,208 @@
+<!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script setup>
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { t } from '@nextcloud/l10n'
+import NcButton from '@nextcloud/vue/components/NcButton'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
+import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
+import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import LfSelect from './LfSelect.vue'
+import { financeApi, financeError } from '../services/api.js'
+import { portalWidgetLabels, memberWidgetLabels } from '../portalWidgets.js'
+
+const w = inject('lfWorkspace')
+const { activeId, contacts } = w
+const profileLabels = {
+  viewer: t('librefinance', 'Viewer'),
+  auditor: t('librefinance', 'Auditor'),
+  operator: t('librefinance', 'Operator'),
+  manager: t('librefinance', 'Manager'),
+  owner: t('librefinance', 'Owner'),
+  portal: t('librefinance', 'Portal (cooperative members and clients)'),
+}
+const grants = ref([])
+const uid = ref('')
+const contactId = ref('')
+const profiles = ref([])
+const profile = ref('portal')
+const draft = ref([])
+const problem = ref('')
+const saved = ref('')
+const busy = ref(false)
+let sequence = 0
+
+const contactOptions = computed(() => contacts.value.filter(c => c.active !== false)
+  .map(c => ({ value: Number(c.id), label: c.name })))
+const profileOptions = computed(() => profiles.value.map(p => ({ value: p.profile, label: profileLabels[p.profile] || p.profile })))
+const current = computed(() => profiles.value.find(p => p.profile === profile.value) || null)
+const labels = computed(() => profile.value === 'portal' ? portalWidgetLabels() : memberWidgetLabels())
+
+async function load() {
+  const token = ++sequence
+  problem.value = ''
+  try {
+    const space = Number(activeId.value)
+    const [g, p] = await Promise.all([
+      financeApi('librefinance', space, '/portal-grants'),
+      financeApi('librefinance', space, '/dashboard-profiles'),
+    ])
+    if (token !== sequence) return
+    grants.value = g.grants
+    profiles.value = p.profiles
+    resetDraft()
+  } catch (e) { if (token === sequence) problem.value = financeError(e) }
+}
+watch(activeId, () => load())
+watch(profile, () => resetDraft())
+onMounted(() => load())
+
+function resetDraft() {
+  draft.value = (current.value?.widgets || []).map(item => ({ ...item }))
+}
+
+async function run(action, done) {
+  busy.value = true
+  problem.value = ''
+  saved.value = ''
+  try {
+    await action()
+    saved.value = done
+  } catch (e) { problem.value = financeError(e) } finally { busy.value = false }
+}
+
+function addGrant() {
+  if (!uid.value.trim() || !contactId.value) return
+  run(async () => {
+    const r = await financeApi('librefinance', Number(activeId.value), '/portal-grants', 'POST',
+      { uid: uid.value.trim(), contactId: Number(contactId.value) })
+    grants.value = r.grants
+    uid.value = ''
+    contactId.value = ''
+  }, t('librefinance', 'Portal access granted.'))
+}
+
+function revoke(grant) {
+  run(async () => {
+    const r = await financeApi('librefinance', Number(activeId.value), '/portal-grants/' + Number(grant.id), 'DELETE')
+    grants.value = r.grants
+  }, t('librefinance', 'Portal access revoked.'))
+}
+
+function move(index, delta) {
+  const target = index + delta
+  if (target < 0 || target >= draft.value.length) return
+  const list = [...draft.value]
+  const [item] = list.splice(index, 1)
+  list.splice(target, 0, item)
+  draft.value = list
+}
+
+function toggle(item) {
+  if (item.visible && draft.value.filter(i => i.visible).length === 1) return
+  item.visible = !item.visible
+}
+
+function saveSet() {
+  run(async () => {
+    const r = await financeApi('librefinance', Number(activeId.value), '/dashboard-profiles/' + profile.value, 'PUT',
+      { widgets: draft.value.map(({ id, width, visible }) => ({ id, width, visible })) })
+    profiles.value = r.profiles
+    resetDraft()
+  }, t('librefinance', 'Widget set saved.'))
+}
+
+function resetSet() {
+  run(async () => {
+    const r = await financeApi('librefinance', Number(activeId.value), '/dashboard-profiles/' + profile.value, 'DELETE')
+    profiles.value = r.profiles
+    resetDraft()
+  }, t('librefinance', 'Widget set restored to the defaults.'))
+}
+</script>
+
+<template>
+  <div class="lf-portal-settings">
+    <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
+    <NcNoteCard v-if="saved" type="success" role="status">{{ saved }}</NcNoteCard>
+
+    <section class="lf-portal-settings__block">
+      <div class="lf-section-heading">
+        <h2>{{ t('librefinance', 'Portal access') }}</h2>
+        <p>{{ t('librefinance', 'A Nextcloud account (guest or regular) granted a contact sees only the documents of that contact in the portal. It does not become a member of this workspace.') }}</p>
+      </div>
+      <table v-if="grants.length" class="lf-table">
+        <thead>
+          <tr>
+            <th>{{ t('librefinance', 'Account') }}</th>
+            <th>{{ t('librefinance', 'Contact') }}</th>
+            <th><span class="hidden-visually">{{ t('librefinance', 'Actions') }}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="grant in grants" :key="grant.id">
+            <td>{{ grant.displayName }} <span class="lf-muted">({{ grant.uid }})</span></td>
+            <td>{{ grant.contactName }}</td>
+            <td>
+              <NcButton variant="tertiary" :disabled="busy" @click="revoke(grant)">
+                {{ t('librefinance', 'Revoke') }}
+              </NcButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="lf-muted">{{ t('librefinance', 'No account has portal access yet.') }}</p>
+      <form class="lf-portal-settings__grant" @submit.prevent="addGrant">
+        <NcTextField v-model="uid" :label="t('librefinance', 'Nextcloud account (user ID)')" />
+        <LfSelect id="lf-portal-contact" v-model="contactId" :options="contactOptions"
+          :label="t('librefinance', 'Contact')" />
+        <NcButton type="submit" variant="primary" :disabled="busy || !uid.trim() || !contactId">
+          {{ t('librefinance', 'Grant portal access') }}
+        </NcButton>
+      </form>
+    </section>
+
+    <section class="lf-portal-settings__block">
+      <div class="lf-section-heading">
+        <h2>{{ t('librefinance', 'Home widgets by profile') }}</h2>
+        <p>{{ t('librefinance', 'Choose which widgets each profile sees on its home, and in which order. Members can still arrange their own home; a widget set never grants access to anything.') }}</p>
+      </div>
+      <LfSelect id="lf-portal-profile" v-model="profile" :options="profileOptions" :label="t('librefinance', 'Profile')" />
+      <p v-if="current" class="lf-muted">
+        {{ current.isDefault ? t('librefinance', 'This profile uses the default widgets.') : t('librefinance', 'This profile has its own widget set.') }}
+      </p>
+      <ol class="lf-portal-settings__widgets">
+        <li v-for="(item, index) in draft" :key="item.id">
+          <NcCheckboxRadioSwitch :model-value="item.visible" @update:model-value="toggle(item)">
+            {{ labels[item.id] || item.id }}
+          </NcCheckboxRadioSwitch>
+          <NcCheckboxRadioSwitch :model-value="item.width === 2" @update:model-value="item.width = $event ? 2 : 1">
+            {{ t('librefinance', 'Wide') }}
+          </NcCheckboxRadioSwitch>
+          <NcButton variant="tertiary" :disabled="index === 0"
+            :aria-label="t('librefinance', 'Move {widget} up', { widget: labels[item.id] || item.id }, { escape: false, sanitize: false })"
+            @click="move(index, -1)">↑</NcButton>
+          <NcButton variant="tertiary" :disabled="index === draft.length - 1"
+            :aria-label="t('librefinance', 'Move {widget} down', { widget: labels[item.id] || item.id }, { escape: false, sanitize: false })"
+            @click="move(index, 1)">↓</NcButton>
+        </li>
+      </ol>
+      <div class="lf-portal-settings__actions">
+        <NcButton variant="primary" :disabled="busy || !current" @click="saveSet">{{ t('librefinance', 'Save widget set') }}</NcButton>
+        <NcButton variant="secondary" :disabled="busy || !current || current.isDefault" @click="resetSet">
+          {{ t('librefinance', 'Restore defaults') }}
+        </NcButton>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.lf-portal-settings { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 6); }
+.lf-portal-settings__block { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 3); }
+.lf-portal-settings__grant { display: flex; flex-wrap: wrap; align-items: flex-end; gap: calc(var(--default-grid-baseline) * 3); }
+.lf-portal-settings__grant > * { min-width: 220px; }
+.lf-portal-settings__widgets { display: flex; flex-direction: column; gap: var(--default-grid-baseline); padding: 0; list-style: none; }
+.lf-portal-settings__widgets li { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--default-grid-baseline) * 3); }
+.lf-portal-settings__actions { display: flex; gap: calc(var(--default-grid-baseline) * 2); }
+</style>

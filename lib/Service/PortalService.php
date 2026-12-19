@@ -32,6 +32,7 @@ final class PortalService {
         private IDBConnection $db,
         private IUserManager $users,
         private ModuleService $modules,
+        private DashboardLayoutService $layouts,
     ) {}
 
     /** @return array{grants:list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}>} */
@@ -126,6 +127,19 @@ final class PortalService {
                 'paidMinor' => $paid, 'remainingMinor' => $r['status'] === 'cancelled' ? 0 : max(0, $total - $paid)];
         }
         return ['documents' => $out];
+    }
+
+    /**
+     * The portal widget set of a workspace where the caller holds at least one grant.
+     *
+     * @return array{widgets:list<array{id:string,width:int,visible:bool}>}
+     */
+    public function layout(int $spaceId): array {
+        $spaces = array_column($this->mine()['grants'], 'spaceId');
+        if (!in_array($spaceId, $spaces, true)) {
+            throw new DomainException('portal_grant_not_found');
+        }
+        return ['widgets' => $this->layouts->portalSet($spaceId)];
     }
 
     /** The caller holds a grant for this contact in an open workspace, and the contact is still active. */

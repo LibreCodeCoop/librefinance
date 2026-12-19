@@ -1305,4 +1305,54 @@ $gq->select($gq->func()->count('*'))->from('lf_portal_grants')
     ->where($gq->expr()->eq('uid', $gq->createNamedParameter($goneUid)));
 $t->record('a deleted account loses its portal grants', (int)$gq->executeQuery()->fetchOne() === 0, 'grants of deleted account');
 
+// Widget sets per profile: a manager arranges one set per role and one for portal accounts; a member's own
+// layout wins over the set of their role, which wins over the defaults.
+$profiles = $base.'/dashboard-profiles';
+$t->check('every profile starts with the defaults', $a, 'GET', $profiles, null, 200,
+    static fn(array $r): bool => array_column($r['profiles'] ?? [], 'profile')
+        === ['viewer', 'auditor', 'operator', 'manager', 'owner', 'portal']
+        && !in_array(false, array_column($r['profiles'], 'isDefault'), true));
+$ownerSet = [['id' => 'recentActivity', 'width' => 2, 'visible' => true], ['id' => 'summary', 'width' => 1, 'visible' => true],
+    ['id' => 'cashflow', 'width' => 1, 'visible' => false], ['id' => 'bankAccounts', 'width' => 1, 'visible' => true],
+    ['id' => 'quickActions', 'width' => 1, 'visible' => true]];
+$t->check('save the owner set', $a, 'PUT', $profiles.'/owner', ['widgets' => $ownerSet], 200,
+    static fn(array $r): bool => ($r['profiles'][4]['widgets'] ?? null) === $ownerSet && $r['profiles'][4]['isDefault'] === false);
+$t->check('the owner home follows the owner set', $a, 'GET', $base.'/dashboard-layout', null, 200,
+    static fn(array $r): bool => ($r['widgets'] ?? null) === $ownerSet);
+$own = array_reverse($ownerSet);
+$t->check('an own layout wins over the set', $a, 'PUT', $base.'/dashboard-layout', ['widgets' => $own], 200);
+$t->check('the home shows the own layout', $a, 'GET', $base.'/dashboard-layout', null, 200,
+    static fn(array $r): bool => ($r['widgets'] ?? null) === $own);
+$t->check('dropping the own layout falls back to the owner set', $a, 'DELETE', $base.'/dashboard-layout', null, 200,
+    static fn(array $r): bool => ($r['widgets'] ?? null) === $ownerSet);
+$t->check('a portal set takes only portal widgets', $a, 'PUT', $profiles.'/portal', ['widgets' => $ownerSet], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_dashboard_layout');
+$t->check('an unknown profile is refused', $a, 'PUT', $profiles.'/admin', ['widgets' => $ownerSet], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_dashboard_profile');
+$portalSet = [['id' => 'portalOpen', 'width' => 2, 'visible' => true], ['id' => 'portalSummary', 'width' => 1, 'visible' => true],
+    ['id' => 'portalHistory', 'width' => 1, 'visible' => false]];
+$t->check('save the portal set', $a, 'PUT', $profiles.'/portal', ['widgets' => $portalSet], 200);
+$t->check('a non-member cannot read the sets', $b, 'GET', $profiles, null, 404);
+$t->check('a non-member cannot change a set', $b, 'PUT', $profiles.'/portal', ['widgets' => $portalSet], 404);
+$t->check('without portal access there is no portal layout', $b, 'GET', '/portal/spaces/'.$id.'/layout', null, 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$regrant = $t->check('grant the portal again', $a, 'POST', $grants, ['uid' => $b, 'contactId' => $contactId], 201);
+$t->check('the portal account reads the portal set', $b, 'GET', '/portal/spaces/'.$id.'/layout', null, 200,
+    static fn(array $r): bool => ($r['widgets'] ?? null) === $portalSet);
+$t->check('turn the invoicing module off', $a, 'PUT', $base.'/modules/librefinance_invoicing', ['enabled' => false], 200);
+$t->check('without invoicing the portal hides the workspace', $b, 'GET', '/portal', null, 200,
+    static fn(array $r): bool => !in_array($id, array_column($r['grants'] ?? [], 'spaceId'), true));
+$t->check('without invoicing the portal shows no documents', $b, 'GET', $portalDocs, null, 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$t->check('turn the invoicing module back on', $a, 'PUT', $base.'/modules/librefinance_invoicing', ['enabled' => true], 200);
+$t->check('reset the owner set', $a, 'DELETE', $profiles.'/owner', null, 200,
+    static fn(array $r): bool => $r['profiles'][4]['isDefault'] === true && $r['profiles'][5]['isDefault'] === false);
+$t->check('the owner home is back to the defaults', $a, 'GET', $base.'/dashboard-layout', null, 200,
+    static fn(array $r): bool => array_column($r['widgets'] ?? [], 'id') === ['summary', 'cashflow', 'bankAccounts', 'recentActivity', 'quickActions']);
+foreach ($regrant['grants'] as $g) {
+    if ($g['uid'] === $b) {
+        $t->check('revoke the portal again', $a, 'DELETE', $grants.'/'.$g['id'], null, 200);
+    }
+}
+
 $t->finish();
