@@ -359,6 +359,7 @@ final class StagedImportService {
         // page. Oversized single-record groups remain atomic and are withheld
         // with diagnostics; review can continue at the next source cursor.
         $limit = self::PAGE[$resource];
+        $valueWithheld = [];
         while (true) {
             $page = $this->staging->read($spaceId, $captureId, $resource, $after, $limit);
             [$groups, $blocked, $groupDiagnostics, $history] = $this->dependencies($spaceId, $captureId, $resource, $page['records'], $run['counts'], $run);
@@ -368,6 +369,9 @@ final class StagedImportService {
                 // the other values of the page. Re-reviewing after the entity is imported carries it.
                 foreach ($this->unresolvedCustomEntities($spaceId, $source, $page['records']) as $valueId) {
                     $blocked['custom_field_values'][$valueId] = 'custom_field_entity_not_imported';
+                }
+                foreach ($valueWithheld as $valueId => $reason) {
+                    $blocked['custom_field_values'][$valueId] ??= $reason;
                 }
             }
             foreach ($groups as $kind => $entries) {
@@ -386,6 +390,17 @@ final class StagedImportService {
             try {
                 $mapped = $this->mapper->mapStagedPage($groups, $resource, $primaryIds, $blocked,
                     $source['system'], $source['workspaceId']);
+                if ($resource === 'custom_field_values' && $mapped['batch'] !== null) {
+                    // Per-value plan reasons (definition not imported for this instance, changed
+                    // source value, different existing value, value the definition rejects) withhold
+                    // only that value: map the page again without it, so the rest still applies.
+                    $more = array_diff_key($this->import->stagedCustomValueWithholds($spaceId,
+                        $mapped['batch']['json'], $source['instanceId']), $blocked['custom_field_values'] ?? []);
+                    if ($more !== []) {
+                        $valueWithheld += $more;
+                        continue;
+                    }
+                }
                 break;
             } catch (DomainException $e) {
                 if ($e->getMessage() !== 'invalid_import_size' || count($page['records']) <= 1) throw $e;

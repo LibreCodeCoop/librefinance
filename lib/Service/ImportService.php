@@ -2798,6 +2798,41 @@ final class ImportService {
         return $out;
     }
 
+    /** Value reasons a staged value page withholds per value instead of refusing the page. */
+    private const STAGED_VALUE_WITHHELD = ['custom_field_entity_not_imported',
+        'custom_field_definition_not_imported', 'source_record_changed', 'custom_field_value_conflict',
+        'invalid_custom_field_value'];
+
+    /**
+     * Read-only: the values of one staged custom-field value batch that the plan would refuse
+     * for a per-value reason (entity or definition without a durable mapping of the verified
+     * instance, a changed source value, an existing different value, a value the destination
+     * definition does not accept). The staged review withholds exactly these, so the rest of
+     * the page still applies; an identical replay stays unchanged and is never withheld.
+     *
+     * @return array<string,string> value source ID => first withholding reason
+     */
+    public function stagedCustomValueWithholds(int $spaceId, string $exportJson, string $instanceId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $batch = $this->parse($exportJson);
+        if (($batch['customFieldValues'] ?? []) === []) {
+            return [];
+        }
+        $existing = $this->existing($spaceId, $batch, $instanceId);
+        $issues = [];
+        $records = [];
+        $counts = ['new' => 0, 'unchanged' => 0, 'conflict' => 0];
+        $this->inspectCustomFields($spaceId, ['customFieldValues' => $batch['customFieldValues']], $existing,
+            $issues, $records, $counts);
+        $out = [];
+        foreach ($issues as $issue) {
+            if ($issue['kind'] === 'customValue' && in_array($issue['reason'], self::STAGED_VALUE_WITHHELD, true)) {
+                $out[(string)$issue['sourceId']] ??= $issue['reason'];
+            }
+        }
+        return $out;
+    }
+
     /**
      * lfm_records.source_instance_id is explicit provenance, written only by a
      * staged application under a verified binding. In a staged application an
