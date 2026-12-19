@@ -701,3 +701,21 @@ can refund part or all of one. Refunds move money: each request is recorded in
 `lfb_pix_refunds` before the provider is called, carries an idempotency key and
 a bank-side refund id, and never exceeds what is still refundable. An unknown
 outcome stays `processing` until it is checked again with the bank.
+
+### Received Pix seen live
+
+Banks show a received Pix in the Pix API at once but in the account statement
+only later, and a Pix paid straight to a key triggers no webhook. For every
+auto-sync connection whose provider implements `PixProviderInterface`,
+`PixLiveJob` (each system cron pass, at most once a minute) and
+`occ librefinance:bank:pix-poll` (to schedule every minute when the system cron
+runs less often) read the last two days of received Pix and record each new one
+once in `lfb_pix_received`. These rows are provisional information only: no
+statement line, journal or match is created, so balances never count a Pix
+twice. Each poll then ties provisional Pix to credit statement lines staged
+later by the normal synchronization, per amount: same Brasília date and as many
+Pix as unlinked lines are paired in order; otherwise a Pix whose only candidate
+line (same or next day) no other Pix claims. Lines mentioning Pix are preferred.
+Anything ambiguous stays provisional and, after 3 days, is flagged overdue. The
+Banking screen shows the provisional Pix and their total per connection, and
+the statement list shows who paid next to a linked line.
