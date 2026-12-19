@@ -650,6 +650,7 @@ function openModule(moduleId) {
     librefinance_banking: 'banking',
     librefinance_import: 'import',
     librefinance_nfse: 'nfse',
+    librefinance_coop_production: 'cooperativeProduction',
   }
   const view = views[moduleId]
   if (!view) return

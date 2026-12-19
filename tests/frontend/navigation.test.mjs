@@ -147,3 +147,17 @@ test('exchange-rate history is available to financial readers without optional m
   assert.equal(canOpenView(getSections([], false), 'exchangeRates'), true)
   assert.equal(PAGE_NAMES.exchangeRates, 'Taxas de câmbio')
 })
+
+test('cooperative production appears only when its module is listed enabled, for managers', () => {
+  const coop = { id: 'librefinance_coop_production', enabled: true }
+  const top = sections => sections[0].items.map(item => item.id)
+  assert.deepEqual(top(getSections([...enabled, coop])),
+    ['dashboard', 'financeMenu', 'reports', 'cooperativeProduction', 'management'])
+  assert.equal(canOpenView(getSections([...enabled, coop]), 'cooperativeProduction'), true)
+  assert.equal(canOpenView(getSections(enabled), 'cooperativeProduction'), false)
+  assert.equal(canOpenView(getSections([...enabled, { ...coop, enabled: false }]), 'cooperativeProduction'), false)
+  assert.equal(canOpenView(getSections([...enabled, coop], false), 'cooperativeProduction'), false)
+  assert.equal(canOpenView(getSections([...enabled, coop], true, false), 'cooperativeProduction'), false)
+  assert.equal(PAGE_NAMES.cooperativeProduction, 'Produção cooperativista')
+  assert.equal(navigationSearch(getSections([...enabled, coop]), 'produção cooperativista')[0]?.id, 'cooperativeProduction')
+})

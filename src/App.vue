@@ -21,7 +21,7 @@ import {
   mdiFileUploadOutline, mdiCogOutline, mdiShapeOutline, mdiRobotOutline,
   mdiDomain, mdiFileDocumentOutline, mdiBookOpenPageVariantOutline,
   mdiPlus, mdiRefresh, mdiMagnify, mdiArrowDownLeft, mdiArrowUpRight,
-  mdiFolderAccountOutline, mdiCartOutline,
+  mdiFolderAccountOutline, mdiCartOutline, mdiAccountGroupOutline,
 } from '@mdi/js'
 import {
   PAGE_NAMES, availableSections, canOpenView, navigationSearch,
@@ -50,6 +50,7 @@ import SpacesView from './views/SpacesView.vue'
 import TaxRulesView from './views/TaxRulesView.vue'
 import ExchangeRatesView from './views/ExchangeRatesView.vue'
 import NfseView from './views/NfseView.vue'
+import CoopProductionView from './views/CoopProductionView.vue'
 import ImportView from './views/ImportView.vue'
 import PortalView from './views/PortalView.vue'
 import axios from '@nextcloud/axios'
@@ -110,6 +111,7 @@ const screens = {
   categories: CategoriesView,
   import: ImportView,
   nfse: NfseView,
+  cooperativeProduction: CoopProductionView,
   ai: AiView,
   settings: SettingsView, // compatibility for historic links
   access: SettingsView,
@@ -130,6 +132,7 @@ const icons = {
   payables: mdiArrowUpRight,
   obligations: mdiCashClock,
   reports: mdiChartLine,
+  production: mdiAccountGroupOutline,
   billing: mdiReceiptTextOutline,
   purchases: mdiCartOutline,
   bankAccounts: mdiBankOutline,
