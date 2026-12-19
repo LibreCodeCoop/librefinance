@@ -177,7 +177,24 @@ Na interface: "Enviar comprovante" na janela de evidências de um lançamento (M
 documento" na seção Arquivos dos detalhes de um documento de compra; as duas também permitem ligar
 arquivos que o usuário já enxerga no Arquivos.
 
-A identidade técnica do portal e a migração dos arquivos antigos vêm nas próximas etapas.
+### Arquivos gerados por módulos (NFS-e)
+
+Módulos de extensão gravam pelo PHP, não por HTTP: `FinanceApi::storeModuleFile(spaceId, moduleId, kind,
+subjectId, values, extension, content)`. Hoje só o tipo `nfse` (XML e PDF da nota). Grava **como a pessoa
+logada**, na pasta raiz do tipo `nfse` e no caminho do seu modelo, e liga o arquivo como evidência de um
+registro **do próprio módulo**: `subjectType` é sempre o id do módulo (por exemplo `librefinance_nfse`,
+`subjectId` `draft:<id>`), então um módulo nunca anexa arquivos a registros do núcleo. Exige o módulo
+habilitado e `evidence.link`.
+
+`values` aceita só os marcadores do tipo: `date` (AAAA-MM-DD, obrigatório; senão `file_date_required`),
+`nfse_number`, `chave_acesso`, `rps_number`, `cnpj`, `customer_name`, `customer_tax_id`, `description`
+(texto UTF-8 de uma linha, até 255 caracteres, sem caracteres de formatação invisíveis; outra chave ou
+texto inválido dá `invalid_file_values`; data inexistente dá `invalid_file_date`). `extension` só `xml` ou
+`pdf` para `nfse`. Mesmas regras de pastas, colisão (" (2)"...) e remoção quando a ligação
+falha que o envio acima. Sem pasta raiz configurada: `file_root_not_configured` (o módulo decide se isso
+impede a sua operação).
+
+A identidade técnica do portal vem numa próxima etapa.
 
 ## Contatos de clientes e fornecedores
 

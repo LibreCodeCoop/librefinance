@@ -22,6 +22,7 @@ use OCA\LibreFinance\Service\LedgerService;
 use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\FiscalPeriodService;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
+use OCA\LibreFinance\Service\FileStoreService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -36,7 +37,8 @@ class FinanceApi {
         private LedgerService $ledger, private AccountReferenceGuard $accountGuard,
         private FiscalPeriodService $periods,
         private DimensionService $dimensions,
-        private ImportSourceRegistry $importSources) {}
+        private ImportSourceRegistry $importSources,
+        private FileStoreService $files) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -789,6 +791,22 @@ class FinanceApi {
         $currency = $this->currency($spaceId, $moduleId);
         return ['currency' => $currency,
             'currencyPrecision' => CurrencyMetadata::readMetadata($currency)['currencyPrecision']];
+    }
+
+    /**
+     * Save a file the module generated (kind `nfse`: the NFS-e XML or printable PDF) where the workspace's file
+     * layout for that kind says, as the signed-in person, and link it as evidence of the module's own record:
+     * the subject type is always the module id, so a module never attaches files to core records. Values fill
+     * the kind's placeholders (`date` YYYY-MM-DD is required). Throws file_root_not_configured when no root
+     * folder is set for the kind; the caller decides whether that blocks its own operation.
+     *
+     * @param array<string,?string> $values
+     * @return array{path:string,evidence:array<string,mixed>}
+     */
+    public function storeModuleFile(int $spaceId, string $moduleId, string $kind, string $subjectId,
+        array $values, string $extension, string $content): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'evidence.link');
+        return $this->files->storeGenerated($spaceId, $kind, $moduleId, $subjectId, $values, $extension, $content);
     }
 
     /**
