@@ -169,3 +169,10 @@ test('production and statement CSV keep exact cents, empty non-applicable values
   assert.match(statement, /\r\nNet,9345\.67\r\n$/)
   assert.throws(() => runMembersCsv(run, [{ ...member, netCents: 1.5 }]), /Invalid cents/)
 })
+
+test('a pending publication can be published again or withdrawn', () => {
+  const run = { id: 7, status: 'approved', source: 'calculated' }
+  assert.deepEqual(runActions(run, { published: 'pending' }), { approve: false, supersede: false, publish: true, unpublish: true })
+  assert.deepEqual(runActions(run, { published: 'published' }), { approve: false, supersede: false, publish: false, unpublish: true })
+  assert.deepEqual(runActions(run, { published: null }), { approve: false, supersede: false, publish: true, unpublish: false })
+})

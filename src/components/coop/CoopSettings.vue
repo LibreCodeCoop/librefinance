@@ -41,8 +41,8 @@ const roles = computed(() => [
   { key: 'productionCategoryIds', label: t('librefinance', 'Customer income (production) categories'), kind: 'income' },
   { key: 'customerCostCategoryIds', label: t('librefinance', 'Customer cost categories'), kind: 'expense' },
   { key: 'internalExpenseCategoryIds', label: t('librefinance', 'Internal expense categories'), kind: 'expense' },
-  { key: 'surplusCategoryIds', label: t('librefinance', 'Surplus distribution categories'), kind: null },
-  { key: 'capitalCategoryIds', label: t('librefinance', 'Capital categories'), kind: null },
+  { key: 'surplusCategoryIds', label: t('librefinance', 'Surplus distribution categories'), kind: 'income' },
+  { key: 'capitalCategoryIds', label: t('librefinance', 'Capital categories'), kind: 'income' },
 ])
 
 async function load() {

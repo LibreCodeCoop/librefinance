@@ -234,13 +234,18 @@ export function lineDocument(line) {
 }
 
 /** Actions a manager can take on a run, from its status and source. */
-export function runActions(run, { approvedRunId = null, published = false } = {}) {
+/**
+ * @param published publication state: 'published', 'pending' (outcome unknown:
+ *   publishing again replays it, withdrawing voids it), or null/false. true is 'published'.
+ */
+export function runActions(run, { approvedRunId = null, published = null } = {}) {
   const calculated = run?.source !== 'imported'
+  const state = published === true ? 'published' : (published || null)
   return {
     approve: run?.status === 'calculated',
     supersede: run?.status === 'calculated' && approvedRunId !== null && approvedRunId !== run.id,
-    publish: run?.status === 'approved' && calculated && !published,
-    unpublish: run?.status === 'approved' && calculated && published,
+    publish: run?.status === 'approved' && calculated && state !== 'published',
+    unpublish: run?.status === 'approved' && calculated && state !== null,
   }
 }
 

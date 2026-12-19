@@ -37,7 +37,7 @@ const approvedByCompetence = computed(() => Object.fromEntries(runs.value
 function actions(run) {
   return runActions(run, {
     approvedRunId: approvedByCompetence.value[run.competence] ?? null,
-    published: published.value[run.id] === true,
+    published: published.value[run.id] ?? null,
   })
 }
 function when(seconds) {
@@ -57,7 +57,9 @@ async function load() {
     await Promise.all(result.runs.filter(run => run.status === 'approved' && run.source === 'calculated')
       .map(async run => {
         const list = await api.publications(run.id)
-        states[run.id] = list.publications.some(p => ['pending', 'published'].includes(p.status))
+        // 'published' wins; a 'pending' publication had an unknown outcome and may be published again (replay) or withdrawn.
+        const active = list.publications.map(p => p.status)
+        states[run.id] = active.includes('published') ? 'published' : (active.includes('pending') ? 'pending' : null)
       }))
     if (token === generation) published.value = states
   } catch (cause) {
@@ -152,8 +154,9 @@ onBeforeUnmount(() => { ++generation })
               <td>{{ row.revenueCompetence }}</td>
               <td>
                 <span :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span>
-                <span v-if="published[row.id]" class="lf-state lf-state-good"> · {{ statusLabel('published') }}</span>
-                <span v-if="row.blockers.length" class="lf-muted"> · {{ t('librefinance', '{count} blockers', { count: row.blockers.length }) }}</span>
+                <span v-if="published[row.id] === 'published'" class="lf-state lf-state-good"> · {{ statusLabel('published') }}</span>
+                <span v-else-if="published[row.id] === 'pending'" class="lf-muted"> · {{ t('librefinance', 'Publication pending') }}</span>
+                <span v-if="row.blockers.length" class="lf-muted"> · {{ t('librefinance', 'Blockers: {count}', { count: row.blockers.length }) }}</span>
               </td>
               <td>{{ row.source === 'imported' ? t('librefinance', 'Imported') + (row.importSource ? ' (' + row.importSource + ')' : '') : t('librefinance', 'Calculated') }}</td>
               <td>{{ when(row.createdAt) }}</td>

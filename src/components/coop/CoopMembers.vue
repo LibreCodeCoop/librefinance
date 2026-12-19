@@ -14,7 +14,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import LfSelect from '../LfSelect.vue'
 import { coopProductionError, isCompetence } from '../../services/coopProductionApi.js'
-import { toMinorUnits } from '../../money.js'
+import { formatMinorUnits, parseMinorUnits } from '../../money.js'
 
 const props = defineProps({ competence: { type: String, default: '' } })
 const { api, contactName, money } = inject('lfCoop')
@@ -86,7 +86,7 @@ function terms() {
     effectiveFrom: f.effectiveFrom, weight: String(f.weight).trim().replace(',', '.'),
     contractedHours: Number(f.contractedHours), activeFrom: f.activeFrom,
     activeThrough: f.activeThrough || null, dependents: Number(f.dependents),
-    capitalDeductionMinor: toMinorUnits(f.capital || '0'),
+    capitalDeductionMinor: parseMinorUnits(f.capital),
   }
 }
 function newMember() {
@@ -97,7 +97,7 @@ function newVersion() {
   const latest = selected.value.versions.at(-1)
   form.value = { ...emptyTerms(), weight: latest?.weight ?? '1', contractedHours: String(latest?.contractedHours ?? 160),
     activeFrom: latest?.activeFrom ?? props.competence, activeThrough: latest?.activeThrough ?? '',
-    dependents: String(latest?.dependents ?? 0), capital: String((latest?.capitalDeductionMinor ?? 0) / 100) }
+    dependents: String(latest?.dependents ?? 0), capital: formatMinorUnits(latest?.capitalDeductionMinor ?? 0) }
   dialog.value = 'version'
 }
 async function save() {
