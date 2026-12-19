@@ -293,13 +293,7 @@ namespace OCA\LibreFinance;
  *     matched_journal_id: ?int,
  *     source_id: ?string,
  *     source_status: string,
- *     pix?: ?LibreFinanceBankTransactionPix,
- * }
- *
- * @psalm-type LibreFinanceBankTransactionPix = array{
- *     endToEndId: string,
- *     payerName: ?string,
- *     txid: ?string,
+ *     pix?: ?array{endToEndId: string, payerName: ?string, txid: ?string},
  * }
  *
  * @psalm-type LibreFinanceBankStatementSource = array{

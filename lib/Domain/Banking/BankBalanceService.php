@@ -51,16 +51,18 @@ class BankBalanceService {
             'balanceMinor' => $balance->balanceMinor, 'blockedMinor' => $balance->blockedMinor,
             'limitMinor' => $balance->limitMinor, 'asOf' => $balance->asOf,
             'date' => PixLiveService::localDate($balance->asOf),
-            'pixNotInStatementMinor' => $this->provisionalPix($spaceId, $connectionId),
+            'pixNotInStatementMinor' => $this->provisionalPix($spaceId, $connectionId, $balance->asOf),
         ];
     }
 
-    private function provisionalPix(int $spaceId, int $connectionId): int {
+    /** Provisional Pix received up to the bank's balance time (later ones are not in that balance). */
+    private function provisionalPix(int $spaceId, int $connectionId, int $asOf): int {
         $q = $this->db->getQueryBuilder();
         $q->select($q->func()->sum('amount'))->from('lfb_pix_received')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->isNull('transaction_id'));
+            ->andWhere($q->expr()->isNull('transaction_id'))
+            ->andWhere($q->expr()->lte('received_at', $q->createNamedParameter($asOf, IQueryBuilder::PARAM_INT)));
         return (int)$q->executeQuery()->fetchOne();
     }
 }

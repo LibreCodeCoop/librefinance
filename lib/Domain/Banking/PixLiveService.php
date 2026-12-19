@@ -41,6 +41,9 @@ class PixLiveService {
     /** A provisional Pix not in the statement after this long is shown as overdue. */
     public const OVERDUE_DAYS = 3;
     public const SCAN_LIMIT = 50;
+    /** Bounded reads while linking; dates a cut read may leave incomplete wait. */
+    private const PIX_LIMIT = 1000;
+    private const LINE_LIMIT = 2000;
 
     public function __construct(
         private BankConnectionService $connections,
@@ -114,32 +117,43 @@ class PixLiveService {
     public function live(int $spaceId, int $connectionId): array {
         $this->connections->requireReadableConnection($spaceId, $connectionId);
         $now = $this->time->getTime();
-        $q = $this->db->getQueryBuilder();
-        $q->select('*')->from('lfb_pix_received')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->orX(
-                $q->expr()->isNull('transaction_id'),
-                $q->expr()->gte('received_at', $q->createNamedParameter($now - 2 * 86400, IQueryBuilder::PARAM_INT)),
-            ))
-            ->orderBy('received_at', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults(200);
-        $pending = [];
-        $linked = [];
-        $pendingTotal = 0;
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $item = self::present($row, $now);
-            if ($item['transactionId'] === null) {
-                $pending[] = $item;
-                $pendingTotal += $item['amountCents'];
-            } else {
-                $linked[] = $item;
-            }
-        }
+        $pending = array_map(static fn (array $row): array => self::present($row, $now),
+            $this->received($spaceId, $connectionId, null));
+        $linked = array_map(static fn (array $row): array => self::present($row, $now),
+            $this->received($spaceId, $connectionId, $now - 2 * 86400));
+        // The total covers every provisional Pix, not only the listed ones.
+        $sum = $this->db->getQueryBuilder();
+        $sum->select($sum->func()->sum('amount'))->from('lfb_pix_received')
+            ->where($sum->expr()->eq('space_id', $sum->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($sum->expr()->eq('connection_id', $sum->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($sum->expr()->isNull('transaction_id'));
+        $pendingTotal = (int)$sum->executeQuery()->fetchOne();
         $state = $this->state($connectionId);
         return ['pending' => $pending, 'pendingTotalCents' => $pendingTotal, 'linked' => $linked,
             'lastSuccessAt' => $state === null || $state['last_success_at'] === null ? null : (int)$state['last_success_at'],
             'lastFailureCode' => $state['last_failure_code'] ?? null,
             'lastFailureAt' => $state === null || $state['last_failure_at'] === null ? null : (int)$state['last_failure_at']];
+    }
+
+    /**
+     * Newest received Pix of the connection: provisional ones (null $linkedSince)
+     * or those tied to a statement line since the given time.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function received(int $spaceId, int $connectionId, ?int $linkedSince): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfb_pix_received')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
+        if ($linkedSince === null) {
+            $q->andWhere($q->expr()->isNull('transaction_id'));
+        } else {
+            $q->andWhere($q->expr()->isNotNull('transaction_id'))
+                ->andWhere($q->expr()->gte('received_at', $q->createNamedParameter($linkedSince, IQueryBuilder::PARAM_INT)));
+        }
+        $q->orderBy('received_at', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults(200);
+        return $q->executeQuery()->fetchAllAssociative();
     }
 
     /** @return array{created:int,linked:int} */
@@ -235,8 +249,23 @@ class PixLiveService {
         if ($pix === []) {
             return 0;
         }
+        // A bounded read must never change a decision: when a read is cut, dates
+        // that may be incomplete wait for a later pass (oldest dates go first).
+        if (count($pix) > self::PIX_LIMIT) {
+            $cut = $pix[self::PIX_LIMIT]['date'];
+            $pix = array_values(array_filter($pix, static fn (array $p): bool => $p['date'] < $cut));
+        }
+        if ($pix === []) {
+            return 0;
+        }
         $minDate = min(array_column($pix, 'date'));
-        $lines = $this->candidateLines($spaceId, $accountId, $minDate, array_values(array_unique(array_column($pix, 'amount'))));
+        [$lines, $lineCut] = $this->candidateLines($spaceId, $accountId, $minDate, array_values(array_unique(array_column($pix, 'amount'))));
+        if ($lineCut !== null) {
+            // Rule 2 also looks at the next day's lines.
+            $dayBefore = (new DateTimeImmutable($lineCut))->modify('-1 day')->format('Y-m-d');
+            $lines = array_values(array_filter($lines, static fn (array $l): bool => $l['date'] < $lineCut));
+            $pix = array_values(array_filter($pix, static fn (array $p): bool => $p['date'] < $dayBefore));
+        }
         $byAmount = [];
         foreach ($pix as $p) {
             $byAmount[$p['amount']]['pix'][] = $p;
@@ -325,7 +354,8 @@ class PixLiveService {
             ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->isNull('transaction_id'))
             ->andWhere($q->expr()->gte('received_at', $q->createNamedParameter($since, IQueryBuilder::PARAM_INT)))
-            ->setMaxResults(1000);
+            ->orderBy('booking_date', 'ASC')->addOrderBy('received_at', 'ASC')->addOrderBy('id', 'ASC')
+            ->setMaxResults(self::PIX_LIMIT + 1);
         return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'date' => (string)$r['booking_date'],
             'at' => (int)$r['received_at'], 'amount' => (int)$r['amount']], $q->executeQuery()->fetchAllAssociative());
     }
@@ -335,10 +365,12 @@ class PixLiveService {
      * not yet tied to a Pix.
      *
      * @param list<int> $amounts
-     * @return list<array{id:int,date:string,amount:int,pixHint:bool}>
+     * @return array{0:list<array{id:int,date:string,amount:int,pixHint:bool}>,1:?string} the lines, and
+     *     the first date that may be incomplete when a read was cut (null when complete)
      */
     private function candidateLines(int $spaceId, int $accountId, string $fromDate, array $amounts): array {
         $out = [];
+        $cut = null;
         foreach (array_chunk($amounts, 200) as $chunk) {
             $q = $this->db->getQueryBuilder();
             $q->select('t.id', 't.booking_date', 't.amount_minor', 't.description')->from('lfb_transactions', 't')
@@ -348,13 +380,19 @@ class PixLiveService {
                 ->andWhere($q->expr()->gte('t.booking_date', $q->createNamedParameter($fromDate)))
                 ->andWhere($q->expr()->in('t.amount_minor', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
                 ->andWhere($q->expr()->isNull('p.id'))
-                ->setMaxResults(2000);
-            foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+                ->orderBy('t.booking_date', 'ASC')->addOrderBy('t.id', 'ASC')
+                ->setMaxResults(self::LINE_LIMIT + 1);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            if (count($rows) > self::LINE_LIMIT) {
+                $last = (string)$rows[self::LINE_LIMIT]['booking_date'];
+                $cut = $cut === null ? $last : min($cut, $last);
+            }
+            foreach ($rows as $r) {
                 $out[] = ['id' => (int)$r['id'], 'date' => (string)$r['booking_date'], 'amount' => (int)$r['amount_minor'],
                     'pixHint' => stripos((string)$r['description'], 'pix') !== false];
             }
         }
-        return $out;
+        return [$out, $cut];
     }
 
     private function attach(int $pixId, int $transactionId, int $now): bool {

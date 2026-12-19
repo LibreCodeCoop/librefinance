@@ -179,9 +179,14 @@ $pxLive = $pxLiveMake($pxConnections);
 $pxNow = time();
 $pxLiveA = 'E00000000' . gmdate('YmdHi') . 'LIVEA' . strtoupper(bin2hex(random_bytes(3)));
 $pxLiveB = 'E00000000' . gmdate('YmdHi') . 'LIVEB' . strtoupper(bin2hex(random_bytes(3)));
-$pxStub->live = [new PxReceived($pxLiveA, 4321, $pxNow - 600, null, 'Live payer A'),
-    new PxReceived($pxLiveB, 4321, $pxNow - 300, 'txid' . bin2hex(random_bytes(4)), 'Live payer B')];
-$pxLiveDate = \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxNow - 600);
+// Both receipts on the same Brasília date, whatever the time of day.
+$pxAtB = $pxNow - 300;
+if (\OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB - 1) !== \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB)) {
+    $pxAtB++;
+}
+$pxStub->live = [new PxReceived($pxLiveA, 4321, $pxAtB - 1, null, 'Live payer A'),
+    new PxReceived($pxLiveB, 4321, $pxAtB, 'txid' . bin2hex(random_bytes(4)), 'Live payer B')];
+$pxLiveDate = \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB);
 $pxView = $pxLive->pollNow($bcId, $pxConn);
 $pxPendingIds = array_column($pxView['pending'], 'endToEndId');
 $t->record('polling records every received Pix as provisional', in_array($pxLiveA, $pxPendingIds, true)

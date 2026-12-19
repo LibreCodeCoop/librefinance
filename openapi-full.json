@@ -2240,12 +2240,26 @@
                         "type": "string"
                     },
                     "pix": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/BankTransactionPix"
+                        "required": [
+                            "endToEndId",
+                            "payerName",
+                            "txid"
+                        ],
+                        "properties": {
+                            "endToEndId": {
+                                "type": "string"
+                            },
+                            "payerName": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "txid": {
+                                "type": "string",
+                                "nullable": true
                             }
-                        ]
+                        }
                     }
                 }
             },
@@ -2272,27 +2286,6 @@
                     "nextAfterId": {
                         "type": "integer",
                         "format": "int64",
-                        "nullable": true
-                    }
-                }
-            },
-            "BankTransactionPix": {
-                "type": "object",
-                "required": [
-                    "endToEndId",
-                    "payerName",
-                    "txid"
-                ],
-                "properties": {
-                    "endToEndId": {
-                        "type": "string"
-                    },
-                    "payerName": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "txid": {
-                        "type": "string",
                         "nullable": true
                     }
                 }
