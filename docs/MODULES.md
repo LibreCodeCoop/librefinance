@@ -407,7 +407,8 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   amount as evidence only: `historical`, `sourceStatus`, `evidencePaidMinor`
   (`source_paid_minor`) and `historicalPaymentsMinor` (dated source payments
   in the document's direction). An imported fully paid document is `paid` with
-  `paidMinor = 0`; use the evidence fields. `archived` (deleted in the source
+  `paidMinor = 0`; use the evidence fields. `createdByModule` (`{moduleId, reference}` or `null`) marks
+  a bill created through `createModuleBills()`. `archived` (deleted in the source
   system) is returned with `archived: true`; `removed` draft tombstones never.
 - `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
   category with `parentId` and `active`, parents and inactive imported
@@ -419,6 +420,58 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
 The caller module's own minimum role, enablement and policy apply. The owning
 domains (`librefinance_invoicing`, `librefinance_obligations`) are not yet
 required to be enabled for these reads; that mapping is a separate decision.
+
+### Payable documents (bills) created by modules
+
+An extension module that must publish payables (for example an approved cooperative production run: one
+net-production bill per member, reserve bills and the withheld-tax bills due to the tax authority) creates
+them through PHP, never by writing `lfi_*`/`lfob_*` tables. Both methods require `invoice.issue`
+(manager or owner) on the calling module, plus its own minimum role, enablement and policy; the native
+`librefinance_invoicing` rules then apply as for a person: `createModuleBills` needs `invoice.issue` and
+`voidModuleBills` needs `invoice.manage` of `librefinance_invoicing`.
+
+- `createModuleBills(spaceId, moduleId, idempotencyKey, bills)` creates 1..200 bills in **one
+  transaction, all or nothing**. Each becomes a normal native bill, issued and unpaid, with its payable
+  obligation and party snapshot: it is listed, paid, allocated and reported like any other bill and creates
+  no journal. Each bill is
+  `{contactId, number, issueOn, dueOn, categoryId, country, currency?, lines, reference?, notes?}`:
+  an active contact; the native number rule (`[A-Z0-9_./: -]{2,80}` after upper-casing, unique per space,
+  so a module prefix such as `PDC_2026-03_<member>` or `FRRA_…` is allowed; duplicates inside one request
+  are `duplicate_bill_number`); `issueOn` not inside a closed fiscal period (`fiscal_period_closed`); an
+  active **leaf** expense category (`category_not_leaf`, `category_not_found`, `category_kind_mismatch`);
+  an ISO country; `currency`, when given, must be the book currency (`bill_currency_mismatch`). Lines
+  (1..100) are `{description, amountMinor, withholdings?}` in integer minor units. A positive line is one
+  unit at that amount; a negative line is an adjustment (for example an advance already paid) without tax.
+  `withholdings` (at most 10 per line, each `{code, label, amountMinor, rateBps?}`) are the amounts the
+  module computed (for example INSS and IRPF withheld from a member): they are recorded exactly, never
+  recalculated from a rate, and subtracted from the payable (`withheldMinor`). The bill total must stay
+  positive. `reference` (≤ 80, for example the run id) and `notes` (≤ 2000) are kept for traceability.
+  A required active custom field for bills refuses the request, as for an import.
+- The key (`[A-Za-z0-9_.:-]{12,64}`) is namespaced by the module id. An exact retry returns the same
+  documents with `replayed: true` and writes nothing, even after the period was closed or a bill was paid
+  or cancelled (the current status is returned); another payload under the same key is
+  `idempotency_conflict`. Two concurrent identical requests produce the documents once. Call it outside
+  an open database transaction (the module records its own state afterwards): inside a caller's
+  transaction a failure is not re-read for a concurrent replay, and the key makes the caller's retry safe.
+- The result is `{replayed, currency, bills}`; each bill has `id, number, status, contactId, categoryId,
+  subtotalMinor, withheldMinor, totalMinor, paidMinor, obligationId, reference`, in request order.
+- `voidModuleBills(spaceId, moduleId, idempotencyKey, reason)` commercially cancels, all or nothing, every
+  bill this module created under the key (a superseded run) through the native cancellation: each must
+  still be issued and unpaid with no allocation, journal claim or settlement (`invoice_not_cancellable`,
+  `invoice_has_dependents`, and nothing changes). Already cancelled bills are kept, so a retry is a no-op;
+  a key the module never used is `module_bills_not_found`. Documents of another module or key, and native
+  documents, are never touched. It is not a fiscal cancellation, and cancelled numbers stay reserved: a
+  superseding run uses new numbers (for example a revision suffix) under a new key.
+- Each document carries a marker: `documents()` returns `createdByModule: {moduleId, reference}` (`null`
+  for other documents), and the audit row `invoice.module_bill_created` names the module and reference;
+  `voidModuleBills` writes `invoice.module_bill_voided` naming the module and key for each bill it cancels.
+  The core UI and REST API show module bills as ordinary bills; people with the native permissions may
+  still pay or cancel them there.
+
+Known limits: the native document has no notes field, so `notes` are stored with the module mapping
+(`lfi_module_docs`) only; categories classify the whole bill (lines have no category); withholdings are
+evidence of amounts, not tax rules, and the separate tax bills to the government are the module's own
+bills.
 
 ### Module descriptor version negotiation
 

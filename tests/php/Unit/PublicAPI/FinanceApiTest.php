@@ -173,6 +173,9 @@ class FinanceApiTest extends TestCase {
             [['invoice.read', 'obligations.read'], static fn() => $api->documents(1, 'm', [], 'bill', '2026-02-01', '2026-01-01')],
             [['categories.read'], static fn() => $api->categoryTree(1, 'm', -1)],
             [['contacts.read'], static fn() => $api->contactsByIds(1, 'm', [0])],
+            // Module bill writes need invoice.issue (manager) on the calling module before anything else.
+            [['invoice.issue'], static fn() => $api->createModuleBills(1, 'm', 'short', [])],
+            [['invoice.issue'], static fn() => $api->voidModuleBills(1, 'm', 'run 2026-03', 'superseded')],
         ];
         foreach ($cases as [$expected, $call]) {
             $api->asked = [];

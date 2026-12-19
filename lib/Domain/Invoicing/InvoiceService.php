@@ -623,17 +623,21 @@ final class InvoiceService {
             $country,$region,$customFields,false);
     }
 
-    /** The historical path alone may carry signed, evidenced adjustments. */
+    /**
+     * The historical path alone may carry signed, evidenced adjustments and reference an archived contact.
+     * A module bill ($recorded) is a live document that may carry signed adjustment lines and the
+     * withholding amounts its module recorded, never a rate-based guess.
+     */
     private function createDraft(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
-        array $customFields,bool $historical):array {
+        array $customFields,bool $historical,bool $recorded=false):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $number=strtoupper(trim($number, ' '));
         if(!preg_match('~^[A-Z0-9_./: -]{2,80}$~D',$number)){throw new DomainException('invalid_invoice_number');}
         if(!in_array($kind,['invoice','bill'],true)){throw new DomainException('invalid_invoice_kind');}
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
             'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
-            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical);
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical,$recorded);
         $this->db->beginTransaction();
         try{
             // Authoritative re-validation inside the transaction, serialized with
@@ -1001,7 +1005,7 @@ final class InvoiceService {
      */
     private function prepareDraft(int $spaceId,string $kind,int $entityId,bool $isNew,
         int $contactId,string $issueOn,string $dueOn,array $lines,string $country,
-        ?string $region,array $customFields,bool $historical=false):array {
+        ?string $region,array $customFields,bool $historical=false,bool $recorded=false):array {
         $country=strtoupper(trim($country));
         $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
         if(!preg_match('/^[A-Z]{2}$/',$country)
@@ -1018,7 +1022,7 @@ final class InvoiceService {
         }else{
             $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId,$kind);
         }
-        ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical);
+        ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical,$recorded);
         $currency=$this->finance->currency($spaceId,self::MODULE);
         $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
         return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
@@ -1033,7 +1037,7 @@ final class InvoiceService {
      * @return array{details:list<array<string,mixed>>,totals:array<string,int>}
      */
     private function calculateLines(int $spaceId,string $issueOn,array $lines,string $country,
-        ?string $region,bool $historical=false):array {
+        ?string $region,bool $historical=false,bool $recorded=false):array {
         if(count($lines)<1 || count($lines)>self::MAX_LINES){throw new DomainException('invalid_invoice_lines');}
         $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
         $recordedComponentIds=[];
@@ -1054,7 +1058,7 @@ final class InvoiceService {
                 throw new DomainException('unsupported_tax_combination');
             }
             if(array_key_exists('recordedWithholdings',$line)){
-                if(!$historical || !is_array($line['recordedWithholdings'])
+                if(!($historical||$recorded) || !is_array($line['recordedWithholdings'])
                     || $taxId!==null || ($taxIds!==null && $taxIds!==[])
                     || ($discount!==null && !is_int($discount)) || $quantity<0){
                     throw new DomainException('invalid_historical_withholding');
@@ -1071,7 +1075,7 @@ final class InvoiceService {
                     'isFiscalDocument'=>false,'grossMinor'=>$calculated['grossMinor'],
                     'discountMinor'=>$calculated['discountMinor'],
                     'recordedWithholdings'=>$line['recordedWithholdings']],JSON_THROW_ON_ERROR);
-            } elseif($quantity<0 && $historical){
+            } elseif($quantity<0 && ($historical||$recorded)){
                 // Explicit evidence of no tax and zero discount; an omitted or
                 // null field is absence of evidence, never zero.
                 if($taxId!==null || $taxIds!==[] || $discount!==0){
@@ -1322,6 +1326,157 @@ final class InvoiceService {
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
         }
+    }
+
+    /**
+     * Create the canonical bills of one module request (ModuleBillRequest::normalize) as normal open
+     * payables, all or nothing, in ONE transaction: for each bill the native draft (active contact,
+     * native number rule and uniqueness, exact line and recorded-withholding calculation, required
+     * custom fields), its leaf expense category, the commercial issue that builds the payable and the
+     * party snapshot, the module mapping row and an audit row naming the module. An exact replay of the
+     * module's key returns the same documents with replayed=true (decided before any mutable-state
+     * reason, so a period closed since then never refuses it); another payload under the key is
+     * idempotency_conflict. A new bill dated in a closed fiscal period is fiscal_period_closed.
+     * The request is validated and hashed here (ModuleBillRequest::normalize against the book currency).
+     * Call it outside an open transaction: inside one, a failure is not re-read for a concurrent replay
+     * (the caller's transaction owns the outcome) and the key makes the caller's retry safe.
+     *
+     * @param list<array<string,mixed>> $bills the module's bills as given
+     * @return array{replayed:bool,bills:list<array<string,mixed>>}
+     */
+    public function createModuleBills(int $spaceId,string $moduleId,string $key,array $bills):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.issue');
+        $this->uid();
+        ModuleBillRequest::assertKey($key);
+        ['bills'=>$bills,'hash'=>$hash]=ModuleBillRequest::normalize($bills,$this->finance->currency($spaceId,self::MODULE));
+        $nested=$this->db->inTransaction();
+        $this->db->beginTransaction();
+        try{
+            $prior=$this->moduleBillRows($spaceId,$moduleId,$key);
+            if($prior!==[]){
+                $result=$this->replayModuleBills($spaceId,$prior,$hash);
+                $this->commitTransaction();
+                return $result;
+            }
+            // Lock order shared with posting: the covering period rows first, in ascending date order.
+            $periods=\OCP\Server::get(\OCA\LibreFinance\Service\FiscalPeriodService::class);
+            $dates=array_values(array_unique(array_column($bills,'issueOn')));
+            sort($dates);
+            foreach($dates as $date){
+                if($periods->lockPeriodClosed($spaceId,$date)){throw new DomainException('fiscal_period_closed');}
+            }
+            foreach($bills as $seq=>$bill){
+                // Live classification: an active leaf expense category, locked against a concurrent delete.
+                $this->finance->requireDocumentCategory($spaceId,self::MODULE,(int)$bill['categoryId'],'bill');
+                $draft=$this->createDraft($spaceId,(string)$bill['number'],'bill',(int)$bill['contactId'],
+                    (string)$bill['issueOn'],(string)$bill['dueOn'],ModuleBillRequest::nativeLines($bill),
+                    (string)$bill['country'],null,[],false,true);
+                $invoiceId=(int)$draft['id'];
+                $q=$this->db->getQueryBuilder();
+                $q->update('lfi_invoices')
+                    ->set('category_id',$q->createNamedParameter((int)$bill['categoryId'],IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
+                $this->issue($spaceId,$invoiceId,(int)$this->find($spaceId,$invoiceId)['version']);
+                $this->insert('lfi_module_docs',[
+                    'space_id'=>$spaceId,'module_id'=>$moduleId,'op_key'=>$key,'request_hash'=>$hash,
+                    'seq'=>$seq,'invoice_id'=>$invoiceId,'reference'=>$bill['reference'],'notes'=>$bill['notes'],
+                    'created_by'=>$this->uid(),'created_at'=>time(),
+                ]);
+                $this->audit($spaceId,$invoiceId,'invoice.module_bill_created',
+                    mb_substr($moduleId.($bill['reference']!==null?' '.$bill['reference']:''),0,self::REASON_MAX_LENGTH));
+            }
+            $result=$this->moduleBillResult($spaceId,$this->moduleBillRows($spaceId,$moduleId,$key),false);
+            $this->commitTransaction();
+            return $result;
+        }catch(\Throwable $e){
+            $error=$this->abortTransaction($e);
+            // A concurrent identical request may have committed first: only an exact match replays. Inside a
+            // caller's transaction the failed state must not be read or replayed: the caller retries.
+            if(!$nested && !($e instanceof DomainException && $e->getMessage()==='idempotency_conflict')){
+                $prior=$this->moduleBillRows($spaceId,$moduleId,$key);
+                if($prior!==[]){return $this->replayModuleBills($spaceId,$prior,$hash);}
+            }
+            throw $error;
+        }
+    }
+
+    /**
+     * Commercially cancel every bill a module created under one key (a superseded run), all or nothing,
+     * through the native cancellation: each must still be issued and unpaid, with no allocation, journal
+     * claim or settlement. Bills of the key already cancelled are kept (an exact retry is a no-op); a
+     * key the module never used is module_bills_not_found. Documents of other modules or keys, and
+     * native documents, are never touched.
+     *
+     * @return array{bills:list<array<string,mixed>>}
+     */
+    public function voidModuleBills(int $spaceId,string $moduleId,string $key,string $reason):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $this->uid();
+        ModuleBillRequest::assertKey($key);
+        $reason=self::normalizeReason($reason);
+        $this->db->beginTransaction();
+        try{
+            $rows=$this->moduleBillRows($spaceId,$moduleId,$key);
+            if($rows===[]){throw new DomainException('module_bills_not_found');}
+            foreach($rows as $row){
+                $invoice=$this->find($spaceId,(int)$row['invoice_id']);
+                if(!$invoice){throw new DomainException('invoice_not_found');}
+                if($invoice['status']===self::CANCELLED){continue;}
+                $this->cancel($spaceId,(int)$row['invoice_id'],(int)$invoice['version'],$reason);
+                $this->audit($spaceId,(int)$row['invoice_id'],'invoice.module_bill_voided',
+                    mb_substr($moduleId.' '.$key,0,self::REASON_MAX_LENGTH));
+            }
+            $result=$this->moduleBillResult($spaceId,$rows,false);
+            $this->commitTransaction();
+            return ['bills'=>$result['bills']];
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function moduleBillRows(int $spaceId,string $moduleId,string $key):array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('seq','invoice_id','request_hash','reference')->from('lfi_module_docs')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('module_id',$q->createNamedParameter($moduleId)))
+            ->andWhere($q->expr()->eq('op_key',$q->createNamedParameter($key)))
+            ->orderBy('seq','ASC');
+        return $q->executeQuery()->fetchAllAssociative();
+    }
+
+    /**
+     * The documents of an exact retry; never writes, issues or audits.
+     * @param list<array<string,mixed>> $rows
+     * @return array{replayed:bool,bills:list<array<string,mixed>>}
+     */
+    private function replayModuleBills(int $spaceId,array $rows,string $hash):array {
+        if(!hash_equals((string)$rows[0]['request_hash'],$hash)){
+            throw new DomainException('idempotency_conflict');
+        }
+        return $this->moduleBillResult($spaceId,$rows,true);
+    }
+
+    /**
+     * @param list<array<string,mixed>> $rows
+     * @return array{replayed:bool,bills:list<array<string,mixed>>}
+     */
+    private function moduleBillResult(int $spaceId,array $rows,bool $replayed):array {
+        $bills=[];
+        foreach($rows as $row){
+            $invoice=$this->find($spaceId,(int)$row['invoice_id']);
+            if(!$invoice){throw new DomainException('invoice_not_found');}
+            $bills[]=['id'=>(int)$invoice['id'],'number'=>(string)$invoice['number'],
+                'status'=>(string)$invoice['status'],'contactId'=>(int)$invoice['contact_id'],
+                'categoryId'=>$invoice['category_id']!==null?(int)$invoice['category_id']:null,
+                'subtotalMinor'=>(int)$invoice['subtotal_minor'],'withheldMinor'=>(int)$invoice['withheld_minor'],
+                'totalMinor'=>(int)$invoice['total_minor'],'paidMinor'=>(int)$invoice['paid_minor'],
+                'obligationId'=>$this->obligations->linkedObligationId($spaceId,(int)$invoice['id']),
+                'reference'=>$row['reference']!==null?(string)$row['reference']:null];
+        }
+        return ['replayed'=>$replayed,'bills'=>$bills];
     }
 
     /**

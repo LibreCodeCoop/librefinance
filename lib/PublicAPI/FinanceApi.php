@@ -2177,7 +2177,8 @@ class FinanceApi {
      *
      * paidMinor is the native allocated amount. An imported document keeps its source paid amount as
      * evidence only (evidencePaidMinor; an imported fully paid document is 'paid' with paidMinor 0) and
-     * its dated source payments sum to historicalPaymentsMinor. 'archived' means deleted in the source
+     * its dated source payments sum to historicalPaymentsMinor. createdByModule ({moduleId, reference}) marks a
+     * bill created through createModuleBills(), null otherwise. 'archived' means deleted in the source
      * system (archived = true): it is history, not a commercial document.
      *
      * Authorized by invoice.read, and obligations.read unless only sales invoices are requested.
@@ -2253,7 +2254,7 @@ class FinanceApi {
             $rows = array_slice($rows, 0, self::DOCUMENTS_PAGE);
         }
         $docIds = array_map(static fn(array $r): int => (int)$r['id'], $rows);
-        $lines = $origins = $history = [];
+        $lines = $origins = $history = $markers = [];
         if ($docIds !== []) {
             $l = $this->db->getQueryBuilder();
             $l->select('invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
@@ -2287,6 +2288,14 @@ class FinanceApi {
             foreach ($h->executeQuery()->fetchAllAssociative() as $sum) {
                 $history[(int)$sum['invoice_id']][(string)$sum['direction']] = (int)$sum['total_minor'];
             }
+            $m = $this->db->getQueryBuilder();
+            $m->select('invoice_id', 'module_id', 'reference')->from('lfi_module_docs')
+                ->where($m->expr()->eq('space_id', $m->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($m->expr()->in('invoice_id', $m->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($m->executeQuery()->fetchAllAssociative() as $marker) {
+                $markers[(int)$marker['invoice_id']] = ['moduleId' => (string)$marker['module_id'],
+                    'reference' => $marker['reference'] === null ? null : (string)$marker['reference']];
+            }
         }
         $documents = [];
         foreach ($rows as $row) {
@@ -2307,6 +2316,7 @@ class FinanceApi {
                 'paidMinor' => (int)$row['paid_minor'],
                 'evidencePaidMinor' => $origin === null ? 0 : (int)$origin['source_paid_minor'],
                 'historicalPaymentsMinor' => $history[$id][$direction] ?? 0,
+                'createdByModule' => $markers[$id] ?? null,
                 'lines' => $lines[$id] ?? []];
         }
         return ['currency' => $currency, 'currencyPrecision' => $meta['currencyPrecision'],
@@ -2376,6 +2386,53 @@ class FinanceApi {
                 'active' => (bool)$r['active']];
         }
         return ['contacts' => $contacts];
+    }
+
+    /**
+     * Create payable documents (bills) for an extension module, idempotently and all or nothing: one call
+     * is one transaction, keyed by the module's own id and $idempotencyKey (`[A-Za-z0-9_.:-]{12,64}`).
+     * Each bill becomes a normal open (issued, unpaid) native bill with its payable obligation, visible in
+     * the core like any other bill and marked with the module (documents() `createdByModule`). An exact
+     * retry returns the same documents with `replayed: true`; another payload under the same key is
+     * `idempotency_conflict`. Authorized by invoice.issue (manager) on the calling module, and the native
+     * invoicing rules of `librefinance_invoicing` apply. See docs/MODULES.md.
+     *
+     * Each bill: contactId (an active contact), number (native rule, unique per space; a module prefix
+     * such as `PDC_` is allowed), issueOn and dueOn (`YYYY-MM-DD`, issueOn not in a closed fiscal period),
+     * categoryId (an active leaf expense category), country (ISO 3166-1 alpha-2), optional currency (the
+     * book currency only), lines (1..100: description, amountMinor non-zero integer minor units, a
+     * negative amount being an adjustment without tax; optional withholdings, each
+     * {code, label, amountMinor, rateBps?} recorded as computed by the module and subtracted from the
+     * payable), optional reference (traceability, e.g. a run id) and notes.
+     *
+     * @param list<array<string,mixed>> $bills
+     * @return array{replayed:bool,currency:string,bills:list<array<string,mixed>>}
+     */
+    public function createModuleBills(int $spaceId, string $moduleId, string $idempotencyKey, array $bills): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'invoice.issue');
+        \OCA\LibreFinance\Domain\Invoicing\ModuleBillRequest::assertKey($idempotencyKey);
+        $currency = $this->currency($spaceId, $moduleId);
+        $result = \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
+            ->createModuleBills($spaceId, $moduleId, $idempotencyKey, $bills);
+        return ['replayed' => $result['replayed'], 'currency' => $currency, 'bills' => $result['bills']];
+    }
+
+    /**
+     * Commercially cancel, all or nothing, every bill this module created under $idempotencyKey (for a
+     * superseded run). Each must still be issued and unpaid with no allocation, journal claim or
+     * settlement (`invoice_not_cancellable`, `invoice_has_dependents` otherwise, and nothing changes).
+     * Already cancelled bills of the key are kept, so a retry is a no-op; a key this module never used is
+     * `module_bills_not_found`. Never touches documents of another module or key, or native documents.
+     * Not a fiscal cancellation. Authorized by invoice.issue on the calling module and the native
+     * invoice.manage of librefinance_invoicing.
+     *
+     * @return array{bills:list<array<string,mixed>>}
+     */
+    public function voidModuleBills(int $spaceId, string $moduleId, string $idempotencyKey, string $reason): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'invoice.issue');
+        \OCA\LibreFinance\Domain\Invoicing\ModuleBillRequest::assertKey($idempotencyKey);
+        return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
+            ->voidModuleBills($spaceId, $moduleId, $idempotencyKey, $reason);
     }
 
     /** @return list<array{id:string,enabled:bool}> Modules visible to the caller's role. */

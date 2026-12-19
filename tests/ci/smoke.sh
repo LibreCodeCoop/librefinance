@@ -454,7 +454,7 @@ lf_integration_finance() {
 }
 
 lf_integration_reports_import() {
-  for domain_test in reports-ageing reports-cash-flow reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved production-read-api import; do
+  for domain_test in reports-ageing reports-cash-flow reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved production-read-api module-bill-write import; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/reports-cutover-reconciliation.php"
