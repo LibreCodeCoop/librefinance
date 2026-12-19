@@ -719,7 +719,11 @@ batches (lotes) that use it come in later changes.
   `pix_key_lookup` it throws `payment_capability_unsupported`; many bank
   payment APIs offer no DICT lookup.
 - `sendPayment(context, OutboundPayment)`: MOVES MONEY. Returns an
-  `OutboundPaymentResult` (`sent`, `processing`, `paid`, `failed`, `cancelled`).
+  `OutboundPaymentResult` (`sent`, `processing`, `awaiting_bank_signature`,
+  `paid`, `failed`, `cancelled`). `awaiting_bank_signature` is not final: the
+  bank accepted the payment, but a person must still sign it in the bank's own
+  channel (app or internet banking) before it runs; core keeps polling
+  `paymentStatus()` and shows it as waiting for that signature.
 - `paymentStatus(context, requestKey, bankReference?)` and
   `receipt(context, bankReference)` (`PaymentReceipt`, at most 2 MiB; always
   `null` without `bank_receipt`).

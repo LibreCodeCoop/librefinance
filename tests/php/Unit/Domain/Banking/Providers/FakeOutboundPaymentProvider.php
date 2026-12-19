@@ -23,6 +23,9 @@ use OCA\LibreFinance\Domain\Banking\Providers\PixKeyOwner;
  *  - failNextSend() injects one normalized failure. With PAYMENT_UNKNOWN and
  *    $reachedBank true the payment IS recorded (and paid) before the
  *    exception, like a timeout after the bank accepted the request.
+ *  - With $requiresBankSignature every accepted payment first stays
+ *    awaiting_bank_signature until signInBank() (a person approving it in the
+ *    bank's own app); it then takes the status it would have had.
  */
 final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterface {
     /** Fake ISPB used in generated end-to-end ids. */
@@ -34,6 +37,8 @@ final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterf
     private array $payments = [];
     /** @var array<string, string> bank reference => request key */
     private array $references = [];
+    /** @var array<string, OutboundPaymentResult> result each unsigned payment takes once signed */
+    private array $unsigned = [];
     private ?string $nextFailure = null;
     private bool $nextFailureReachedBank = false;
     /** Number of sendPayment() calls, successful or not. */
@@ -48,7 +53,15 @@ final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterf
             'pix_key_lookup', 'bank_receipt'],
         private array $keys = [],
         private DateTimeImmutable $now = new DateTimeImmutable('2026-12-19T12:00:00-03:00'),
+        private bool $requiresBankSignature = false,
     ) {
+    }
+
+    /** Sign a payment awaiting signature, as a person would in the bank's app. */
+    public function signInBank(string $requestKey): void {
+        $signed = $this->unsigned[$requestKey];
+        unset($this->unsigned[$requestKey]);
+        $this->results[$requestKey] = $signed;
     }
 
     public function failNextSend(string $code, bool $reachedBank = false): void {
@@ -118,6 +131,10 @@ final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterf
             $result = new OutboundPaymentResult($key, OutboundPaymentResult::SENT, $reference);
         } else {
             $result = new OutboundPaymentResult($key, OutboundPaymentResult::PAID, $reference, paidAt: $this->now);
+        }
+        if ($this->requiresBankSignature) {
+            $this->unsigned[$key] = $result;
+            $result = new OutboundPaymentResult($key, OutboundPaymentResult::AWAITING_BANK_SIGNATURE, $reference);
         }
         $this->results[$key] = $result;
         if ($this->nextFailure !== null) {

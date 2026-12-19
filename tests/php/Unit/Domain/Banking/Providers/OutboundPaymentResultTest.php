@@ -16,6 +16,7 @@ final class OutboundPaymentResultTest extends TestCase {
         return [
             'sent' => ['sent', false],
             'processing' => ['processing', false],
+            'awaiting bank signature' => ['awaiting_bank_signature', false],
             'paid' => ['paid', true],
             'failed' => ['failed', true],
             'cancelled' => ['cancelled', true],
@@ -59,6 +60,8 @@ final class OutboundPaymentResultTest extends TestCase {
             'failure code with uppercase' => ['k1', 'failed', null, 'Rejected', null],
             'paid date on sent' => ['k1', 'sent', null, null, $at],
             'paid date on failed' => ['k1', 'failed', null, null, $at],
+            'paid date awaiting signature' => ['k1', 'awaiting_bank_signature', null, null, $at],
+            'failure code awaiting signature' => ['k1', 'awaiting_bank_signature', null, 'payment_rejected', null],
         ];
     }
 

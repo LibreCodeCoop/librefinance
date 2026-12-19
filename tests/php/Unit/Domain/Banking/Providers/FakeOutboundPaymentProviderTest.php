@@ -98,6 +98,27 @@ final class FakeOutboundPaymentProviderTest extends TestCase {
         $this->assertSame(0, $bank->acceptedCount());
     }
 
+    public function testPaymentAwaitsSignatureInTheBank(): void {
+        $owner = $this->bank->lookupPixKey($this->context, 'cpf', self::CPF);
+        $bank = new FakeOutboundPaymentProvider(keys: ['cpf:' . self::CPF => $owner], requiresBankSignature: true);
+        $sent = $bank->sendPayment($this->context, self::pix('SIG1'));
+        $this->assertSame(OutboundPaymentResult::AWAITING_BANK_SIGNATURE, $sent->status);
+        $this->assertFalse($sent->isFinal());
+        $this->assertSame(0, $bank->paidCount());
+        $this->assertNull($bank->receipt($this->context, (string)$sent->bankReference));
+        $this->assertEquals($sent, $bank->sendPayment($this->context, self::pix('SIG1')));
+        $this->assertEquals($sent, $bank->paymentStatus($this->context, 'SIG1', $sent->bankReference));
+        $bank->signInBank('SIG1');
+        $paid = $bank->paymentStatus($this->context, 'SIG1', $sent->bankReference);
+        $this->assertSame(OutboundPaymentResult::PAID, $paid->status);
+        $this->assertSame($sent->bankReference, $paid->bankReference);
+        $this->assertSame(1, $bank->paidCount());
+        $ted = $bank->sendPayment($this->context, self::ted('SIG2'));
+        $this->assertSame(OutboundPaymentResult::AWAITING_BANK_SIGNATURE, $ted->status);
+        $bank->signInBank('SIG2');
+        $this->assertSame(OutboundPaymentResult::SENT, $bank->paymentStatus($this->context, 'SIG2', null)->status);
+    }
+
     public function testWithoutLookupAndReceiptCapabilities(): void {
         $owner = $this->bank->lookupPixKey($this->context, 'cpf', self::CPF);
         $bank = new FakeOutboundPaymentProvider(['pix_key'], ['cpf:' . self::CPF => $owner]);

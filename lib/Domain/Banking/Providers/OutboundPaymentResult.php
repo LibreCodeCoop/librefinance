@@ -11,6 +11,8 @@ use InvalidArgumentException;
  * An outbound payment as the bank reports it:
  *  - sent: accepted by the bank, not yet settled (typical for TED);
  *  - processing: in flight or scheduled at the bank; ask again later;
+ *  - awaiting_bank_signature: the bank accepted it, but a person must still
+ *    sign (approve) it in the bank's own channel before it runs; ask again later;
  *  - paid: money left the account ($paidAt when the bank tells it);
  *  - failed: refused or returned, nothing left (or it came back); $failureCode says why;
  *  - cancelled: a scheduled payment cancelled before it ran.
@@ -20,10 +22,12 @@ use InvalidArgumentException;
 final readonly class OutboundPaymentResult {
     public const SENT = 'sent';
     public const PROCESSING = 'processing';
+    public const AWAITING_BANK_SIGNATURE = 'awaiting_bank_signature';
     public const PAID = 'paid';
     public const FAILED = 'failed';
     public const CANCELLED = 'cancelled';
-    public const STATUSES = [self::SENT, self::PROCESSING, self::PAID, self::FAILED, self::CANCELLED];
+    public const STATUSES = [self::SENT, self::PROCESSING, self::AWAITING_BANK_SIGNATURE, self::PAID,
+        self::FAILED, self::CANCELLED];
     public const BANK_REFERENCE_PATTERN = '/^[A-Za-z0-9]{1,40}$/D';
     public const FAILURE_CODE_PATTERN = '/^[a-z][a-z0-9_]{1,63}$/D';
     public const BANK_MESSAGE_MAX_LENGTH = 255;
@@ -50,7 +54,10 @@ final readonly class OutboundPaymentResult {
         $this->bankMessage = $message === '' ? null : mb_substr($message, 0, self::BANK_MESSAGE_MAX_LENGTH);
     }
 
-    /** paid, failed and cancelled never change again; sent and processing must be polled. */
+    /**
+     * paid, failed and cancelled never change again; sent, processing and
+     * awaiting_bank_signature must be polled.
+     */
     public function isFinal(): bool {
         return in_array($this->status, [self::PAID, self::FAILED, self::CANCELLED], true);
     }
