@@ -23,10 +23,16 @@ use Psr\Log\LoggerInterface;
  * keyset order across workspaces; the cursor is durable (app value) and wraps,
  * so every eligible connection is eventually reached. Per execution at most
  * CATCHUP_CONNECTIONS connections and CATCHUP_WINDOWS windows each are
- * processed. Only codes and counters are logged. It never posts, matches or pays.
+ * processed. A caught-up connection also re-reads its recent window (previous and
+ * current UTC day, see BankSynchronizationService::refreshRecent()) so new bank
+ * movements usually appear within one interval (more connections than one pass
+ * handles, or a delayed system cron, add passes). Only codes and counters are logged. It
+ * never posts, matches or pays.
  */
 final class BankSynchronizationJob extends TimedJob {
-    public const INTERVAL = 900;
+    public const INTERVAL = BankSynchronizationService::SCHEDULE_INTERVAL;
+    /** Optional administrator override (app value, seconds); see BankSynchronizationService::scheduleInterval(). */
+    public const INTERVAL_KEY = 'bank_sync_interval';
     public const CURSOR_KEY = 'bank_sync_scan_cursor';
 
     public function __construct(
@@ -36,8 +42,8 @@ final class BankSynchronizationJob extends TimedJob {
         private LoggerInterface $logger,
     ) {
         parent::__construct($time);
-        $this->setInterval(self::INTERVAL);
-        $this->setTimeSensitivity(IJob::TIME_INSENSITIVE);
+        $this->setInterval(BankSynchronizationService::scheduleInterval($this->config->getAppValue('librefinance', self::INTERVAL_KEY, '')));
+        $this->setTimeSensitivity(IJob::TIME_SENSITIVE);
         $this->setAllowParallelRuns(false);
     }
 

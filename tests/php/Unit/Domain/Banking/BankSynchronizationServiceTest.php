@@ -182,4 +182,44 @@ final class BankSynchronizationServiceTest extends TestCase {
             }
         }
     }
+
+    public function testRecentWindowWaitsUntilTheClosedDaysAreCaughtUp(): void {
+        $day = BankSynchronizationService::DAY;
+        $now = 20_000 * $day + 3_600;
+        $this->assertNull(BankSynchronizationService::recentWindow(null, $now));
+        $this->assertNull(BankSynchronizationService::recentWindow(20_000 * $day - $day, $now));
+    }
+
+    public function testRecentWindowCoversThePreviousAndTheCurrentUtcDay(): void {
+        $day = BankSynchronizationService::DAY;
+        $now = 20_000 * $day + 3_600;
+        $window = BankSynchronizationService::recentWindow(20_000 * $day, $now);
+        $this->assertSame(['start' => 19_999 * $day, 'end' => 20_001 * $day], $window);
+        $this->assertSame(BankSynchronizationService::RECENT_DAYS * $day, $window['end'] - $window['start']);
+        // Whole days, within the provider's window limit.
+        $this->assertSame(0, $window['start'] % $day);
+        $this->assertLessThanOrEqual(BankSynchronizationService::MAX_WINDOW_DAYS * $day, $window['end'] - $window['start']);
+    }
+
+    public function testRecentWindowNeverOverlapsAClosedDayBatchKey(): void {
+        $day = BankSynchronizationService::DAY;
+        $now = 20_000 * $day + 10;
+        $recent = BankSynchronizationService::recentWindow(20_000 * $day, $now);
+        $closed = BankSynchronizationService::plan(19_990 * $day, $now);
+        $this->assertNotNull($closed);
+        // A closed window always ends at the current UTC day, the recent one past it.
+        $this->assertLessThan($recent['end'], $closed['end']);
+        $this->assertNotSame(BankSynchronizationService::batchKey(7, $closed['start'], $closed['end'], 'f'),
+            BankSynchronizationService::batchKey(7, $recent['start'], $recent['end'], 'f'));
+    }
+
+    public function testScheduleIntervalDefaultsAndClamps(): void {
+        $this->assertSame(300, BankSynchronizationService::SCHEDULE_INTERVAL);
+        $this->assertSame(BankSynchronizationService::SCHEDULE_INTERVAL, BankSynchronizationService::scheduleInterval(''));
+        $this->assertSame(BankSynchronizationService::SCHEDULE_INTERVAL, BankSynchronizationService::scheduleInterval('abc'));
+        $this->assertSame(BankSynchronizationService::SCHEDULE_INTERVAL, BankSynchronizationService::scheduleInterval('-5'));
+        $this->assertSame(BankSynchronizationService::MIN_SCHEDULE_INTERVAL, BankSynchronizationService::scheduleInterval('1'));
+        $this->assertSame(120, BankSynchronizationService::scheduleInterval('120'));
+        $this->assertSame(BankSynchronizationService::MAX_SCHEDULE_INTERVAL, BankSynchronizationService::scheduleInterval('999999'));
+    }
 }
