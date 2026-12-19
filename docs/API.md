@@ -201,18 +201,21 @@ A identidade técnica do portal vem numa próxima etapa.
 Uma conta do Nextcloud (convidada ou não) recebe acesso de portal a **um contato** de um espaço e passa a
 ver só os documentos dele (faturas de venda e de compra). O acesso de portal não é papel no espaço: todos os
 outros endpoints continuam recusando a conta (404 `space_not_found`). Sem link assinado: só com conta.
+Espaços ligados a um ambiente SaaS não têm portal (409 `portal_unavailable`): lá, quem é de fora entra pelo
+convite externo. O portal também some quando o módulo de vendas e compras está desligado no espaço. Excluir a
+conta no Nextcloud apaga os acessos de portal dela.
 
 - `GET /spaces/1/portal-grants` (`contacts.manage`): `{"grants":[{"id":1,"uid":"conta","displayName":"...",
   "contactId":7,"contactName":"...","createdBy":"gestor","createdAt":1766100000}]}`.
 - `POST /spaces/1/portal-grants` (`contacts.manage`) com `uid` e `contactId` (contato ativo do espaço). Repetir
   não duplica. Resposta 201 com todos os acessos do espaço. Conta inexistente: 404 `portal_user_not_found`;
-  contato inexistente, de outro espaço ou inativo: 404 `contact_not_found`.
+  contato inexistente, de outro espaço ou inativo: 404 `contact_not_found` (verificado antes da conta).
 - `DELETE /spaces/1/portal-grants/{grantId}` (`contacts.manage`): revoga; 404 `portal_grant_not_found`.
 - `GET /portal`: os espaços e contatos que a conta logada pode ver
   (`{"grants":[{"spaceId":1,"spaceName":"...","contactId":7,"contactName":"..."}]}`). Espaço arquivado ou
   contato inativo somem da lista.
-- `GET /portal/spaces/1/contacts/7/documents`: documentos do contato, mais recentes primeiro, sem rascunhos nem
-  histórico arquivado: `{"documents":[{"id":10,"kind":"invoice","number":"...","status":"issued",
+- `GET /portal/spaces/1/contacts/7/documents`: documentos emitidos do contato (`issued`, `partially_paid`,
+  `paid`, `cancelled`), mais recentes primeiro; rascunhos, rascunhos removidos e histórico arquivado nunca aparecem: `{"documents":[{"id":10,"kind":"invoice","number":"...","status":"issued",
   "currency":"BRL","issueOn":"2026-11-21","dueOn":"2026-12-21","totalMinor":10000,"paidMinor":0,
   "remainingMinor":10000}]}`. Sem acesso da conta a esse contato: 404 `portal_grant_not_found`, a mesma
   resposta de um contato que não existe.

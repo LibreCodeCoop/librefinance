@@ -17,15 +17,21 @@ use OCP\IUserManager;
  * contact's documents. A grant is not a membership: every workspace endpoint still refuses the account, and
  * the portal reads below are scoped by the grant, never by a role. Managers (contacts.manage) grant and
  * revoke; the account never chooses its own contact.
+ *
+ * Workspaces bound to a SaaS environment have no portal: their external recipients go through the audited
+ * invitation flow, and their environment gates (suspension, review, governance) stay the only way in.
  */
 final class PortalService {
-    /** Statuses a portal account never sees: unfinished drafts and archived history. */
-    private const HIDDEN_STATUSES = ['draft', 'archived'];
+    /** The only statuses a portal account sees: issued documents. Drafts, removed drafts, archived history and
+     *  any status added later stay hidden. */
+    private const VISIBLE_STATUSES = ['issued', 'partially_paid', 'paid', 'cancelled'];
+    private const INVOICING = 'librefinance_invoicing';
 
     public function __construct(
         private AccessService $access,
         private IDBConnection $db,
         private IUserManager $users,
+        private ModuleService $modules,
     ) {}
 
     /** @return array{grants:list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}>} */
@@ -38,10 +44,13 @@ final class PortalService {
     public function grant(int $spaceId, string $uid, int $contactId): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $by = $this->access->uid();
+        if ($this->access->isSaasWorkspace($spaceId)) {
+            throw new DomainException('portal_unavailable');
+        }
+        $this->requireActiveContact($spaceId, $contactId);
         if ($uid === '' || $this->users->get($uid) === null) {
             throw new DomainException('portal_user_not_found');
         }
-        $this->requireActiveContact($spaceId, $contactId);
         // Granting twice is the same grant.
         $this->db->insertIgnoreConflict('lf_portal_grants', ['space_id' => $spaceId, 'uid' => $uid,
             'contact_id' => $contactId, 'created_by' => $by, 'created_at' => time()]);
@@ -73,12 +82,17 @@ final class PortalService {
             ->from('lf_portal_grants', 'g')
             ->innerJoin('g', 'lf_spaces', 's', 's.id = g.space_id')
             ->innerJoin('g', 'lf_contacts', 'c', 'c.id = g.contact_id AND c.space_id = g.space_id')
+            ->leftJoin('g', 'lf_environment_spaces', 'es', 'es.space_id = g.space_id')
             ->where($q->expr()->eq('g.uid', $q->createNamedParameter($uid)))
             ->andWhere($q->expr()->eq('s.archived', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->eq('c.active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->isNull('es.space_id'))
             ->orderBy('s.name')->addOrderBy('c.name')->addOrderBy('g.id');
         $out = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            if (!$this->modules->isEnabledInSpace((int)$r['space_id'], self::INVOICING)) {
+                continue;
+            }
             $out[] = ['spaceId' => (int)$r['space_id'], 'spaceName' => (string)$r['space_name'],
                 'contactId' => (int)$r['contact_id'], 'contactName' => (string)$r['contact_name']];
         }
@@ -99,7 +113,7 @@ final class PortalService {
             ->from('lfi_invoices')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->notIn('status', $q->createNamedParameter(self::HIDDEN_STATUSES,
+            ->andWhere($q->expr()->in('status', $q->createNamedParameter(self::VISIBLE_STATUSES,
                 IQueryBuilder::PARAM_STR_ARRAY)))
             ->orderBy('issue_on', 'DESC')->addOrderBy('id', 'DESC');
         $out = [];
@@ -122,13 +136,15 @@ final class PortalService {
             ->from('lf_portal_grants', 'g')
             ->innerJoin('g', 'lf_spaces', 's', 's.id = g.space_id')
             ->innerJoin('g', 'lf_contacts', 'c', 'c.id = g.contact_id AND c.space_id = g.space_id')
+            ->leftJoin('g', 'lf_environment_spaces', 'es', 'es.space_id = g.space_id')
             ->where($q->expr()->eq('g.uid', $q->createNamedParameter($uid)))
             ->andWhere($q->expr()->eq('g.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('g.contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('s.archived', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->eq('c.active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->isNull('es.space_id'))
             ->setMaxResults(1);
-        if ($q->executeQuery()->fetchOne() === false) {
+        if ($q->executeQuery()->fetchOne() === false || !$this->modules->isEnabledInSpace($spaceId, self::INVOICING)) {
             throw new DomainException('portal_grant_not_found');
         }
     }
@@ -142,6 +158,13 @@ final class PortalService {
         if ($q->executeQuery()->fetchOne() === false) {
             throw new DomainException('contact_not_found');
         }
+    }
+
+    /** A deleted account loses every portal grant, so a re-created account with the same id inherits nothing. */
+    public function forgetUser(string $uid): void {
+        $q = $this->db->getQueryBuilder();
+        $q->delete('lf_portal_grants')->where($q->expr()->eq('uid', $q->createNamedParameter($uid)));
+        $q->executeStatement();
     }
 
     /** @return list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}> */

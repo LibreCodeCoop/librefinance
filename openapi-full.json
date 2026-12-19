@@ -43095,6 +43095,16 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "portal_unavailable: the workspace is bound to a SaaS environment, whose outside recipients use invitations",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "422": {
                         "description": "Invalid request",
                         "content": {

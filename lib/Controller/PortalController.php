@@ -58,12 +58,13 @@ final class PortalController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param string $uid Nextcloud account identifier
      * @param int $contactId Active contact of the workspace
-     * @return JSONResponse<Http::STATUS_CREATED, LibreFinancePortalGrants, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinancePortalGrants, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Granted; every grant of the workspace is returned
      * 401: Authentication required
      * 403: Capability contacts.manage denied
      * 404: Workspace, account or active contact not found
+     * 409: portal_unavailable: the workspace is bound to a SaaS environment, whose outside recipients use invitations
      * 422: Invalid request
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
