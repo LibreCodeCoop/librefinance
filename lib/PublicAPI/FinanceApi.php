@@ -1694,6 +1694,16 @@ class FinanceApi {
      * Authorized by ledger.read and invoice.read for the calling module. The cursor is opaque and bound to
      * the requested window; nextCursor null means the walk is complete.
      *
+     * Paging is NOT a snapshot: each page reads the current state. A posting, allocation, reversal or
+     * import committed while a window is being walked may be missed or change an event already returned
+     * (e.g. its reversed flag); a module that needs a consistent total re-walks the window from the start
+     * when a write may have happened mid-walk.
+     *
+     * Known overlap: an imported document payment whose cash-basis journal was never posted is reported as
+     * 'historical_payment' with journalId null; if the same cash was also imported as a separate bank
+     * movement (its own posted journal, not linked to the document), that journal is a 'journal' event too
+     * and the same money is counted twice. The core cannot tell them apart; the module must reconcile them.
+     *
      * @return array{from:string,through:string,currency:string,currencyPrecision:?int,
      *     currencyMetadataVersion:int,events:list<array{eventKey:string,source:string,bookedOn:string,
      *     direction:string,amountMinor:int,currency:string,documentId:?int,journalId:?int,

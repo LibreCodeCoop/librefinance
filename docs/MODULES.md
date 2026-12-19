@@ -371,6 +371,16 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   another currency is never converted or mixed in, and the read fails with
   `currency_not_functional`. Other errors: `invalid_date`, `invalid_period`,
   `invalid_limit` (1..200).
+  Paging is **not a snapshot**: every page reads the current state, so a
+  posting, allocation, reversal or import committed mid-walk may be missed or
+  change an event already returned (for example its `reversed` flag). When a
+  consistent total matters and a write may have happened during the walk,
+  re-walk the window from the start.
+  Known overlap: an imported document payment without a posted cash-basis
+  journal is a `historical_payment` with `journalId: null`; if the same cash
+  was also imported as a separate bank movement (its own journal, not linked
+  to the document), that journal is also a `journal` event and the money is
+  counted twice. The core cannot tell them apart; the module reconciles them.
 - `documents(spaceId, moduleId, ids = [], ?kind, ?dueFrom, ?dueThrough, ?statuses, afterId = 0)`
   (`invoice.read`; also `obligations.read` unless `kind = 'invoice'`): sales
   invoices and bills with lines, by up to 500 ids (foreign or unknown ids are
