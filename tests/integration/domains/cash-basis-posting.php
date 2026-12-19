@@ -354,6 +354,54 @@ try {
         && $capitalOf === ['Synthetic member one' => '12000', 'Synthetic member two' => '0']
         && !in_array('evidence_unavailable', array_column($equityReport['body']['unresolved'] ?? [], 'reason'), true),
         json_encode([$equityReport['code'], $capitalOf, array_column($equityReport['body']['unresolved'] ?? [], 'reason')]));
+    // Review fixes: an exact replay is never denied by a mutable state (here an archived counter account).
+    $db->executeStatement('UPDATE *PREFIX*lf_accounts SET active = ? WHERE space_id = ? AND id = ?',
+        [false, $space, $capOpen], [IQueryBuilder::PARAM_BOOL, IQueryBuilder::PARAM_INT, IQueryBuilder::PARAM_INT]);
+    $p3 = $positions();
+    $db->executeStatement('UPDATE *PREFIX*lf_accounts SET active = ? WHERE space_id = ? AND id = ?',
+        [true, $space, $capOpen], [IQueryBuilder::PARAM_BOOL, IQueryBuilder::PARAM_INT, IQueryBuilder::PARAM_INT]);
+    $t->record('an exact position replay is still replayed after its counter account was archived',
+        $p3 === ['created' => 0, 'replayed' => 2, 'unresolved' => $expectUnresolved] && $journals('hmcp:') === 2,
+        json_encode($p3));
+    $mcp = Server::get(\OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService::class);
+    $direct = static fn(string $company, string $sourceId, string $asOf = '2026-11-30'): array => [
+        'key' => \OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService::key('akaunting', $company, $sourceId),
+        'sourceSystem' => 'akaunting', 'sourceCompanyId' => $company, 'sourceId' => $sourceId,
+        'contactId' => $target('contact', 'm1'), 'asOf' => $asOf, 'subscribedMinor' => 300000, 'paidInMinor' => 12000,
+        'currency' => 'BRL', 'subscribedAccountCode' => 'CAP-SUB', 'unpaidAccountCode' => 'CAP-UNPAID',
+        'counterAccountCode' => 'CAP-OPEN', 'memo' => 'Synthetic member capital'];
+    // The source identity includes the source company: the same record id of another company is its own position.
+    $db->beginTransaction();
+    try {
+        $other = $mcp->importHistorical($space, [$direct('other-company:1', 'mc1'), $direct('other-company:1', 'mc9', '1999-12-31')]);
+        $otherAgain = $mcp->importHistorical($space, [$direct('other-company:1', 'mc1')]);
+        $db->commit();
+    } catch (\Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    $t->record('a position of another source company with the same record id is posted, then replayed; old dates are refused',
+        $other === ['created' => 1, 'replayed' => 0, 'unresolved' => [['sourceId' => 'mc9', 'reason' => 'date_out_of_range']]]
+        && $otherAgain === ['created' => 0, 'replayed' => 1, 'unresolved' => []] && $journals('hmcp:') === 3
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_member_capital_positions WHERE space_id = ? AND source_company_id = ?',
+            [$space, 'other-company:1']) === 1,
+        json_encode([$other, $otherAgain]));
+    // Attributions are written only under the member equity gate: with the reports module disabled nothing is posted.
+    $modules = Server::get(\OCA\LibreFinance\Service\ModuleService::class);
+    $modules->toggle($space, 'librefinance_reports', false);
+    $db->beginTransaction();
+    try {
+        $gated = $mcp->importHistorical($space, [$direct('gated-company:1', 'mc1')]);
+        $db->commit();
+    } catch (\Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    } finally {
+        $modules->toggle($space, 'librefinance_reports', true);
+    }
+    $t->record('without the member equity gate a position is reported and nothing is written',
+        $gated === ['created' => 0, 'replayed' => 0, 'unresolved' => [['sourceId' => 'mc1', 'reason' => 'member_equity_permission_denied']]]
+        && $journals('hmcp:') === 3, json_encode($gated));
     // Opening balances: one journal per non-zero source opening, against an explicit equity account.
     $equity = (int)$t->check('create opening equity account', $a, 'POST', $base . '/accounts',
         ['code' => 'AKA-SALDOS', 'name' => 'Synthetic opening balances', 'class' => 'equity', 'isBank' => false], 201)['id'];
