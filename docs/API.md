@@ -177,6 +177,15 @@ Na interface: "Enviar comprovante" na janela de evidências de um lançamento (M
 documento" na seção Arquivos dos detalhes de um documento de compra; as duas também permitem ligar
 arquivos que o usuário já enxerga no Arquivos.
 
+### Faturas de compra criadas por módulos
+
+Também pelo PHP, sem rota HTTP nova: `FinanceApi::createModuleBills(spaceId, moduleId, idempotencyKey,
+bills)` cria, numa única transação (tudo ou nada), faturas de compra nativas emitidas e não pagas com sua
+obrigação a pagar; `FinanceApi::voidModuleBills(spaceId, moduleId, idempotencyKey, reason)` cancela
+comercialmente as faturas não pagas daquela chave do próprio módulo. Exigem `invoice.issue` (gestor) no
+módulo chamador. Contrato, validação, idempotência (`idempotency_conflict`), períodos fechados e limites em
+[MODULES.md](MODULES.md#payable-documents-bills-created-by-modules).
+
 ### Arquivos gerados por módulos (NFS-e)
 
 Módulos de extensão gravam pelo PHP, não por HTTP: `FinanceApi::storeModuleFile(spaceId, moduleId, kind,
