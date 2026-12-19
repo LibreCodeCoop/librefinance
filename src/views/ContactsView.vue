@@ -20,6 +20,7 @@ import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
+import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import { financeApi, financeError } from '../services/api.js'
 
@@ -424,6 +425,8 @@ async function save() {
           </NcButton>
         </div>
       </form>
+      <PayeeDestinationsPanel v-if="dialog === 'contacts' && editId" :key="activeId + ':' + editId"
+        :contact-id="Number(editId)" :contact-name="form.name" :contact-tax-id="form.taxId" />
     </NcDialog>
   </div>
 </template>
