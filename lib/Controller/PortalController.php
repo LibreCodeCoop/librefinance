@@ -1,0 +1,133 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Controller;
+
+use OCA\LibreFinance\ResponseDefinitions;
+use OCA\LibreFinance\Service\PortalService;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\FrontpageRoute;
+use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\IRequest;
+
+/**
+ * The portal: Nextcloud accounts (guest or regular) that see only the documents of the contact they were
+ * granted. A grant is not a workspace membership and opens no other endpoint.
+ *
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinancePortalGrants from ResponseDefinitions
+ * @psalm-import-type LibreFinancePortalAccessList from ResponseDefinitions
+ * @psalm-import-type LibreFinancePortalDocuments from ResponseDefinitions
+ */
+final class PortalController extends ApiController {
+    public function __construct(string $appName, IRequest $request, private PortalService $portal) {
+        parent::__construct($appName, $request);
+    }
+
+    /**
+     * List the portal grants of a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalGrants, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Grants, by contact
+     * 401: Authentication required
+     * 403: Capability contacts.manage denied
+     * 404: Workspace not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/portal-grants')]
+    public function index(int $spaceId): JSONResponse {
+        return $this->respond(fn() => $this->portal->grants($spaceId));
+    }
+
+    /**
+     * Grant a Nextcloud account the portal view of one contact
+     *
+     * The account (guest or regular) then sees, in the portal, only that contact's documents. Granting the
+     * same account and contact again changes nothing.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $uid Nextcloud account identifier
+     * @param int $contactId Active contact of the workspace
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinancePortalGrants, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Granted; every grant of the workspace is returned
+     * 401: Authentication required
+     * 403: Capability contacts.manage denied
+     * 404: Workspace, account or active contact not found
+     * 409: portal_unavailable: the workspace is bound to a SaaS environment, whose outside recipients use invitations
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/portal-grants')]
+    public function create(int $spaceId, string $uid, int $contactId): JSONResponse {
+        return $this->respond(fn() => $this->portal->grant($spaceId, $uid, $contactId), Http::STATUS_CREATED);
+    }
+
+    /**
+     * Revoke a portal grant
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $grantId Grant identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalGrants, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Revoked; the remaining grants are returned
+     * 401: Authentication required
+     * 403: Capability contacts.manage denied
+     * 404: Workspace or grant not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/portal-grants/{grantId}')]
+    public function destroy(int $spaceId, int $grantId): JSONResponse {
+        return $this->respond(fn() => $this->portal->revoke($spaceId, $grantId));
+    }
+
+    /**
+     * List the caller's own portal access
+     *
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalAccessList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Workspaces and contacts the caller may see in the portal
+     * 401: Authentication required
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/portal')]
+    public function mine(): JSONResponse {
+        return $this->respond(fn() => $this->portal->mine());
+    }
+
+    /**
+     * List the documents of a contact the caller was granted
+     *
+     * Sales invoices and bills of that contact, newest first, without drafts or archived history.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Granted contact
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalDocuments, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: The contact's documents
+     * 401: Authentication required
+     * 404: No grant of the caller for this contact
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents')]
+    public function documents(int $spaceId, int $contactId): JSONResponse {
+        return $this->respond(fn() => $this->portal->documents($spaceId, $contactId));
+    }
+}

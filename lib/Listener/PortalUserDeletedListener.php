@@ -1,0 +1,26 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Listener;
+
+use OCA\LibreFinance\Service\PortalService;
+use OCP\EventDispatcher\Event;
+use OCP\EventDispatcher\IEventListener;
+use OCP\User\Events\UserDeletedEvent;
+
+/** @template-implements IEventListener<UserDeletedEvent> */
+final class PortalUserDeletedListener implements IEventListener {
+    public function __construct(private PortalService $portal) {}
+
+    public function handle(Event $event): void {
+        if (!$event instanceof UserDeletedEvent) {
+            return;
+        }
+        // A re-created account with the same id must not inherit the old portal access.
+        $this->portal->forgetUser($event->getUser()->getUID());
+    }
+}

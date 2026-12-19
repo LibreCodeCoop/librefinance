@@ -1204,5 +1204,105 @@ try {
 } finally {
     $fileSession->setUser(null);
 }
+// Portal: an account granted one contact sees only that contact's issued documents, and nothing else of the workspace.
+$grants = $base.'/portal-grants';
+$otherContact = (int)$t->check('create a second synthetic contact', $a, 'POST', $base.'/contacts',
+    ['name' => 'Synthetic portal other '.$tag, 'kind' => 'both'], 201)['id'];
+$t->checkModule('a document of the other contact', $a, $app, 'POST', $base.'/invoices',
+    ['contactId' => $otherContact] + $baseDoc + ['number' => 'PRT-O-'.$tag, 'kind' => 'invoice'], 201);
+$draftId = (int)$t->checkModule('a draft of the granted contact', $a, $app, 'POST', $base.'/invoices',
+    $baseDoc + ['number' => 'PRT-D-'.$tag, 'kind' => 'invoice'], 201)['id'];
+$removedId = (int)$t->checkModule('a draft of the granted contact to be removed', $a, $app, 'POST', $base.'/invoices',
+    $baseDoc + ['number' => 'PRT-R-'.$tag, 'kind' => 'invoice'], 201)['id'];
+$t->checkModule('remove that draft', $a, $app, 'DELETE', $base.'/invoices/'.$removedId.'?expectedVersion=0', null, 200);
+$archivedId = (int)$t->checkModule('a document of the granted contact to stand for archived history', $a, $app, 'POST',
+    $base.'/invoices', $baseDoc + ['number' => 'PRT-A-'.$tag, 'kind' => 'invoice'], 201)['id'];
+// Archived history only comes from an import; the row is set directly to stand for one.
+$aq = $dbc->getQueryBuilder();
+$aq->update('lfi_invoices')->set('status', $aq->createNamedParameter('archived'))
+    ->where($aq->expr()->eq('id', $aq->createNamedParameter($archivedId, $qbInt)))->executeStatement();
+$issuedIds = static function () use ($dbc, $qbInt, $id, $contactId): array {
+    $q = $dbc->getQueryBuilder();
+    $q->select('id')->from('lfi_invoices')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, $qbInt)))
+        ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, $qbInt)))
+        ->andWhere($q->expr()->in('status', $q->createNamedParameter(['issued', 'partially_paid', 'paid', 'cancelled'],
+            \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR_ARRAY)));
+    $ids = array_map('intval', $q->executeQuery()->fetchAll(\PDO::FETCH_COLUMN));
+    sort($ids);
+    return $ids;
+};
+$portalDocs = '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents';
+$notFound = static fn(string $code): \Closure => static fn(array $r): bool => ($r['error'] ?? null) === $code;
+$t->check('without a grant the portal shows nothing', $b, 'GET', '/portal', null, 200,
+    static fn(array $r): bool => !in_array($id, array_column($r['grants'] ?? [], 'spaceId'), true));
+$t->check('without a grant the documents are not found', $b, 'GET', $portalDocs, null, 404, $notFound('portal_grant_not_found'));
+$t->check('a non-member cannot grant portal access', $b, 'POST', $grants, ['uid' => $b, 'contactId' => $contactId], 404,
+    $notFound('space_not_found'));
+$t->check('an unknown account cannot be granted', $a, 'POST', $grants,
+    ['uid' => 'lf-no-such-user-'.$tag, 'contactId' => $contactId], 404, $notFound('portal_user_not_found'));
+$t->check('a contact of nowhere cannot be granted', $a, 'POST', $grants, ['uid' => $b, 'contactId' => 999999999], 404,
+    $notFound('contact_not_found'));
+$foreign = $t->check('create a second workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic portal foreign '.$tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$foreignContact = (int)$t->check('create a contact in the second workspace', $a, 'POST', '/spaces/'.(int)$foreign['id'].'/contacts',
+    ['name' => 'Synthetic foreign contact', 'kind' => 'both'], 201)['id'];
+$t->check('a contact of another workspace cannot be granted', $a, 'POST', $grants,
+    ['uid' => $b, 'contactId' => $foreignContact], 404, $notFound('contact_not_found'));
+$granted = $t->check('grant the second account the portal view of one contact', $a, 'POST', $grants,
+    ['uid' => $b, 'contactId' => $contactId], 201,
+    static fn(array $r): bool => count(array_filter($r['grants'] ?? [], static fn(array $g): bool =>
+        $g['uid'] === $b && $g['contactId'] === $contactId)) === 1);
+$t->check('granting again changes nothing', $a, 'POST', $grants, ['uid' => $b, 'contactId' => $contactId], 201,
+    static fn(array $r): bool => ($r['grants'] ?? null) === $granted['grants']);
+$grantId = 0;
+foreach ($granted['grants'] as $g) {
+    if ($g['uid'] === $b && $g['contactId'] === $contactId) {
+        $grantId = $g['id'];
+    }
+}
+$t->check('the account sees its portal access', $b, 'GET', '/portal', null, 200,
+    static fn(array $r): bool => count(array_filter($r['grants'] ?? [], static fn(array $g): bool =>
+        $g['spaceId'] === $id && $g['contactId'] === $contactId && $g['contactName'] !== '')) === 1);
+$expectedDocs = $issuedIds();
+$t->check('the portal lists exactly the contact\'s issued documents', $b, 'GET', $portalDocs, null, 200,
+    static function (array $r) use ($expectedDocs, $draftId, $removedId, $archivedId, $invoiceId): bool {
+        $ids = array_column($r['documents'] ?? [], 'id');
+        sort($ids);
+        return $ids === $expectedDocs && in_array($invoiceId, $ids, true)
+            && array_intersect([$draftId, $removedId, $archivedId], $ids) === []
+            && array_diff(array_keys($r['documents'][0]), ['id', 'kind', 'number', 'status', 'currency', 'issueOn',
+                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor']) === [];
+    });
+$t->check('another contact stays hidden from the account', $b, 'GET',
+    '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));
+$t->check('a portal grant is not a membership', $b, 'GET', $base.'/invoices', null, 404, $notFound('space_not_found'));
+$t->check('a portal account cannot list the grants', $b, 'GET', $grants, null, 404, $notFound('space_not_found'));
+// A deactivated contact disappears from the portal.
+$t->check('grant the other contact too', $a, 'POST', $grants, ['uid' => $b, 'contactId' => $otherContact], 201);
+$t->check('deactivate the other contact', $a, 'PUT', $base.'/contacts/'.$otherContact,
+    ['name' => 'Synthetic portal other '.$tag, 'kind' => 'both', 'active' => false], 200);
+$t->check('a deactivated contact leaves the portal list', $b, 'GET', '/portal', null, 200,
+    static fn(array $r): bool => !in_array($otherContact, array_column($r['grants'] ?? [], 'contactId'), true)
+        && in_array($contactId, array_column($r['grants'] ?? [], 'contactId'), true));
+$t->check('a deactivated contact shows no documents', $b, 'GET',
+    '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));
+$t->check('a deactivated contact cannot be granted', $a, 'POST', $grants, ['uid' => $a, 'contactId' => $otherContact], 404,
+    $notFound('contact_not_found'));
+$t->check('revoke the portal grant', $a, 'DELETE', $grants.'/'.$grantId, null, 200,
+    static fn(array $r): bool => !in_array($grantId, array_column($r['grants'] ?? [], 'id'), true));
+$t->check('a revoked grant shows nothing', $b, 'GET', $portalDocs, null, 404, $notFound('portal_grant_not_found'));
+$t->check('a revoked grant cannot be revoked again', $a, 'DELETE', $grants.'/'.$grantId, null, 404,
+    $notFound('portal_grant_not_found'));
+// A deleted account takes its portal access with it.
+$um = \OC::$server->get(\OCP\IUserManager::class);
+$goneUid = 'lfportalgone'.$tag;
+$gone = $um->createUser($goneUid, bin2hex(random_bytes(16)).'Aa1!');
+$t->check('grant an account that will be deleted', $a, 'POST', $grants, ['uid' => $goneUid, 'contactId' => $contactId], 201);
+$gone->delete();
+$gq = $dbc->getQueryBuilder();
+$gq->select($gq->func()->count('*'))->from('lf_portal_grants')
+    ->where($gq->expr()->eq('uid', $gq->createNamedParameter($goneUid)));
+$t->record('a deleted account loses its portal grants', (int)$gq->executeQuery()->fetchOne() === 0, 'grants of deleted account');
 
 $t->finish();

@@ -1534,6 +1534,10 @@
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },
         {
+            "name": "portal",
+            "description": "The portal: Nextcloud accounts (guest or regular) that see only the documents of the contact they were granted. A grant is not a workspace membership and opens no other endpoint."
+        },
+        {
             "name": "saas_policy",
             "description": "Phase-one instance policy configuration. Never opens financial workspaces. Per-environment and per-user APIs will require authenticated tenant scopes."
         },

@@ -3489,6 +3489,48 @@ namespace OCA\LibreFinance;
  *     deleted: bool,
  *     id: int,
  * }
+ *
+ * @psalm-type LibreFinancePortalGrant = array{
+ *     id: int,
+ *     uid: string,
+ *     displayName: string,
+ *     contactId: int,
+ *     contactName: string,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePortalGrants = array{
+ *     grants: list<LibreFinancePortalGrant>,
+ * }
+ *
+ * @psalm-type LibreFinancePortalAccess = array{
+ *     spaceId: int,
+ *     spaceName: string,
+ *     contactId: int,
+ *     contactName: string,
+ * }
+ *
+ * @psalm-type LibreFinancePortalAccessList = array{
+ *     grants: list<LibreFinancePortalAccess>,
+ * }
+ *
+ * @psalm-type LibreFinancePortalDocument = array{
+ *     id: int,
+ *     kind: string,
+ *     number: string,
+ *     status: string,
+ *     currency: string,
+ *     issueOn: string,
+ *     dueOn: string,
+ *     totalMinor: int,
+ *     paidMinor: int,
+ *     remainingMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinancePortalDocuments = array{
+ *     documents: list<LibreFinancePortalDocument>,
+ * }
  */
 final class ResponseDefinitions {
 }

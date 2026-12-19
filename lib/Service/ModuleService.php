@@ -124,6 +124,11 @@ final class ModuleService {
         }
     }
 
+    /** Whether a module is installed and enabled in a space, for a caller whose own access was checked another way. */
+    public function isEnabledInSpace(int $spaceId, string $moduleId): bool {
+        return isset($this->discover()[$moduleId]) && $this->enabledInSpace($spaceId, $moduleId);
+    }
+
     public function toggle(int $spaceId, string $id, bool $enabled): array {
         $this->access->requireFinancialCapability($spaceId, 'modules.configure');
         if (!isset($this->discover()[$id])) {
