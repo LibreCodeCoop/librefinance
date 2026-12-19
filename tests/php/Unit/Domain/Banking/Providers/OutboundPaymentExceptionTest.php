@@ -50,5 +50,10 @@ final class OutboundPaymentExceptionTest extends TestCase {
         $this->assertSame('payment_unknown', OutboundPaymentException::normalize(new DomainException('pix_refund_not_sent'), true)->getMessage());
         $readUnknown = new OutboundPaymentException(OutboundPaymentException::PAYMENT_UNKNOWN);
         $this->assertSame('payment_provider_unavailable', OutboundPaymentException::normalize($readUnknown, false)->getMessage());
+        $sendUnavailable = new OutboundPaymentException(OutboundPaymentException::PAYMENT_PROVIDER_UNAVAILABLE);
+        $normalized = OutboundPaymentException::normalize($sendUnavailable, true);
+        $this->assertSame('payment_unknown', $normalized->getMessage());
+        $this->assertSame($sendUnavailable, $normalized->getPrevious());
+        $this->assertSame($sendUnavailable, OutboundPaymentException::normalize($sendUnavailable, false));
     }
 }

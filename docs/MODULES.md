@@ -740,7 +740,15 @@ future payment date, not a time. The provider receives `scheduledFor` and uses
 only its calendar date in the bank's own timezone (`America/Sao_Paulo` for
 Brazilian banks), ignoring the time of day. Core only hands a payment to bank
 scheduling when the scheduled local time does not matter; a payment due at a
-specific time is kept by core and sent at that time.
+specific time is kept by core and sent at that time. A date that is today or
+earlier in the bank's timezone is sent as an immediate payment (banks refuse a
+schedule that is not in the future).
+
+**Payee tax id.** `OutboundPayment::$payeeTaxId` is optional in the contract,
+but some banks require it for a Pix by key (Sicoob's Pix Pagamentos asks for
+the payee's CPF/CNPJ and offers no DICT lookup); core passes it whenever it
+knows it. A provider whose bank needs data the payment lacks throws
+`payment_rejected` without calling the bank.
 
 Value objects validate themselves and throw `InvalidArgumentException` with a
 stable code (`invalid_payment_destination`, `invalid_pix_key`,
@@ -791,9 +799,25 @@ codes; the message is the code and never carries provider text:
 
 Any other throwable from `sendPayment()` counts as `payment_unknown`, and from
 the read methods as `payment_provider_unavailable`
-(`OutboundPaymentException::normalize()`). `paymentStatus()` throws
+(`OutboundPaymentException::normalize()`, which also turns a
+`payment_provider_unavailable` thrown by `sendPayment()` into
+`payment_unknown`). `paymentStatus()` throws
 `payment_not_sent` only when the bank definitively answers that it has no
 payment with that key; only then is another send with the same key safe.
 `tests/php/Unit/Domain/Banking/Providers/FakeOutboundPaymentProvider.php` is a
 deterministic in-memory implementation for tests, including the
 "reached the bank, then timed out" case.
+
+## Charges by Pix or boleto (invoicing + banking)
+
+A bank provider may also implement `ChargeProviderInterface`: an issued sales
+invoice can then be charged by Pix (immediate, or with a due date) or by
+boleto through an active connection. The charge is recorded in `lfb_charges`
+before the provider is called, with ids that stay the same on every retry, so a
+lost answer is checked at the bank before anything is sent again. When the
+bank reports the charge paid (manual check, a webhook hint from the provider
+app, or the 5-minute `ChargeRefreshJob`), the invoice is settled once through
+the regular cash payment workflow in the name of the user who issued the
+charge. When that workflow refuses (taxed invoice, closed period, different
+amount paid), the charge stays paid with settlement `manual` for a person to
+record. Nothing ever leaves the account.
