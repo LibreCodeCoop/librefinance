@@ -750,6 +750,23 @@ and recorded by core before the call. The provider must send it as the bank's
 idempotency id (or derive the bank id only from it): sending the same key again
 returns the existing payment and never pays twice. A bank without idempotency
 support must be asked for the key with `paymentStatus()` before every send.
+The request key is the only identity of a payment. When the bank wants ids of
+its own shape, such as client-generated UUIDs for a payment and for the batch
+that carries it, the provider derives them deterministically from the request
+key, never at random, so a retry reaches the bank with the same id.
+`OutboundPayment::deterministicUuid(requestKey, namespace)` returns a lowercase
+RFC 4122 UUID shaped as version 4 (version nibble `4`, variant `10xx`) from the
+SHA-256 of the namespace and the key; use a different namespace for each kind
+of id (for example `batch` and `item`).
+
+**Rate limits.** When the bank answers HTTP 429 (or otherwise asks to slow
+down) the provider throws `payment_rate_limited`; core backs off and retries
+later with the same request key. Providers do not sleep or retry on their own.
+
+**One payment per call.** Core sends payments one by one, also for a batch
+(lote) of hundreds of payments; the interface has no batch call. A provider
+whose bank API takes several items per request may group them internally
+later, keeping each item's idempotency by its request key.
 
 **Failures and recovery.** Throw `OutboundPaymentException` with one of its
 codes; the message is the code and never carries provider text:

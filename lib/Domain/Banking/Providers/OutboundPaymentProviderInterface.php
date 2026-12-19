@@ -15,9 +15,17 @@ namespace OCA\LibreFinance\Domain\Banking\Providers;
  *
  * Idempotency: the bank call must carry $payment->requestKey as the bank's
  * idempotency id (or a value derived only from it). Sending the same request
- * key again must return the existing payment and never pay twice. A provider
- * whose bank has no idempotency support must refuse to send a key it cannot
- * prove unused, by first asking the bank (paymentStatus()) for it.
+ * key again must return the existing payment and never pay twice. The request
+ * key is the only identity: a bank that wants its own ids (e.g. client-made
+ * UUIDs) gets ids derived deterministically from the request key
+ * (OutboundPayment::deterministicUuid()), never random ones, so a retry
+ * carries the same bank id. A provider whose bank has no idempotency support
+ * must refuse to send a key it cannot prove unused, by first asking the bank
+ * (paymentStatus()) for it.
+ *
+ * Core sends payments one at a time, batches (lotes) included; there is no
+ * batch call here. A provider whose bank API takes several items per request
+ * may group them internally, keeping each item idempotent by its request key.
  *
  * Failure contract: throw OutboundPaymentException with one of its codes.
  * Any other throwable from sendPayment() is treated as payment_unknown, and

@@ -61,6 +61,36 @@ final class OutboundPaymentTest extends TestCase {
             OutboundPayment::capabilities());
     }
 
+    public function testDeterministicUuid(): void {
+        $pattern = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D';
+        $item = OutboundPayment::deterministicUuid('PROD202612A1', 'item');
+        $this->assertMatchesRegularExpression($pattern, $item);
+        $this->assertSame($item, OutboundPayment::deterministicUuid('PROD202612A1', 'item'));
+        $this->assertSame('5936997d-6dc5-469a-82bc-9c7e1b574e9f', OutboundPayment::deterministicUuid('k1', 'item'));
+        $this->assertNotSame($item, OutboundPayment::deterministicUuid('PROD202612A1', 'batch'));
+        $this->assertNotSame($item, OutboundPayment::deterministicUuid('PROD202612A2', 'item'));
+        $this->assertNotSame($item, OutboundPayment::deterministicUuid('prod202612a1', 'item'));
+        foreach (['a', str_repeat('Z', 35), 'K9'] as $key) {
+            $this->assertMatchesRegularExpression($pattern, OutboundPayment::deterministicUuid($key, 'x'));
+        }
+    }
+
+    public static function invalidUuidProvider(): array {
+        return [
+            'empty key' => ['', 'item'],
+            'key with dash' => ['a-b', 'item'],
+            'key too long' => [str_repeat('A', 36), 'item'],
+            'empty namespace' => ['k1', ''],
+        ];
+    }
+
+    #[DataProvider('invalidUuidProvider')]
+    public function testDeterministicUuidRejectsInvalidInput(string $key, string $namespace): void {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('invalid_outbound_payment');
+        OutboundPayment::deterministicUuid($key, $namespace);
+    }
+
     public static function invalidProvider(): array {
         return [
             'empty key' => ['', 100, '', null],

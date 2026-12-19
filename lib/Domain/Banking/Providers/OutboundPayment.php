@@ -62,6 +62,26 @@ final readonly class OutboundPayment {
     }
 
     /**
+     * Bank-side UUID derived only from a request key, for banks that want
+     * client-generated UUIDs as payment (or batch) ids. The request key stays
+     * the only identity: a retry with the same key yields the same UUID, so the
+     * bank sees the same id and never pays twice. $namespace separates ids of
+     * different kinds (e.g. 'batch' and 'item') or providers.
+     *
+     * Lowercase RFC 4122 text form, shaped as version 4 (version nibble 4,
+     * variant 10xx), built from SHA-256 of the namespace and the key.
+     */
+    public static function deterministicUuid(string $requestKey, string $namespace): string {
+        if (!preg_match(self::REQUEST_KEY_PATTERN, $requestKey) || $namespace === '') {
+            throw new InvalidArgumentException('invalid_outbound_payment');
+        }
+        $bytes = substr(hash('sha256', $namespace . "\0" . $requestKey, true), 0, 16);
+        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+    }
+
+    /**
      * Canonical form of everything that defines the payment except its key.
      * @return array{amountCents: int, destination: array<string, ?string>, description: string, payeeTaxId: ?string, scheduledFor: ?string}
      */
