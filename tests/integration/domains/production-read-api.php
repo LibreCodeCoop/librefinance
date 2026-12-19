@@ -13,7 +13,9 @@ declare(strict_types=1);
 // imported payments in a foreign currency, flags reversals and pages with an opaque window-bound
 // cursor; documents() exposes
 // the native and imported paid state (an imported paid document keeps paid_minor = 0); categoryTree()
-// and contactsByIds() return classification context. Every read is space-scoped and capability-gated.
+// and contactsByIds() return classification context; customFieldValues() and contactsByTaxIds() return
+// the module adjustments kept in core custom fields and their customers. Every read is space-scoped and
+// capability-gated.
 
 if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
     fwrite(STDERR, "BLOCKED: requires the disposable integration lab\n");
@@ -549,5 +551,83 @@ $t->record('reversals of excluded journals are not cash events, a receipt revers
     && !in_array($hctr, $finalReversals, true) && in_array($toReverse, $finalReversals, true)
     && count($finalJournals) === count(array_unique($finalJournals)), 'excluded reversals',
     ['reversalOf' => $finalReversals]);
+
+// Custom field values of documents and journals for a module (customFieldValues): keyed
+// {entityId: {fieldKey: value}}, typed as stored, only active API-visible definitions of the requested
+// kind, cleared values and unknown keys or ids absent, space-scoped and capability-gated.
+$fieldDef = static function (string $kind, string $key, string $type, array $extra = []) use ($t, $a, $base): int {
+    return (int)$t->check('custom field ' . $kind . '.' . $key, $a, 'POST', $base . '/custom-fields/' . $kind,
+        ['key' => $key, 'label' => 'Synthetic ' . $key, 'type' => $type] + $extra, 201)['id'];
+};
+$cfMonth = $fieldDef('invoice', 'transaction_of_month', 'text');
+$cfDiscount = $fieldDef('invoice', 'discount_percentage', 'number');
+$cfTreatment = $fieldDef('invoice', 'production_treatment', 'select',
+    ['options' => ['Synthetic automatic', 'Synthetic include', 'Synthetic ignore']]);
+$cfHidden = $fieldDef('invoice', 'hidden_note', 'text', ['visible' => false, 'apiVisible' => false]);
+$cfBillMonth = $fieldDef('bill', 'transaction_of_month', 'text');
+$cfJournalMonth = $fieldDef('journal', 'transaction_of_month', 'text');
+$cfJournalFlag = $fieldDef('journal', 'archive', 'boolean');
+$cfSale = (int)$t->checkModule('sale with custom fields', $a, $inv, 'POST', $base . '/invoices', [
+    'number' => 'PRD-cf-sale-' . $tag, 'kind' => 'invoice', 'contactId' => $customer,
+    'issueOn' => '2026-10-01', 'dueOn' => '2026-11-30', 'country' => 'GB',
+    'lines' => [['description' => 'Synthetic custom field line', 'quantity' => 1, 'unitPriceMinor' => 100,
+        'taxRuleId' => null]],
+    'customFields' => [(string)$cfMonth => '2026-10', (string)$cfDiscount => '12.5',
+        (string)$cfTreatment => 'Synthetic include', (string)$cfHidden => 'not for modules']], 201)['id'];
+$cfBill = (int)$t->checkModule('bill with custom fields', $a, $inv, 'POST', $base . '/invoices', [
+    'number' => 'PRD-cf-bill-' . $tag, 'kind' => 'bill', 'contactId' => $vendor,
+    'issueOn' => '2026-10-01', 'dueOn' => '2026-11-30', 'country' => 'GB',
+    'lines' => [['description' => 'Synthetic custom field cost', 'quantity' => 1, 'unitPriceMinor' => 100,
+        'taxRuleId' => null]],
+    'customFields' => [(string)$cfBillMonth => '2026-09']], 201)['id'];
+$cfJournal = (int)$t->check('journal with custom fields', $a, 'POST', $base . '/journals', [
+    'debitId' => $chart['5000'], 'creditId' => $chart['1000'], 'amountMinor' => 100, 'date' => '2026-11-12',
+    'memo' => 'Synthetic custom field journal', 'externalKey' => 'prd:cf-journal:' . $tag, 'categoryId' => $costLeaf,
+    'customFields' => [(string)$cfJournalMonth => '2026-12', (string)$cfJournalFlag => true]], 201)['id'];
+$keys = ['transaction_of_month', 'discount_percentage', 'production_treatment', 'hidden_note', 'unknown_key'];
+$saleValues = $as($a, fn() => $api->customFieldValues($space, $caller, 'invoice', [$cfSale, $native, 999999999], $keys));
+$t->record('custom field values of a sale are keyed by entity and field key, typed, hidden fields absent',
+    $saleValues === [$cfSale => ['transaction_of_month' => '2026-10', 'discount_percentage' => '12.5',
+        'production_treatment' => 'Synthetic include']], 'invoice values', ['values' => $saleValues]);
+$t->record('custom field values of bills and journals are read by their own kind',
+    $as($a, fn() => $api->customFieldValues($space, $caller, 'bill', [$cfBill, $cfSale], $keys))
+        === [$cfBill => ['transaction_of_month' => '2026-09']]
+    && $as($a, fn() => $api->customFieldValues($space, $caller, 'journal', [$cfJournal],
+        ['transaction_of_month', 'archive'])) === [$cfJournal => ['transaction_of_month' => '2026-12', 'archive' => true]],
+    'bill and journal values');
+$t->check('deactivate the discount field', $a, 'PUT', $base . '/custom-fields/invoice/' . $cfDiscount,
+    ['label' => 'Synthetic discount_percentage', 'required' => false, 'active' => false], 200);
+$t->record('an inactive definition is not read', $as($a, fn() => $api->customFieldValues($space, $caller, 'invoice',
+    [$cfSale], ['discount_percentage'])) === [], 'inactive');
+$t->record('custom field values of another space are absent', $as($a, fn() => $api->customFieldValues($other, $caller,
+    'invoice', [$cfSale], $keys)) === [], 'cross-space values');
+$t->record('custom field reads refuse an unsupported kind and too many ids', $code($a, fn() => $api->customFieldValues($space,
+    $caller, 'company', [1], $keys)) === 'invalid_entity_kind' && $code($a, fn() => $api->customFieldValues($space,
+    $caller, 'invoice', range(1, 501), $keys)) === 'too_many_ids', 'bounded');
+$t->check('disable the calling module for custom fields', $a, 'PUT', $base . '/modules/' . $caller, ['enabled' => false], 200);
+$t->record('a disabled module cannot read custom field values or contacts by tax id', $code($a,
+    fn() => $api->customFieldValues($space, $caller, 'invoice', [$cfSale], $keys)) === 'module_disabled'
+    && $code($a, fn() => $api->contactsByTaxIds($space, $caller, ['11222333000181'])) === 'module_disabled', 'module gate');
+$t->check('re-enable the calling module for custom fields', $a, 'PUT', $base . '/modules/' . $caller, ['enabled' => true], 200);
+
+// Contacts by normalized tax id (contactsByTaxIds): punctuation and case ignored, several matches all returned,
+// inactive contacts included, other spaces absent.
+$taxA = (int)$t->check('contact with a formatted synthetic tax id', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic cnpj customer', 'kind' => 'customer', 'taxId' => '11.222.333/0001-81'], 201)['id'];
+$taxB = (int)$t->check('second contact with the same digits', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic cnpj branch', 'kind' => 'customer', 'taxId' => '11222333000181'], 201)['id'];
+$taxC = (int)$t->check('contact with a synthetic cpf', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic person', 'kind' => 'customer', 'taxId' => '111.444.777-35'], 201)['id'];
+$taxD = (int)$t->check('contact with a synthetic alphanumeric cnpj in lower case', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic alphanumeric', 'kind' => 'customer', 'taxId' => '12.abc.345/01de-35'], 201)['id'];
+$t->check('contact of the other space with the same digits', $a, 'POST', '/spaces/' . $other . '/contacts',
+    ['name' => 'Synthetic other cnpj', 'kind' => 'customer', 'taxId' => '11.222.333/0001-81'], 201);
+$byTax = $as($a, fn() => $api->contactsByTaxIds($space, $caller, ['11222333000181', '11144477735', '12ABC34501DE35', '99999999999']))['contacts'];
+$t->record('contacts by tax id match the normalized id, list all matches of this space only', array_is_list($byTax)
+    && array_column($byTax, 'id') === [$taxA, $taxB, $taxC, $taxD]
+    && array_column($byTax, 'normalizedTaxId') === ['11222333000181', '11222333000181', '11144477735', '12ABC34501DE35']
+    && $byTax[0]['taxId'] === '11.222.333/0001-81', 'tax id digits', ['contacts' => $byTax]);
+$t->record('contacts by tax id refuse formatted input', $code($a, fn() => $api->contactsByTaxIds($space, $caller,
+    ['11.222.333/0001-81'])) === 'invalid_tax_id', 'digits only');
 
 $t->finish();

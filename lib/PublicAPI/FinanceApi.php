@@ -2390,6 +2390,134 @@ class FinanceApi {
         return ['contacts' => $contacts];
     }
 
+    /** Entity kinds whose custom field values a module may read, with the extra read capabilities each needs. */
+    private const MODULE_CUSTOM_FIELD_ENTITIES = [
+        'invoice' => ['invoice.read'],
+        'bill' => ['invoice.read', 'obligations.read'],
+        'journal' => ['ledger.read'],
+    ];
+    /** At most this many field keys per customFieldValues() call (a kind holds at most 30 definitions). */
+    public const CUSTOM_FIELD_KEYS_MAX = 30;
+    /** At most this many tax ids per contactsByTaxIds() call. */
+    public const TAX_IDS_MAX = 500;
+
+    /**
+     * Read-only custom field values of sales invoices, bills or journals of ONE space, by entity ids (at most
+     * DOCUMENTS_MAX_IDS) and field keys (at most CUSTOM_FIELD_KEYS_MAX), keyed {entityId: {fieldKey: value}}.
+     * Only active, API-visible definitions are read, so the answer is the same whatever the caller's role;
+     * unknown keys, unknown or foreign ids and cleared (null) values are silently absent. Values keep their
+     * stored type (text, number, boolean, the select option label). No paging, no snapshot.
+     *
+     * Authorized by custom_fields.read plus the read capability of the entity: invoice.read (invoice),
+     * invoice.read and obligations.read (bill), ledger.read (journal).
+     *
+     * @param list<int> $entityIds
+     * @param list<string> $fieldKeys
+     * @return array<int,array<string,mixed>>
+     */
+    public function customFieldValues(int $spaceId, string $moduleId, string $entityKind, array $entityIds,
+        array $fieldKeys): array {
+        if (!isset(self::MODULE_CUSTOM_FIELD_ENTITIES[$entityKind])) {
+            throw new DomainException('invalid_entity_kind');
+        }
+        $this->requireModuleCapability($spaceId, $moduleId, 'custom_fields.read');
+        foreach (self::MODULE_CUSTOM_FIELD_ENTITIES[$entityKind] as $capability) {
+            $this->requireModuleCapability($spaceId, $moduleId, $capability);
+        }
+        foreach ($entityIds as $id) {
+            if (!is_int($id) || $id <= 0) {
+                throw new DomainException('invalid_entity_id');
+            }
+        }
+        $entityIds = array_values(array_unique($entityIds));
+        if (count($entityIds) > self::DOCUMENTS_MAX_IDS) {
+            throw new DomainException('too_many_ids');
+        }
+        foreach ($fieldKeys as $key) {
+            if (!is_string($key) || !preg_match('/^[a-z][a-z0-9_]{1,39}$/D', $key)) {
+                throw new DomainException('invalid_custom_field_key');
+            }
+        }
+        $fieldKeys = array_values(array_unique($fieldKeys));
+        if (count($fieldKeys) > self::CUSTOM_FIELD_KEYS_MAX) {
+            throw new DomainException('too_many_keys');
+        }
+        if ($entityIds === [] || $fieldKeys === []) {
+            return [];
+        }
+        $f = $this->db->getQueryBuilder();
+        $f->select('id', 'field_key')->from('lf_custom_fields')
+            ->where($f->expr()->eq('space_id', $f->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($f->expr()->eq('entity_kind', $f->createNamedParameter($entityKind)))
+            ->andWhere($f->expr()->in('field_key', $f->createNamedParameter($fieldKeys, IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($f->expr()->eq('active', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($f->expr()->eq('api_visible', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        $keys = [];
+        foreach ($f->executeQuery()->fetchAllAssociative() as $row) {
+            $keys[(int)$row['id']] = (string)$row['field_key'];
+        }
+        if ($keys === []) {
+            return [];
+        }
+        $v = $this->db->getQueryBuilder();
+        $v->select('entity_id', 'field_id', 'value_json')->from('lf_custom_values')
+            ->where($v->expr()->eq('space_id', $v->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($v->expr()->eq('entity_kind', $v->createNamedParameter($entityKind)))
+            ->andWhere($v->expr()->in('entity_id', $v->createNamedParameter($entityIds, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($v->expr()->in('field_id', $v->createNamedParameter(array_keys($keys), IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('entity_id', 'ASC')->addOrderBy('field_id', 'ASC');
+        $values = [];
+        foreach ($v->executeQuery()->fetchAllAssociative() as $row) {
+            $value = json_decode((string)$row['value_json'], true);
+            if ($value !== null) {
+                $values[(int)$row['entity_id']][$keys[(int)$row['field_id']]] = $value;
+            }
+        }
+        return $values;
+    }
+
+    /**
+     * Read-only contacts of ONE space whose tax id, with '.', '/' and '-' removed and upper-cased, equals
+     * one of the given normalized tax ids (1..40 digits or upper-case letters each, e.g. a CPF, a numeric
+     * or alphanumeric CNPJ; at most TAX_IDS_MAX), ordered by id. Several contacts may share a tax id: all
+     * are returned and the module decides. Inactive contacts are included (old entries name old
+     * customers). Authorized by contacts.read.
+     *
+     * @param list<string> $taxIds normalized: [0-9A-Z] only
+     * @return array{contacts:list<array{id:int,name:string,kind:string,taxId:string,normalizedTaxId:string,active:bool}>}
+     */
+    public function contactsByTaxIds(int $spaceId, string $moduleId, array $taxIds): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
+        foreach ($taxIds as $taxId) {
+            if (!is_string($taxId) || !preg_match('/^[0-9A-Z]{1,40}$/D', $taxId)) {
+                throw new DomainException('invalid_tax_id');
+            }
+        }
+        $taxIds = array_values(array_unique($taxIds));
+        if (count($taxIds) > self::TAX_IDS_MAX) {
+            throw new DomainException('too_many_ids');
+        }
+        $contacts = [];
+        if ($taxIds === []) {
+            return ['contacts' => $contacts];
+        }
+        $q = $this->db->getQueryBuilder();
+        // Stored tax ids are display strings ([A-Za-z0-9./-]); compare them normalized, portably.
+        $normalized = $q->createFunction("UPPER(REPLACE(REPLACE(REPLACE(tax_id, '.', ''), '/', ''), '-', ''))");
+        $q->select('id', 'name', 'kind', 'tax_id', 'active')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNotNull('tax_id'))
+            ->andWhere($q->expr()->in($normalized, $q->createNamedParameter($taxIds, IQueryBuilder::PARAM_STR_ARRAY)))
+            ->orderBy('id', 'ASC');
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $taxId = (string)$r['tax_id'];
+            $contacts[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'kind' => (string)$r['kind'],
+                'taxId' => $taxId, 'normalizedTaxId' => strtoupper(str_replace(['.', '/', '-'], '', $taxId)),
+                'active' => (bool)$r['active']];
+        }
+        return ['contacts' => $contacts];
+    }
+
     /**
      * Create payable documents (bills) for an extension module, idempotently and all or nothing: one call
      * is one transaction, keyed by the module's own id and $idempotencyKey (`[A-Za-z0-9_.:-]{12,64}`).

@@ -173,6 +173,10 @@ class FinanceApiTest extends TestCase {
             [['invoice.read', 'obligations.read'], static fn() => $api->documents(1, 'm', [], 'bill', '2026-02-01', '2026-01-01')],
             [['categories.read'], static fn() => $api->categoryTree(1, 'm', -1)],
             [['contacts.read'], static fn() => $api->contactsByIds(1, 'm', [0])],
+            [['contacts.read'], static fn() => $api->contactsByTaxIds(1, 'm', ['12.345'])],
+            [['custom_fields.read', 'invoice.read'], static fn() => $api->customFieldValues(1, 'm', 'invoice', [0], ['k1'])],
+            [['custom_fields.read', 'invoice.read', 'obligations.read'], static fn() => $api->customFieldValues(1, 'm', 'bill', [0], ['k1'])],
+            [['custom_fields.read', 'ledger.read'], static fn() => $api->customFieldValues(1, 'm', 'journal', [0], ['k1'])],
             // Module bill writes need invoice.issue (manager) on the calling module before anything else.
             [['invoice.issue'], static fn() => $api->createModuleBills(1, 'm', 'short', [])],
             [['invoice.issue'], static fn() => $api->voidModuleBills(1, 'm', 'run 2026-03', 'superseded')],
@@ -212,6 +216,18 @@ class FinanceApiTest extends TestCase {
             'negative category cursor' => [static fn(FinanceApi $a) => $a->categoryTree(1, 'm', -1), 'invalid_cursor'],
             'non-positive contact id' => [static fn(FinanceApi $a) => $a->contactsByIds(1, 'm', [-3]), 'invalid_contact_id'],
             'too many contact ids' => [static fn(FinanceApi $a) => $a->contactsByIds(1, 'm', range(1, 501)), 'too_many_ids'],
+            'custom fields of an unsupported kind' => [static fn(FinanceApi $a) => $a->customFieldValues(1, 'm', 'company', [1], ['k1']), 'invalid_entity_kind'],
+            'non-positive custom field entity id' => [static fn(FinanceApi $a) => $a->customFieldValues(1, 'm', 'invoice', [0], ['k1']), 'invalid_entity_id'],
+            'string custom field entity id' => [static fn(FinanceApi $a) => $a->customFieldValues(1, 'm', 'invoice', ['1'], ['k1']), 'invalid_entity_id'],
+            'too many custom field entity ids' => [static fn(FinanceApi $a) => $a->customFieldValues(1, 'm', 'bill', range(1, 501), ['k1']), 'too_many_ids'],
+            'invalid custom field key' => [static fn(FinanceApi $a) => $a->customFieldValues(1, 'm', 'journal', [1], ['Bad Key']), 'invalid_custom_field_key'],
+            'too many custom field keys' => [static fn(FinanceApi $a) => $a->customFieldValues(1, 'm', 'journal', [1],
+                array_map(static fn(int $i): string => 'k' . $i, range(1, 31))), 'too_many_keys'],
+            'formatted tax id' => [static fn(FinanceApi $a) => $a->contactsByTaxIds(1, 'm', ['12.345.678/0001-90']), 'invalid_tax_id'],
+            'empty tax id' => [static fn(FinanceApi $a) => $a->contactsByTaxIds(1, 'm', ['']), 'invalid_tax_id'],
+            'lower-case tax id' => [static fn(FinanceApi $a) => $a->contactsByTaxIds(1, 'm', ['12abc34']), 'invalid_tax_id'],
+            'too many tax ids' => [static fn(FinanceApi $a) => $a->contactsByTaxIds(1, 'm',
+                array_map('strval', range(1, 501))), 'too_many_ids'],
         ];
     }
 
@@ -224,6 +240,14 @@ class FinanceApiTest extends TestCase {
         } catch (DomainException $e) {
             self::assertSame($code, $e->getMessage());
         }
+    }
+
+    /** Nothing to read answers empty without a query (no collaborator is reached). */
+    public function testEmptyCustomFieldAndTaxIdReadsAnswerEmpty(): void {
+        $api = $this->api();
+        self::assertSame([], $api->customFieldValues(1, 'm', 'invoice', [], ['k1']));
+        self::assertSame([], $api->customFieldValues(1, 'm', 'journal', [1, 1], []));
+        self::assertSame(['contacts' => []], $api->contactsByTaxIds(1, 'm', []));
     }
 
     /** An imported payment in another currency is not an event of the book currency: it is skipped. */

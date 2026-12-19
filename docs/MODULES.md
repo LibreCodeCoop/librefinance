@@ -416,6 +416,23 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
 - `contactsByIds(spaceId, moduleId, ids)` (`contacts.read`): up to 500 contacts
   as a list ordered by `id` (foreign or unknown ids are absent), each with `id`,
   `name`, `kind`, `taxId` and `active`.
+- `contactsByTaxIds(spaceId, moduleId, taxIds)` (`contacts.read`): up to 500
+  normalized tax ids (1..40 digits or upper-case letters: a CPF, a numeric or
+  alphanumeric CNPJ); returns, as a list ordered by `id`, every contact of the
+  space whose stored tax id with `.`, `/` and `-` removed and upper-cased
+  equals one of them (`normalizedTaxId`), inactive contacts included. Several
+  contacts may share a tax id: the module decides.
+- `customFieldValues(spaceId, moduleId, entityKind, entityIds, fieldKeys)`
+  (`custom_fields.read`, plus `invoice.read` for `invoice`, `invoice.read` and
+  `obligations.read` for `bill`, `ledger.read` for `journal`): custom field
+  values of up to 500 sales invoices, bills or journals, for up to 30 field
+  keys, as `{entityId: {fieldKey: value}}` with the stored type (text, number
+  string, boolean, select option label). Only active, API-visible definitions
+  are read, so the answer does not depend on the caller's role; unknown keys or
+  ids, other spaces and cleared values are absent. This is how a module reads
+  entry adjustments that an import keeps in core custom fields (for example the
+  legacy `transaction_of_month`, `discount_percentage`, `production_treatment`
+  and `customer_cnpj`).
 
 The caller module's own minimum role, enablement and policy apply. The owning
 domains (`librefinance_invoicing`, `librefinance_obligations`) are not yet
@@ -616,7 +633,7 @@ stays authoritative on every route. The module's page route redirects to
 | Statement | `GET /runs/{id}/members/{memberId}`, printable, CSV | Demonstrativo do cooperado |
 | Hours | `GET /hours/{m}`, CSV and Kimai imports, manual contracted hours, customer mappings | Horas por cooperado, Apontamentos detalhados (per member and customer, not per timesheet entry) |
 | Members | `GET`/`POST /members`, versions, Kimai links | Configuração do cooperado |
-| Overrides | `GET`/`PUT`/`DELETE /overrides` | Akaunting custom fields of entries |
+| Overrides | `GET`/`PUT`/`DELETE /overrides`; imported entry custom fields read as defaults | Legacy custom fields of entries |
 | Historical closings | `POST /closings/import` (CSV or JSON file read in the browser), result per competence or row errors | — |
 | Settings | production settings and category roles, publication settings, Kimai connection | Configuração, Categorias |
 
