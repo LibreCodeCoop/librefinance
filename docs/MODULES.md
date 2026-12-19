@@ -701,3 +701,60 @@ can refund part or all of one. Refunds move money: each request is recorded in
 `lfb_pix_refunds` before the provider is called, carries an idempotency key and
 a bank-side refund id, and never exceeds what is still refundable. An unknown
 outcome stays `processing` until it is checked again with the bank.
+
+## Outbound payments contract (banking providers)
+
+A bank provider app may also implement `OutboundPaymentProviderInterface` to
+send money from the connection's account. This is the provider contract only:
+core does not call it yet; the payment records, approvals, scheduling and
+batches (lotes) that use it come in later changes.
+
+- `outboundCapabilities(context)`: any of `pix_key`, `pix_account` (Pix by bank
+  data), `ted`, `internal` (same-bank transfer) and `bank_scheduling` (the bank
+  itself accepts a future `scheduledFor`).
+- `lookupPixKey(context, keyType, key)`: DICT lookup returning `PixKeyOwner`
+  (holder name, masked tax id, ISPB). Core compares the masked tax id with the
+  expected payee (`matchesTaxId()`) before paying a key.
+- `sendPayment(context, OutboundPayment)`: MOVES MONEY. Returns an
+  `OutboundPaymentResult` (`sent`, `processing`, `paid`, `failed`, `cancelled`).
+- `paymentStatus(context, requestKey, bankReference?)` and
+  `receipt(context, bankReference)` (`PaymentReceipt`, at most 2 MiB).
+
+Value objects validate themselves and throw `InvalidArgumentException` with a
+stable code (`invalid_payment_destination`, `invalid_pix_key`,
+`invalid_outbound_payment`, `invalid_outbound_payment_result`,
+`invalid_pix_key_owner`, `invalid_payment_receipt`). `PaymentDestination` holds
+either a Pix key (CPF and CNPJ keys with check digits, lowercase e-mail and EVP,
+`+55` phone) or bank data (ISPB, COMPE code, branch, account, account type,
+holder name and tax id); `masked()` is the only form meant for screens and
+logs, `toArray()` is the canonical form for storage and hashing, and
+`OutboundPayment::fingerprint()` identifies the payment apart from its key.
+
+**Idempotency.** `OutboundPayment::$requestKey` (1-35 alphanumerics) is chosen
+and recorded by core before the call. The provider must send it as the bank's
+idempotency id (or derive the bank id only from it): sending the same key again
+returns the existing payment and never pays twice. A bank without idempotency
+support must be asked for the key with `paymentStatus()` before every send.
+
+**Failures and recovery.** Throw `OutboundPaymentException` with one of its
+codes; the message is the code and never carries provider text:
+
+| Code | Meaning | What the caller does |
+| --- | --- | --- |
+| `payment_not_sent` | the request never reached the bank | may retry with the SAME request key |
+| `payment_unknown` | the request may have reached the bank (timeout, transport failure) | must call `paymentStatus()` first; never send again blindly |
+| `payment_rejected` | the bank refused it; nothing moved | fix the data; a new attempt uses a new key |
+| `payment_access_rejected` | credentials, scope or consent refuse payments | fix the connection |
+| `payment_rate_limited` | the bank asked to slow down; nothing moved | retry later, same key |
+| `payment_capability_unsupported` | method or bank scheduling not offered | the bank is not called |
+| `pix_key_not_found` | the DICT has no such key | nothing moved |
+| `payment_provider_unavailable` | a read (status, lookup, receipt) failed | try the read again later |
+
+Any other throwable from `sendPayment()` counts as `payment_unknown`, and from
+the read methods as `payment_provider_unavailable`
+(`OutboundPaymentException::normalize()`). `paymentStatus()` throws
+`payment_not_sent` only when the bank definitively answers that it has no
+payment with that key; only then is another send with the same key safe.
+`tests/php/Unit/Domain/Banking/Providers/FakeOutboundPaymentProvider.php` is a
+deterministic in-memory implementation for tests, including the
+"reached the bank, then timed out" case.
