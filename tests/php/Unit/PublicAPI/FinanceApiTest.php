@@ -172,6 +172,7 @@ class FinanceApiTest extends TestCase {
             [['invoice.read', 'obligations.read'], static fn() => $api->documents(1, 'm', [], null, '2026-02-01', '2026-01-01')],
             [['invoice.read', 'obligations.read'], static fn() => $api->documents(1, 'm', [], 'bill', '2026-02-01', '2026-01-01')],
             [['categories.read'], static fn() => $api->categoryTree(1, 'm', -1)],
+            [['invoice.read'], static fn() => $api->taxRules(1, 'm', -1)],
             [['contacts.read'], static fn() => $api->contactsByIds(1, 'm', [0])],
             // Module bill writes need invoice.issue (manager) on the calling module before anything else.
             [['invoice.issue'], static fn() => $api->createModuleBills(1, 'm', 'short', [])],
@@ -210,6 +211,7 @@ class FinanceApiTest extends TestCase {
             'non-positive document id' => [static fn(FinanceApi $a) => $a->documents(1, 'm', [0], 'invoice'), 'invalid_document_id'],
             'too many document ids' => [static fn(FinanceApi $a) => $a->documents(1, 'm', range(1, 501), 'invoice'), 'too_many_ids'],
             'negative category cursor' => [static fn(FinanceApi $a) => $a->categoryTree(1, 'm', -1), 'invalid_cursor'],
+            'negative tax rule cursor' => [static fn(FinanceApi $a) => $a->taxRules(1, 'm', -1), 'invalid_cursor'],
             'non-positive contact id' => [static fn(FinanceApi $a) => $a->contactsByIds(1, 'm', [-3]), 'invalid_contact_id'],
             'too many contact ids' => [static fn(FinanceApi $a) => $a->contactsByIds(1, 'm', range(1, 501)), 'too_many_ids'],
         ];

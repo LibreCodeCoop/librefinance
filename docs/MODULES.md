@@ -413,6 +413,10 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
 - `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
   category with `parentId` and `active`, parents and inactive imported
   categories included (100 per page).
+- `taxRules(spaceId, moduleId, afterId = 0)` (`invoice.read`): every dated
+  tax-rule revision of the space with `id`, `code`, `label`, `kind`, `rateBps`,
+  `inclusive`, `validFrom` and `validThrough` (`null` when open-ended), by id
+  (200 per page).
 - `contactsByIds(spaceId, moduleId, ids)` (`contacts.read`): up to 500 contacts
   as a list ordered by `id` (foreign or unknown ids are absent), each with `id`,
   `name`, `kind`, `taxId` and `active`.
