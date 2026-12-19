@@ -192,6 +192,49 @@ namespace OCA\LibreFinance;
  *     stagedCount: ?int,
  * }
  *
+ * @psalm-type LibreFinancePixRefund = array{
+ *     id: int,
+ *     endToEndId: string,
+ *     refundId: string,
+ *     amountCents: int,
+ *     description: string,
+ *     status: string,
+ *     failureCode: ?string,
+ *     returnId: ?string,
+ *     requestedBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePixRefundList = array{
+ *     refunds: list<LibreFinancePixRefund>,
+ * }
+ *
+ * @psalm-type LibreFinanceReceivedPixRefund = array{
+ *     refundId: string,
+ *     amountCents: int,
+ *     status: string,
+ *     requestedBy: ?string,
+ *     description: ?string,
+ *     id: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceReceivedPix = array{
+ *     endToEndId: string,
+ *     amountCents: int,
+ *     receivedAt: int,
+ *     txid: ?string,
+ *     payerName: ?string,
+ *     refundableCents: int,
+ *     refunds: list<LibreFinanceReceivedPixRefund>,
+ * }
+ *
+ * @psalm-type LibreFinanceReceivedPixList = array{
+ *     items: list<LibreFinanceReceivedPix>,
+ *     from: string,
+ *     to: string,
+ * }
+ *
  * @psalm-type LibreFinanceBankSyncRun = array{
  *     status: string,
  *     windowStart: ?int,
