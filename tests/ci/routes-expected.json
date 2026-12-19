@@ -496,6 +496,16 @@
       "route": "librefinance.pix.refresh"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-live",
+      "request": "GET",
+      "route": "librefinance.pix.live"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-live/poll",
+      "request": "POST",
+      "route": "librefinance.pix.poll"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/reconciliation-candidates",
       "request": "GET",
       "route": "librefinance.reconciliation.candidates"
