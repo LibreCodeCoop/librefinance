@@ -316,6 +316,7 @@ class BankSynchronizationService {
                 $staged['created'] += (int)$result['created'];
                 $staged['skipped'] += (int)$result['skipped'];
             }
+            $this->checkpoints->recordSuccess($spaceId, $connectionId, $holder, $fence);
             return ['status' => 'refreshed', 'windowStart' => $window['start'], 'windowEnd' => $window['end'],
                 'entries' => $staged['entries'], 'created' => $staged['created'],
                 'skipped' => $staged['skipped'], 'hasMore' => false];
@@ -394,12 +395,22 @@ class BankSynchronizationService {
 
     /**
      * Scheduled near-real-time step of one caught-up connection; its outcome is
-     * folded into the catch-up counters exactly like a window.
+     * folded into the catch-up counters exactly like a window. A failure after
+     * some chunks were staged keeps that evidence but, as for run(), only the
+     * failure is counted.
      *
      * @param array{nextAfterId:int,connections:int,windows:int,created:int,failed:int,skipped:int,codes:list<string>} $out
      */
     private function refreshRecentInto(int $spaceId, int $connectionId, string $holder, array &$out): void {
+        // The refresh is its own unattended read: opt-in and the scheduled lifecycle
+        // gate are checked again, as before any scheduled window.
+        if (!$this->connections->isAutoSyncEnabled($spaceId, $connectionId)) {
+            $out['skipped']++;
+            $out['codes'][] = 'sync_auto_disabled';
+            return;
+        }
         try {
+            $this->connections->requireScheduledExecutionContext($spaceId, $connectionId);
             $recent = $this->refreshRecent($spaceId, $connectionId, $holder);
         } catch (\Throwable $e) {
             $code = $e instanceof DomainException ? self::failureCode($e) : 'sync_failed';

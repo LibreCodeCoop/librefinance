@@ -971,6 +971,12 @@ $expect('a changed same-day movement is an evidence conflict',
     static fn() => $sync->refreshRecent($spId, $cid3), 'sync_evidence_conflict');
 $t->record('the near-real-time conflict keeps the checkpoint and the staged evidence',
     $svc->status($spId, $cid3)['windowEnd'] === $nrtEnd0 && $txCount($spId) === $nrtTx0 + 1, 'near real time conflict');
+$feed = $nrtFeed(900);
+$nrtRecovered = $sync->refreshRecent($spId, $cid3);
+$nrtStatus = $svc->status($spId, $cid3);
+$t->record('a successful refresh clears the previous failure without moving the checkpoint',
+    $nrtRecovered['status'] === 'refreshed' && $nrtStatus['lastStatus'] === 'ok'
+    && $nrtStatus['lastFailureCode'] === null && $nrtStatus['windowEnd'] === $nrtEnd0, 'near real time recovered', $nrtStatus);
 $feed = $jobFeed;
 $jobTx1 = $txCount($spId);
 

@@ -25,7 +25,8 @@ use Psr\Log\LoggerInterface;
  * CATCHUP_CONNECTIONS connections and CATCHUP_WINDOWS windows each are
  * processed. A caught-up connection also re-reads its recent window (previous and
  * current UTC day, see BankSynchronizationService::refreshRecent()) so new bank
- * movements appear within one interval. Only codes and counters are logged. It
+ * movements usually appear within one interval (more connections than one pass
+ * handles, or a delayed system cron, add passes). Only codes and counters are logged. It
  * never posts, matches or pays.
  */
 final class BankSynchronizationJob extends TimedJob {

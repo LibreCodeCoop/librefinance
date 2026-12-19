@@ -279,6 +279,27 @@ final class BankSyncCheckpointService {
     }
 
     /**
+     * Record a successful attempt that does not complete a window (near-real-time
+     * refresh) for the CURRENT lease only: clears a previous failure so the
+     * status reflects the recovery. Window, revision and history are untouched;
+     * a stale holder or fence records nothing.
+     */
+    public function recordSuccess(int $spaceId, int $connectionId, string $holder, int $fence): void {
+        self::validateHolder($holder);
+        $now = $this->clock->getTime();
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfb_sync_checkpoints')
+            ->set('last_status', $q->createNamedParameter('ok'))
+            ->set('last_failure_code', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+            ->set('last_attempt_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->set('last_success_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->where($this->key($q, $spaceId, $connectionId))
+            ->andWhere($q->expr()->eq('lease_holder', $q->createNamedParameter($holder)))
+            ->andWhere($q->expr()->eq('fence', $q->createNamedParameter($fence, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
+    }
+
+    /**
      * Checkpoint, revision and lease status for a reader with bank.read. The
      * lease holder is never returned.
      *

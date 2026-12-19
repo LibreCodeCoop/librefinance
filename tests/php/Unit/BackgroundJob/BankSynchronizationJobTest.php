@@ -18,13 +18,14 @@ use PHPUnit\Framework\TestCase;
  */
 final class BankSynchronizationJobTest extends TestCase {
     /** @param list<int> $enabled ids (space = id) with auto_sync */
-    private function connections(array $enabled): BankConnectionService {
-        return new class($enabled) extends BankConnectionService {
+    private function connections(array $enabled, int $enabledChecks = PHP_INT_MAX): BankConnectionService {
+        return new class($enabled, $enabledChecks) extends BankConnectionService {
             /** @param list<int> $ids */
-            public function __construct(private array $ids) {}
+            public function __construct(private array $ids, private int $enabledChecks) {}
 
             public function isAutoSyncEnabled(int $spaceId, int $connectionId): bool {
-                return in_array($connectionId, $this->ids, true);
+                // Simulates an opt-out committed after the given number of checks.
+                return $this->enabledChecks-- > 0 && in_array($connectionId, $this->ids, true);
             }
 
             public function requireScheduledExecutionContext(int $spaceId, int $connectionId): \OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext {
@@ -48,7 +49,8 @@ final class BankSynchronizationJobTest extends TestCase {
      * @param list<array{0:int,1:?string}> $calls
      */
     private function sync(array $enabled, array $failures, array $windows, array &$calls,
-        ?array &$refreshes = null, array $refreshFailures = [], int $refreshCreated = 0): BankSynchronizationService {
+        ?array &$refreshes = null, array $refreshFailures = [], int $refreshCreated = 0,
+        int $enabledChecks = PHP_INT_MAX): BankSynchronizationService {
         $refreshes ??= [];
         $sync = new class($failures, $windows, $calls, $refreshes, $refreshFailures, $refreshCreated) extends BankSynchronizationService {
             public function __construct(private array $failures, private array $windows, private array &$calls,
@@ -76,7 +78,7 @@ final class BankSynchronizationJobTest extends TestCase {
             }
         };
         $property = new \ReflectionProperty(BankSynchronizationService::class, 'connections');
-        $property->setValue($sync, $this->connections($enabled));
+        $property->setValue($sync, $this->connections($enabled, $enabledChecks));
         return $sync;
     }
 
@@ -195,4 +197,15 @@ final class BankSynchronizationJobTest extends TestCase {
         $this->assertSame(0, $out['failed']);
     }
 
+    public function testOptOutBeforeTheRefreshSkipsIt(): void {
+        $calls = [];
+        $refreshes = [];
+        // The opt-in holds for the closed-day window, then is withdrawn.
+        $out = $this->sync([1], [], [], $calls, $refreshes, [], 0, 1)->catchUp(0);
+        $this->assertCount(1, $calls);
+        $this->assertSame([], $refreshes);
+        $this->assertSame(1, $out['skipped']);
+        $this->assertSame(['sync_auto_disabled'], $out['codes']);
+        $this->assertSame(1, $out['windows']);
+    }
 }
