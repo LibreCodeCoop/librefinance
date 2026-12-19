@@ -2423,7 +2423,8 @@ class FinanceApi {
      * settlement (`invoice_not_cancellable`, `invoice_has_dependents` otherwise, and nothing changes).
      * Already cancelled bills of the key are kept, so a retry is a no-op; a key this module never used is
      * `module_bills_not_found`. Never touches documents of another module or key, or native documents.
-     * Not a fiscal cancellation. Authorized by invoice.issue on the calling module.
+     * Not a fiscal cancellation. Authorized by invoice.issue on the calling module and the native
+     * invoice.manage of librefinance_invoicing.
      *
      * @return array{bills:list<array<string,mixed>>}
      */

@@ -425,9 +425,10 @@ required to be enabled for these reads; that mapping is a separate decision.
 
 An extension module that must publish payables (for example an approved cooperative production run: one
 net-production bill per member, reserve bills and the withheld-tax bills due to the tax authority) creates
-them through PHP, never by writing `lfi_*`/`lfob_*` tables. Both methods are authorized by `invoice.issue`
+them through PHP, never by writing `lfi_*`/`lfob_*` tables. Both methods require `invoice.issue`
 (manager or owner) on the calling module, plus its own minimum role, enablement and policy; the native
-`librefinance_invoicing` rules (`invoice.manage`, `invoice.issue`) apply as for a person.
+`librefinance_invoicing` rules then apply as for a person: `createModuleBills` needs `invoice.issue` and
+`voidModuleBills` needs `invoice.manage` of `librefinance_invoicing`.
 
 - `createModuleBills(spaceId, moduleId, idempotencyKey, bills)` creates 1..200 bills in **one
   transaction, all or nothing**. Each becomes a normal native bill, issued and unpaid, with its payable
