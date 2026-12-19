@@ -224,6 +224,50 @@ conta no Nextcloud apaga os acessos de portal dela.
 - `GET /portal/spaces/1/layout`: os widgets do portal desse espaço (`{"widgets":[{"id":"portalSummary",
   "width":2,"visible":true}, ...]}`), para quem tem acesso de portal nele; sem acesso: 404 `portal_grant_not_found`.
 
+### Arquivos dos documentos no portal
+
+- `GET /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` lista os arquivos
+  vinculados (evidência original ativa, assunto `document` / `invoice:<id>`) a um documento visível do contato
+  liberado: `{downloadable, files: [{evidenceId, name, createdAt}]}`.
+- `GET …/files/{evidenceId}` devolve os bytes originais (`Cache-Control: private, no-store`,
+  `X-Content-Type-Options: nosniff`), com as mesmas verificações de hash, versão e revogação do download de
+  membros. A liberação e o documento são conferidos de novo a cada ponto em que o download de membros confere
+  o papel no espaço.
+- A conta do portal não tem acesso à pasta: o arquivo é lido pela identidade técnica que o administrador
+  configura com `occ config:app:set librefinance portal_file_reader --value=<uid>` (uma conta com leitura na
+  pasta de arquivos, por exemplo uma conta de serviço na Team folder do financeiro). Sem ela, a lista vem com
+  `downloadable: false` e nomes `null`, e o download responde 409 `portal_files_unavailable`.
+  Um arquivo que a identidade técnica não enxerga vem com nome `null` e não é oferecido para download.
+  Um `evidenceId` que não seja evidência original ativa deste documento responde 404 `evidence_not_found`
+  antes de qualquer leitura ou registro de auditoria.
+- Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
+  removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
+
+### Arquivos enviados pelo portal
+
+- `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo
+  `file`: pdf, png, jpg, jpeg, webp ou xml) — a conta do portal envia um arquivo para um documento visível do
+  contato liberado (não cancelado). A identidade técnica (`portal_file_reader`, que precisa poder criar
+  arquivos na pasta) grava o arquivo no caminho do tipo `portal_upload` (padrão
+  `{year}_Comprovantes de Pagamento/{month} - {month_name}/Portal/{document_number} - {contact?cliente}_{yyyymmdd}`,
+  com a pasta raiz própria ou, sem ela, a dos comprovantes), vincula como evidência do documento e deixa
+  `pending`. 201 `{upload: {id, evidenceId, status, createdAt}}`; 404 `portal_grant_not_found`,
+  `portal_document_not_found`; 409 `portal_document_closed`, `portal_files_unavailable` (sem identidade técnica
+  ou pasta), `file_path_conflict`, `file_write_failed`; 422 `file_required`, `file_empty`, `invalid_file_type`,
+  `evidence_too_large`.
+- A lista de arquivos do documento no portal traz `review` (`pending`, `accepted` ou `null` para arquivos do
+  financeiro). Arquivo rejeitado sai da lista.
+- `GET /api/spaces/{spaceId}/portal-uploads?status=pending|accepted|rejected` (`evidence.read`) — os envios,
+  do mais novo para o mais antigo (até 200), com documento, contato, conta que enviou e conferência.
+- `POST /api/spaces/{spaceId}/portal-uploads/{uploadId}/review` `{decision: accept|reject}`
+  (`evidence.revoke`) — decide uma vez só (409 `portal_upload_decided`); rejeitar revoga o vínculo da
+  evidência e o arquivo fica na pasta. 404 `portal_upload_not_found`; 422 `invalid_portal_upload_decision`.
+  Aceitar um arquivo cujo vínculo um membro já revogou responde 409 `portal_upload_withdrawn`.
+- Limites: até 20 arquivos aguardando conferência por documento (409 `portal_upload_limit`) e 30 envios por hora
+  por conta. A data do caminho é o dia de quem envia (fuso da conta). Enquanto aguarda conferência, o arquivo já
+  é evidência original ativa do documento (criada em nome da conta do portal); a fila de conferência é a lista
+  acima. Falhas internas do envio respondem 409 `file_write_failed`, sem detalhes.
+
 ### Widgets da página inicial por perfil
 
 Quem configura o espaço (`workspace.configure`) escolhe um conjunto de widgets para cada papel (`viewer`,

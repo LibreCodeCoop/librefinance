@@ -32,7 +32,7 @@ final class FileLayoutController extends ApiController {
     /**
      * List the file layouts of a workspace
      *
-     * Every kind (receipt, supplier_document, nfse) is listed; a kind never saved shows its default template.
+     * Every kind (receipt, supplier_document, nfse, portal_upload) is listed; a kind never saved shows its default template.
      *
      * @param int $spaceId Workspace identifier
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceFileLayouts, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -61,7 +61,7 @@ final class FileLayoutController extends ApiController {
      * caller can create files in. A change applies to files written afterwards only.
      *
      * @param int $spaceId Workspace identifier
-     * @param string $kind receipt, supplier_document or nfse
+     * @param string $kind receipt, supplier_document, nfse or portal_upload
      * @param string $template Path template, at most 255 characters
      * @param int|null $rootFileId Nextcloud file id of the root folder; null keeps the current one
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceFileLayouts, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -85,7 +85,7 @@ final class FileLayoutController extends ApiController {
      * Nothing is written. Without values, synthetic example values are used.
      *
      * @param int $spaceId Workspace identifier
-     * @param string $kind receipt, supplier_document or nfse
+     * @param string $kind receipt, supplier_document, nfse or portal_upload
      * @param string|null $template Template to try; null uses the saved one
      * @param array<string, string|null> $values Placeholder values by name, and date (YYYY-MM-DD)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceFilePathPreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>

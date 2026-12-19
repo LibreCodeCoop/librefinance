@@ -25,6 +25,10 @@ final class PathTemplateTest extends TestCase {
             PathTemplate::render(FileLayoutService::DEFAULTS['supplier_document'], self::VALUES));
         self::assertSame(['2026_Comprovantes de Pagamento', '11 - Novembro', 'NFSe', '2026000123'],
             PathTemplate::render(FileLayoutService::DEFAULTS['nfse'], ['nfse_number' => '2026000123'] + self::VALUES));
+        self::assertSame(['2026_Comprovantes de Pagamento', '11 - Novembro', 'Portal', 'NF 1234 - Synthetic Vendor_20261105'],
+            PathTemplate::render(FileLayoutService::DEFAULTS['portal_upload'], self::VALUES));
+        self::assertSame(['2026_Comprovantes de Pagamento', '11 - Novembro', 'Portal', 'NF 1234 - cliente_20261105'],
+            PathTemplate::render(FileLayoutService::DEFAULTS['portal_upload'], ['contact' => null] + self::VALUES));
         foreach (FileLayoutService::DEFAULTS as $template) {
             PathTemplate::validate($template);
         }

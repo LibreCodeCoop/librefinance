@@ -1033,7 +1033,7 @@ $t->check('another user cannot number journals of this workspace', $b, 'POST',
 // preview without writing, and a root folder the configuring user can create files in.
 $layouts = $base.'/file-layouts';
 $t->check('file layouts default to today\'s layout for every kind', $a, 'GET', $layouts, null, 200,
-    static fn(array $r): bool => array_column($r['layouts'] ?? [], 'kind') === ['receipt', 'supplier_document', 'nfse']
+    static fn(array $r): bool => array_column($r['layouts'] ?? [], 'kind') === ['receipt', 'supplier_document', 'nfse', 'portal_upload']
         && ($r['layouts'][0]['isDefault'] ?? null) === true
         && array_key_exists('rootFileId', $r['layouts'][0]) && $r['layouts'][0]['rootFileId'] === null
         && ($r['layouts'][0]['template'] ?? null)
@@ -1278,6 +1278,136 @@ $t->check('another contact stays hidden from the account', $b, 'GET',
     '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));
 $t->check('a portal grant is not a membership', $b, 'GET', $base.'/invoices', null, 404, $notFound('space_not_found'));
 $t->check('a portal account cannot list the grants', $b, 'GET', $grants, null, 404, $notFound('space_not_found'));
+// Files of a granted document: listed from its evidence and read through the technical identity the
+// administrator configures (app value portal_file_reader); the portal account never needs folder access.
+$portalAppConfig = \OC::$server->get(\OCP\IAppConfig::class);
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
+$portalFile = 'lf-portal-file-'.$tag.'.pdf';
+$portalBytes = 'synthetic portal file '.$tag;
+$t->record('create a synthetic document file', $t->davPut($a, $portalFile, $portalBytes, null, true)['code'] === 201, 'PUT');
+$portalEvidence = (string)$t->check('link the file to the granted invoice', $a, 'POST', '/evidence/v1/spaces/'.$id.'/evidence',
+    ['fileId' => $t->davIdentity($a, $portalFile)['fileId'], 'subjectType' => 'document', 'subjectId' => 'invoice:'.$invoiceId],
+    201)['evidenceId'];
+$hiddenFile = 'lf-portal-hidden-'.$tag.'.pdf';
+$t->record('create a file of a hidden document', $t->davPut($a, $hiddenFile, 'hidden '.$tag, null, true)['code'] === 201, 'PUT');
+$hiddenEvidence = (string)$t->check('link a file to the draft', $a, 'POST', '/evidence/v1/spaces/'.$id.'/evidence',
+    ['fileId' => $t->davIdentity($a, $hiddenFile)['fileId'], 'subjectType' => 'document', 'subjectId' => 'invoice:'.$draftId],
+    201)['evidenceId'];
+$docFiles = $portalDocs.'/'.$invoiceId.'/files';
+$t->check('without a reader the files are listed but not downloadable', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => ($r['downloadable'] ?? null) === false
+        && array_column($r['files'] ?? [], 'evidenceId') === [$portalEvidence] && $r['files'][0]['name'] === null);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('without a reader nothing is downloaded', $r['code'] === 409
+    && (json_decode($r['body'], true)['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code']);
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$t->check('with a reader the files carry their names', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => ($r['downloadable'] ?? null) === true && ($r['files'][0]['name'] ?? null) === $portalFile
+        && count($r['files']) === 1);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('the portal account downloads the original bytes', $r['code'] === 200 && $r['body'] === $portalBytes
+    && in_array('private, no-store', $r['cacheControl'], true), 'HTTP '.$r['code']);
+// Files a portal account sends: written by the reader next to the month's receipts, linked to the document and
+// waiting for review; the finance team accepts or rejects them.
+$portalSend = static function (string $user, int $documentId, string $name, string $bytes) use ($t, $id, $contactId): array {
+    $boundary = 'lf'.bin2hex(random_bytes(8));
+    $body = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\n"
+        ."Content-Type: application/octet-stream\r\n\r\n$bytes\r\n--$boundary--\r\n";
+    return $t->requestWithContentType($user, 'POST', '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'
+        .$documentId.'/files', $body, 'multipart/form-data; boundary='.$boundary);
+};
+$sent = $portalSend($b, $invoiceId, 'comprovante.PDF', 'synthetic sent receipt '.$tag);
+$t->record('the portal account sends a file for its document', $sent['code'] === 201
+    && ($sent['body']['upload']['status'] ?? null) === 'pending', 'HTTP '.$sent['code'], $sent['body']);
+$sentId = (int)($sent['body']['upload']['id'] ?? 0);
+$sentEvidence = (string)($sent['body']['upload']['evidenceId'] ?? '');
+$cb = $dbc->getQueryBuilder();
+$cb->select('created_by')->from('lf_evidence')->where($cb->expr()->eq('evidence_id', $cb->createNamedParameter($sentEvidence)));
+$t->record('the sent file is linked in the name of the portal account', $cb->executeQuery()->fetchOne() === $b, 'created_by');
+$t->check('the sent file is listed as waiting for review, next to the receipts', $b, 'GET', $docFiles, null, 200,
+    static function (array $r) use ($sentEvidence): bool {
+        foreach ($r['files'] ?? [] as $f) {
+            if ($f['evidenceId'] === $sentEvidence) {
+                return $f['review'] === 'pending' && str_ends_with((string)$f['name'], '.pdf');
+            }
+        }
+        return false;
+    });
+$t->record('the sent file sits under the Portal folder of the month', count(array_filter(
+    $rootFolder->getUserFolder($a)->get($folderName)->search('_'), static fn($n): bool =>
+        $n instanceof \OCP\Files\File && str_contains($n->getPath(), '_Comprovantes de Pagamento/')
+        && str_contains($n->getPath(), '/Portal/') && $n->getContent() === 'synthetic sent receipt '.$tag)) === 1, 'search');
+$r = $portalSend($b, $invoiceId, 'programa.exe', 'x');
+$t->record('a file type the portal does not accept is refused', $r['code'] === 422
+    && ($r['body']['error'] ?? null) === 'invalid_file_type', 'HTTP '.$r['code'], $r['body']);
+$r = $portalSend($b, $draftId, 'a.pdf', 'x');
+$t->record('nothing is sent for a hidden document', $r['code'] === 404
+    && ($r['body']['error'] ?? null) === 'portal_document_not_found', 'HTTP '.$r['code'], $r['body']);
+$r = $portalSend($a, $invoiceId, 'a.pdf', 'x');
+$t->record('a member without the grant sends nothing through the portal', $r['code'] === 404
+    && ($r['body']['error'] ?? null) === 'portal_grant_not_found', 'HTTP '.$r['code'], $r['body']);
+$t->check('the finance team sees the file waiting', $a, 'GET', $base.'/portal-uploads?status=pending', null, 200,
+    static fn(array $r): bool => in_array($sentId, array_column($r['uploads'] ?? [], 'id'), true)
+        && ($r['uploads'][0]['uid'] ?? null) === $b && ($r['uploads'][0]['documentId'] ?? null) === $invoiceId);
+$t->check('a portal account cannot list sent files', $b, 'GET', $base.'/portal-uploads', null, 404,
+    $notFound('space_not_found'));
+$t->check('a portal account cannot review', $b, 'POST', $base.'/portal-uploads/'.$sentId.'/review', ['decision' => 'accept'],
+    404, $notFound('space_not_found'));
+$t->check('an unknown decision is refused', $a, 'POST', $base.'/portal-uploads/'.$sentId.'/review', ['decision' => 'maybe'],
+    422, $notFound('invalid_portal_upload_decision'));
+$t->check('reject the sent file', $a, 'POST', $base.'/portal-uploads/'.$sentId.'/review', ['decision' => 'reject'], 200,
+    static fn(array $r): bool => count(array_filter($r['uploads'] ?? [], static fn(array $u): bool =>
+        $u['id'] === $sentId && $u['status'] === 'rejected' && $u['reviewedBy'] === $a)) === 1);
+$t->check('a rejected file leaves the document', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => !in_array($sentEvidence, array_column($r['files'] ?? [], 'evidenceId'), true));
+$t->check('a decided file is not decided again', $a, 'POST', $base.'/portal-uploads/'.$sentId.'/review',
+    ['decision' => 'accept'], 409, $notFound('portal_upload_decided'));
+$sent2 = $portalSend($b, $invoiceId, 'comprovante.pdf', 'synthetic second receipt '.$tag);
+$sent2Id = (int)($sent2['body']['upload']['id'] ?? 0);
+$t->check('accept the second file', $a, 'POST', $base.'/portal-uploads/'.$sent2Id.'/review', ['decision' => 'accept'], 200);
+$t->check('an accepted file stays on the document as accepted', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => in_array('accepted', array_column($r['files'] ?? [], 'review'), true));
+$sent3 = $portalSend($b, $invoiceId, 'comprovante.pdf', 'synthetic third receipt '.$tag);
+$t->check('a member revokes the link of a waiting file', $a, 'POST',
+    '/evidence/v1/spaces/'.$id.'/evidence/'.(string)($sent3['body']['upload']['evidenceId'] ?? '').'/revoke', null, 200);
+$t->check('a file whose link was revoked cannot be accepted', $a, 'POST',
+    $base.'/portal-uploads/'.(int)($sent3['body']['upload']['id'] ?? 0).'/review', ['decision' => 'accept'], 409,
+    $notFound('portal_upload_withdrawn'));
+$t->check('it can still be rejected', $a, 'POST',
+    $base.'/portal-uploads/'.(int)($sent3['body']['upload']['id'] ?? 0).'/review', ['decision' => 'reject'], 200);
+$t->check('an unknown sent file is not found', $a, 'POST', $base.'/portal-uploads/999999999/review',
+    ['decision' => 'accept'], 404, $notFound('portal_upload_not_found'));
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'x');
+$t->record('without a reader nothing is sent', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$hiddenEvidence);
+$t->record('a file of another document is not served through this one', $r['code'] === 404
+    && (json_decode($r['body'], true)['error'] ?? null) === 'evidence_not_found', 'HTTP '.$r['code']);
+// The reader usually sees the files folder through a share (a Team folder or a shared folder): the share
+// checks follow the reader, not the portal account.
+$shareReaderUid = 'lfportalreader'.$tag;
+$shareReader = \OC::$server->get(\OCP\IUserManager::class)->createUser($shareReaderUid, bin2hex(random_bytes(16)).'Aa1!');
+$readerShare = $t->share($a, $portalFile, 0, $shareReaderUid);
+$t->record('share the file with a service account', ($readerShare['code'] ?? 0) === 200, 'OCS '.($readerShare['code'] ?? '?'));
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $shareReaderUid);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('a reader that sees the file through a share serves it', $r['code'] === 200 && $r['body'] === $portalBytes,
+    'HTTP '.$r['code']);
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$t->record('remove the service account share', $t->unshare($a, (int)($readerShare['id'] ?? 0)) === 200, 'OCS');
+$shareReader->delete();
+$t->check('a hidden document lists no files', $b, 'GET', $portalDocs.'/'.$draftId.'/files', null, 404,
+    $notFound('portal_document_not_found'));
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$draftId.'/files/'.$hiddenEvidence);
+$t->record('a file of a hidden document is not downloaded', $r['code'] === 404
+    && (json_decode($r['body'], true)['error'] ?? null) === 'portal_document_not_found', 'HTTP '.$r['code']);
+$t->check('a document of another contact lists no files', $b, 'GET',
+    '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents/'.$invoiceId.'/files', null, 404,
+    $notFound('portal_grant_not_found'));
+$t->check('a member without the grant gets no portal files', $a, 'GET', $docFiles, null, 404,
+    $notFound('portal_grant_not_found'));
 // A deactivated contact disappears from the portal.
 $t->check('grant the other contact too', $a, 'POST', $grants, ['uid' => $b, 'contactId' => $otherContact], 201);
 $t->check('deactivate the other contact', $a, 'PUT', $base.'/contacts/'.$otherContact,
@@ -1292,6 +1422,9 @@ $t->check('a deactivated contact cannot be granted', $a, 'POST', $grants, ['uid'
 $t->check('revoke the portal grant', $a, 'DELETE', $grants.'/'.$grantId, null, 200,
     static fn(array $r): bool => !in_array($grantId, array_column($r['grants'] ?? [], 'id'), true));
 $t->check('a revoked grant shows nothing', $b, 'GET', $portalDocs, null, 404, $notFound('portal_grant_not_found'));
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('a revoked grant downloads nothing', $r['code'] === 404 && $r['body'] !== $portalBytes, 'HTTP '.$r['code']);
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
 $t->check('a revoked grant cannot be revoked again', $a, 'DELETE', $grants.'/'.$grantId, null, 404,
     $notFound('portal_grant_not_found'));
 // A deleted account takes its portal access with it.

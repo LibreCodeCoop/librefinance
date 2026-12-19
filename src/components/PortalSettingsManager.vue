@@ -8,7 +8,9 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from './LfSelect.vue'
+import { generateUrl } from '@nextcloud/router'
 import { financeApi, financeError } from '../services/api.js'
+import { formatLedgerDate } from '../date.js'
 import { portalWidgetLabels, memberWidgetLabels } from '../portalWidgets.js'
 
 const w = inject('lfWorkspace')
@@ -22,6 +24,7 @@ const profileLabels = {
   portal: t('librefinance', 'Portal (cooperative members and clients)'),
 }
 const grants = ref([])
+const uploads = ref([])
 const uid = ref('')
 const contactId = ref('')
 const profiles = ref([])
@@ -63,17 +66,25 @@ async function load() {
   problem.value = ''
   try {
     const space = Number(activeId.value)
-    const [g, p] = await Promise.all([
+    const [g, p, u] = await Promise.all([
       financeApi('librefinance', space, '/portal-grants'),
       financeApi('librefinance', space, '/dashboard-profiles'),
+      financeApi('librefinance', space, '/portal-uploads?status=pending'),
     ])
     if (token !== sequence) return
     grants.value = g.grants
+    uploads.value = u.uploads
     profiles.value = p.profiles
     resetDraft()
   } catch (e) { if (token === sequence) problem.value = financeError(e) }
 }
-watch(activeId, () => load())
+watch(activeId, () => {
+  // Contacts found in the previous workspace never stay as options of this one.
+  searchSequence++
+  contactSearch.value = ''
+  found.value = []
+  load()
+})
 watch(profile, () => resetDraft())
 onMounted(() => load())
 onBeforeUnmount(() => clearTimeout(searchTimer))
@@ -101,6 +112,24 @@ function addGrant() {
     uid.value = ''
     contactId.value = ''
   }, t('librefinance', 'Portal access granted.'))
+}
+
+function review(upload, decision) {
+  run(async () => {
+    const r = await financeApi('librefinance', Number(activeId.value), '/portal-uploads/' + Number(upload.id) + '/review',
+      'POST', { decision })
+    uploads.value = r.uploads.filter(item => item.status === 'pending')
+  }, decision === 'accept' ? t('librefinance', 'File accepted.') : t('librefinance', 'File rejected.'))
+}
+
+function uploadUrl(upload) {
+  return generateUrl('/apps/librefinance/api/evidence/v1/spaces/' + Number(activeId.value) + '/evidence/'
+    + encodeURIComponent(upload.evidenceId) + '/download?subjectType=document&subjectId=invoice:' + Number(upload.documentId))
+}
+
+function localDay(seconds) {
+  const date = new Date(seconds * 1000)
+  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0')
 }
 
 function revoke(grant) {
@@ -182,6 +211,37 @@ function resetSet() {
           {{ t('librefinance', 'Grant portal access') }}
         </NcButton>
       </form>
+    </section>
+
+    <section class="lf-portal-settings__block">
+      <div class="lf-section-heading">
+        <h2>{{ t('librefinance', 'Files sent through the portal') }}</h2>
+        <p>{{ t('librefinance', 'Files cooperative members and clients sent for their documents. Accept to keep them on the document; reject to remove them from it (the file stays in the folder).') }}</p>
+      </div>
+      <table v-if="uploads.length" class="lf-table">
+        <thead>
+          <tr>
+            <th>{{ t('librefinance', 'Document') }}</th>
+            <th>{{ t('librefinance', 'Contact') }}</th>
+            <th>{{ t('librefinance', 'Sent by') }}</th>
+            <th>{{ t('librefinance', 'Date') }}</th>
+            <th><span class="hidden-visually">{{ t('librefinance', 'Actions') }}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="upload in uploads" :key="upload.id">
+            <td><a :href="uploadUrl(upload)" download>{{ upload.documentNumber }}</a></td>
+            <td>{{ upload.contactName }}</td>
+            <td>{{ upload.displayName }}</td>
+            <td>{{ formatLedgerDate(localDay(upload.createdAt)) }}</td>
+            <td>
+              <NcButton variant="primary" :disabled="busy" @click="review(upload, 'accept')">{{ t('librefinance', 'Accept') }}</NcButton>
+              <NcButton variant="tertiary" :disabled="busy" @click="review(upload, 'reject')">{{ t('librefinance', 'Reject') }}</NcButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="lf-muted">{{ t('librefinance', 'No file waiting for review.') }}</p>
     </section>
 
     <section class="lf-portal-settings__block">

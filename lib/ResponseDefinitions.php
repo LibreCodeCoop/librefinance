@@ -3542,6 +3542,41 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }
+ *
+ * @psalm-type LibreFinancePortalFile = array{
+ *     evidenceId: string,
+ *     name: ?string,
+ *     createdAt: int,
+ *     review: ?string,
+ * }
+ *
+ * @psalm-type LibreFinancePortalUploaded = array{
+ *     upload: array{id: int, evidenceId: string, status: string, createdAt: int},
+ * }
+ *
+ * @psalm-type LibreFinancePortalUpload = array{
+ *     id: int,
+ *     documentId: int,
+ *     documentNumber: string,
+ *     contactId: int,
+ *     contactName: string,
+ *     evidenceId: string,
+ *     uid: string,
+ *     displayName: string,
+ *     status: string,
+ *     createdAt: int,
+ *     reviewedBy: ?string,
+ *     reviewedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePortalUploads = array{
+ *     uploads: list<LibreFinancePortalUpload>,
+ * }
+ *
+ * @psalm-type LibreFinancePortalFiles = array{
+ *     downloadable: bool,
+ *     files: list<LibreFinancePortalFile>,
+ * }
  */
 final class ResponseDefinitions {
 }

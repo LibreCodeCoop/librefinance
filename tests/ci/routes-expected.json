@@ -1021,6 +1021,31 @@
       "route": "librefinance.portal.documents"
     },
     {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files",
+      "request": "GET",
+      "route": "librefinance.portal.files"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files/{evidenceId}",
+      "request": "GET",
+      "route": "librefinance.portal.download"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files",
+      "request": "POST",
+      "route": "librefinance.portal.upload"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/portal-uploads",
+      "request": "GET",
+      "route": "librefinance.portal.uploads"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/portal-uploads/{uploadId}/review",
+      "request": "POST",
+      "route": "librefinance.portal.review"
+    },
+    {
       "path": "/apps/librefinance/api/portal/spaces/{spaceId}/layout",
       "request": "GET",
       "route": "librefinance.portal.layout"

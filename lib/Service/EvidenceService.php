@@ -43,6 +43,9 @@ final class EvidenceService {
     /** Set by link() after commit when this call inserted a row (false for a reused duplicate). */
     private bool $linkInserted = false;
 
+    /** The technical identity while downloadForPortal() reads through it; null otherwise. */
+    private ?string $portalReader = null;
+
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
@@ -61,8 +64,67 @@ final class EvidenceService {
         string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null,
         ?string $expectedRevision = null, ?string $approvedWorkspace = null,
         ?string $sourceOrigin = null): array {
-        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
-        $uid = $this->access->uid();
+        $authorize = fn(): string => $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        return $this->linkAs($spaceId, $fileId, $subjectType, $subjectId, $kind, $derivativeId, $expectedRevision,
+            $approvedWorkspace, $sourceOrigin, $this->access->uid(), $authorize);
+    }
+
+    /**
+     * Link a file a portal account just sent for a document of its granted contact. The file is read through the
+     * technical identity that wrote it (the portal account has no access to the folder); $authorize re-checks
+     * the portal grant wherever a member link re-checks the workspace role. Only PortalService calls this.
+     *
+     * @internal
+     * @param callable():void $authorize
+     * @return array<string,mixed>
+     */
+    public function linkForPortal(int $spaceId, int $fileId, string $subjectType, string $subjectId,
+        string $readerUid, callable $authorize): array {
+        $previous = $this->portalReader;
+        $this->portalReader = $readerUid;
+        try {
+            return $this->linkAs($spaceId, $fileId, $subjectType, $subjectId, EvidenceReference::ORIGINAL, null, null,
+                null, null, $readerUid, static function () use ($authorize): string {
+                    $authorize();
+                    return 'portal';
+                });
+        } finally {
+            $this->portalReader = $previous;
+        }
+    }
+
+    /**
+     * Undo a portal link whose review row could not be written: the link is revoked (audited) and the file the
+     * technical identity just wrote is deleted. Best effort, never throws. Only PortalService calls this.
+     *
+     * @internal
+     */
+    public function withdrawForPortal(int $spaceId, string $evidenceId, string $writerUid): void {
+        try {
+            $row = $this->require($spaceId, $evidenceId);
+            $q = $this->db->getQueryBuilder();
+            $q->update('lf_evidence')->set('state', $q->createNamedParameter('revoked'))
+                ->set('revoked_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+                ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')));
+            if ($q->executeStatement() === 1) {
+                $this->audit($spaceId, $row, 'evidence.revoked');
+            }
+            $this->root->getUserFolder($writerUid)->getFirstNodeById((int)$row['file_id'])?->delete();
+        } catch (\Throwable) {
+            // Nothing more can be undone here.
+        }
+    }
+
+    /**
+     * @param callable():string $authorize Re-checks the caller's right to link; returns the role it holds.
+     * @return array<string,mixed>
+     */
+    private function linkAs(int $spaceId, int $fileId, string $subjectType, string $subjectId, string $kind,
+        ?string $derivativeId, ?string $expectedRevision, ?string $approvedWorkspace, ?string $sourceOrigin,
+        string $uid, callable $authorize): array {
+        $authorize();
         // The source origin is an internal argument (never an HTTP item field) and only applies
         // to a confirmed original; it is bound or checked under the workspace lock below.
         if ($sourceOrigin !== null
@@ -141,7 +203,7 @@ final class EvidenceService {
             throw new DomainException('file_not_found');
         }
         // The workspace grant is re-checked after the storage work and before anything commits.
-        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $authorize();
         // Row and audit record commit together: a failed audit leaves no active
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
@@ -159,11 +221,11 @@ final class EvidenceService {
                 $wl->executeStatement();
             }
             // The grant must hold when the reference (original or derivative) becomes durable.
-            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            $authorize();
             if ($derivativeId === null && $expectedRevision !== null) {
                 // The lock may have been waited for: re-check the grant before anything is written,
                 // and the role the batch was approved under (a changed role refuses this item).
-                $roleLocked = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                $roleLocked = $authorize();
                 if ($approvedWorkspace !== null
                     && !hash_equals($this->workspaceRevision($spaceId, $roleLocked), $approvedWorkspace)) {
                     throw new DomainException('evidence_stale_workspace');
@@ -195,7 +257,7 @@ final class EvidenceService {
                     ->andWhere($lock->expr()->eq('state', $lock->createNamedParameter('active')));
                 $lock->executeStatement();
                 // The lock may have been waited for: re-check the grant before anything is written.
-                $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                $authorize();
                 // Native access to the original is re-checked under the lock with the cheap
                 // metadata-only lookup (no stream read while the row lock is held).
                 $parentRow = $this->find($spaceId, $derivativeId);
@@ -274,7 +336,7 @@ final class EvidenceService {
                     'kind' => $reference->kind,
                     'derivative_id' => $reference->derivativeId,
                     'state' => 'active',
-                    'created_by' => $uid,
+                    'created_by' => $this->access->uid(),
                     'created_at' => $now,
                 ];
                 if ($sourceOrigin !== null) {
@@ -315,7 +377,7 @@ final class EvidenceService {
         // removed during that read still discloses nothing.
         $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
         try {
-            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            $authorize();
         } catch (\Throwable) {
             $disclosable = false;
         }
@@ -925,8 +987,54 @@ final class EvidenceService {
      */
     public function download(int $spaceId, string $evidenceId, ?string $subjectType = null,
         ?string $subjectId = null): array {
-        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
-        $uid = $this->access->uid();
+        $authorize = fn() => $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        $authorize();
+        return $this->deliver($spaceId, $evidenceId, $subjectType, $subjectId, $this->access->uid(), $authorize);
+    }
+
+    /**
+     * The original content of an active evidence reference for a portal account, read through the configured
+     * technical identity (the portal account has no access to the folder). The caller has already checked the
+     * portal grant and that the subject is a document of the granted contact; $authorize re-checks that grant
+     * at every point where the member download re-checks the workspace capability. Share checks use the
+     * technical identity (whose mounts are read); the audit actor stays the portal account. Only PortalService
+     * calls this.
+     *
+     * @internal
+     * @param callable():void $authorize
+     * @return array{content:string,name:string}
+     */
+    public function downloadForPortal(int $spaceId, string $evidenceId, string $subjectType, string $subjectId,
+        string $readerUid, callable $authorize): array {
+        $authorize();
+        // Only an active original of this very subject: any other id is 404 before any read or audit row, so a
+        // portal account learns nothing about evidence of other documents.
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+            ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
+            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subjectId)))
+            ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter(EvidenceReference::ORIGINAL)));
+        if ($q->executeQuery()->fetchOne() === false) {
+            throw new DomainException('evidence_not_found');
+        }
+        $previous = $this->portalReader;
+        $this->portalReader = $readerUid;
+        try {
+            return $this->deliver($spaceId, $evidenceId, $subjectType, $subjectId, $readerUid, $authorize);
+        } finally {
+            $this->portalReader = $previous;
+        }
+    }
+
+    /**
+     * @param callable():void $authorize
+     * @return array{content:string,name:string}
+     */
+    private function deliver(int $spaceId, string $evidenceId, ?string $subjectType, ?string $subjectId,
+        string $uid, callable $authorize): array {
         // An incomplete or empty subject pair is a validation error (422, no audit event) for
         // every reference, before the lookup and before the kind decides anything.
         $this->assertSubjectPair($subjectType, $subjectId);
@@ -940,7 +1048,7 @@ final class EvidenceService {
         [$status, $bytes] = $this->resolve($row, $uid, $subjectType, $subjectId, true);
         // (the third element, native file access, is only needed by read())
         // Workspace grant re-checked after the storage work, before any content is delivered.
-        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        $authorize();
         if ($status !== EvidenceReference::AVAILABLE || $bytes === null
             || !hash_equals((string)$row['sha256'], EvidenceReference::hashBytes($bytes))) {
             $this->audit($spaceId, $row, 'evidence.refused');
@@ -1010,7 +1118,7 @@ final class EvidenceService {
             // The update may have waited for the row lock while the workspace grant ended:
             // re-check the capability now that the lock is held, before the success audit. A
             // refusal rolls the transaction back (no audit, no bytes released).
-            $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+            $authorize();
             $current = $this->find($spaceId, $evidenceId);
             $revoked = $current === null || $current['state'] !== 'active';
             // Native file access is re-checked under the lock too (metadata-only lookup, no
@@ -1331,6 +1439,14 @@ final class EvidenceService {
      * share recorded at approval is looked up by ID (a single read) and must still allow it.
      * It never depends on the approval-time result alone and fails closed.
      */
+    /**
+     * The account whose shares decide a download: the signed-in member, or the technical identity while a
+     * portal download reads through it. The audit actor stays the signed-in account.
+     */
+    private function readerUid(): string {
+        return $this->portalReader ?? $this->access->uid();
+    }
+
     private function grantHolds(File $locked, ?string $grant): bool {
         // null: no effective grant was found at approval. '': only storage that is not a Files
         // Sharing mount, and only while the mount does not deny download.
@@ -1342,7 +1458,7 @@ final class EvidenceService {
         }
         try {
             $share = $this->container->get(\OCP\Share\IManager::class)
-                ->getShareById($grant, $this->access->uid());
+                ->getShareById($grant, $this->readerUid());
             if ($share->getStatus() !== \OCP\Share\IShare::STATUS_ACCEPTED
                 || ($share->getPermissions() & \OCP\Constants::PERMISSION_READ) === 0
                 || $share->getAttributes()?->getAttribute('permissions', 'download') === false) {
@@ -1378,7 +1494,7 @@ final class EvidenceService {
 
     private function allowingShareId(File $node): ?string {
         try {
-            $uid = $this->access->uid();
+            $uid = $this->readerUid();
             $manager = $this->container->get(\OCP\Share\IManager::class);
         } catch (\Throwable) {
             return null; // Cannot determine: fail closed.
