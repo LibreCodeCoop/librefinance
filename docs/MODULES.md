@@ -118,8 +118,14 @@ A future scheduled worker must follow this boundary:
 
 ### Scheduled catch-up (#372)
 
-`BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs). Upgrades register it through migration
+`BankSynchronizationJob` is a native `TimedJob` (300 s by default, overridable by the
+`bank_sync_interval` app value clamped to 60–3600 s; time sensitive, no parallel runs).
+After a connection's closed-day windows are caught up, the same pass calls
+`BankSynchronizationService::refreshRecent()`, which re-reads the previous and the
+current UTC day (bank dates are local, so the previous UTC day is re-read until it is
+closed at the bank) through the same gate, lease and verified staging, without moving
+the checkpoint: a new bank movement appears as pending evidence within one interval,
+already staged entries replay idempotently and a changed entry is `sync_evidence_conflict`. Upgrades register it through migration
 `Version004100Date20261211052325` in `postSchemaChange()` (proved by
 `tests/ci/upgrade-saas-snapshot.php`, which asserts `IJobList::has` after upgrade).
 Clean installs skip `postSchemaChange()`, so there `BankConnectionService::setAutoSync`
