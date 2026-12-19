@@ -384,8 +384,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 47 ]; then
-  echo "FAIL: Expected 47 core tables including the ledger query budget; found $count" >&2
+if [ "$count" -ne 51 ]; then
+  echo "FAIL: Expected 51 core tables including the ledger query budget; found $count" >&2
   exit 1
 fi
 
