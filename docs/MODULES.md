@@ -124,7 +124,9 @@ After a connection's closed-day windows are caught up, the same pass calls
 `BankSynchronizationService::refreshRecent()`, which re-reads the previous and the
 current UTC day (bank dates are local, so the previous UTC day is re-read until it is
 closed at the bank) through the same gate, lease and verified staging, without moving
-the checkpoint: a new bank movement appears as pending evidence within one interval,
+the checkpoint: a new bank movement appears as pending evidence within one interval
+(each pass handles at most `CATCHUP_CONNECTIONS` connections, so more connections or a
+delayed system cron add passes); a successful refresh clears a previous failure status,
 already staged entries replay idempotently and a changed entry is `sync_evidence_conflict`. Upgrades register it through migration
 `Version004100Date20261211052325` in `postSchemaChange()` (proved by
 `tests/ci/upgrade-saas-snapshot.php`, which asserts `IJobList::has` after upgrade).
