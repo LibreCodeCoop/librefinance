@@ -37,6 +37,7 @@ const items = ref([])
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+const outcomeError = ref('')
 const selected = ref(null)
 const amount = ref('')
 const reason = ref('')
@@ -89,6 +90,7 @@ async function load() {
 }
 
 function startRefund(pix) {
+  outcomeError.value = ''
   selected.value = pix
   amount.value = formatMinorUnits(pix.refundableCents)
   reason.value = ''
@@ -111,7 +113,7 @@ async function submitRefund() {
     const refund = await refundPix(props.spaceId, props.connectionId, selected.value.endToEndId,
       { amountCents: refundCents.value, description: reason.value.trim(), requestKey })
     if (refund.status === 'failed') {
-      error.value = t('librefinance', 'The refund was not made. No money left the account.')
+      outcomeError.value = t('librefinance', 'The refund was not made. No money left the account.')
     } else {
       notice.value = refund.status === 'refunded'
         ? t('librefinance', 'The bank confirmed the refund.')
@@ -146,6 +148,7 @@ watch(() => [props.open, props.connectionId], () => {
   items.value = []
   error.value = ''
   notice.value = ''
+  outcomeError.value = ''
   selected.value = null
   busy.value = false
   from.value = brasiliaDate(-1)
@@ -165,6 +168,7 @@ watch(() => [props.open, props.connectionId], () => {
         <LfDateField id="lf-pix-to" v-model="to" :label="t('librefinance', 'To')" :disabled="loading || busy" />
         <NcButton type="submit" :disabled="loading || busy">{{ t('librefinance', 'Show') }}</NcButton>
       </form>
+      <NcNoteCard v-if="outcomeError" type="error" role="alert">{{ outcomeError }}</NcNoteCard>
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
       <NcNoteCard v-if="notice" type="success">{{ notice }}</NcNoteCard>
       <NcLoadingIcon v-if="loading" />
@@ -185,7 +189,7 @@ watch(() => [props.open, props.connectionId], () => {
               <div v-for="refund in pix.refunds" :key="refund.refundId" :data-pix-refund="refund.refundId">
                 {{ money(refund.amountCents) }} · <span class="lf-state" :data-status="refund.status">{{ statusLabel(refund.status) }}</span>
                 <span v-if="refund.requestedBy" class="lf-muted"> · {{ refund.requestedBy }}</span>
-                <NcButton v-if="canRefund && refund.status === 'processing' && refund.id" variant="tertiary" :disabled="busy"
+                <NcButton v-if="canRefund && ['requested', 'processing'].includes(refund.status) && refund.id" variant="tertiary" :disabled="busy"
                   @click="refresh(refund)">{{ t('librefinance', 'Check status') }}</NcButton>
               </div>
               <span v-if="!pix.refunds.length" class="lf-muted">{{ t('librefinance', 'None') }}</span>

@@ -812,7 +812,7 @@ export function pixFailureMessage(code) {
   case 'pix_access_rejected':
     return t('librefinance', 'The bank rejected access to Pix for this connection.')
   case 'pix_rate_limited':
-    return t('librefinance', 'The bank limited requests. Nothing was refunded; try again later.')
+    return t('librefinance', 'The bank limited requests. Try again in a moment.')
   case 'pix_provider_unavailable':
     return t('librefinance', 'The bank is temporarily unavailable. Try again later.')
   default:

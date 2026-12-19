@@ -83,13 +83,9 @@ class PixRefundService {
         if (!preg_match(self::KEY_PATTERN, $requestKey)) {
             throw new DomainException('pix_refund_request_key_invalid');
         }
-        $existing = $this->rowByKey($connectionId, $requestKey);
-        if ($existing !== null) {
-            if ((int)$existing['space_id'] !== $spaceId || $existing['end_to_end_id'] !== $endToEndId
-                || (int)$existing['amount'] !== $amountCents || $existing['description'] !== $description) {
-                throw new DomainException('idempotency_conflict');
-            }
-            return self::row($existing);
+        $replay = fn (): ?array => $this->replay($connectionId, $spaceId, $endToEndId, $amountCents, $description, $requestKey);
+        if (($stored = $replay()) !== null) {
+            return $stored;
         }
         [$context, $provider] = $this->pixContext($spaceId, $connectionId);
         $pix = self::read(fn () => $provider->receivedPixById($context, $endToEndId));
@@ -98,12 +94,44 @@ class PixRefundService {
         }
         $pending = self::pendingCents($pix, $this->rowsByPix($spaceId, $connectionId)[$endToEndId] ?? []);
         if ($amountCents > $pix->refundableCents() - $pending) {
-            throw new DomainException('pix_refund_amount_exceeded');
+            // A concurrent identical request may have taken the amount: replay it instead of refusing.
+            return $replay() ?? throw new DomainException('pix_refund_amount_exceeded');
         }
-        $id = $this->insert($spaceId, $connectionId, $endToEndId, $amountCents, $description, $requestKey);
+        try {
+            $id = $this->insert($spaceId, $connectionId, $endToEndId, $amountCents, $description, $requestKey);
+        } catch (DomainException $e) {
+            if ($e->getMessage() === 'idempotency_conflict' && ($stored = $replay()) !== null) {
+                return $stored;
+            }
+            throw $e;
+        }
+        $this->submit($id, $context, $provider);
+        return self::row($this->rowById($id));
+    }
+
+    /** The stored request for this key when the data match; idempotency_conflict when they differ; null when none. */
+    private function replay(int $connectionId, int $spaceId, string $endToEndId, int $amountCents,
+        string $description, string $requestKey): ?array {
+        $existing = $this->rowByKey($connectionId, $requestKey);
+        if ($existing === null) {
+            return null;
+        }
+        if ((int)$existing['space_id'] !== $spaceId || $existing['end_to_end_id'] !== $endToEndId
+            || (int)$existing['amount'] !== $amountCents || $existing['description'] !== $description) {
+            throw new DomainException('idempotency_conflict');
+        }
+        return self::row($existing);
+    }
+
+    /**
+     * Send a recorded request to the bank with its own refund id. The provider's same-id
+     * idempotency makes a resend (refresh of a request left `requested`) never refund twice.
+     */
+    private function submit(int $id, BankConnectionContext $context, PixProviderInterface $provider): void {
         $row = $this->rowById($id);
         try {
-            $result = $provider->refundPix($context, $endToEndId, (string)$row['refund_id'], $amountCents, $description);
+            $result = $provider->refundPix($context, (string)$row['end_to_end_id'], (string)$row['refund_id'],
+                (int)$row['amount'], (string)$row['description']);
             if (!$result instanceof PixRefund || $result->refundId !== $row['refund_id']) {
                 throw new DomainException('pix_refund_unconfirmed');
             }
@@ -117,7 +145,6 @@ class PixRefundService {
                 $this->update($id, PixRefund::PROCESSING, 'pix_refund_unconfirmed', null);
             }
         }
-        return self::row($this->rowById($id));
     }
 
     /** Ask the bank again for a refund that is still processing. */
@@ -131,6 +158,11 @@ class PixRefundService {
             return self::row($row);
         }
         [$context, $provider] = $this->pixContext($spaceId, $connectionId);
+        if ($row['status'] === self::REQUESTED) {
+            // Interrupted before it reached the bank: send it now with the same refund id.
+            $this->submit($refundRowId, $context, $provider);
+            return self::row($this->rowById($refundRowId));
+        }
         try {
             $result = $provider->pixRefund($context, (string)$row['end_to_end_id'], (string)$row['refund_id']);
         } catch (\Throwable $e) {
@@ -320,7 +352,9 @@ class PixRefundService {
             ->set('status', $q->createNamedParameter($status))
             ->set('failure_code', $q->createNamedParameter($failureCode))
             ->set('updated_at', $q->createNamedParameter($this->time->getTime(), IQueryBuilder::PARAM_INT))
-            ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+            ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            // A late or concurrent answer never overwrites a final state.
+            ->andWhere($q->expr()->in('status', $q->createNamedParameter([self::REQUESTED, PixRefund::PROCESSING], IQueryBuilder::PARAM_STR_ARRAY)));
         if ($returnId !== null) {
             $q->set('return_id', $q->createNamedParameter($returnId));
         }

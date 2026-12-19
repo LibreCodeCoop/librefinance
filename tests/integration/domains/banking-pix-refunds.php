@@ -143,6 +143,21 @@ $pxAll = $px->refunds($bcId, $pxConn)['refunds'];
 $t->record('every request is kept, newest first', count($pxAll) === 3 && $pxAll[0]['id'] === $pxLost['id']
     && array_column($pxAll, 'status') === [PxRefund::REFUNDED, PxRefund::FAILED, PxRefund::REFUNDED], 'all', $pxAll);
 
+// A request interrupted after it was recorded and before it reached the bank stays `requested`:
+// re-checking sends it with the same bank refund id, and an identical retry replays it.
+$pxResend = $px->refund($bcId, $pxConn, $pxE2e, 100, 'resend', $pxKey . 'q');
+unset($pxStub->refunds[$pxResend['refundId']]);
+$fxDb->executeStatement('UPDATE *PREFIX*lfb_pix_refunds SET status = ? WHERE id = ?', ['requested', $pxResend['id']]);
+$pxCalls = $pxStub->refundCalls;
+$t->record('an identical retry of an interrupted request replays it without a bank call',
+    $px->refund($bcId, $pxConn, $pxE2e, 100, 'resend', $pxKey . 'q')['status'] === 'requested' && $pxStub->refundCalls === $pxCalls, 'replay requested');
+$pxResent = $px->refresh($bcId, $pxConn, $pxResend['id']);
+$t->record('re-checking an interrupted request sends it once with the same refund id', $pxResent['status'] === PxRefund::REFUNDED
+    && $pxResent['refundId'] === $pxResend['refundId'] && $pxStub->refundCalls === $pxCalls + 1
+    && isset($pxStub->refunds[$pxResend['refundId']]), 'resent', $pxResent);
+$t->record('a final refund is never re-sent', $px->refresh($bcId, $pxConn, $pxResend['id'])['status'] === PxRefund::REFUNDED
+    && $pxStub->refundCalls === $pxCalls + 1, 'final');
+
 $pxOff = $pxMake($bcMake([]));
 $bcExpect('a connection whose provider app is disabled cannot refund', static fn() => $pxOff->refund($bcId, $pxConn, $pxE2e, 100, 'off', $pxKey . 'o'), 'sync_connection_inactive');
 

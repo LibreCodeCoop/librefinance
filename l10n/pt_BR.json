@@ -2874,7 +2874,7 @@
     "The bank confirmed the refund." : "O banco confirmou a devolução.",
     "The bank did not find this Pix." : "O banco não encontrou este Pix.",
     "The bank is temporarily unavailable. Try again later." : "O banco está indisponível no momento. Tente novamente mais tarde.",
-    "The bank limited requests. Nothing was refunded; try again later." : "O banco limitou as requisições. Nada foi devolvido; tente novamente mais tarde.",
+    "The bank limited requests. Try again in a moment." : "O banco limitou as requisições. Tente de novo em instantes.",
     "The bank rejected access to Pix for this connection." : "O banco recusou o acesso ao Pix desta conexão.",
     "the payer" : "o pagador",
     "The refund was sent. The bank has not confirmed it yet: check its status again in a moment." : "A devolução foi enviada. O banco ainda não confirmou: consulte a situação de novo em instantes.",
