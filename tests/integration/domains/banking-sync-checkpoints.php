@@ -943,6 +943,37 @@ $runJob();
 $t->record('a repeated run is idempotent: no duplicate evidence',
     $svc->status($spId, $cid3)['windowEnd'] === $jobEnd1 && $txCount($spId) === $jobTx1, 'repeat');
 
+// Near-real-time refresh: a caught-up connection re-reads the previous and the current UTC
+// day, stages a same-day movement as pending evidence and never moves the checkpoint.
+$jobFeed = $feed;
+$nrtWindows = [];
+$nrtFeed = static function (int $amount) use (&$nrtWindows, $entry, $day): \Closure {
+    return static function ($from, $through) use (&$nrtWindows, $entry, $day, $amount): iterable {
+        $nrtWindows[] = [$from->getTimestamp(), $through->getTimestamp()];
+        return [$entry('nrt-today', $through->getTimestamp() - $day, $amount, 'Synthetic same-day movement')];
+    };
+};
+$feed = $nrtFeed(900);
+$nrtEnd0 = $svc->status($spId, $cid3)['windowEnd'];
+$nrtTx0 = $txCount($spId);
+$nrt = $sync->refreshRecent($spId, $cid3);
+$t->record('a caught-up connection stages a same-day movement without moving the checkpoint',
+    $nrtEnd0 === $limitNow() && $nrt['status'] === 'refreshed' && $nrt['created'] === 1
+    && $nrtWindows === [[$limitNow() - $day, $limitNow() + $day]]
+    && $svc->status($spId, $cid3)['windowEnd'] === $nrtEnd0 && $txCount($spId) === $nrtTx0 + 1
+    && $nonPending($spId) === $jobNonPending0, 'near real time', $nrt);
+$nrtAgain = $sync->refreshRecent($spId, $cid3);
+$t->record('a repeated near-real-time refresh is an idempotent replay',
+    $nrtAgain['status'] === 'refreshed' && $nrtAgain['created'] === 0 && $nrtAgain['skipped'] === 1
+    && $txCount($spId) === $nrtTx0 + 1, 'near real time replay', $nrtAgain);
+$feed = $nrtFeed(901);
+$expect('a changed same-day movement is an evidence conflict',
+    static fn() => $sync->refreshRecent($spId, $cid3), 'sync_evidence_conflict');
+$t->record('the near-real-time conflict keeps the checkpoint and the staged evidence',
+    $svc->status($spId, $cid3)['windowEnd'] === $nrtEnd0 && $txCount($spId) === $nrtTx0 + 1, 'near real time conflict');
+$feed = $jobFeed;
+$jobTx1 = $txCount($spId);
+
 // Overlap with a manual run: the held lease is skipped and nothing advances.
 $clock->offset += 2 * $day;
 $manual = $svc->acquire($spId, $cid3, 'manual-holder', 300);

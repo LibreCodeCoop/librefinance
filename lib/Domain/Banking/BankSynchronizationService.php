@@ -51,6 +51,16 @@ class BankSynchronizationService {
     public const LEASE_TTL = 300;
     public const CATCHUP_CONNECTIONS = 10;
     public const CATCHUP_WINDOWS = 3;
+    /**
+     * Days re-read by the near-real-time refresh: the last completed UTC day and
+     * the current, still open one. Bank dates are local (for example UTC-3), so
+     * the previous UTC day is re-read until it is certainly closed at the bank.
+     */
+    public const RECENT_DAYS = 2;
+    /** Default seconds between scheduled passes: near real time with the usual 5-minute system cron. */
+    public const SCHEDULE_INTERVAL = 300;
+    public const MIN_SCHEDULE_INTERVAL = 60;
+    public const MAX_SCHEDULE_INTERVAL = 3600;
 
     /** Failures of the ingestion that mean the evidence conflicts with stored evidence. */
     private const CONFLICT_CODES = ['bank_import_conflict', 'provider_batch_conflict',
@@ -94,6 +104,29 @@ class BankSynchronizationService {
         }
         $end = min($limit, $start + self::MAX_WINDOW_DAYS * self::DAY);
         return ['start' => $start, 'end' => $end, 'hasMore' => $end < $limit];
+    }
+
+    /**
+     * Pure rule: the near-real-time window [last completed day, end of today),
+     * or null while the closed-day history is not caught up (the regular window
+     * comes first, so no gap is ever skipped). It never moves the checkpoint.
+     *
+     * @return ?array{start:int,end:int}
+     */
+    public static function recentWindow(?int $storedEnd, int $now): ?array {
+        $limit = intdiv($now, self::DAY) * self::DAY;
+        if ($storedEnd === null || $storedEnd < $limit) {
+            return null;
+        }
+        return ['start' => $limit - (self::RECENT_DAYS - 1) * self::DAY, 'end' => $limit + self::DAY];
+    }
+
+    /** Pure rule: configured schedule interval in seconds; empty or invalid means the default. */
+    public static function scheduleInterval(string $value): int {
+        if (preg_match('/\A[0-9]{1,6}\z/D', $value) !== 1) {
+            return self::SCHEDULE_INTERVAL;
+        }
+        return max(self::MIN_SCHEDULE_INTERVAL, min(self::MAX_SCHEDULE_INTERVAL, (int)$value));
     }
 
     /** Pure rule: stable, bounded batch key for a window (a replay reuses it). */
@@ -236,6 +269,74 @@ class BankSynchronizationService {
     }
 
     /**
+     * Near-real-time read of the recent window (see recentWindow()) for a caught-up
+     * connection: the same context gate, fenced lease, provider fetch, window
+     * check and verified chunked staging as run(), but the checkpoint is NOT
+     * completed, because the current day is still open at the bank. Entries
+     * already staged are idempotent replays (same identity, date, amount and
+     * description); a changed entry rejects its batch as an evidence conflict.
+     *
+     * @return array{status:string,windowStart:?int,windowEnd:?int,entries:int,created:int,skipped:int,hasMore:bool}
+     */
+    public function refreshRecent(int $spaceId, int $connectionId, ?string $holder = null): array {
+        $context = $this->connections->requireExecutionContext($spaceId, $connectionId);
+        $holder ??= 'sync:' . bin2hex(random_bytes(8));
+        $lease = $this->checkpoints->acquire($spaceId, $connectionId, $holder, self::LEASE_TTL);
+        $fence = (int)$lease['fence'];
+        try {
+            $window = self::recentWindow($this->checkpoints->resumePoint($spaceId, $connectionId),
+                $this->clock->getTime());
+            if ($window === null) {
+                return ['status' => 'not_caught_up', 'windowStart' => null, 'windowEnd' => null,
+                    'entries' => 0, 'created' => 0, 'skipped' => 0, 'hasMore' => false];
+            }
+            $provider = $this->providers->provider($context->providerId);
+            if ($provider === null) {
+                throw new DomainException('sync_connection_inactive');
+            }
+            try {
+                $entries = $this->collect($provider->fetch($context,
+                    (new DateTimeImmutable('@' . $window['start']))->setTimezone(new DateTimeZone('UTC')),
+                    (new DateTimeImmutable('@' . $window['end']))->setTimezone(new DateTimeZone('UTC'))),
+                    $window['start'], $window['end']);
+            } catch (\Throwable $e) {
+                throw new DomainException(self::providerFailureCode($e));
+            }
+            $staged = ['entries' => 0, 'created' => 0, 'skipped' => 0];
+            foreach (BankSyncBatchPlanner::plan($entries) as $chunk) {
+                $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
+                $result = $this->ingestion->accept($spaceId, $connectionId,
+                    self::batchKey($connectionId, $window['start'], $window['end'], BankSyncBatchPlanner::fingerprint($chunk)),
+                    $chunk, $context->currency);
+                if ((int)$result['entries'] !== count($chunk)
+                    || (int)$result['created'] + (int)$result['skipped'] !== count($chunk)) {
+                    throw new DomainException('sync_staging_unverified');
+                }
+                $staged['entries'] += (int)$result['entries'];
+                $staged['created'] += (int)$result['created'];
+                $staged['skipped'] += (int)$result['skipped'];
+            }
+            return ['status' => 'refreshed', 'windowStart' => $window['start'], 'windowEnd' => $window['end'],
+                'entries' => $staged['entries'], 'created' => $staged['created'],
+                'skipped' => $staged['skipped'], 'hasMore' => false];
+        } catch (\Throwable $e) {
+            $code = self::failureCode($e);
+            try {
+                $this->checkpoints->recordFailure($spaceId, $connectionId, $holder, $fence, $code);
+            } catch (\Throwable) {
+                // Status is best effort: the original failure code must surface.
+            }
+            throw $e instanceof DomainException && $e->getMessage() === $code ? $e : new DomainException($code);
+        } finally {
+            try {
+                $this->checkpoints->release($spaceId, $connectionId, $holder, $fence);
+            } catch (\Throwable) {
+                // The lease expires on its own.
+            }
+        }
+    }
+
+    /**
      * One bounded scheduled catch-up pass (#372), session-free. Scans at most
      * $maxConnections opted-in active connections after the keyset cursor
      * (wrapping to the start once the end is reached, so every eligible
@@ -281,11 +382,35 @@ class BankSynchronizationService {
                     $out['created'] += $result['created'];
                 }
                 if ($result['status'] !== 'completed' || !$result['hasMore']) {
+                    if ($result['status'] === 'up_to_date' || $result['status'] === 'completed') {
+                        $this->refreshRecentInto($item['spaceId'], $item['connectionId'], $holder, $out);
+                    }
                     break;
                 }
             }
         }
         return $out;
+    }
+
+    /**
+     * Scheduled near-real-time step of one caught-up connection; its outcome is
+     * folded into the catch-up counters exactly like a window.
+     *
+     * @param array{nextAfterId:int,connections:int,windows:int,created:int,failed:int,skipped:int,codes:list<string>} $out
+     */
+    private function refreshRecentInto(int $spaceId, int $connectionId, string $holder, array &$out): void {
+        try {
+            $recent = $this->refreshRecent($spaceId, $connectionId, $holder);
+        } catch (\Throwable $e) {
+            $code = $e instanceof DomainException ? self::failureCode($e) : 'sync_failed';
+            $out['codes'][] = $code;
+            $out[$code === 'sync_lease_held' || $code === 'sync_connection_inactive' ? 'skipped' : 'failed']++;
+            return;
+        }
+        if ($recent['status'] === 'refreshed') {
+            $out['windows']++;
+            $out['created'] += $recent['created'];
+        }
     }
 
     /**

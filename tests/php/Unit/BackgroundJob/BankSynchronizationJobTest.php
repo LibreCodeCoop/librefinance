@@ -47,9 +47,21 @@ final class BankSynchronizationJobTest extends TestCase {
      * @param array<int,int> $windows connection id => windows pending
      * @param list<array{0:int,1:?string}> $calls
      */
-    private function sync(array $enabled, array $failures, array $windows, array &$calls): BankSynchronizationService {
-        $sync = new class($failures, $windows, $calls) extends BankSynchronizationService {
-            public function __construct(private array $failures, private array $windows, private array &$calls) {}
+    private function sync(array $enabled, array $failures, array $windows, array &$calls,
+        ?array &$refreshes = null, array $refreshFailures = [], int $refreshCreated = 0): BankSynchronizationService {
+        $refreshes ??= [];
+        $sync = new class($failures, $windows, $calls, $refreshes, $refreshFailures, $refreshCreated) extends BankSynchronizationService {
+            public function __construct(private array $failures, private array $windows, private array &$calls,
+                private array &$refreshes, private array $refreshFailures, private int $refreshCreated) {}
+
+            public function refreshRecent(int $spaceId, int $connectionId, ?string $holder = null): array {
+                $this->refreshes[] = [$connectionId, $holder];
+                if (isset($this->refreshFailures[$connectionId])) {
+                    throw new DomainException($this->refreshFailures[$connectionId]);
+                }
+                return ['status' => 'refreshed', 'windowStart' => 0, 'windowEnd' => 1, 'entries' => $this->refreshCreated,
+                    'created' => $this->refreshCreated, 'skipped' => 0, 'hasMore' => false];
+            }
 
             public function run(int $spaceId, int $connectionId, ?string $holder = null,
                 int $historyDays = self::DEFAULT_HISTORY_DAYS): array {
@@ -135,4 +147,52 @@ final class BankSynchronizationJobTest extends TestCase {
         $this->assertSame(2, $out['connections']);
         $this->assertSame(0, $out['nextAfterId']);
     }
+
+    public function testCaughtUpConnectionGetsTheNearRealTimeRefresh(): void {
+        $calls = [];
+        $refreshes = [];
+        $out = $this->sync([1], [], [], $calls, $refreshes, [], 2)->catchUp(0);
+        $this->assertCount(1, $calls);
+        $this->assertSame([[1, BankSyncCheckpointService::SERVICE_ACTOR]], $refreshes);
+        // One closed-day window plus the refresh of the recent window.
+        $this->assertSame(2, $out['windows']);
+        $this->assertSame(3, $out['created']);
+        $this->assertSame(0, $out['failed']);
+    }
+
+    public function testNoRefreshWhileClosedDayHistoryRemains(): void {
+        $calls = [];
+        $refreshes = [];
+        $this->sync([1], [], [1 => 99], $calls, $refreshes)->catchUp(0);
+        $this->assertSame([], $refreshes);
+    }
+
+    public function testNoRefreshAfterAFailedWindow(): void {
+        $calls = [];
+        $refreshes = [];
+        $out = $this->sync([1], [1 => 'sync_provider_unavailable'], [], $calls, $refreshes)->catchUp(0);
+        $this->assertSame([], $refreshes);
+        $this->assertSame(['sync_provider_unavailable'], $out['codes']);
+    }
+
+    public function testRefreshFailureIsCountedAndIsolatedPerConnection(): void {
+        $calls = [];
+        $refreshes = [];
+        $out = $this->sync([1, 2], [], [], $calls, $refreshes,
+            [1 => 'sync_rate_limited'])->catchUp(0);
+        $this->assertSame([1, 2], array_map(static fn(array $c): int => $c[0], $refreshes));
+        $this->assertSame(1, $out['failed']);
+        $this->assertSame(['sync_rate_limited'], $out['codes']);
+        // Both closed-day windows and the second connection's refresh still count.
+        $this->assertSame(3, $out['windows']);
+    }
+
+    public function testRefreshLeaseContentionIsSkippedNotFailed(): void {
+        $calls = [];
+        $refreshes = [];
+        $out = $this->sync([1], [], [], $calls, $refreshes, [1 => 'sync_lease_held'])->catchUp(0);
+        $this->assertSame(1, $out['skipped']);
+        $this->assertSame(0, $out['failed']);
+    }
+
 }
