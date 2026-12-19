@@ -98,6 +98,22 @@ final class FakeOutboundPaymentProviderTest extends TestCase {
         $this->assertSame(0, $bank->acceptedCount());
     }
 
+    public function testWithoutLookupAndReceiptCapabilities(): void {
+        $owner = $this->bank->lookupPixKey($this->context, 'cpf', self::CPF);
+        $bank = new FakeOutboundPaymentProvider(['pix_key'], ['cpf:' . self::CPF => $owner]);
+        try {
+            $bank->lookupPixKey($this->context, 'cpf', self::CPF);
+            $this->fail('expected payment_capability_unsupported');
+        } catch (OutboundPaymentException $e) {
+            $this->assertSame('payment_capability_unsupported', $e->getMessage());
+        }
+        $paid = $bank->sendPayment($this->context, self::pix('NR1'));
+        $this->assertSame(OutboundPaymentResult::PAID, $paid->status);
+        $this->assertNull($bank->receipt($this->context, (string)$paid->bankReference));
+        $this->assertNotNull($this->bank->receipt($this->context,
+            (string)$this->bank->sendPayment($this->context, self::pix('NR1'))->bankReference));
+    }
+
     public function testUnknownKeyIsNotPaid(): void {
         $bank = new FakeOutboundPaymentProvider();
         $this->expectExceptionObject(new OutboundPaymentException('pix_key_not_found'));

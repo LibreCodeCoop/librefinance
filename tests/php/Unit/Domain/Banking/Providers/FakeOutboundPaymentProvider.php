@@ -44,7 +44,8 @@ final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterf
      * @param array<string, PixKeyOwner> $keys indexed by "keyType:key"
      */
     public function __construct(
-        private array $capabilities = ['pix_key', 'pix_account', 'ted', 'internal', 'bank_scheduling'],
+        private array $capabilities = ['pix_key', 'pix_account', 'ted', 'internal', 'bank_scheduling',
+            'pix_key_lookup', 'bank_receipt'],
         private array $keys = [],
         private DateTimeImmutable $now = new DateTimeImmutable('2026-12-19T12:00:00-03:00'),
     ) {
@@ -81,6 +82,9 @@ final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterf
     }
 
     public function lookupPixKey(BankConnectionContext $context, string $keyType, string $key): PixKeyOwner {
+        if (!in_array(OutboundPayment::CAPABILITY_PIX_KEY_LOOKUP, $this->capabilities, true)) {
+            throw new OutboundPaymentException(OutboundPaymentException::PAYMENT_CAPABILITY_UNSUPPORTED);
+        }
         return $this->keys[$keyType . ':' . $key]
             ?? throw new OutboundPaymentException(OutboundPaymentException::PIX_KEY_NOT_FOUND);
     }
@@ -131,7 +135,8 @@ final class FakeOutboundPaymentProvider implements OutboundPaymentProviderInterf
 
     public function receipt(BankConnectionContext $context, string $bankReference): ?PaymentReceipt {
         $key = $this->references[$bankReference] ?? null;
-        if ($key === null || $this->results[$key]->status !== OutboundPaymentResult::PAID) {
+        if ($key === null || $this->results[$key]->status !== OutboundPaymentResult::PAID
+            || !in_array(OutboundPayment::CAPABILITY_BANK_RECEIPT, $this->capabilities, true)) {
             return null;
         }
         $payment = $this->payments[$key];

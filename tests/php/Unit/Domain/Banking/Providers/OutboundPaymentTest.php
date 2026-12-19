@@ -57,7 +57,8 @@ final class OutboundPaymentTest extends TestCase {
     }
 
     public function testCapabilities(): void {
-        $this->assertSame(['pix_key', 'pix_account', 'ted', 'internal', 'bank_scheduling'], OutboundPayment::capabilities());
+        $this->assertSame(['pix_key', 'pix_account', 'ted', 'internal', 'bank_scheduling', 'pix_key_lookup', 'bank_receipt'],
+            OutboundPayment::capabilities());
     }
 
     public static function invalidProvider(): array {

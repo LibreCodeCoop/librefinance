@@ -17,13 +17,23 @@ use InvalidArgumentException;
  * same key never pays twice. $description is shown to the payee (0-140).
  * $payeeTaxId, when given, is the tax id the payee must have: core compares it
  * with the DICT answer before paying a key, and it must equal the holder of
- * an account destination. $scheduledFor asks the bank to pay at that moment
- * and is only sent to providers that declare the bank_scheduling capability.
+ * an account destination. $scheduledFor asks the bank to pay on that date and
+ * is only sent to providers that declare the bank_scheduling capability, and
+ * only when the local time of day does not matter: bank scheduling is by date.
  */
 final readonly class OutboundPayment {
     public const METHODS = PaymentDestination::METHODS;
-    /** Capability (besides METHODS) of a provider that accepts $scheduledFor. */
+    /**
+     * Capability (besides METHODS) of a provider whose bank accepts a future
+     * payment date. Date only: the provider uses just the calendar date of
+     * $scheduledFor in the bank's own timezone (America/Sao_Paulo for
+     * Brazilian banks) and ignores its time of day.
+     */
     public const CAPABILITY_BANK_SCHEDULING = 'bank_scheduling';
+    /** Capability of a provider that implements lookupPixKey() (DICT lookup). */
+    public const CAPABILITY_PIX_KEY_LOOKUP = 'pix_key_lookup';
+    /** Capability of a provider whose bank returns payment receipts (receipt()). */
+    public const CAPABILITY_BANK_RECEIPT = 'bank_receipt';
     public const REQUEST_KEY_PATTERN = PixRefund::ID_PATTERN;
     public const MAX_AMOUNT_CENTS = 9_000_000_000_000;
     public const DESCRIPTION_MAX_LENGTH = 140;
@@ -47,7 +57,8 @@ final readonly class OutboundPayment {
 
     /** @return list<string> */
     public static function capabilities(): array {
-        return [...self::METHODS, self::CAPABILITY_BANK_SCHEDULING];
+        return [...self::METHODS, self::CAPABILITY_BANK_SCHEDULING, self::CAPABILITY_PIX_KEY_LOOKUP,
+            self::CAPABILITY_BANK_RECEIPT];
     }
 
     /**

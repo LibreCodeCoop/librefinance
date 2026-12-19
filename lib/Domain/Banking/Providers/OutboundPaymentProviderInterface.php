@@ -28,13 +28,22 @@ namespace OCA\LibreFinance\Domain\Banking\Providers;
 interface OutboundPaymentProviderInterface {
     /**
      * What this connection can do: any of OutboundPayment::METHODS ('pix_key',
-     * 'pix_account', 'ted', 'internal') plus OutboundPayment::CAPABILITY_BANK_SCHEDULING
-     * when the bank itself accepts a future $scheduledFor.
+     * 'pix_account', 'ted', 'internal') plus
+     *  - OutboundPayment::CAPABILITY_BANK_SCHEDULING ('bank_scheduling'): the
+     *    bank accepts a future payment DATE (no time of day);
+     *  - OutboundPayment::CAPABILITY_PIX_KEY_LOOKUP ('pix_key_lookup'):
+     *    lookupPixKey() works;
+     *  - OutboundPayment::CAPABILITY_BANK_RECEIPT ('bank_receipt'): receipt()
+     *    can return the bank's receipts.
      * @return list<string>
      */
     public function outboundCapabilities(BankConnectionContext $context): array;
 
-    /** DICT lookup of a Pix key; throws pix_key_not_found when it does not exist. */
+    /**
+     * DICT lookup of a Pix key; throws pix_key_not_found when it does not exist.
+     * Without the pix_key_lookup capability it throws
+     * payment_capability_unsupported without calling the bank.
+     */
     public function lookupPixKey(BankConnectionContext $context, string $keyType, string $key): PixKeyOwner;
 
     /**
@@ -42,6 +51,14 @@ interface OutboundPaymentProviderInterface {
      * Idempotent per $payment->requestKey. A method or scheduling the
      * connection does not offer throws payment_capability_unsupported
      * without calling the bank.
+     *
+     * Scheduling is by date only: the provider sends the calendar date of
+     * $scheduledFor in the bank's timezone (America/Sao_Paulo for Brazilian
+     * banks) and ignores its time; core only passes $scheduledFor when that
+     * time does not matter, and otherwise sends the payment itself at the time.
+     *
+     * HTTP 429 or any other "slow down" answer throws payment_rate_limited;
+     * core backs off and retries later with the same request key.
      */
     public function sendPayment(BankConnectionContext $context, OutboundPayment $payment): OutboundPaymentResult;
 
@@ -52,6 +69,9 @@ interface OutboundPaymentProviderInterface {
      */
     public function paymentStatus(BankConnectionContext $context, string $requestKey, ?string $bankReference): OutboundPaymentResult;
 
-    /** The bank's receipt of a paid payment; null when the bank offers none (yet). */
+    /**
+     * The bank's receipt of a paid payment; null when the bank offers none
+     * (yet), and always null without the bank_receipt capability.
+     */
     public function receipt(BankConnectionContext $context, string $bankReference): ?PaymentReceipt;
 }
