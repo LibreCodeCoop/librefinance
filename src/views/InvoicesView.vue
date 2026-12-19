@@ -20,6 +20,7 @@ import LfSelect from '../components/LfSelect.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
+import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
@@ -197,6 +198,15 @@ watch(()=>chosen.value?.id+':'+chosen.value?.category_id,()=>{
 const detailLoading=ref(false)
 const detailConflict=ref('')
 const cashTarget=ref(null)
+const chargeTarget=ref(null)
+function beginCharge() {
+  if (busy.value || detailLoading.value || !chosen.value || !chosenObligationId.value) return
+  chargeTarget.value=chosen.value
+  closeDetails(false)
+}
+async function onChargeChanged() {
+  await load()
+}
 function beginCashPayment() {
   if (busy.value || detailLoading.value || !chosen.value || !chosenObligationId.value) return
   cashTarget.value=chosen.value
@@ -1112,6 +1122,8 @@ function openLinkedObligation() {
       </form>
     </NcDialog>
 
+    <InvoiceChargeDialog :open="Boolean(chargeTarget)" :record="chargeTarget"
+      @update:open="chargeTarget=$event?chargeTarget:null" @changed="onChargeChanged" />
     <CashPaymentDialog :open="Boolean(cashTarget)" source="invoice"
       :record="cashTarget" :kind="cashTarget?.kind==='bill'?'payable':'receivable'"
       @update:open="cashTarget=$event?cashTarget:null"
@@ -1225,6 +1237,9 @@ function openLinkedObligation() {
           </NcNoteCard>
           <NcButton v-else variant="primary" :disabled="busy || detailLoading" @click="beginCashPayment">
             {{isPurchase?t('librefinance', 'Record payment'):t('librefinance', 'Record receipt')}}
+          </NcButton>
+          <NcButton v-if="!isPurchase" variant="secondary" :disabled="busy || detailLoading" @click="beginCharge">
+            {{ t('librefinance', 'Charge by Pix or boleto') }}
           </NcButton>
           <NcButton v-if="!allocated" variant="secondary" :disabled="busy || detailLoading" @click="allocated=true">
             {{ t('librefinance', 'Link previously recorded movement') }}
