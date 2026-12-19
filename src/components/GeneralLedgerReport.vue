@@ -12,7 +12,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
-import { financeApi, financeError, memberEquityExportPage, memberEquityPostings, memberEquitySummary } from '../services/api.js'
+import { financeApi, financeError, memberCapitalPositions, memberEquityExportPage, memberEquityPostings, memberEquitySummary } from '../services/api.js'
 import { memberEquityCsv } from '../reportCsv.js'
 import { formatLedgerDate } from '../date.js'
 import { createGeneralLedgerExport, formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
@@ -221,6 +221,37 @@ function meCountedLabel(row) {
   if (row.problem) return meReasons[row.problem] || row.problem
   return t('librefinance', 'Superseded by production')
 }
+// Imported member capital positions (cota parte): subscribed, paid in and unpaid per member.
+const mcp = ref(null)
+const mcpRows = ref([])
+const mcpBusy = ref(false)
+const mcpError = ref('')
+let mcpGeneration = 0
+const mcpMoney = value => value === null || value === undefined || mcp.value?.currencyPrecision == null
+  ? t('librefinance', 'Unavailable')
+  : formatGeneralLedgerAmount(value, mcp.value.currency, mcp.value.currencyPrecision)
+function mcpReset() {
+  mcpGeneration++
+  mcp.value = null
+  mcpRows.value = []
+  mcpBusy.value = false
+  mcpError.value = ''
+}
+watch([w.activeId, authorized, () => w.space.value?.role], mcpReset, { flush: 'sync' })
+async function mcpLoad(more = false) {
+  if (!authorized.value || mcpBusy.value || (more && !mcp.value?.nextCursor)) return
+  const token = mcpGeneration
+  const spaceId = Number(w.activeId.value)
+  mcpBusy.value = true
+  mcpError.value = ''
+  try {
+    const page = await memberCapitalPositions(spaceId, more ? mcp.value.nextCursor : 0)
+    if (token !== mcpGeneration) return
+    mcpRows.value = more ? [...mcpRows.value, ...page.positions] : page.positions
+    mcp.value = page
+  } catch (e) { if (token === mcpGeneration) mcpError.value = message(e) }
+  finally { if (token === mcpGeneration) mcpBusy.value = false }
+}
 function meReset() {
   meGeneration++
   meSummary.value = null
@@ -411,6 +442,38 @@ async function meExport() {
         </tr></tbody>
       </table></div>
       <div v-if="meNext" class="lf-table-footer"><NcButton :disabled="meBusy || meExporting" @click="meMore">{{ t('librefinance', 'Load more') }}</NcButton></div>
+    </template>
+    <h3>{{ t('librefinance', 'Imported capital subscriptions') }}</h3>
+    <p class="lf-muted">{{ t('librefinance', 'Subscribed and paid-in member capital imported from the source system, posted to the ledger and attributed to each member.') }}</p>
+    <NcButton id="lf-member-capital-load" variant="secondary" :disabled="!authorized || mcpBusy" @click="mcpLoad(false)">{{ t('librefinance', 'Show capital subscriptions') }}</NcButton>
+    <NcNoteCard v-if="mcpError" type="error" role="alert">{{ mcpError }}</NcNoteCard>
+    <template v-if="mcp">
+      <div class="lf-report-metrics lf-ledger-metrics">
+        <div><span>{{ t('librefinance', 'Members') }}</span><strong>{{ mcp.totals.count }}</strong></div>
+        <div><span>{{ t('librefinance', 'Subscribed') }}</span><strong>{{ mcpMoney(mcp.totals.subscribedMinor) }}</strong></div>
+        <div><span>{{ t('librefinance', 'Paid in') }}</span><strong>{{ mcpMoney(mcp.totals.paidInMinor) }}</strong></div>
+        <div><span>{{ t('librefinance', 'Unpaid') }}</span><strong>{{ mcpMoney(mcp.totals.unpaidMinor) }}</strong></div>
+      </div>
+      <div v-if="mcpRows.length" class="lf-table-scroll"><table class="lf-data-table lf-ledger-table lf-member-capital-table">
+        <thead><tr>
+          <th>{{ t('librefinance', 'Member') }}</th>
+          <th>{{ t('librefinance', 'Date') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Subscribed') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Paid in') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Unpaid') }}</th>
+          <th>{{ t('librefinance', 'Journal') }}</th>
+        </tr></thead>
+        <tbody><tr v-for="row in mcpRows" :key="row.id">
+          <td>{{ row.contactName ?? t('librefinance', 'Member contact unavailable') }}</td>
+          <td><time :datetime="row.asOf">{{ formatLedgerDate(row.asOf) }}</time></td>
+          <td class="lf-numeric">{{ mcpMoney(row.subscribedMinor) }}</td>
+          <td class="lf-numeric">{{ mcpMoney(row.paidInMinor) }}</td>
+          <td class="lf-numeric">{{ mcpMoney(row.unpaidMinor) }}</td>
+          <td>#{{ row.journalId }}</td>
+        </tr></tbody>
+      </table></div>
+      <NcEmptyContent v-else :name="t('librefinance', 'No imported capital subscriptions')" />
+      <div v-if="mcp.hasMore" class="lf-table-footer"><NcButton :disabled="mcpBusy" @click="mcpLoad(true)">{{ t('librefinance', 'Load more') }}</NcButton></div>
     </template>
   </section>
   <section v-else class="lf-general-ledger" :aria-label="t('librefinance', 'General ledger')">

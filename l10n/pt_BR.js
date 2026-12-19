@@ -2523,6 +2523,14 @@ OC.L10N.register(
     "Reject" : "Rejeitar",
     "No file waiting for review." : "Nenhum arquivo aguardando conferência.",
     "Sent through the portal (waiting for review)" : "Enviados pelo portal (aguardando conferência)",
-    "This document already has many files waiting for review." : "Este documento já tem muitos arquivos aguardando conferência."
+    "This document already has many files waiting for review." : "Este documento já tem muitos arquivos aguardando conferência.",
+    "Imported capital subscriptions" : "Cotas-parte importadas",
+    "Subscribed and paid-in member capital imported from the source system, posted to the ledger and attributed to each member." : "Capital subscrito e integralizado dos associados importado do sistema de origem, lançado no razão e atribuído a cada associado.",
+    "Show capital subscriptions" : "Mostrar cotas-parte",
+    "Members" : "Associados",
+    "Subscribed" : "Subscrito",
+    "Paid in" : "Integralizado",
+    "Unpaid" : "A integralizar",
+    "No imported capital subscriptions" : "Nenhuma cota-parte importada"
 },
 "nplurals=2; plural=(n > 1);");

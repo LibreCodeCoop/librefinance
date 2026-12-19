@@ -462,6 +462,12 @@ export function memberEquityPostings(spaceId, scope, afterId = 0, limit = 50) {
     '/member-equity/postings?' + memberEquityQuery(scope, { afterId, limit }))
 }
 
+/** One keyset page of imported member capital positions (cota parte) with the workspace totals. */
+export function memberCapitalPositions(spaceId, afterId = 0, limit = 200) {
+  const query = new URLSearchParams({ afterId: String(Number(afterId)), limit: String(Number(limit)) })
+  return financeApi('librefinance_reports', spaceId, '/member-capital/positions?' + query.toString())
+}
+
 /** One export page; reauthorized by the server with reports.export on every request. */
 export function memberEquityExportPage(spaceId, scope, afterId = 0, limit = 250) {
   return financeApi('librefinance_reports', spaceId,
