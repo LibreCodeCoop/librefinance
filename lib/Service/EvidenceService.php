@@ -43,6 +43,9 @@ final class EvidenceService {
     /** Set by link() after commit when this call inserted a row (false for a reused duplicate). */
     private bool $linkInserted = false;
 
+    /** Links committed by this instance; never reset, so a caller compares it before and after its own call. */
+    private int $linkCommits = 0;
+
     /** The technical identity while downloadForPortal() reads through it; null otherwise. */
     private ?string $portalReader = null;
 
@@ -74,12 +77,18 @@ final class EvidenceService {
      * technical identity that wrote it (the portal account has no access to the folder); $authorize re-checks
      * the portal grant wherever a member link re-checks the workspace role. Only PortalService calls this.
      *
+     * Both hooks run inside the link's own write transaction (which reads no file content): $begin as its first
+     * statement (PortalService takes its document lock there), $record right before the commit with the new
+     * evidence ID (PortalService writes the review row there). Whatever they throw rolls the link back.
+     *
      * @internal
      * @param callable():void $authorize
+     * @param callable():void $begin
+     * @param callable(string):void $record
      * @return array<string,mixed>
      */
     public function linkForPortal(int $spaceId, int $fileId, string $subjectType, string $subjectId,
-        string $readerUid, callable $authorize): array {
+        string $readerUid, callable $authorize, callable $begin, callable $record): array {
         $previous = $this->portalReader;
         $this->portalReader = $readerUid;
         try {
@@ -87,43 +96,25 @@ final class EvidenceService {
                 null, null, $readerUid, static function () use ($authorize): string {
                     $authorize();
                     return 'portal';
-                });
+                }, $begin, $record);
         } finally {
             $this->portalReader = $previous;
         }
     }
 
     /**
-     * Undo a portal link whose review row could not be written: the link is revoked (audited) and the file the
-     * technical identity just wrote is deleted. Best effort, never throws. Only PortalService calls this.
-     *
-     * @internal
-     */
-    public function withdrawForPortal(int $spaceId, string $evidenceId, string $writerUid): void {
-        try {
-            $row = $this->require($spaceId, $evidenceId);
-            $q = $this->db->getQueryBuilder();
-            $q->update('lf_evidence')->set('state', $q->createNamedParameter('revoked'))
-                ->set('revoked_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
-                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
-                ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')));
-            if ($q->executeStatement() === 1) {
-                $this->audit($spaceId, $row, 'evidence.revoked');
-            }
-            $this->root->getUserFolder($writerUid)->getFirstNodeById((int)$row['file_id'])?->delete();
-        } catch (\Throwable) {
-            // Nothing more can be undone here.
-        }
-    }
-
-    /**
      * @param callable():string $authorize Re-checks the caller's right to link; returns the role it holds.
+     * @param ?callable():void $begin Runs as the first statement of the write transaction (portal links only).
+     * @param ?callable(string):void $record Runs with the new evidence ID right before the commit (portal links only).
      * @return array<string,mixed>
      */
     private function linkAs(int $spaceId, int $fileId, string $subjectType, string $subjectId, string $kind,
         ?string $derivativeId, ?string $expectedRevision, ?string $approvedWorkspace, ?string $sourceOrigin,
-        string $uid, callable $authorize): array {
+        string $uid, callable $authorize, ?callable $begin = null, ?callable $record = null): array {
+        if (($begin !== null || $record !== null) && ($expectedRevision !== null || $derivativeId !== null)) {
+            // The hooks are for plain originals; a bulk confirmation keeps its own first-statement lock.
+            throw new DomainException('invalid_evidence_reference');
+        }
         $authorize();
         // The source origin is an internal argument (never an HTTP item field) and only applies
         // to a confirmed original; it is bound or checked under the workspace lock below.
@@ -208,6 +199,9 @@ final class EvidenceService {
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
         try {
+            if ($begin !== null) {
+                $begin();
+            }
             $duplicate = null;
             if ($derivativeId === null && $expectedRevision !== null) {
                 // A confirmed bulk original is idempotent: the workspace row lock (same-value
@@ -354,6 +348,9 @@ final class EvidenceService {
                 $row = $this->require($spaceId, $evidenceId);
                 $this->audit($spaceId, $row, 'evidence.linked');
             }
+            if ($record !== null) {
+                $record((string)$row['evidence_id']);
+            }
             $this->db->commit();
             // A real insert or origin adoption counts as a write of this call; a reused duplicate does not.
             $this->linkInserted = $duplicate === null || $adopted;
@@ -361,9 +358,38 @@ final class EvidenceService {
             $this->db->rollBack();
             throw $e;
         }
+        $this->linkCommits++;
         // The reference keeps the observed historical version; its status is whatever a
         // fresh observation says now (the file may have changed while a derivative link
-        // waited for its parent's lock). A completed link is never turned into an error.
+        // waited for its parent's lock). A completed link is never turned into an error:
+        // nothing after the commit may throw, whatever storage or the grant checks do.
+        try {
+            return $this->committedView($row, $uid, $authorize);
+        } catch (\Throwable) {
+            return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+                'evidenceId' => (string)$row['evidence_id'], 'state' => (string)$row['state'],
+                'status' => EvidenceReference::UNAVAILABLE];
+        }
+    }
+
+    /**
+     * How many links this instance has committed. A caller that must undo its own side effects when a link
+     * fails reads it before and after the link: a change means the link is done, whatever was thrown later.
+     *
+     * @internal
+     */
+    public function linkCommits(): int {
+        return $this->linkCommits;
+    }
+
+    /**
+     * The answer for a link that already committed; it may throw only from the storage or grant reads.
+     *
+     * @param array<string,mixed> $row
+     * @param callable():string $authorize
+     * @return array<string,mixed>
+     */
+    private function committedView(array $row, string $uid, callable $authorize): array {
         try {
             [$status, , $accessible, $state] = $this->resolve($row, $uid, null, null, false);
         } catch (\Throwable) {
@@ -375,7 +401,11 @@ final class EvidenceService {
         // The live download grant (as in existingView()/listForSubject()) is evaluated first,
         // because it may block on storage; the workspace capability is checked last so a grant
         // removed during that read still discloses nothing.
-        $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
+        try {
+            $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
+        } catch (\Throwable) {
+            $disclosable = false;
+        }
         try {
             $authorize();
         } catch (\Throwable) {

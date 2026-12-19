@@ -35,7 +35,7 @@ final class PortalService {
     /**
      * App value naming the technical identity that reads document files for the portal: a Nextcloud account
      * with read access to the files folder (for example a service account in the finance Team folder). Set
-     * by the administrator (occ config:app:set librefinance portal_file_reader --value=<uid>). Without it
+     * by the administrator (occ librefinance:portal:reader <uid>, which also checks its access). Without it
      * the portal lists file names as unknown and offers no download.
      */
     public const FILE_READER_KEY = 'portal_file_reader';
@@ -256,32 +256,45 @@ final class PortalService {
         if ($writer === null) {
             throw new DomainException('portal_files_unavailable');
         }
-        // A document waits for at most MAX_PENDING files: the folder and the review queue stay bounded.
-        $c = $this->db->getQueryBuilder();
-        $c->select($c->func()->count('*'))->from('lf_portal_uploads')
-            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($c->expr()->eq('invoice_id', $c->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($c->expr()->eq('status', $c->createNamedParameter('pending')));
-        if ((int)$c->executeQuery()->fetchOne() >= self::MAX_PENDING) {
-            throw new DomainException('portal_upload_limit');
-        }
-        $stored = $this->files->storeForPortal($spaceId, $documentId, $writer, $originalName, $content, $authorize);
-        $evidenceId = (string)$stored['evidence']['evidenceId'];
+        // A document waits for at most MAX_PENDING files: the folder and the review queue stay bounded. Checked
+        // here so a full queue writes nothing, and again under the document lock before anything commits.
+        $this->requirePendingRoom($spaceId, $documentId);
+        $uid = $this->access->uid();
         $row = null;
-        try {
-            $this->db->insertIgnoreConflict('lf_portal_uploads', ['space_id' => $spaceId, 'invoice_id' => $documentId,
-                'evidence_id' => $evidenceId, 'uid' => $this->access->uid(), 'status' => 'pending', 'created_at' => time()]);
+        // The evidence link and its review row commit together: a failure (or a crash) before the commit leaves
+        // neither, so no linked file can stay outside the review queue. A failure before the commit also deletes
+        // the file just written; once the link has committed the file is referenced and is never deleted (the
+        // link answers a committed upload without throwing). A crash after the write but before the commit can
+        // only leave an unlinked file. Both hooks run inside the link's write transaction, which reads no file
+        // content.
+        $begin = function () use ($spaceId, $documentId): void {
+            // First statement of the transaction: concurrent uploads for the same document queue here, and the
+            // count sees every review row committed by an upload that was waited for.
+            $this->lockDocument($spaceId, $documentId);
+            $this->requirePendingRoom($spaceId, $documentId);
+        };
+        $record = function (string $evidenceId) use ($spaceId, $documentId, $uid, &$row): void {
+            $i = $this->db->getQueryBuilder();
+            $i->insert('lf_portal_uploads')->values([
+                'space_id' => $i->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT),
+                'invoice_id' => $i->createNamedParameter($documentId, IQueryBuilder::PARAM_INT),
+                'evidence_id' => $i->createNamedParameter($evidenceId),
+                'uid' => $i->createNamedParameter($uid),
+                'status' => $i->createNamedParameter('pending'),
+                'created_at' => $i->createNamedParameter(time(), IQueryBuilder::PARAM_INT),
+            ])->executeStatement();
             $row = $this->uploadRow($spaceId, null, $evidenceId);
-        } catch (\Throwable) {
-            $row = null;
-        }
+            if ($row === null) {
+                throw new DomainException('file_write_failed');
+            }
+        };
+        $stored = $this->files->storeForPortal($spaceId, $documentId, $writer, $originalName, $content, $authorize,
+            $begin, $record);
         if ($row === null) {
-            // Never leave a linked file outside the review queue: withdraw the link and the file.
-            $this->evidence->withdrawForPortal($spaceId, $evidenceId, $writer);
             throw new DomainException('file_write_failed');
         }
-        return ['upload' => ['id' => (int)$row['id'], 'evidenceId' => $evidenceId, 'status' => (string)$row['status'],
-            'createdAt' => (int)$row['created_at']]];
+        return ['upload' => ['id' => (int)$row['id'], 'evidenceId' => (string)$stored['evidence']['evidenceId'],
+            'status' => (string)$row['status'], 'createdAt' => (int)$row['created_at']]];
     }
 
     /**
@@ -363,11 +376,17 @@ final class PortalService {
             throw new DomainException('portal_upload_decided');
         }
         if ($status === 'accepted') {
-            // A file whose link a member already revoked cannot be accepted (the decision rolls back).
+            // A file whose link a member already revoked cannot be accepted (the decision rolls back). The evidence
+            // row is read with its lock (SELECT ... FOR UPDATE; on SQLite the update above already holds the
+            // database write lock), so a concurrent revocation either committed first and is seen here, or waits
+            // for this decision and revokes an accepted file.
             $e = $this->db->getQueryBuilder();
             $e->select('state')->from('lf_evidence')
                 ->where($e->expr()->eq('space_id', $e->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($e->expr()->eq('evidence_id', $e->createNamedParameter($evidenceId)));
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $e->forUpdate();
+            }
             if ($e->executeQuery()->fetchOne() !== 'active') {
                 throw new DomainException('portal_upload_withdrawn');
             }
@@ -375,6 +394,31 @@ final class PortalService {
         if ($status === 'rejected') {
             $this->evidence->revoke($spaceId, $evidenceId);
         }
+    }
+
+    private function requirePendingRoom(int $spaceId, int $documentId): void {
+        $c = $this->db->getQueryBuilder();
+        $c->select($c->func()->count('*'))->from('lf_portal_uploads')
+            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('invoice_id', $c->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('status', $c->createNamedParameter('pending')));
+        if ((int)$c->executeQuery()->fetchOne() >= self::MAX_PENDING) {
+            throw new DomainException('portal_upload_limit');
+        }
+    }
+
+    /**
+     * Row lock on the document for the current transaction: a same-value update (as the workspace lock in
+     * EvidenceService), which takes the exclusive row lock on PostgreSQL, MySQL and MariaDB and the database
+     * write lock on SQLite, so no FOR UPDATE support is needed. The link step re-checks the grant and the
+     * document after the lock, so a document cancelled meanwhile refuses the upload.
+     */
+    private function lockDocument(int $spaceId, int $documentId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfi_invoices')->set('id', 'id')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
     }
 
     /** @return ?array<string,mixed> */
@@ -411,10 +455,15 @@ final class PortalService {
         }
     }
 
-    /** The configured technical identity, when it names an existing account. */
+    /** The configured technical identity, when it names an existing, enabled account. */
     private function reader(): ?string {
         $uid = trim($this->appConfig->getValueString('librefinance', self::FILE_READER_KEY, ''));
-        return $uid !== '' && $this->users->userExists($uid) ? $uid : null;
+        if ($uid === '') {
+            return null;
+        }
+        // A disabled account is no reader: the portal behaves as if none were configured.
+        $user = $this->users->get($uid);
+        return $user !== null && $user->isEnabled() ? $user->getUID() : null;
     }
 
     /** Minor-unit digits of a currency; null when unknown, so the client never guesses. */

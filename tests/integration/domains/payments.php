@@ -1381,7 +1381,85 @@ $portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
 $r = $portalSend($b, $invoiceId, 'a.pdf', 'x');
 $t->record('without a reader nothing is sent', $r['code'] === 409
     && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
-$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+// A reader that cannot create files in the root folder (it does not see the folder, or sees it through a
+// read-only share) sends nothing: a clean 409, and no file, link or review row is left behind.
+$noWriteUid = 'lfportalnowrite'.$tag;
+$noWrite = \OC::$server->get(\OCP\IUserManager::class)->createUser($noWriteUid, bin2hex(random_bytes(16)).'Aa1!');
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $noWriteUid);
+$portalTrace = static function () use ($dbc, $id, $invoiceId, $rootFolder, $a, $folderName, $tag): array {
+    $count = static function (string $table, string $column, string $value) use ($dbc, $id): int {
+        $q = $dbc->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq($column, $q->createNamedParameter($value)));
+        return (int)$q->executeQuery()->fetchOne();
+    };
+    $files = 0;
+    $walk = static function ($folder) use (&$walk, &$files, $tag): void {
+        foreach ($folder->getDirectoryListing() as $node) {
+            if ($node instanceof \OCP\Files\Folder) {
+                $walk($node);
+            } elseif ($node->getContent() === 'synthetic refused receipt '.$tag) {
+                $files++;
+            }
+        }
+    };
+    $walk($rootFolder->getUserFolder($a)->get($folderName));
+    return ['evidence' => $count('lf_evidence', 'subject_id', 'invoice:'.$invoiceId),
+        'uploads' => $count('lf_portal_uploads', 'invoice_id', (string)$invoiceId), 'files' => $files];
+};
+$traceBefore = $portalTrace();
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'synthetic refused receipt '.$tag);
+$t->record('a reader that does not see the root folder sends nothing', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
+$t->record('nothing is left behind when the reader does not see the folder', $portalTrace() === $traceBefore
+    && $traceBefore['files'] === 0, json_encode($portalTrace()));
+$noWriteShare = $t->share($a, $folderName, 0, $noWriteUid);
+$t->record('share the root folder read-only with the reader', ($noWriteShare['code'] ?? 0) === 200,
+    'OCS '.($noWriteShare['code'] ?? '?'));
+$t->record('the read-only reader sees the root folder', $rootFolder->getUserFolder($noWriteUid)
+    ->getFirstNodeById($rootId)?->isCreatable() === false, 'node');
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'synthetic refused receipt '.$tag);
+$t->record('a reader without create permission in the root folder sends nothing', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
+$t->record('nothing is left behind when the reader cannot create files', $portalTrace() === $traceBefore,
+    json_encode($portalTrace()));
+// occ librefinance:portal:reader shows, checks, sets and clears the reader.
+$readerCommand = static function (array $args): array {
+    $command = \OC::$server->get(\OCA\LibreFinance\Command\PortalReader::class);
+    $out = new \Symfony\Component\Console\Output\BufferedOutput();
+    $code = $command->run(new \Symfony\Component\Console\Input\ArrayInput($args), $out);
+    return ['code' => $code, 'out' => $out->fetch()];
+};
+$r = $readerCommand([]);
+$t->record('the reader command shows the current reader and its read-only access', $r['code'] === 0
+    && str_contains($r['out'], 'Portal file reader: '.$noWriteUid)
+    && str_contains($r['out'], 'Workspace '.$id.' ')
+    && str_contains($r['out'], ': root '.$rootId.': read yes, create no'), $r['out']);
+$r = $readerCommand(['uid' => 'lf-no-such-user-'.$tag]);
+$t->record('the reader command refuses an unknown account and changes nothing', $r['code'] === 1
+    && $portalAppConfig->getValueString('librefinance', 'portal_file_reader', '') === $noWriteUid, $r['out']);
+$noWrite->setEnabled(false);
+$r = $readerCommand(['uid' => $noWriteUid]);
+$t->record('the reader command refuses a disabled account', $r['code'] === 1
+    && str_contains($r['out'], 'disabled'), $r['out']);
+$r = $readerCommand([]);
+$t->record('the reader command fails for a configured but disabled account', $r['code'] === 1
+    && str_contains($r['out'], 'Portal file reader: '.$noWriteUid) && str_contains($r['out'], 'disabled'), $r['out']);
+$t->record('remove the read-only share', $t->unshare($a, (int)($noWriteShare['id'] ?? 0)) === 200, 'OCS');
+$noWrite->delete();
+$r = $readerCommand(['--clear' => true]);
+$t->record('the reader command clears the reader', $r['code'] === 0
+    && $portalAppConfig->getValueString('librefinance', 'portal_file_reader', '') === '', $r['out']);
+$r = $readerCommand([]);
+$t->record('the reader command says when no reader is set', $r['code'] === 0
+    && str_contains($r['out'], 'not set'), $r['out']);
+$r = $readerCommand(['uid' => $a, '--clear' => true]);
+$t->record('the reader command refuses an account together with --clear', $r['code'] === 2, $r['out']);
+$r = $readerCommand(['uid' => $a]);
+$t->record('the reader command sets a reader that can create files in the root', $r['code'] === 0
+    && $portalAppConfig->getValueString('librefinance', 'portal_file_reader', '') === $a
+    && str_contains($r['out'], ': root '.$rootId.': read yes, create yes'), $r['out']);
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$hiddenEvidence);
 $t->record('a file of another document is not served through this one', $r['code'] === 404
     && (json_decode($r['body'], true)['error'] ?? null) === 'evidence_not_found', 'HTTP '.$r['code']);
@@ -1395,6 +1473,17 @@ $portalAppConfig->setValueString('librefinance', 'portal_file_reader', $shareRea
 $r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
 $t->record('a reader that sees the file through a share serves it', $r['code'] === 200 && $r['body'] === $portalBytes,
     'HTTP '.$r['code']);
+// A disabled reader is no reader: the portal behaves as if none were configured.
+$shareReader->setEnabled(false);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('a disabled reader downloads nothing', $r['code'] === 409
+    && (json_decode($r['body'], true)['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code']);
+$t->check('a disabled reader lists no file names', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => ($r['downloadable'] ?? null) === false && isset($r['files'][0])
+        && array_key_exists('name', $r['files'][0]) && $r['files'][0]['name'] === null);
+$r = $portalSend($b, $invoiceId, 'a.pdf', 'synthetic refused receipt '.$tag);
+$t->record('a disabled reader sends nothing', $r['code'] === 409
+    && ($r['body']['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code'], $r['body']);
 $portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
 $t->record('remove the service account share', $t->unshare($a, (int)($readerShare['id'] ?? 0)) === 200, 'OCS');
 $shareReader->delete();
@@ -1479,6 +1568,12 @@ $t->check('without invoicing the portal shows no documents', $b, 'GET', $portalD
     static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
 $t->check('without invoicing there is no portal layout', $b, 'GET', '/portal/spaces/'.$id.'/layout', null, 404,
     static fn(array $r): bool => ($r['error'] ?? null) === 'portal_grant_not_found');
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$r = $readerCommand([]);
+$t->record('the reader command names a workspace without invoicing but checks no folder there', $r['code'] === 0
+    && preg_match('/^Workspace '.$id.' "[^\n]*": invoicing disabled, no portal$/m', $r['out']) === 1
+    && !str_contains($r['out'], ': root '.$rootId.':'), $r['out']);
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
 $t->check('turn the invoicing module back on', $a, 'PUT', $base.'/modules/librefinance_invoicing', ['enabled' => true], 200);
 $t->check('reset the owner set', $a, 'DELETE', $profiles.'/owner', null, 200,
     static fn(array $r): bool => $r['profiles'][4]['isDefault'] === true && $r['profiles'][5]['isDefault'] === false);

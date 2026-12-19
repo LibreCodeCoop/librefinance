@@ -19,6 +19,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <dependencies><php min-version="8.3" max-version="8.5"/><nextcloud min-version="35" max-version="36"/></dependencies>
   <commands>
     <command>OCA\LibreFinance\Command\MigrationHistory</command>
+    <command>OCA\LibreFinance\Command\PortalReader</command>
   </commands>
   <settings>
     <admin>OCA\LibreFinance\Settings\Admin</admin>
