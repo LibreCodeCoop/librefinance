@@ -190,8 +190,9 @@ módulo chamador. Contrato, validação, idempotência (`idempotency_conflict`),
 
 Também pelo PHP, sem rota HTTP nova: `FinanceApi::postModuleJournals(spaceId, moduleId, idempotencyKey,
 journals)` grava, numa única transação (tudo ou nada), lançamentos balanceados sem efeito de caixa (nenhuma
-conta bancária é aceita) e atribui cada linha com associado como `retained_pending`, que não conta como
-capital integralizado; `FinanceApi::voidModuleJournals(spaceId, moduleId, idempotencyKey, reason)` estorna os
+conta bancária é aceita) e atribui ao associado, como `retained_pending`, a linha com associado numa conta de patrimônio líquido
+(a perna de capital do associado; o associado informado em outra perna é validado mas não atribuído), que não
+conta como capital integralizado; `FinanceApi::voidModuleJournals(spaceId, moduleId, idempotencyKey, reason)` estorna os
 lançamentos daquela chave do próprio módulo. Exigem `ledger.post` e `ledger.reverse` (gestor) no módulo
 chamador. Contrato em [MODULES.md](MODULES.md#journals-posted-by-modules).
 

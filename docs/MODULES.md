@@ -491,14 +491,18 @@ calling module, plus its own minimum role, enablement and policy.
   and **never a bank account** (`bank_account_not_allowed`): module journals change no bank balance and
   are never cash events (`cashEvents()`). `memberContactId` must be a contact of the space
   (`contact_not_found`). A required active journal custom field refuses the request, as for any journal.
-- Member attribution: each line with `memberContactId` is attributed to that contact in
+- Member attribution: each line with `memberContactId` **on an equity-class account** (the member's
+  capital leg, the same rule as the imported capital positions) is attributed to that contact in
   `lf_member_equity` with the classification `retained_pending` (origin `production`, competence = the
   journal's month, evidence `module-journal:<ledger key>`). It means "capital retained, still to be
   regularized": the member equity report neither counts it as capital or reserve nor lists its posting as
   unattributed, and the imported capital positions (`lf_member_capital_positions`, the cota parte position
   report) are not read or changed. Use accounts distinct from the subscribed and unpaid capital accounts
   of the positions; a line without a member on an equity account is reported as unattributed like any
-  other equity posting.
+  other equity posting. `memberContactId` on a non-equity leg (for example the liability debited by a
+  retention) is validated but not attributed, so summing a member's attributions gives the retention
+  (credit on the equity account) instead of zero. Repair migration `Version006500Date20261219060000`
+  removes the attributions an earlier version wrote on non-equity legs of module journals.
 - The key (`[A-Za-z0-9_.:-]{12,64}`) is namespaced by the module id (`lf_module_journals`). Each journal's
   ledger key is derived from the module, the key and its position (`mj:` and 48 hex digits); the core
   reserves the `mj:` prefix for other module writes (`reserved_journal_key`), and a journal that already
