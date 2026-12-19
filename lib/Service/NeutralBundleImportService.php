@@ -1550,7 +1550,7 @@ final class NeutralBundleImportService {
         $ready = [];
         foreach ($rows as $row) {
             $ready[] = ['key' => MemberCapitalPositionService::key($system, $company, (string)$row['sourceId']),
-                'sourceSystem' => $system, 'sourceId' => (string)$row['sourceId'],
+                'sourceSystem' => $system, 'sourceCompanyId' => $company, 'sourceId' => (string)$row['sourceId'],
                 'contactId' => $contacts[(string)$row['contactSourceId']] ?? null, 'asOf' => (string)$row['asOf'],
                 'subscribedMinor' => (int)$row['subscribedMinor'], 'paidInMinor' => (int)$row['paidInMinor'],
                 'currency' => (string)$row['currency'], 'subscribedAccountCode' => (string)$row['subscribedAccountCode'],

@@ -59,7 +59,7 @@ final class MemberCapitalPositionService {
      * Import mapped positions inside the caller's transaction.
      *
      * @param list<array{key:string,sourceSystem:string,sourceId:string,contactId:?int,asOf:string,
-     *     subscribedMinor:int,paidInMinor:int,currency:string,subscribedAccountCode:string,
+     *     sourceCompanyId:string,subscribedMinor:int,paidInMinor:int,currency:string,subscribedAccountCode:string,
      *     unpaidAccountCode:string,counterAccountCode:string,memo:string}> $rows
      * @return array{created:int,replayed:int,unresolved:list<array{sourceId:string,reason:string}>}
      */
@@ -88,7 +88,7 @@ final class MemberCapitalPositionService {
         $uid = $this->access->uid();
         foreach ($rows as $row) {
             $sourceId = (string)$row['sourceId'];
-            $reason = $this->rowReason($spaceId, $row, $accounts, $contacts, $functional, $customRequired);
+            $reason = $this->rowReason($spaceId, $row, $accounts, $contacts, $functional, $customRequired, false);
             if ($reason !== null) {
                 $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $reason];
                 continue;
@@ -99,7 +99,7 @@ final class MemberCapitalPositionService {
             $unpaid = (int)$accounts[$row['unpaidAccountCode']]['id'];
             $counter = (int)$accounts[$row['counterAccountCode']]['id'];
             $legs = [$unpaid => $s - $p, $subscribed => -$s, $counter => $p];
-            $existing = $this->position($spaceId, (string)$row['sourceSystem'], $sourceId);
+            $existing = $this->position($spaceId, (string)$row['key']);
             if ($existing !== null) {
                 $same = (int)$existing['contact_id'] === (int)$row['contactId']
                     && (string)$existing['as_of'] === (string)$row['asOf']
@@ -107,6 +107,7 @@ final class MemberCapitalPositionService {
                     && (string)$existing['currency'] === (string)$row['currency']
                     && $this->journalMatches($spaceId, (int)$existing['journal_id'], (string)$row['asOf'], $legs);
                 if ($same) {
+                    // A replay is never denied: a later period close or archived account does not refuse it.
                     $out['replayed']++;
                 } else {
                     $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => 'member_capital_conflict'];
@@ -116,6 +117,11 @@ final class MemberCapitalPositionService {
             if ($this->journalIdByKey($spaceId, (string)$row['key']) !== null) {
                 // A journal under this key without its position is never adopted or doubled.
                 $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => 'member_capital_conflict'];
+                continue;
+            }
+            $reason = $this->rowReason($spaceId, $row, $accounts, $contacts, $functional, $customRequired, true);
+            if ($reason !== null) {
+                $out['unresolved'][] = ['sourceId' => $sourceId, 'reason' => $reason];
                 continue;
             }
             $ledgerLegs = [];
@@ -140,6 +146,7 @@ final class MemberCapitalPositionService {
                 'journal_id' => $i->createNamedParameter($journalId, IQueryBuilder::PARAM_INT),
                 'evidence_id' => $i->createNamedParameter($evidenceId),
                 'source_system' => $i->createNamedParameter((string)$row['sourceSystem']),
+                'source_company_id' => $i->createNamedParameter((string)$row['sourceCompanyId']),
                 'source_record_id' => $i->createNamedParameter($sourceId),
                 'created_by' => $i->createNamedParameter($uid),
                 'created_at' => $i->createNamedParameter($now, IQueryBuilder::PARAM_INT),
@@ -255,6 +262,16 @@ final class MemberCapitalPositionService {
             }
             return 'ledger_permission_denied';
         }
+        // Attributions in lf_member_equity are written only by holders of the member equity gate, as in
+        // MemberEquityReportService::attribute(); decided before any ledger write.
+        try {
+            $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.manage');
+        } catch (DomainException $e) {
+            if (!in_array($e->getMessage(), ['permission_denied', 'module_disabled', 'module_not_found'], true)) {
+                throw $e;
+            }
+            return 'member_equity_permission_denied';
+        }
         return null;
     }
 
@@ -263,12 +280,17 @@ final class MemberCapitalPositionService {
      * @param array<int,true> $contacts
      */
     private function rowReason(int $spaceId, array $row, array $accounts, array $contacts, string $functional,
-        bool $customRequired): ?string {
+        bool $customRequired, bool $forWrite): ?string {
         $s = $row['subscribedMinor'] ?? null;
         $p = $row['paidInMinor'] ?? null;
         if (!is_int($s) || !is_int($p) || $s <= 0 || $p < 0 || $p > $s || $s > self::MAX_MINOR
             || preg_match(self::DATE, (string)($row['asOf'] ?? '')) !== 1) {
             return 'amount_invalid';
+        }
+        // The member equity report reads competence years 2000..2100 only (MemberEquityReportService).
+        $year = (int)substr((string)$row['asOf'], 0, 4);
+        if ($year < 2000 || $year > 2100) {
+            return 'date_out_of_range';
         }
         $contactId = $row['contactId'] ?? null;
         if (!is_int($contactId) || !isset($contacts[$contactId])) {
@@ -283,7 +305,7 @@ final class MemberCapitalPositionService {
         }
         foreach ($roles as $k => $class) {
             $a = $accounts[(string)$row[$k]];
-            if (!(bool)$a['active'] || (bool)$a['is_bank']
+            if (($forWrite && !(bool)$a['active']) || (bool)$a['is_bank']
                 || ($a['kind'] ?? AccountHierarchy::KIND_LEAF) !== AccountHierarchy::KIND_LEAF
                 || ($class !== null && (string)$a['class'] !== $class)) {
                 return 'account_class_incompatible';
@@ -300,6 +322,9 @@ final class MemberCapitalPositionService {
         }
         if ((string)$row['currency'] !== $functional) {
             return 'currency_not_functional';
+        }
+        if (!$forWrite) {
+            return null;
         }
         if ($this->periods->lockPeriodClosed($spaceId, (string)$row['asOf'])) {
             return 'fiscal_period_closed';
@@ -360,13 +385,14 @@ final class MemberCapitalPositionService {
     }
 
     /** @return ?array<string,mixed> */
-    private function position(int $spaceId, string $system, string $sourceId): ?array {
+    private function position(int $spaceId, string $key): ?array {
+        // The key hashes source system, source company and source id: one position per source identity,
+        // also when several source companies are bound to the same workspace.
         $q = $this->db->getQueryBuilder();
         $q->select('contact_id', 'as_of', 'subscribed_minor', 'paid_in_minor', 'currency', 'journal_id')
             ->from('lf_member_capital_positions')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($system)))
-            ->andWhere($q->expr()->eq('source_record_id', $q->createNamedParameter($sourceId)));
+            ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter(self::EVIDENCE_PREFIX . $key)));
         $r = $q->executeQuery()->fetchAssociative();
         return $r === false ? null : $r;
     }

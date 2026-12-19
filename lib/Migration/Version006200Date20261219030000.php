@@ -33,11 +33,13 @@ final class Version006200Date20261219030000 extends SimpleMigrationStep {
             $t->addColumn('journal_id', 'integer', ['notnull' => true]);
             $t->addColumn('evidence_id', 'string', ['notnull' => true, 'length' => 96]);
             $t->addColumn('source_system', 'string', ['notnull' => true, 'length' => 24]);
+            $t->addColumn('source_company_id', 'string', ['notnull' => true, 'length' => 64]);
             $t->addColumn('source_record_id', 'string', ['notnull' => true, 'length' => 80]);
             $t->addColumn('created_by', 'string', ['notnull' => true, 'length' => 64]);
             $t->addColumn('created_at', 'bigint', ['notnull' => true]);
             $t->setPrimaryKey(['id']);
-            $t->addUniqueIndex(['space_id', 'source_system', 'source_record_id'], 'lfmcp_source');
+            // evidence_id is "import:" + the journal key, which hashes source system, company and record:
+            // it is the source identity (several source companies may be bound to one workspace).
             $t->addUniqueIndex(['space_id', 'evidence_id'], 'lfmcp_evidence');
             $t->addIndex(['space_id', 'contact_id'], 'lfmcp_contact');
         }
