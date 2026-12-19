@@ -667,6 +667,93 @@ try {
         $conflictRejected && $afterConflict['sourceEvidence'] === $billEvidence
         && (int)$afterConflict['invoice']['total_minor'] === 990 && (int)$afterConflict['invoice']['remaining_minor'] === 990
         && $afterConflict['invoice']['status'] === 'issued', 'conflicting replay');
+    // Staged custom fields of imported bills and invoices. Each capture of the same source is sealed,
+    // confirmed and retained; a page is applied only when its plan is ready.
+    $sealCapture = static function (string $prefix, array $recs) use ($stage, $bindings, $space, $source, $cutoff): string {
+        $run = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($recs));
+        $seq = 0;
+        $n = [];
+        foreach ($recs as $resource => $entries) {
+            $n[$resource] = count($entries);
+            foreach ($entries as $entry) {
+                $chunkId = $prefix . '-' . $seq;
+                $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $source,
+                    'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+                    | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+                $run = $stage->append($space, $run['id'], $seq++, ['id' => $chunkId, 'workspaceId' => $source,
+                    'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+            }
+        }
+        $run = $stage->finishCapture($space, $run['id'], $seq, $run['chainSha256'], $n);
+        while ($run['state'] === 'verifying') $run = $stage->verifyNext($space, $run['id']);
+        $bindings->confirmCapture($space, $run['id'], $bindings->inspectCaptureEvidence($space, $run['id'])['evidenceDigest']);
+        $stage->retain($space, $run['id'], $run['chainSha256'], true);
+        return $run['id'];
+    };
+    $customPage = static function (string $capture, string $resource) use ($apply, $space): array {
+        $review = $apply->review($space, $capture, $resource, 0);
+        $out = ['mapped' => $review['mapped'], 'withheld' => [], 'ready' => null, 'created' => null];
+        foreach ($review['diagnostics'] as $d) {
+            if ($d['code'] === 'capture_mapping_conflict') $out['withheld'][$d['recordId']] = $d['detail'];
+        }
+        ksort($out['withheld']);
+        if ($review['mapped'] > 0) {
+            $plan = $apply->plan($space, $capture, $resource, 0, $review['mappingHash']);
+            $out['ready'] = $plan['plan']['ready'];
+            if ($plan['plan']['ready']) {
+                $out['created'] = $apply->apply($space, $capture, $resource, 0, $review['mappingHash'],
+                    $plan['plan']['planHash'], true)['created'];
+            }
+        }
+        return $out;
+    };
+    $cfDef = static fn(string $rid, string $key, string $type, string $kind): array => $record('custom_field_definitions',
+        $rid, ['key' => $key, 'label' => 'Synthetic ' . $key, 'field_type' => $type, 'entity_kind' => $kind, 'required' => false]);
+    $cfVal = static fn(string $rid, string $kind, string $entity, string $key, string $value): array => $record(
+        'custom_field_values', $rid, ['entity_kind' => $kind, 'entity_id' => $entity, 'definition_key' => $key, 'value' => $value]);
+    $storedValue = static function (string $kind, int $entity, string $key) use ($db, $space): mixed {
+        return $db->executeQuery('SELECT v.value_json FROM `*PREFIX*lf_custom_values` v JOIN `*PREFIX*lf_custom_fields` f'
+            . ' ON f.id = v.field_id AND f.space_id = v.space_id WHERE v.space_id = ? AND v.entity_kind = ?'
+            . ' AND v.entity_id = ? AND f.field_key = ?', [$space, $kind, $entity, $key])->fetchOne();
+    };
+    $valueRows = static fn(): int => (int)$db->executeQuery('SELECT COUNT(*) FROM `*PREFIX*lf_custom_values` WHERE `space_id` = ?',
+        [$space])->fetchOne();
+    $firstDefs = [$cfDef('cfd-archive', 'archive', 'boolean', 'bill'),
+        $cfDef('cfd-pct', 'discount_percentage', 'number', 'invoice'),
+        $cfDef('cfd-taken', 'synthetic_taken', 'text', 'invoice')];
+    $cf1 = $sealCapture('cf1', ['custom_field_definitions' => $firstDefs, 'custom_field_values' => [
+        $cfVal('cfv-bill', 'bill', 'bill-good', 'archive', 'true'),
+        $cfVal('cfv-inv', 'invoice', 'invoice-good', 'discount_percentage', '30')]]);
+    $cf1Defs = $customPage($cf1, 'custom_field_definitions');
+    $cf1Vals = $customPage($cf1, 'custom_field_values');
+    $cf1Again = $customPage($cf1, 'custom_field_values');
+    $t->record('staged custom fields land on the imported bill and invoice and an identical replay creates nothing',
+        $cf1Defs === ['mapped' => 3, 'withheld' => [], 'ready' => true, 'created' => 3]
+        && $cf1Vals === ['mapped' => 2, 'withheld' => [], 'ready' => true, 'created' => 2]
+        && $cf1Again === ['mapped' => 2, 'withheld' => [], 'ready' => true, 'created' => 0]
+        && $storedValue('bill', (int)$goodBill['id'], 'archive') === 'true'
+        && $storedValue('invoice', (int)$goodInvoice['id'], 'discount_percentage') === '"30"' && $valueRows() === 2,
+        json_encode([$cf1Defs, $cf1Vals, $cf1Again, $valueRows()]));
+    // Second capture of the same source: the bill value changed at the source, and a new definition
+    // reuses a destination key with another type, so its definitions page is not ready (never applied).
+    // Per value: the changed value and the value of the unimported definition are withheld with their
+    // reason (re-review after the cause is resolved), and the rest of the page still applies.
+    $cf2 = $sealCapture('cf2', ['custom_field_definitions' => [$firstDefs[0], $firstDefs[1],
+        $cfDef('cfd-taken-2', 'synthetic_taken', 'number', 'invoice')], 'custom_field_values' => [
+        $cfVal('cfv-bill', 'bill', 'bill-good', 'archive', 'false'),
+        $cfVal('cfv-inv', 'invoice', 'invoice-good', 'discount_percentage', '30'),
+        $cfVal('cfv-paid', 'bill', 'bill-paid', 'archive', 'true'),
+        $cfVal('cfv-taken', 'invoice', 'invoice-good', 'synthetic_taken', '5')]]);
+    $cf2Defs = $customPage($cf2, 'custom_field_definitions');
+    $cf2Vals = $customPage($cf2, 'custom_field_values');
+    $t->record('a changed value and a value of a definition withheld on its page are withheld per value',
+        $cf2Defs === ['mapped' => 3, 'withheld' => [], 'ready' => false, 'created' => null]
+        && $cf2Vals === ['mapped' => 2, 'withheld' => ['cfv-bill' => 'source_record_changed',
+            'cfv-taken' => 'custom_field_definition_not_imported'], 'ready' => true, 'created' => 1]
+        && $storedValue('bill', (int)$goodBill['id'], 'archive') === 'true'
+        && $storedValue('bill', (int)$paidBill['id'], 'archive') === 'true'
+        && $storedValue('invoice', (int)$goodInvoice['id'], 'synthetic_taken') === false && $valueRows() === 3,
+        json_encode([$cf2Defs, $cf2Vals, $valueRows()]));
     // Atomic page: a NEW bill whose history claims a source payment already held by another
     // document must leave neither the bill nor any history committed.
     $claimRecords = [

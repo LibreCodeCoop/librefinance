@@ -21,6 +21,8 @@ require_once dirname(__DIR__) . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
+use OCA\LibreFinance\Service\HistoricalCashPostingService;
+use OCA\LibreFinance\Service\LedgerService;
 use OCA\LibreFinance\Service\SourceInstanceBindingService;
 use OCA\LibreFinance\Service\StagedImportService;
 use OCA\LibreFinance\Service\StagedSnapshotService;
@@ -258,8 +260,9 @@ try {
         if ($d['code'] === 'capture_mapping_conflict') $earlyWithheld[] = $d['recordId'];
     }
     sort($earlyWithheld);
+    // Before the definitions page is applied the contact value is withheld too (its definition has no mapping).
     $t->record('before the cash effects a journal value is withheld, never guessed onto another entity',
-        $early['mapped'] === 1 && $earlyWithheld === ['cfv-ghost', 'cfv-mv1', 'cfv-mv5'], json_encode($early['diagnostics']));
+        $early['mapped'] === 0 && $earlyWithheld === ['cfv-ghost', 'cfv-m1', 'cfv-mv1', 'cfv-mv5'], json_encode($early['diagnostics']));
     $m1 = $effects('movements');
     $t1 = $effects('transfer_legs');
     $ledger = $m1['result']['ledger'] ?? [];
@@ -322,6 +325,33 @@ try {
     $t->record('an exact re-apply of the custom-field values changes nothing',
         $cfv2 === $cfv && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_custom_values WHERE space_id = ?', [$space]) === 2
         && $customValue('journal', $journalOf('mv1')) === '"2026-03"', json_encode($cfv2));
+    // Historical keys are reserved: an ordinary journal can never claim the 'hctx:' key of an unposted
+    // source transaction (and so receive its custom-field value), nor an 'hctr:'/'hcop:' key.
+    $claimKey = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION, 'akaunting', $ws, 'mv5');
+    $journalsBefore = (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]);
+    $manual = [];
+    foreach ([$claimKey, 'HCTR:' . str_repeat('a', 20), 'hcop:' . str_repeat('b', 20)] as $key) {
+        $manual[] = $t->request($a, 'POST', $base . '/journals', ['debitId' => $bankA, 'creditId' => $revenue,
+            'amountMinor' => 100, 'date' => '2026-03-10', 'memo' => 'Synthetic manual claim', 'externalKey' => $key]);
+    }
+    $serviceRefusal = null;
+    try {
+        Server::get(LedgerService::class)->postJournal($space, '2026-03-10', 'Synthetic manual claim', $claimKey, [
+            ['accountId' => $bankA, 'functionalMinor' => 100, 'kind' => 'conversion'],
+            ['accountId' => $revenue, 'functionalMinor' => -100, 'kind' => 'conversion'],
+        ]);
+    } catch (DomainException $e) {
+        $serviceRefusal = $e->getMessage();
+    }
+    $afterClaim = $apply->review($space, $id, 'custom_field_values', 0);
+    $t->record('a manual journal with a reserved historical key is refused and never receives a journal value',
+        array_map(static fn(array $r): array => [$r['code'], $r['body']['error'] ?? null], $manual)
+            === array_fill(0, 3, [422, 'reserved_journal_key'])
+        && $serviceRefusal === 'reserved_journal_key'
+        && (int)$scalar('SELECT COUNT(*) FROM *PREFIX*lf_journals WHERE space_id = ?', [$space]) === $journalsBefore
+        && in_array(['cfv-mv5', 'custom_field_entity_not_imported'], array_map(static fn(array $d): array =>
+            [$d['recordId'], $d['detail']], $afterClaim['diagnostics']), true),
+        json_encode([$manual, $serviceRefusal]));
     // Statement closings: imported as read-only history (nothing posted), listed with the ledger balance.
     $closings = static function () use ($apply, $space, &$id): array {
         $sum = ['created' => 0, 'replayed' => 0, 'unresolved' => []];
