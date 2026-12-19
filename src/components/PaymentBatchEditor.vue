@@ -73,7 +73,8 @@ const valid = computed(() => !busy.value && connectionId.value && scheduledAt.va
   && description.value.trim() !== '' && description.value.trim().length <= 140
   && rows.value.length > 0 && rows.value.length <= MAX_BATCH_ITEMS
   && (!hasPayables.value || counterAccountId.value)
-  && rows.value.every(row => row.obligationId || row.invoiceId || row.amountCents > 0))
+  && rows.value.every(row => row.amountCents >= 0 && (!row.openCents || row.amountCents <= row.openCents)
+    && (row.obligationId || row.invoiceId || row.amountCents > 0)))
 
 function keyTypeLabel(value) {
   return { cpf: 'CPF', cnpj: 'CNPJ', email: t('librefinance', 'E-mail'), phone: t('librefinance', 'Phone'),
