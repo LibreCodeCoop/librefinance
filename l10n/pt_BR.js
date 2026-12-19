@@ -2895,6 +2895,10 @@ OC.L10N.register(
     "Still not in the statement after 3 days" : "Ainda fora do extrato após 3 dias",
     "None: every Pix received is already in the statement." : "Nenhum: todo Pix recebido já está no extrato.",
     "Check now" : "Verificar agora",
-    "Pix received by period" : "Pix recebidos por período"
+    "Pix received by period" : "Pix recebidos por período",
+    "Compare with the bank balance now" : "Comparar com o saldo do banco agora",
+    "Bank balance read at {when}: {amount}." : "Saldo do banco lido em {when}: {amount}.",
+    "It already includes {amount} in Pix that are not in the statement yet." : "Ele já inclui {amount} em Pix que ainda não estão no extrato.",
+    "Blocked by the bank: {amount}." : "Bloqueado pelo banco: {amount}."
 },
 "nplurals=2; plural=(n > 1);");

@@ -29,7 +29,7 @@ import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
-  listBankConnections, listLivePix, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
+  listBankConnections, listLivePix, loadBankBalance, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
 import { formatLedgerMoney, parseContextMoney } from '../money.js'
@@ -656,6 +656,33 @@ async function runReview() {
     if (token===reviewGeneration) reviewing.value=false
   }
 }
+// Live bank balance as statement evidence (read-only): fills the review with today's balance and runs it.
+const liveBalance=ref(null)
+const liveBalanceBusy=ref(false)
+const accountConnection=computed(()=>connections.value.find(c=>c.status==='active' && Number(c.bankAccountId)===Number(chosenAccount.value)) ?? null)
+async function useBankBalance() {
+  const connection=accountConnection.value
+  if (!connection || liveBalanceBusy.value || reviewing.value) return
+  liveBalanceBusy.value=true
+  reviewError.value=''
+  try {
+    const balance=await loadBankBalance(activeId.value,connection.id)
+    if (Number(balance.bankAccountId)!==Number(chosenAccount.value)) return
+    clearReviewOfx()
+    liveBalance.value=balance
+    reviewCutoff.value=balance.date
+    reviewStatementDate.value=balance.date
+    reviewBalance.value=String(balance.balanceMinor)
+    if (!reviewFrom.value || reviewFrom.value>balance.date) reviewFrom.value=balance.date.slice(0,8)+'01'
+    reviewThrough.value=balance.date
+    await runReview()
+  } catch (e) {
+    liveBalance.value=null
+    reviewError.value=financeError(e)
+  } finally {
+    liveBalanceBusy.value=false
+  }
+}
 function openReviewItem(item) {
   if (item.kind!=='bank_transaction') return
   filter.value='pending'
@@ -1128,7 +1155,18 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
             <LfDateField id="lf-bank-review-through" v-model="reviewThrough" :label="t('librefinance', 'Coverage through')" />
           </template>
           <NcButton variant="secondary" type="submit" :disabled="!canReview">{{ t('librefinance', 'Review balance') }}</NcButton>
+          <NcButton v-if="accountConnection" variant="secondary" type="button" data-test="bank-balance-live"
+            :disabled="liveBalanceBusy || reviewing" @click="useBankBalance">{{ t('librefinance', 'Compare with the bank balance now') }}</NcButton>
         </form>
+        <p v-if="liveBalance && Number(liveBalance.bankAccountId)===Number(chosenAccount)" class="lf-muted" data-test="bank-balance-note">
+          {{ t('librefinance', 'Bank balance read at {when}: {amount}.', { when: new Date(liveBalance.asOf*1000).toLocaleString(), amount: formatLedgerMoney(liveBalance.balanceMinor, liveBalance.currency) }) }}
+          <template v-if="liveBalance.pixNotInStatementMinor">
+            {{ t('librefinance', 'It already includes {amount} in Pix that are not in the statement yet.', { amount: formatLedgerMoney(liveBalance.pixNotInStatementMinor, liveBalance.currency) }) }}
+          </template>
+          <template v-if="liveBalance.blockedMinor">
+            {{ t('librefinance', 'Blocked by the bank: {amount}.', { amount: formatLedgerMoney(liveBalance.blockedMinor, liveBalance.currency) }) }}
+          </template>
+        </p>
         <NcNoteCard v-if="reviewError" id="lf-bank-review-error" type="error" role="alert">{{ reviewError }}</NcNoteCard>
         <div v-if="review" id="lf-bank-review-result" role="status">
           <NcNoteCard type="info">{{ t('librefinance', 'Not certified. This read-only diagnostic never posts an adjustment.') }}</NcNoteCard>

@@ -196,6 +196,11 @@ export function listReceivedPix(spaceId, connectionId, from, to) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix?from=' + from + '&to=' + to)
 }
 
+/** Current balance of a connection's account, read live from the bank (read-only, never posted). */
+export function loadBankBalance(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/bank-balance')
+}
+
 /** Received Pix recorded live and not yet in the statement (provisional), plus the last poll (database read only). */
 export function listLivePix(spaceId, connectionId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix-live')
