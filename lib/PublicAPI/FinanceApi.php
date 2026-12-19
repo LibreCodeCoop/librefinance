@@ -2445,7 +2445,9 @@ class FinanceApi {
      * (`[A-Za-z0-9_.:-]{12,64}`) is namespaced by the module id; each journal's ledger key is derived from
      * it (`mj:` prefix, reserved by the core). An exact retry returns the same journals with
      * `replayed: true`; another payload under the key is `idempotency_conflict`. A line with
-     * `memberContactId` is attributed to that contact as `retained_pending` (lf_member_equity): never
+     * `memberContactId` on an equity-class account (the member's capital leg) is attributed to that contact
+     * as `retained_pending` (lf_member_equity); on any other leg it is validated but not attributed, so the
+     * member's attributions sum to the retention. retained_pending is never
      * counted as capital or reserve by the member equity report, and imported capital positions are not
      * touched. Authorized by ledger.post and ledger.reverse (manager or owner) on the calling module. See
      * docs/MODULES.md.

@@ -10,8 +10,10 @@ declare(strict_types=1);
 // "retained to regularize" account), all or nothing; an exact retry replays, another payload under the key
 // is idempotency_conflict; bank accounts, unknown or inactive accounts and contacts, unbalanced journals,
 // closed periods and a pre-taken ledger key are refused whole; member attributions are retained_pending,
-// never counted by the member equity report nor reported as unattributed; no bank balance, cash event or
-// imported capital position changes. voidModuleJournals reverses the key's journals and is convergent.
+// written on the equity (capital) leg only, so a member's attributions sum to the retention, never counted
+// by the member equity report nor reported as unattributed; no bank balance, cash event or imported capital
+// position changes. voidModuleJournals reverses the key's journals and is convergent (the member's retention
+// nets to zero). The repair migration removes attributions an earlier version wrote on non-equity legs.
 // Manager-only.
 
 if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
@@ -24,6 +26,7 @@ require_once dirname(__DIR__) . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinance\Domain\Accounting\ModuleJournalRequest;
 use OCA\LibreFinance\Domain\Reports\MemberEquityReportService;
+use OCA\LibreFinance\Migration\Version006500Date20261219060000;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -88,6 +91,14 @@ $bankNet = static function () use ($db, $space): int {
         IQueryBuilder::PARAM_BOOL]);
     try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
 };
+// Credit-positive sum of a member's retained_pending attributions (all accounts), optionally of one evidence.
+$memberRetained = static function (int $member, ?string $evidence = null) use ($db, $space): int {
+    $r = $db->executeQuery('SELECT COALESCE(SUM(p.`amount_minor`), 0) FROM `*PREFIX*lf_member_equity` m JOIN'
+        . ' `*PREFIX*lf_postings` p ON p.`id` = m.`posting_id` AND p.`space_id` = m.`space_id` WHERE m.`space_id` = ?'
+        . ' AND m.`contact_id` = ? AND m.`classification` = ?' . ($evidence === null ? '' : ' AND m.`evidence_id` = ?'),
+        array_merge([$space, $member, 'retained_pending'], $evidence === null ? [] : [$evidence]));
+    try { return -(int)$r->fetchOne(); } finally { $r->closeCursor(); }
+};
 $state = static fn(): array => [$count('lf_journals'), $count('lf_postings'), $count('lf_module_journals'),
     $count('lf_member_equity'), $count('lf_member_capital_positions'), $bankNet()];
 
@@ -104,15 +115,18 @@ $t->record('one call posts one journal per member', $created['replayed'] === fal
     && count($ids) === 2 && count(array_unique($ids)) === 2 && array_column($created['journals'], 'seq') === [0, 1]
     && array_column($created['journals'], 'reversalJournalId') === [null, null], 'created', $created);
 $p = $created['journals'][0]['postings'] ?? [];
-$t->record('postings are balanced, in request order, attributed to the member', count($p) === 2
-    && $p[0]['accountId'] === $clearing && $p[0]['amountMinor'] === 5000 && $p[0]['memberContactId'] === $member1
+$t->record('postings are balanced, in request order, only the equity leg attributed to the member', count($p) === 2
+    && $p[0]['accountId'] === $clearing && $p[0]['amountMinor'] === 5000 && $p[0]['memberContactId'] === null
     && $p[1]['accountId'] === $retained && $p[1]['amountMinor'] === -5000 && $p[1]['memberContactId'] === $member1
+    && ($created['journals'][1]['postings'][0] ?? ['memberContactId' => 0])['memberContactId'] === null
     && ($created['journals'][1]['postings'][1]['memberContactId'] ?? null) === $member2, 'postings', ['postings' => $p]);
 $after = $state();
-$t->record('two journals, four postings, two module rows, four attributions; no capital position nor bank change',
+$t->record('two journals, four postings, two module rows, two attributions; no capital position nor bank change',
     $after[0] - $before[0] === 2 && $after[1] - $before[1] === 4 && $after[2] - $before[2] === 2
-    && $after[3] - $before[3] === 4 && $after[4] === $before[4] && $after[5] === $before[5], 'counts',
+    && $after[3] - $before[3] === 2 && $after[4] === $before[4] && $after[5] === $before[5], 'counts',
     ['before' => $before, 'after' => $after]);
+$t->record('each member\'s retained_pending sums to the retention, not zero', $memberRetained($member1) === 5000
+    && $memberRetained($member2) === 2500, 'per member', ['m1' => $memberRetained($member1), 'm2' => $memberRetained($member2)]);
 $attr = $db->executeQuery('SELECT DISTINCT `classification`, `origin`, `competence_year`, `competence_month` FROM'
     . ' `*PREFIX*lf_member_equity` WHERE `space_id` = ?', [$space])->fetchAllAssociative();
 $t->record('attributions are retained_pending of the journal month', count($attr) === 1
@@ -224,12 +238,15 @@ $reversals = array_column($voided['journals'], 'reversalJournalId');
 $afterVoid = $state();
 $t->record('voiding reverses each journal and attributes the reversal postings', count(array_filter($reversals)) === 2
     && array_column($voided['journals'], 'journalId') === $ids && $afterVoid[0] - $beforeVoid[0] === 2
-    && $afterVoid[3] - $beforeVoid[3] === 4 && $afterVoid[5] === $beforeVoid[5], 'void',
+    && $afterVoid[3] - $beforeVoid[3] === 2 && $afterVoid[5] === $beforeVoid[5], 'void',
     ['before' => $beforeVoid, 'after' => $afterVoid, 'journals' => $voided['journals']]);
 $net = $db->executeQuery('SELECT m.`contact_id`, SUM(p.`amount_minor`) AS n FROM `*PREFIX*lf_member_equity` m JOIN `*PREFIX*lf_postings` p'
     . ' ON p.`id` = m.`posting_id` WHERE m.`space_id` = ? AND p.`account_id` = ? AND m.`contact_id` = ? GROUP BY m.`contact_id`',
     [$space, $retained, $member1])->fetchAllAssociative();
 $t->record('the voided member retention nets to zero', count($net) === 1 && (int)$net[0]['n'] === 0, 'net', ['net' => $net]);
+$t->record('after the void the member\'s retained_pending is zero (the other key of member two is kept)',
+    $memberRetained($member1) === 0 && $memberRetained($member2) === 10, 'per member after void',
+    ['m1' => $memberRetained($member1), 'm2' => $memberRetained($member2)]);
 $again = $as($a, fn() => $api->voidModuleJournals($space, $module, $key, 'Synthetic superseded closing'));
 $t->record('voiding again is a no-op', array_column($again['journals'], 'reversalJournalId') === $reversals
     && $state() === $afterVoid, 'void retry');
@@ -248,5 +265,29 @@ $stillOpen = $db->inTransaction();
 $db->rollBack();
 $t->record('a failure inside a caller transaction is surfaced and leaves it open', $nestedCode === 'bank_account_not_allowed'
     && $stillOpen && $state() === $afterVoid, $nestedCode);
+
+// Repair: an attribution an earlier version wrote on the non-equity leg is removed, the equity leg is kept.
+$rKey = $key . ':repair';
+$rPosted = $as($a, fn() => $api->postModuleJournals($space, $module, $rKey, [$retain($member1, 700)]));
+$rEvidence = 'module-journal:' . ModuleJournalRequest::journalKey($module, $rKey, 0);
+$rDebit = (int)$rPosted['journals'][0]['postings'][0]['id'];
+$w = $db->getQueryBuilder();
+$w->insert('lf_member_equity')->values(['space_id' => $w->createNamedParameter($space, $qInt),
+    'posting_id' => $w->createNamedParameter($rDebit, $qInt), 'contact_id' => $w->createNamedParameter($member1, $qInt),
+    'competence_year' => $w->createNamedParameter(2026, $qInt), 'competence_month' => $w->createNamedParameter(3, $qInt),
+    'classification' => $w->createNamedParameter('retained_pending'), 'origin' => $w->createNamedParameter('production'),
+    'evidence_id' => $w->createNamedParameter($rEvidence), 'created_by' => $w->createNamedParameter($a),
+    'created_at' => $w->createNamedParameter(time(), $qInt)])->executeStatement();
+$t->record('an attribution on both legs sums to zero (the defect)', $memberRetained($member1, $rEvidence) === 0, 'defect');
+$beforeRepair = $state();
+$repair = Server::get(Version006500Date20261219060000::class);
+$removed = $repair->repair();
+$t->record('the repair removes the non-equity attribution and keeps the equity one', $removed >= 1
+    && $memberRetained($member1, $rEvidence) === 700 && $state()[3] === $beforeRepair[3] - 1
+    && $state()[1] === $beforeRepair[1] && $memberRetained($member2) === 10, 'repair', ['removed' => $removed]);
+$t->record('the repair is idempotent', $repair->repair() === 0 && $state()[3] === $beforeRepair[3] - 1, 'repair again');
+$as($a, fn() => $api->voidModuleJournals($space, $module, $rKey, 'Synthetic repaired closing'));
+$t->record('voiding the repaired journal nets the member retention to zero', $memberRetained($member1, $rEvidence) === 0
+    && $state()[3] === $beforeRepair[3] && $repair->repair() === 0, 'void repaired');
 
 $t->finish();
