@@ -41,6 +41,10 @@ final class FinancialCapabilities {
         'reports.export' => ['auditor', 'operator', 'manager', 'owner'],
         'contacts.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'contacts.manage' => ['manager', 'owner'],
+        // Payment destinations of contacts (Pix keys, bank accounts). contacts.read sees them masked;
+        // payees.read sees the full key, account number and holder tax id (personal data, LGPD).
+        'payees.read' => ['auditor', 'operator', 'manager', 'owner'],
+        'payees.manage' => ['manager', 'owner'],
         'companies.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'companies.manage' => ['manager', 'owner'],
         'bank.import_statement' => ['operator', 'manager', 'owner'],
