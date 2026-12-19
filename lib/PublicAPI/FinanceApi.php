@@ -2552,6 +2552,36 @@ class FinanceApi {
     }
 
     /**
+     * Create a DRAFT payment batch (lote de pagamento, source `module:<moduleId>`) that pays open payables
+     * of this workspace from a bank connection. Nothing is sent: a person with payments.prepare submits it
+     * and the approval rule of the workspace (or of the connection) decides who approves it; only then
+     * does the scheduled job send it. Authorized by payments.prepare on the calling module; the acting
+     * user is the batch's preparer. See docs/PAYMENT-BATCHES.md.
+     *
+     * Each item: obligationId or invoiceId (an open payable: a bill, or a standalone payable obligation;
+     * an obligation born from a bill is paid through the bill), destination (PaymentDestination fields:
+     * `method` pix_key with `keyType` and `key`, or pix_account / ted / internal with bank data),
+     * counterAccountId (the expense or liability account the settlement debits), optional amountCents
+     * (default: the open amount), description (shown to the payee), payeeTaxId (checked against the Pix
+     * key owner when the bank offers a lookup) and destinationRef (the module's own destination id).
+     * A payable already in another live batch is `payable_in_other_batch`.
+     *
+     * @param list<array<string,mixed>> $items 1 to 1000 items
+     * @return array<string,mixed> the batch as GET /payment-batches/{id} shows it
+     */
+    public function createPaymentBatchFromPayables(int $spaceId, string $moduleId, int $connectionId,
+        string $description, int $scheduledAt, array $items, bool $bankScheduling = false): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'payments.prepare');
+        foreach ($items as $item) {
+            if (!is_array($item) || (($item['obligationId'] ?? null) === null && ($item['invoiceId'] ?? null) === null)) {
+                throw new DomainException('payable_invalid');
+            }
+        }
+        return \OCP\Server::get(\OCA\LibreFinance\Domain\Banking\PaymentBatchService::class)
+            ->createForModule($spaceId, $moduleId, $connectionId, $description, $scheduledAt, $bankScheduling, $items);
+    }
+
+    /**
      * Create payable documents (bills) for an extension module, idempotently and all or nothing: one call
      * is one transaction, keyed by the module's own id and $idempotencyKey (`[A-Za-z0-9_.:-]{12,64}`).
      * Each bill becomes a normal open (issued, unpaid) native bill with its payable obligation, visible in
