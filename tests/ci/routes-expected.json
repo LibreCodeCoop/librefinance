@@ -1021,6 +1021,16 @@
       "route": "librefinance.portal.documents"
     },
     {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files",
+      "request": "GET",
+      "route": "librefinance.portal.files"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files/{evidenceId}",
+      "request": "GET",
+      "route": "librefinance.portal.download"
+    },
+    {
       "path": "/apps/librefinance/api/portal/spaces/{spaceId}/layout",
       "request": "GET",
       "route": "librefinance.portal.layout"

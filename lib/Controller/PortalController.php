@@ -11,7 +11,11 @@ use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\PortalService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
+use DomainException;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCP\AppFramework\Http\DataDownloadResponse;
+use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
@@ -25,6 +29,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinancePortalAccessList from ResponseDefinitions
  * @psalm-import-type LibreFinancePortalDocuments from ResponseDefinitions
  * @psalm-import-type LibreFinanceDashboardLayout from ResponseDefinitions
+ * @psalm-import-type LibreFinancePortalFiles from ResponseDefinitions
  */
 final class PortalController extends ApiController {
     public function __construct(string $appName, IRequest $request, private PortalService $portal) {
@@ -148,5 +153,61 @@ final class PortalController extends ApiController {
     #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/layout')]
     public function layout(int $spaceId): JSONResponse {
         return $this->respond(fn() => $this->portal->layout($spaceId));
+    }
+
+    /**
+     * List the files of a document of a contact the caller was granted
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Granted contact
+     * @param int $documentId Document of that contact
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalFiles, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: The document's files; downloadable is false until the administrator configures the file reader
+     * 401: Authentication required
+     * 404: No grant of the caller for this contact, or no such document of the contact
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files')]
+    public function files(int $spaceId, int $contactId, int $documentId): JSONResponse {
+        return $this->respond(fn() => $this->portal->files($spaceId, $contactId, $documentId));
+    }
+
+    /**
+     * Download a file of a document of a contact the caller was granted
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Granted contact
+     * @param int $documentId Document of that contact
+     * @param string $evidenceId Evidence identifier of the file
+     * @return DataDownloadResponse<Http::STATUS_OK, 'application/octet-stream', array{Cache-Control: string, Content-Disposition: string, X-Content-Type-Options: string}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Original bytes (Cache-Control private, no-store; X-Content-Type-Options nosniff)
+     * 401: Authentication required
+     * 404: No grant, no such document of the contact, or no such file
+     * 409: File reader not configured, or file unavailable (changed, deleted, revoked or hash mismatch)
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files/{evidenceId}')]
+    public function download(int $spaceId, int $contactId, int $documentId, string $evidenceId): Response {
+        try {
+            $result = $this->portal->download($spaceId, $contactId, $documentId, $evidenceId);
+        } catch (DomainException $e) {
+            // Evidence codes keep the meaning they have on the member download route.
+            return match ($e->getMessage()) {
+                'evidence_not_found' => new JSONResponse(['error' => 'evidence_not_found'], Http::STATUS_NOT_FOUND),
+                'evidence_unavailable' => new JSONResponse(['error' => 'evidence_unavailable'], Http::STATUS_CONFLICT),
+                default => $this->respond(static fn() => throw $e),
+            };
+        }
+        $response = new DataDownloadResponse($result['content'], $result['name'], 'application/octet-stream');
+        $response->addHeader('Cache-Control', 'private, no-store');
+        $response->addHeader('X-Content-Type-Options', 'nosniff');
+        return $response;
     }
 }

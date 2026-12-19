@@ -1278,6 +1278,48 @@ $t->check('another contact stays hidden from the account', $b, 'GET',
     '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));
 $t->check('a portal grant is not a membership', $b, 'GET', $base.'/invoices', null, 404, $notFound('space_not_found'));
 $t->check('a portal account cannot list the grants', $b, 'GET', $grants, null, 404, $notFound('space_not_found'));
+// Files of a granted document: listed from its evidence and read through the technical identity the
+// administrator configures (app value portal_file_reader); the portal account never needs folder access.
+$portalAppConfig = \OC::$server->get(\OCP\IAppConfig::class);
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
+$portalFile = 'lf-portal-file-'.$tag.'.pdf';
+$portalBytes = 'synthetic portal file '.$tag;
+$t->record('create a synthetic document file', $t->davPut($a, $portalFile, $portalBytes, null, true)['code'] === 201, 'PUT');
+$portalEvidence = (string)$t->check('link the file to the granted invoice', $a, 'POST', '/evidence/v1/spaces/'.$id.'/evidence',
+    ['fileId' => $t->davIdentity($a, $portalFile)['fileId'], 'subjectType' => 'document', 'subjectId' => 'invoice:'.$invoiceId],
+    201)['evidenceId'];
+$hiddenFile = 'lf-portal-hidden-'.$tag.'.pdf';
+$t->record('create a file of a hidden document', $t->davPut($a, $hiddenFile, 'hidden '.$tag, null, true)['code'] === 201, 'PUT');
+$hiddenEvidence = (string)$t->check('link a file to the draft', $a, 'POST', '/evidence/v1/spaces/'.$id.'/evidence',
+    ['fileId' => $t->davIdentity($a, $hiddenFile)['fileId'], 'subjectType' => 'document', 'subjectId' => 'invoice:'.$draftId],
+    201)['evidenceId'];
+$docFiles = $portalDocs.'/'.$invoiceId.'/files';
+$t->check('without a reader the files are listed but not downloadable', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => ($r['downloadable'] ?? null) === false
+        && array_column($r['files'] ?? [], 'evidenceId') === [$portalEvidence] && $r['files'][0]['name'] === null);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('without a reader nothing is downloaded', $r['code'] === 409
+    && (json_decode($r['body'], true)['error'] ?? null) === 'portal_files_unavailable', 'HTTP '.$r['code']);
+$portalAppConfig->setValueString('librefinance', 'portal_file_reader', $a);
+$t->check('with a reader the files carry their names', $b, 'GET', $docFiles, null, 200,
+    static fn(array $r): bool => ($r['downloadable'] ?? null) === true && ($r['files'][0]['name'] ?? null) === $portalFile
+        && count($r['files']) === 1);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('the portal account downloads the original bytes', $r['code'] === 200 && $r['body'] === $portalBytes
+    && in_array('private, no-store', $r['cacheControl'], true), 'HTTP '.$r['code']);
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$hiddenEvidence);
+$t->record('a file of another document is not served through this one', in_array($r['code'], [404, 409], true)
+    && $r['body'] !== 'hidden '.$tag, 'HTTP '.$r['code']);
+$t->check('a hidden document lists no files', $b, 'GET', $portalDocs.'/'.$draftId.'/files', null, 404,
+    $notFound('portal_document_not_found'));
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$draftId.'/files/'.$hiddenEvidence);
+$t->record('a file of a hidden document is not downloaded', $r['code'] === 404
+    && (json_decode($r['body'], true)['error'] ?? null) === 'portal_document_not_found', 'HTTP '.$r['code']);
+$t->check('a document of another contact lists no files', $b, 'GET',
+    '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents/'.$invoiceId.'/files', null, 404,
+    $notFound('portal_grant_not_found'));
+$t->check('a member without the grant gets no portal files', $a, 'GET', $docFiles, null, 404,
+    $notFound('portal_grant_not_found'));
 // A deactivated contact disappears from the portal.
 $t->check('grant the other contact too', $a, 'POST', $grants, ['uid' => $b, 'contactId' => $otherContact], 201);
 $t->check('deactivate the other contact', $a, 'PUT', $base.'/contacts/'.$otherContact,
@@ -1292,6 +1334,9 @@ $t->check('a deactivated contact cannot be granted', $a, 'POST', $grants, ['uid'
 $t->check('revoke the portal grant', $a, 'DELETE', $grants.'/'.$grantId, null, 200,
     static fn(array $r): bool => !in_array($grantId, array_column($r['grants'] ?? [], 'id'), true));
 $t->check('a revoked grant shows nothing', $b, 'GET', $portalDocs, null, 404, $notFound('portal_grant_not_found'));
+$r = $t->requestImage($b, '/portal/spaces/'.$id.'/contacts/'.$contactId.'/documents/'.$invoiceId.'/files/'.$portalEvidence);
+$t->record('a revoked grant downloads nothing', $r['code'] === 404 && $r['body'] !== $portalBytes, 'HTTP '.$r['code']);
+$portalAppConfig->deleteKey('librefinance', 'portal_file_reader');
 $t->check('a revoked grant cannot be revoked again', $a, 'DELETE', $grants.'/'.$grantId, null, 404,
     $notFound('portal_grant_not_found'));
 // A deleted account takes its portal access with it.

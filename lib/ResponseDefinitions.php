@@ -3542,6 +3542,17 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }
+ *
+ * @psalm-type LibreFinancePortalFile = array{
+ *     evidenceId: string,
+ *     name: ?string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePortalFiles = array{
+ *     downloadable: bool,
+ *     files: list<LibreFinancePortalFile>,
+ * }
  */
 final class ResponseDefinitions {
 }

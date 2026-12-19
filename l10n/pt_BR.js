@@ -2503,6 +2503,12 @@ OC.L10N.register(
     "All documents" : "Todos os documentos",
     "Portal and home widgets" : "Portal e widgets da página inicial",
     "Grant cooperative members and clients a view of their own documents, and choose the home widgets of each profile." : "Dê a cooperados e clientes acesso aos próprios documentos e escolha os widgets da página inicial de cada perfil.",
-    "portal cooperative members clients guests widgets home profiles" : "portal cooperados clientes convidados widgets página inicial perfis"
+    "portal cooperative members clients guests widgets home profiles" : "portal cooperados clientes convidados widgets página inicial perfis",
+    "Hide files" : "Ocultar arquivos",
+    "Show files" : "Ver arquivos",
+    "The files could not be loaded." : "Não foi possível carregar os arquivos.",
+    "No files for this document." : "Nenhum arquivo neste documento.",
+    "File" : "Arquivo",
+    "Downloads are not available yet. Ask the finance team." : "Os downloads ainda não estão disponíveis. Fale com o financeiro."
 },
 "nplurals=2; plural=(n > 1);");

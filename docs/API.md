@@ -224,6 +224,22 @@ conta no Nextcloud apaga os acessos de portal dela.
 - `GET /portal/spaces/1/layout`: os widgets do portal desse espaço (`{"widgets":[{"id":"portalSummary",
   "width":2,"visible":true}, ...]}`), para quem tem acesso de portal nele; sem acesso: 404 `portal_grant_not_found`.
 
+### Arquivos dos documentos no portal
+
+- `GET /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` lista os arquivos
+  vinculados (evidência original ativa, assunto `document` / `invoice:<id>`) a um documento visível do contato
+  liberado: `{downloadable, files: [{evidenceId, name, createdAt}]}`.
+- `GET …/files/{evidenceId}` devolve os bytes originais (`Cache-Control: private, no-store`,
+  `X-Content-Type-Options: nosniff`), com as mesmas verificações de hash, versão e revogação do download de
+  membros. A liberação e o documento são conferidos de novo a cada ponto em que o download de membros confere
+  o papel no espaço.
+- A conta do portal não tem acesso à pasta: o arquivo é lido pela identidade técnica que o administrador
+  configura com `occ config:app:set librefinance portal_file_reader --value=<uid>` (uma conta com leitura na
+  pasta de arquivos, por exemplo uma conta de serviço na Team folder do financeiro). Sem ela, a lista vem com
+  `downloadable: false` e nomes `null`, e o download responde 409 `portal_files_unavailable`.
+- Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
+  removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
+
 ### Widgets da página inicial por perfil
 
 Quem configura o espaço (`workspace.configure`) escolhe um conjunto de widgets para cada papel (`viewer`,

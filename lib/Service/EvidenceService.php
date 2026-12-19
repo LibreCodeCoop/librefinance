@@ -925,8 +925,32 @@ final class EvidenceService {
      */
     public function download(int $spaceId, string $evidenceId, ?string $subjectType = null,
         ?string $subjectId = null): array {
-        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
-        $uid = $this->access->uid();
+        $authorize = fn() => $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        $authorize();
+        return $this->deliver($spaceId, $evidenceId, $subjectType, $subjectId, $this->access->uid(), $authorize);
+    }
+
+    /**
+     * The original content of an active evidence reference for a portal account, read through the configured
+     * technical identity (the portal account has no access to the folder). The caller has already checked the
+     * portal grant and that the subject is a document of the granted contact; $authorize re-checks that grant
+     * at every point where the member download re-checks the workspace capability.
+     *
+     * @param callable():void $authorize
+     * @return array{content:string,name:string}
+     */
+    public function downloadForPortal(int $spaceId, string $evidenceId, string $subjectType, string $subjectId,
+        string $readerUid, callable $authorize): array {
+        $authorize();
+        return $this->deliver($spaceId, $evidenceId, $subjectType, $subjectId, $readerUid, $authorize);
+    }
+
+    /**
+     * @param callable():void $authorize
+     * @return array{content:string,name:string}
+     */
+    private function deliver(int $spaceId, string $evidenceId, ?string $subjectType, ?string $subjectId,
+        string $uid, callable $authorize): array {
         // An incomplete or empty subject pair is a validation error (422, no audit event) for
         // every reference, before the lookup and before the kind decides anything.
         $this->assertSubjectPair($subjectType, $subjectId);
@@ -940,7 +964,7 @@ final class EvidenceService {
         [$status, $bytes] = $this->resolve($row, $uid, $subjectType, $subjectId, true);
         // (the third element, native file access, is only needed by read())
         // Workspace grant re-checked after the storage work, before any content is delivered.
-        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        $authorize();
         if ($status !== EvidenceReference::AVAILABLE || $bytes === null
             || !hash_equals((string)$row['sha256'], EvidenceReference::hashBytes($bytes))) {
             $this->audit($spaceId, $row, 'evidence.refused');
@@ -1010,7 +1034,7 @@ final class EvidenceService {
             // The update may have waited for the row lock while the workspace grant ended:
             // re-check the capability now that the lock is held, before the success audit. A
             // refusal rolls the transaction back (no audit, no bytes released).
-            $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+            $authorize();
             $current = $this->find($spaceId, $evidenceId);
             $revoked = $current === null || $current['state'] !== 'active';
             // Native file access is re-checked under the lock too (metadata-only lookup, no
