@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
@@ -29,10 +29,10 @@ import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
-  listBankConnections, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
+  listBankConnections, listLivePix, loadBankBalance, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
-import { parseContextMoney } from '../money.js'
+import { formatLedgerMoney, parseContextMoney } from '../money.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
 const navigate=inject('lfNavigate')
@@ -656,6 +656,41 @@ async function runReview() {
     if (token===reviewGeneration) reviewing.value=false
   }
 }
+// Live bank balance as statement evidence (read-only): fills the review with today's balance and runs it.
+const liveBalance=ref(null)
+const liveBalanceBusy=ref(false)
+const accountConnection=computed(()=>connections.value.find(c=>c.status==='active' && Number(c.bankAccountId)===Number(chosenAccount.value)) ?? null)
+async function useBankBalance() {
+  const connection=accountConnection.value
+  if (!connection || liveBalanceBusy.value || reviewing.value) return
+  liveBalanceBusy.value=true
+  reviewError.value=''
+  try {
+    const balance=await loadBankBalance(activeId.value,connection.id)
+    if (Number(balance.bankAccountId)!==Number(chosenAccount.value)) return
+    clearReviewOfx()
+    liveBalance.value=balance
+    reviewCutoff.value=balance.date
+    reviewStatementDate.value=balance.date
+    reviewBalance.value=String(balance.balanceMinor)
+    if (!reviewFrom.value || reviewFrom.value>balance.date) reviewFrom.value=balance.date.slice(0,8)+'01'
+    reviewThrough.value=balance.date
+    // Let the evidence watcher run first, or it would discard this review.
+    await nextTick()
+    await runReview()
+  } catch (e) {
+    liveBalance.value=null
+    reviewError.value=financeError(e)
+  } finally {
+    liveBalanceBusy.value=false
+  }
+}
+// Bank amounts are in the account currency's minor units.
+function bankMoney(minor, currency) {
+  let precision=2
+  try { precision=new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits } catch { /* keep 2 */ }
+  return formatLedgerMoney(minor, currency, undefined, precision)
+}
 function openReviewItem(item) {
   if (item.kind!=='bank_transaction') return
   filter.value='pending'
@@ -802,7 +837,34 @@ async function loadSyncStatuses() {
     try { next[connection.id]=await bankSyncStatus(activeId.value,connection.id) } catch { /* status stays unknown */ }
   }
   if (token===connectionGeneration) syncStatuses.value=next
+  await loadLivePix()
 }
+// Received Pix seen live, before the statement (provisional; never counted in balances).
+const livePix=ref({})
+// A newer result (another refresh or "Check now" in the dialog) wins over an older refresh.
+let livePixGeneration=0
+async function loadLivePix() {
+  const token=connectionGeneration
+  const fresh=++livePixGeneration
+  const next={}
+  for (const connection of connections.value) {
+    if (connection.status!=='active') continue
+    try { next[connection.id]=await listLivePix(activeId.value,connection.id) } catch { /* no Pix support or no access */ }
+  }
+  if (token===connectionGeneration && fresh===livePixGeneration) livePix.value=next
+}
+function onLivePix(connectionId, result) {
+  livePixGeneration++
+  livePix.value={...livePix.value,[connectionId]:result}
+}
+function livePixSummary(connectionId) {
+  const live=livePix.value[connectionId]
+  if (!live?.pending?.length) return ''
+  const connection=connections.value.find(c=>c.id===connectionId)
+  return t('librefinance', 'Pix not in the statement yet: {count} ({amount})',
+    {count:live.pending.length, amount:formatLedgerMoney(live.pendingTotalCents, connection?.currency ?? 'BRL')})
+}
+let livePixTimer=null
 const syncHasMore=ref({})
 async function synchronizeConnection(connection) {
   if (connectionBusy.value || !canManageConnections.value) return
@@ -996,8 +1058,8 @@ const transferSections = computed(() => [
 ].filter(section => section.rows.length))
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog })
-onMounted(() => { load(); loadConnections() })
-onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
+onMounted(() => { load(); loadConnections(); livePixTimer=setInterval(()=>{ if (!document.hidden) loadLivePix() }, 60000) })
+onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(livePixTimer) })
 </script>
 <template>
   <div class="lf-view">
@@ -1108,7 +1170,18 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             <LfDateField id="lf-bank-review-through" v-model="reviewThrough" :label="t('librefinance', 'Coverage through')" />
           </template>
           <NcButton variant="secondary" type="submit" :disabled="!canReview">{{ t('librefinance', 'Review balance') }}</NcButton>
+          <NcButton v-if="accountConnection" variant="secondary" type="button" data-test="bank-balance-live"
+            :disabled="liveBalanceBusy || reviewing" @click="useBankBalance">{{ t('librefinance', 'Compare with the bank balance now') }}</NcButton>
         </form>
+        <p v-if="liveBalance && Number(liveBalance.bankAccountId)===Number(chosenAccount)" class="lf-muted" data-test="bank-balance-note">
+          {{ t('librefinance', 'Bank balance read at {when}: {amount}.', { when: new Date(liveBalance.asOf*1000).toLocaleString(), amount: bankMoney(liveBalance.balanceMinor, liveBalance.currency) }) }}
+          <template v-if="liveBalance.pixNotInStatementMinor">
+            {{ t('librefinance', 'It already includes {amount} in Pix that are not in the statement yet.', { amount: bankMoney(liveBalance.pixNotInStatementMinor, liveBalance.currency) }) }}
+          </template>
+          <template v-if="liveBalance.blockedMinor">
+            {{ t('librefinance', 'Blocked by the bank: {amount}.', { amount: bankMoney(liveBalance.blockedMinor, liveBalance.currency) }) }}
+          </template>
+        </p>
         <NcNoteCard v-if="reviewError" id="lf-bank-review-error" type="error" role="alert">{{ reviewError }}</NcNoteCard>
         <div v-if="review" id="lf-bank-review-result" role="status">
           <NcNoteCard type="info">{{ t('librefinance', 'Not certified. This read-only diagnostic never posts an adjustment.') }}</NcNoteCard>
@@ -1230,7 +1303,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           <tbody><tr v-for="row in orderedRows" :key="row.id">
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
             <td>{{bankName(row.bank_account_id)}}</td>
-            <td><strong>{{row.description}}</strong></td>
+            <td><strong>{{row.description}}</strong>
+              <div v-if="row.pix" class="lf-muted" :data-pix-payer="row.id">{{ row.pix.payerName
+                ? t('librefinance', 'Pix from {payer}', {payer: row.pix.payerName}) : t('librefinance', 'Pix') }}</div></td>
             <td class="lf-numeric">{{money(row.amount_minor, row)}}</td>
             <td><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
               {{row.status==='matched'?t('librefinance', 'Reconciled'):t('librefinance', 'Pending')}}</span></td>
@@ -1330,7 +1405,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
                 ? t('librefinance', 'Authorized provider account: {mask}', {mask:connection.providerAccountMask})
                 : t('librefinance', 'No provider account binding') }}</div>
               <NcButton v-if="connection.status==='active'" variant="tertiary" :data-pix-open="connection.id"
-                @click="pixConnection=connection">{{ t('librefinance', 'Pix received') }}</NcButton></td>
+                @click="pixConnection=connection">{{ t('librefinance', 'Pix received') }}</NcButton>
+              <div v-if="livePixSummary(connection.id)" class="lf-muted" :data-pix-pending="connection.id">{{ livePixSummary(connection.id) }}</div></td>
             <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span>
               <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div>
               <div v-if="syncHasMore[connection.id]" class="lf-muted" :data-sync-more="connection.id">{{ t('librefinance', 'More history remains to be synchronized.') }}</div></td>
@@ -1483,7 +1559,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
     <PixReceivedDialog :open="Boolean(pixConnection)" :space-id="Number(activeId)"
       :connection-id="pixConnection ? pixConnection.id : 0"
       :account-name="pixConnection ? bankName(pixConnection.bankAccountId) : ''"
-      :can-refund="canManageConnections" @close="pixConnection=null" />
+      :can-refund="canManageConnections" @close="pixConnection=null"
+      @live="result=>{ if (pixConnection) onLivePix(pixConnection.id, result) }" />
     <BankMatchReleaseDialog :open="Boolean(releaseRow)" :space-id="Number(activeId)"
       :transaction-id="Number(releaseRow?.id ?? 0)"
       :expected-journal-id="Number(releaseRow?.matched_journal_id ?? 0)" :description="releaseRow?.description ?? ''"
