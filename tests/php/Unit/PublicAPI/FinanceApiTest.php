@@ -220,6 +220,20 @@ class FinanceApiTest extends TestCase {
         }
     }
 
+    /** An imported payment in another currency is refused instead of being mixed into book-currency events. */
+    public function testHistoricalPaymentInAnotherCurrencyIsRefused(): void {
+        $guard = new \ReflectionMethod(FinanceApi::class, 'requireBookCurrency');
+        $guard->invoke(null, 'BRL', 'BRL');
+        foreach (['USD', 'brl', ''] as $currency) {
+            try {
+                $guard->invoke(null, $currency, 'BRL');
+                self::fail('currency ' . $currency . ' accepted for a BRL book');
+            } catch (DomainException $e) {
+                self::assertSame('currency_not_functional', $e->getMessage());
+            }
+        }
+    }
+
     /** The cursor is opaque, round-trips its position and is bound to its window. */
     public function testCashEventCursorRoundTripsAndIsBoundToItsWindow(): void {
         $encode = new \ReflectionMethod(FinanceApi::class, 'encodeCashCursor');

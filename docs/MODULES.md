@@ -366,8 +366,11 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   that has a posted reversal; the reversal itself is a `journal` event with
   `reversalOfJournalId`. `direction` is `in`/`out` and `amountMinor` is the
   magnitude. The cursor is opaque and bound to the window (`invalid_cursor`
-  otherwise); `nextCursor: null` means the walk is complete. Other errors:
-  `invalid_date`, `invalid_period`, `invalid_limit` (1..200).
+  otherwise); `nextCursor: null` means the walk is complete. Every event is in
+  the book currency: an imported source payment of the window recorded in
+  another currency is never converted or mixed in, and the read fails with
+  `currency_not_functional`. Other errors: `invalid_date`, `invalid_period`,
+  `invalid_limit` (1..200).
 - `documents(spaceId, moduleId, ids = [], ?kind, ?dueFrom, ?dueThrough, ?statuses, afterId = 0)`
   (`invoice.read`; also `obligations.read` unless `kind = 'invoice'`): sales
   invoices and bills with lines, by up to 500 ids (foreign or unknown ids are

@@ -1688,6 +1688,9 @@ class FinanceApi {
      * are excluded. A reversed journal is flagged (reversed) and its reversal is a separate journal event
      * (reversalOfJournalId); the module decides how to net them.
      *
+     * Every event is in the book currency. An imported source payment of the window recorded in another
+     * currency is never converted nor mixed in: the read fails with currency_not_functional.
+     *
      * Authorized by ledger.read and invoice.read for the calling module. The cursor is opaque and bound to
      * the requested window; nextCursor null means the walk is complete.
      *
@@ -1717,7 +1720,7 @@ class FinanceApi {
             $want = $limit + 1 - count($events);
             $found = match ($source) {
                 0 => $this->allocationEvents($spaceId, $from, $through, $afterId, $want, $currency),
-                1 => $this->historicalPaymentEvents($spaceId, $from, $through, $afterId, $want),
+                1 => $this->historicalPaymentEvents($spaceId, $from, $through, $afterId, $want, $currency),
                 default => $this->journalEvents($spaceId, $from, $through, $afterId, $want, $currency),
             };
             foreach ($found as $event) {
@@ -1777,7 +1780,7 @@ class FinanceApi {
 
     /** @return list<array<string,mixed>> */
     private function historicalPaymentEvents(int $spaceId, string $from, string $through, int $afterId,
-        int $max): array {
+        int $max, string $currency): array {
         $q = $this->db->getQueryBuilder();
         $q->select('h.id', 'h.invoice_id', 'h.source_tx_id', 'h.booking_date', 'h.direction', 'h.amount_minor',
             'h.currency', 'h.account_id', 'h.source_system', 'h.source_company_id')
@@ -1793,6 +1796,7 @@ class FinanceApi {
         $rows = $q->executeQuery()->fetchAllAssociative();
         $keys = [];
         foreach ($rows as $row) {
+            self::requireBookCurrency((string)$row['currency'], $currency);
             $keys[(int)$row['id']] = HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSACTION,
                 (string)$row['source_system'], (string)$row['source_company_id'], (string)$row['source_tx_id']);
         }
@@ -1804,7 +1808,7 @@ class FinanceApi {
             $out[] = ['_position' => $id, 'eventKey' => 'hist:' . $id, 'source' => 'historical_payment',
                 'bookedOn' => (string)$row['booking_date'],
                 'direction' => $row['direction'] === 'in' ? 'in' : 'out',
-                'amountMinor' => (int)$row['amount_minor'], 'currency' => (string)$row['currency'],
+                'amountMinor' => (int)$row['amount_minor'], 'currency' => $currency,
                 'documentId' => (int)$row['invoice_id'],
                 'journalId' => $journal === null ? null : (int)$journal['id'],
                 'bankAccountId' => (int)$row['account_id'],
@@ -1813,6 +1817,17 @@ class FinanceApi {
                 'reversalOfJournalId' => null];
         }
         return $out;
+    }
+
+    /**
+     * Every cash event is in the book currency. An imported source payment recorded in another currency
+     * is refused (currency_not_functional) instead of being reported, so a module never sums mixed
+     * currencies; the space's imported payments must be corrected before the window can be read.
+     */
+    private static function requireBookCurrency(string $rowCurrency, string $bookCurrency): void {
+        if ($rowCurrency !== $bookCurrency) {
+            throw new DomainException('currency_not_functional');
+        }
     }
 
     /**

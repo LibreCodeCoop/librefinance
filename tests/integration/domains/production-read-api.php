@@ -126,14 +126,14 @@ $origin = static function (int $doc, string $sourceStatus, int $total, int $paid
 };
 $system = 'synthetic';
 $company = 'synthetic-company-' . $tag;
-$history = static function (int $doc, string $tx, string $day, string $direction, int $minor, int $rowSpace)
-    use ($db, $qInt, $chart, $system, $company, $tag): int {
+$history = static function (int $doc, string $tx, string $day, string $direction, int $minor, int $rowSpace,
+    string $rowCurrency = 'BRL') use ($db, $qInt, $chart, $system, $company, $tag): int {
     $h = $db->getQueryBuilder();
     $h->insert('lfi_hist_payments')->values([
         'space_id' => $h->createNamedParameter($rowSpace, $qInt), 'invoice_id' => $h->createNamedParameter($doc, $qInt),
         'source_tx_id' => $h->createNamedParameter($tx), 'booking_date' => $h->createNamedParameter($day),
         'direction' => $h->createNamedParameter($direction), 'amount_minor' => $h->createNamedParameter($minor, $qInt),
-        'currency' => $h->createNamedParameter('BRL'), 'scale' => $h->createNamedParameter(2, $qInt),
+        'currency' => $h->createNamedParameter($rowCurrency), 'scale' => $h->createNamedParameter(2, $qInt),
         'account_id' => $h->createNamedParameter($chart['1000'], $qInt),
         'source_system' => $h->createNamedParameter($system), 'source_company_id' => $h->createNamedParameter($company),
         'source_instance_id' => $h->createNamedParameter('synthetic-instance'),
@@ -388,5 +388,15 @@ $walk('2000-01-01', '2099-12-31', 3);
 $as($a, fn() => $api->documents($space, $caller, [$native, $imported]));
 $t->record('module reads never write', $before === [$count('lf_journals'), $count('lf_postings'),
     $count('lfi_allocations'), $count('lfi_invoices')], 'read-only');
+
+// An imported payment recorded in another currency is never mixed into book-currency events: the
+// window that holds it is refused, a window without it still reads.
+$foreignCurrency = $history($imported, 'tx-usd-' . $tag, '2027-01-15', 'in', 333, $space, 'USD');
+$t->record('an imported payment in another currency refuses the window', $code($a, fn() => $api->cashEvents($space,
+    $caller, '2027-01-01', '2027-01-31')) === 'currency_not_functional'
+    && $code($a, fn() => $api->cashEvents($space, $caller, '2026-11-01', '2026-11-30')) === 'ok', 'currency_not_functional');
+$dh = $db->getQueryBuilder();
+$dh->delete('lfi_hist_payments')->where($dh->expr()->eq('id', $dh->createNamedParameter($foreignCurrency, $qInt)))
+    ->executeStatement();
 
 $t->finish();
