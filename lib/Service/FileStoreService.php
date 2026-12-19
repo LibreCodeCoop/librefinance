@@ -39,6 +39,8 @@ final class FileStoreService {
     /** Kinds written by extension modules, with the placeholders each may fill. */
     public const GENERATED_VALUES = ['nfse' => ['date', 'nfse_number', 'chave_acesso', 'rps_number', 'cnpj',
         'customer_name', 'customer_tax_id', 'description']];
+    /** File extensions each generated kind may have. */
+    public const GENERATED_EXTENSIONS = ['nfse' => ['xml', 'pdf']];
     private const MAX_COLLISIONS = 100;
 
     public function __construct(
@@ -96,7 +98,8 @@ final class FileStoreService {
         if ($allowed === null) {
             throw new DomainException('invalid_file_kind');
         }
-        if (preg_match('/^[a-z0-9]{1,10}$/D', $extension) !== 1) {
+        if (!in_array($extension, self::GENERATED_EXTENSIONS[$kind] ?? [], true)
+            || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/D', $subjectId) !== 1) {
             throw new DomainException('invalid_file_values');
         }
         if ($content === '') {
@@ -113,8 +116,14 @@ final class FileStoreService {
             if ($value === null) {
                 continue;
             }
-            if (!is_string($value) || mb_strlen($value) > 255 || preg_match('/[\p{Cc}]/u', $value) === 1) {
+            // Valid UTF-8, one line, no invisible format characters (a right-to-left override could fake an extension).
+            if (!is_string($value) || !mb_check_encoding($value, 'UTF-8') || mb_strlen($value) > 255
+                || preg_match('/[\p{Cc}\p{Cf}]/u', $value) !== 0) {
                 throw new DomainException('invalid_file_values');
+            }
+            if ($key === 'date' && (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $value, $d) !== 1
+                || !checkdate((int)$d[2], (int)$d[3], (int)$d[1]))) {
+                throw new DomainException('invalid_file_date');
             }
             $clean[$key] = $value;
         }

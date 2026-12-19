@@ -188,8 +188,9 @@ habilitado e `evidence.link`.
 
 `values` aceita só os marcadores do tipo: `date` (AAAA-MM-DD, obrigatório; senão `file_date_required`),
 `nfse_number`, `chave_acesso`, `rps_number`, `cnpj`, `customer_name`, `customer_tax_id`, `description`
-(texto de uma linha, até 255 caracteres; outra chave ou texto inválido dá `invalid_file_values`).
-`extension` é `[a-z0-9]{1,10}`. Mesmas regras de pastas, colisão (" (2)"...) e remoção quando a ligação
+(texto UTF-8 de uma linha, até 255 caracteres, sem caracteres de formatação invisíveis; outra chave ou
+texto inválido dá `invalid_file_values`; data inexistente dá `invalid_file_date`). `extension` só `xml` ou
+`pdf` para `nfse`. Mesmas regras de pastas, colisão (" (2)"...) e remoção quando a ligação
 falha que o envio acima. Sem pasta raiz configurada: `file_root_not_configured` (o módulo decide se isso
 impede a sua operação).
 

@@ -1186,6 +1186,10 @@ try {
     $filesBefore = $countFiles();
     foreach ([[['password' => 'x'] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_values'],
         [$nfseValues, 'x/y', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [$nfseValues, 'html', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [['customer_name' => "nota\u{202E}fdp.exe"] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [['customer_name' => "\xC3\x28"] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_values'],
+        [['date' => '2025-02-30'] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_date'],
         [['customer_name' => "two\nlines"] + $nfseValues, 'xml', '<nfse/>', 'nfse', 'invalid_file_values'],
         [$nfseValues, 'xml', '', 'nfse', 'file_empty'],
         [$nfseValues, 'xml', '<nfse/>', 'receipt', 'invalid_file_kind'],
