@@ -2440,4 +2440,5 @@ $t->record('a corrupted stored identifier fails closed instead of yielding a con
 // Provider statement staging (#351) shares this scope and the same installed database.
 require __DIR__ . '/banking-provider-staging.php';
 require __DIR__ . '/banking-pix-refunds.php';
+require __DIR__ . '/banking-payee-verify.php';
 $t->finish();
