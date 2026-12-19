@@ -360,8 +360,9 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `hist:<id>`, reported even when no journal was posted for it; the cash-basis
   `hctx:` journal of that payment is its `journalId` and is never reported
   again) and `journal` (any other posted journal with a non-zero net on
-  bank/cash accounts, `journal:<id>`). Historical transfers (`hctr:`), openings
-  (`hcop:`) and bank-to-bank journals are excluded. `reversed` marks a journal
+  bank/cash accounts, `journal:<id>`). Historical transfers (`hctr:`), historical
+  openings (`hcop:`), native opening balances (`opening:`, confirmed opening
+  balances) and bank-to-bank journals are excluded. `reversed` marks a journal
   that has a posted reversal; the reversal itself is a `journal` event with
   `reversalOfJournalId`. `direction` is `in`/`out` and `amountMinor` is the
   magnitude. The cursor is opaque and bound to the window (`invalid_cursor`

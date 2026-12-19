@@ -1671,6 +1671,8 @@ class FinanceApi {
     private const DOCUMENT_STATUSES = ['draft', 'issued', 'partially_paid', 'paid', 'cancelled', 'attention', 'archived'];
     /** Merge order of the cash-event sources; the cursor walks them in this order, each by ascending id. */
     private const CASH_SOURCES = ['allocation', 'historical_payment', 'journal'];
+    /** Key prefix of the journal posted by LedgerService::confirmOpeningBalances (native opening balances). */
+    private const NATIVE_OPENING_KEY_PREFIX = 'opening:';
 
     /**
      * Read-only realized receipts and payments of ONE space whose booking date is in [from, through],
@@ -1681,7 +1683,8 @@ class FinanceApi {
      * the source booking date, reported even when no journal was posted for them) and every other posted
      * journal with a non-zero net on bank/cash accounts ('journal'). A journal that is an allocation, or the
      * cash-basis 'hctx:' journal of an imported document payment, is never reported again as 'journal'.
-     * Historical transfer ('hctr:') and opening ('hcop:') journals and bank-to-bank journals (zero bank net)
+     * Historical transfer ('hctr:') and opening ('hcop:') journals, native opening-balance journals
+     * ('opening:', posted by LedgerService::confirmOpeningBalances) and bank-to-bank journals (zero bank net)
      * are excluded. A reversed journal is flagged (reversed) and its reversal is a separate journal event
      * (reversalOfJournalId); the module decides how to net them.
      *
@@ -1853,6 +1856,8 @@ class FinanceApi {
                     $this->db->escapeLikeParameter(HistoricalCashPostingService::TRANSFER) . '%')))
                 ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
                     $this->db->escapeLikeParameter(HistoricalCashPostingService::OPENING) . '%')))
+                ->andWhere($q->expr()->notLike('j.external_key', $q->createNamedParameter(
+                    $this->db->escapeLikeParameter(self::NATIVE_OPENING_KEY_PREFIX) . '%')))
                 ->andWhere('NOT EXISTS (SELECT 1 FROM *PREFIX*lfi_allocations al WHERE al.space_id = j.space_id'
                     . ' AND al.journal_id = j.id)')
                 ->orderBy('j.id', 'ASC')
@@ -1906,7 +1911,7 @@ class FinanceApi {
             ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id')
             ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('a.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->in('p.journal_id', $q->createNamedParameter($journalIds, IQueryBuilder::PARAM_INT_ARRAY)))
             ->groupBy('p.journal_id', 'p.account_id');
         $out = [];

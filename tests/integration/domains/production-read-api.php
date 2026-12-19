@@ -51,6 +51,14 @@ $chart['1100'] = (int)$t->check('add second bank', $a, 'POST', $base . '/account
     ['code' => '1100', 'name' => 'Synthetic second bank', 'class' => 'asset', 'isBank' => true], 201)['id'];
 $chart['1900'] = (int)$t->check('add transfers-in-transit account', $a, 'POST', $base . '/accounts',
     ['code' => '1900', 'name' => 'Synthetic transit', 'class' => 'asset', 'isBank' => false], 201)['id'];
+// Native opening balance of the second bank (confirmed through the product flow, key 'opening:'): an
+// opening, not a realized receipt, so it is excluded even though it has a non-zero bank net.
+$openingBody = ['date' => '2026-11-01', 'counterpartAccountId' => $chart['3000'],
+    'balances' => [['accountId' => $chart['1100'], 'amountMinor' => 1500]]];
+$openingPreview = $t->check('preview native opening balance', $a, 'POST', $base . '/opening-balances/preview',
+    $openingBody, 200);
+$nativeOpening = (int)$t->check('confirm native opening balance', $a, 'POST', $base . '/opening-balances/confirm',
+    $openingBody + ['previewHash' => $openingPreview['previewHash'], 'confirmed' => true], 201)['journalId'];
 
 // Category tree: an income parent with a leaf, an expense leaf ("customer costs") and an inactive leaf.
 $incomeRoot = (int)$t->check('income parent category', $a, 'POST', $base . '/categories',
@@ -241,6 +249,9 @@ $t->record('a bill allocation is an outflow', $billEvent !== null && $billEvent[
 $t->record('historical transfers, openings and bank-to-bank moves are excluded', !isset($byKey['journal:' . $hctr])
     && !isset($byKey['journal:' . $hcop]) && count(array_filter($all['events'],
         static fn(array $e): bool => $e['amountMinor'] === 300)) === 0, 'exclusions');
+$t->record('a native opening balance is not a cash event', $nativeOpening > 0 && !isset($byKey['journal:' . $nativeOpening])
+    && !in_array($nativeOpening, $journalIds, true) && count(array_filter($all['events'],
+        static fn(array $e): bool => $e['amountMinor'] === 1500)) === 0, 'opening: excluded');
 $t->record('a standalone imported movement stays a journal event', isset($byKey['journal:' . $movement])
     && $byKey['journal:' . $movement]['documentId'] === null, 'hctx without document payment');
 $t->record('reversed journal is flagged and its reversal points back', ($byKey['journal:' . $toReverse]['reversed'] ?? null) === true
@@ -256,7 +267,7 @@ $t->record('foreign-space history rows are never reported', count(array_filter($
     static fn(array $e): bool => $e['amountMinor'] === 777)) === 0, 'space filter');
 
 // Window: the cash-flow report of the same window equals the journal-backed events plus the excluded
-// historical transfer and opening (bank-to-bank moves are neutral in both).
+// historical transfer and opening and the native opening balance (bank-to-bank moves are neutral in both).
 $nov = $walk('2026-11-01', '2026-11-30', 200);
 $signed = 0;
 foreach ($nov['events'] as $e) {
@@ -266,7 +277,7 @@ foreach ($nov['events'] as $e) {
 }
 $flow = $as($a, fn() => $api->cashFlow($space, $caller, '2026-11-01', '2026-11-30'));
 $t->record('journal-backed events reconcile with cashFlow minus historical transfers and openings',
-    $flow['netMinor'] === $signed + 800 + 900, 'cash-flow parity', ['net' => $flow['netMinor'], 'events' => $signed]);
+    $flow['netMinor'] === $signed + 800 + 900 + 1500, 'cash-flow parity', ['net' => $flow['netMinor'], 'events' => $signed]);
 $t->record('the window excludes events booked outside it', !in_array('2026-12-05', array_column($nov['events'], 'bookedOn'), true)
     && !in_array('2026-12-02', array_column($nov['events'], 'bookedOn'), true)
     && in_array('hist:' . $hist1, array_column($nov['events'], 'eventKey'), true), 'window filter');
