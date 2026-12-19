@@ -116,6 +116,15 @@ if [ -n "${LF_AKAUNTING_SOURCE:-}" ] || [ -n "${LF_SICOOB_SOURCE:-}" ]; then
   export LF_WITH_SOURCE_EXTENSIONS=1
 fi
 
+export LF_WITH_COOP_PRODUCTION=0
+if [ -n "${LF_COOP_PRODUCTION_SOURCE:-}" ]; then
+  export LF_COOP_PRODUCTION_SOURCE="$(realpath "$LF_COOP_PRODUCTION_SOURCE")"
+  test -s "$LF_COOP_PRODUCTION_SOURCE/appinfo/info.xml"
+  test -s "$LF_COOP_PRODUCTION_SOURCE/tests/integration.php"
+  test -s "$LF_COOP_PRODUCTION_SOURCE/vendor/autoload.php"
+  export LF_WITH_COOP_PRODUCTION=1
+fi
+
 export LF_NEXTCLOUD_SOURCE="${LF_NEXTCLOUD_SOURCE:-$project_root/.ci-nextcloud-server}"
 if [ ! -f "$LF_NEXTCLOUD_SOURCE/version.php" ]; then
   git clone --depth 1 --branch master --recurse-submodules --shallow-submodules \
@@ -136,6 +145,10 @@ if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
     mkdir -p "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_$module"
     chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_$module"
   done
+fi
+if [ "$LF_WITH_COOP_PRODUCTION" = 1 ]; then
+  mkdir -p "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_coop_production"
+  chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_coop_production"
 fi
 chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance"
 mkdir -p tests/ci/.runtime-config
@@ -162,6 +175,9 @@ compose() {
   fi
   if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
     args+=(-f tests/ci/compose-source-extensions.yml)
+  fi
+  if [ "$LF_WITH_COOP_PRODUCTION" = 1 ]; then
+    args+=(-f tests/ci/compose-coop-production.yml)
   fi
   if [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
     docker compose --profile "$LF_TEST_DATABASE" "${args[@]}" "$@"
@@ -414,7 +430,7 @@ assert_integration_complete() {
   shift
   local output suite assertions
   suite="${script#/var/www/html/custom_apps/}"
-  if [[ ! "$suite" =~ ^librefinance(_nfse)?/tests/[a-zA-Z0-9_/-]+\.php$ ]]; then
+  if [[ ! "$suite" =~ ^librefinance(_nfse|_coop_production)?/tests/[a-zA-Z0-9_/-]+\.php$ ]]; then
     echo "FAIL: unexpected integration suite $script" >&2
     exit 2
   fi
@@ -601,6 +617,13 @@ lf_integration_governance() {
         echo "PASS: $app $phase on installed Nextcloud"
       done
     done
+  fi
+  if [ "$LF_WITH_COOP_PRODUCTION" = 1 ]; then
+    compose exec -T --user www-data nextcloud php occ app:enable librefinance_coop_production
+    assert_integration_complete /var/www/html/custom_apps/librefinance_coop_production/tests/integration.php
+    # Leave the later policy suites with the same enabled apps as before.
+    compose exec -T --user www-data nextcloud php occ app:disable librefinance_coop_production
+    echo "PASS: Independently installed cooperative production app passed its PHP suite."
   fi
   # This suite advances the instance sharing revision. Run it after suites that
   # rely on an untouched sharing policy or exact fixture revisions.
