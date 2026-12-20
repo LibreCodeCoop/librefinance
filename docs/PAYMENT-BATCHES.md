@@ -134,6 +134,10 @@ com o hash, volta a rascunho (`payment_batch_changed`). Nada é enviado.
 - Cada lote é processado sob um **arrendamento** (`lock_token`,
   `locked_until`, 15 minutos) tomado por atualização atômica: execuções
   concorrentes do cron nunca trabalham no mesmo lote.
+- Cada execução do cron começa pelos lotes executados há mais tempo
+  (`last_run_at`): lotes que ficam abertos (aguardando assinatura no banco,
+  resultado desconhecido, conexão parada) nunca impedem o envio de lotes
+  mais novos.
 - Respostas do banco:
   - `payment_not_sent` (não chegou ao banco): o item volta a pendente e é
     reenviado depois com a mesma chave (até 10 tentativas, depois falha);

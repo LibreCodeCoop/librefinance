@@ -25,10 +25,13 @@ use OCA\LibreFinance\Domain\Banking\Providers\ReceivedPix as PxReceived;
 $pxE2e = 'E00000000' . gmdate('YmdHi') . 'SYNTH' . strtoupper(bin2hex(random_bytes(3)));
 $pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
     \OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface,
-    \OCA\LibreFinance\Domain\Banking\Providers\PixProviderInterface {
+    \OCA\LibreFinance\Domain\Banking\Providers\PixProviderInterface,
+    \OCA\LibreFinance\Domain\Banking\Providers\BalanceProviderInterface {
     /** @var array<string,PxRefund> */
     public array $refunds = [];
     public int $refundCalls = 0;
+    /** @var list<PxReceived> more received Pix, for the live list */
+    public array $live = [];
     public function __construct(private string $id, public string $app, public string $e2e) {}
     public function appId(): string { return $this->app; }
     public function id(): string { return $this->id; }
@@ -40,7 +43,7 @@ $pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
         return new PxReceived($this->e2e, 1000, 1797681600, null, 'Synthetic payer', array_values($this->refunds));
     }
     public function receivedPix(PxContext $context, \DateTimeImmutable $from, \DateTimeImmutable $through): array {
-        return [$this->pix()];
+        return [$this->pix(), ...$this->live];
     }
     public function receivedPixById(PxContext $context, string $endToEndId): ?PxReceived {
         return $endToEndId === $this->e2e ? $this->pix() : null;
@@ -56,6 +59,9 @@ $pxStub = new class('lfsynthpix', $bcStubApp, $pxE2e) implements
             throw new \RuntimeException('timeout after the request reached the bank');
         }
         return $this->refunds[$refundId];
+    }
+    public function currentBalance(PxContext $context): \OCA\LibreFinance\Domain\Banking\Providers\ProviderBalance {
+        return new \OCA\LibreFinance\Domain\Banking\Providers\ProviderBalance(123456, time(), 700, 50000);
     }
     public function pixRefund(PxContext $context, string $endToEndId, string $refundId): PxRefund {
         $r = $this->refunds[$refundId] ?? throw new \DomainException('pix_not_found');
@@ -164,3 +170,79 @@ $bcExpect('a connection whose provider app is disabled cannot refund', static fn
 $t->checkModule('a viewer cannot refund over HTTP', $b, $app, 'POST', $bcBase . '/connections/' . $pxConn . '/pix/' . $pxE2e . '/refunds',
     ['amountCents' => 100, 'description' => 'http', 'requestKey' => $pxKey . 'h'], 403);
 $t->checkModule('refunds of an unknown connection are 404 over HTTP', $a, $app, 'GET', $bcBase . '/connections/999999999/pix-refunds', null, 404);
+
+// Received Pix seen live (PixLiveService): provisional rows, then tied to statement lines.
+$pxLiveMake = static fn(\OCA\LibreFinance\Domain\Banking\BankConnectionService $connections): \OCA\LibreFinance\Domain\Banking\PixLiveService
+    => new \OCA\LibreFinance\Domain\Banking\PixLiveService($connections, $bcRegistry->withEnabledApps([$bcStubApp]), $fxDb,
+        \OC::$server->get(\OCP\AppFramework\Utility\ITimeFactory::class),
+        \OC::$server->get(\OCA\LibreFinance\Domain\Banking\ChargeService::class), \OC::$server->get(\Psr\Log\LoggerInterface::class));
+$pxLive = $pxLiveMake($pxConnections);
+$pxNow = time();
+$pxLiveA = 'E00000000' . gmdate('YmdHi') . 'LIVEA' . strtoupper(bin2hex(random_bytes(3)));
+$pxLiveB = 'E00000000' . gmdate('YmdHi') . 'LIVEB' . strtoupper(bin2hex(random_bytes(3)));
+// Both receipts on the same Brasília date, whatever the time of day.
+$pxAtB = $pxNow - 300;
+if (\OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB - 1) !== \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB)) {
+    $pxAtB++;
+}
+$pxStub->live = [new PxReceived($pxLiveA, 4321, $pxAtB - 1, null, 'Live payer A'),
+    new PxReceived($pxLiveB, 4321, $pxAtB, 'LF' . bin2hex(random_bytes(4)), 'Live payer B')];
+$pxLiveDate = \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB);
+$pxView = $pxLive->pollNow($bcId, $pxConn);
+$pxPendingIds = array_column($pxView['pending'], 'endToEndId');
+$t->record('polling records every received Pix as provisional', in_array($pxLiveA, $pxPendingIds, true)
+    && in_array($pxLiveB, $pxPendingIds, true) && in_array($pxE2e, $pxPendingIds, true)
+    && $pxView['pendingTotalCents'] === 1000 + 2 * 4321 && $pxView['lastSuccessAt'] !== null
+    && $pxView['pending'][0]['endToEndId'] === $pxLiveB && $pxView['pending'][0]['payerName'] === 'Live payer B', 'poll', $pxView);
+$pxView = $pxLive->pollNow($bcId, $pxConn);
+$t->record('polling again records nothing twice', count($pxView['pending']) === 3, 'repoll', $pxView);
+$bcExpect('a provider without Pix support cannot be polled', static fn() => $pxLive->pollNow($bcId, $pxPlain), 'pix_unsupported');
+$bcActAs($b);
+$t->record('a viewer may see provisional Pix (bank.read)', count($pxLive->live($bcId, $pxConn)['pending']) === 3, 'viewer live');
+$bcActAs($a);
+
+$pxLine = static function (string $date, int $amount, string $description) use ($fxDb, $bcId, $bcBank): int {
+    $fxDb->executeStatement('INSERT INTO *PREFIX*lfb_transactions (space_id, bank_account_id, external_id, booking_date, amount_minor, '
+        . 'description, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [$bcId, $bcBank, 'lfm:pxlive' . bin2hex(random_bytes(12)), $date, $amount, $description, 'pending', 'librefinance:bank-provider', time()]);
+    return (int)$fxDb->lastInsertId('*PREFIX*lfb_transactions');
+};
+$pxLines = [$pxLine($pxLiveDate, 4321, 'TED RECEBIDA'), $pxLine($pxLiveDate, 4321, 'PIX RECEBIDO - OUTRA IF')];
+$pxLive->link($bcId, $bcBank);
+$pxView = $pxLive->live($bcId, $pxConn);
+$t->record('two Pix of the same amount and one Pix line stay provisional (ambiguous)',
+    count(array_intersect([$pxLiveA, $pxLiveB], array_column($pxView['pending'], 'endToEndId'))) === 2, 'ambiguous', $pxView);
+$pxLines[] = $pxLine($pxLiveDate, 4321, 'PIX RECEBIDO - OUTRA IF');
+$t->record('as many Pix lines as Pix on the date are paired in order', $pxLive->link($bcId, $bcBank) >= 2, 'paired');
+$pxView = $pxLive->live($bcId, $pxConn);
+$pxLinked = array_column($pxView['linked'], 'transactionId', 'endToEndId');
+$t->record('the earlier Pix takes the earlier line and the other line is left alone',
+    ($pxLinked[$pxLiveA] ?? null) === $pxLines[1] && ($pxLinked[$pxLiveB] ?? null) === $pxLines[2]
+    && array_intersect([$pxLiveA, $pxLiveB], array_column($pxView['pending'], 'endToEndId')) === [], 'linked', $pxView);
+$pxRows = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class)->list($bcId, $bcBank, 'all', $pxLines[0] - 1)['transactions'];
+$pxByLine = array_column($pxRows, null, 'id');
+$t->record('the statement list shows who paid next to a linked line', ($pxByLine[$pxLines[1]]['pix']['payerName'] ?? null) === 'Live payer A'
+    && ($pxByLine[$pxLines[2]]['pix']['endToEndId'] ?? null) === $pxLiveB && array_key_exists('pix', $pxByLine[$pxLines[0]] ?? []) && $pxByLine[$pxLines[0]]['pix'] === null, 'list', $pxRows);
+$t->record('linking again changes nothing', $pxLive->link($bcId, $bcBank) === 0, 'relink');
+$pxAll = $pxLive->pollAll();
+$t->record('the scheduled pass runs without failures', $pxAll['failed'] === 0, 'pollAll', $pxAll);
+$t->checkModule('provisional Pix over HTTP', $b, $app, 'GET', $bcBase . '/connections/' . $pxConn . '/pix-live', null, 200);
+$t->checkModule('provisional Pix of an unknown connection are 404 over HTTP', $a, $app, 'GET', $bcBase . '/connections/999999999/pix-live', null, 404);
+$fxDb->executeStatement('DELETE FROM *PREFIX*lfb_pix_received WHERE connection_id = ?', [$pxConn]);
+foreach ($pxLines as $pxLineId) {
+    $fxDb->executeStatement('DELETE FROM *PREFIX*lfb_transactions WHERE id = ?', [$pxLineId]);
+}
+$pxStub->live = [];
+
+// Current bank balance (read-only, never posted).
+$pxBalances = new \OCA\LibreFinance\Domain\Banking\BankBalanceService($pxConnections, $bcRegistry->withEnabledApps([$bcStubApp]), $fxDb);
+$pxBalance = $pxBalances->current($bcId, $pxConn);
+$t->record('the bank balance is read live with its blocked amount, limit and Brasília date', $pxBalance['balanceMinor'] === 123456
+    && $pxBalance['blockedMinor'] === 700 && $pxBalance['limitMinor'] === 50000 && $pxBalance['bankAccountId'] === $bcBank
+    && $pxBalance['date'] === \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxBalance['asOf'])
+    && $pxBalance['pixNotInStatementMinor'] === 0, 'balance', $pxBalance);
+$bcExpect('a provider without balance support is refused', static fn() => $pxBalances->current($bcId, $pxPlain), 'balance_unsupported');
+$bcActAs($b);
+$t->record('a viewer may read the bank balance (bank.read)', $pxBalances->current($bcId, $pxConn)['balanceMinor'] === 123456, 'viewer balance');
+$bcActAs($a);
+$t->checkModule('the bank balance of an unknown connection is 404 over HTTP', $b, $app, 'GET', $bcBase . '/connections/999999999/bank-balance', null, 404);

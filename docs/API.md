@@ -322,6 +322,46 @@ Resposta 201: objeto de contato com id, nome, tipo, email, tax_id e ativo.
 Omitir active mantém o estado atual; false arquiva e true restaura explicitamente.
 Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma verificação fiscal de CPF/CNPJ. IDs de outro espaço retornam 404.
 
+### Dados de pagamento do favorecido
+
+Cada contato pode ter destinos de pagamento: chaves Pix e contas bancárias para onde o espaço paga esse
+contato (por exemplo a produção de cada cooperado ou um fornecedor). Cadastrar um destino não move dinheiro;
+é a base dos pagamentos e lotes feitos pelo LibreFinance. Na interface: Clientes e fornecedores > editar ou
+ver um contato > "Dados de pagamento".
+
+| Rota | Capacidade | Efeito |
+|---|---|---|
+| `GET /spaces/{spaceId}/contacts/{contactId}/payment-destinations` | `contacts.read` | Destinos ativos, o preferencial primeiro (`includeArchived=1` lista também os arquivados). Responde `full` (vê os dados completos) e `canManage` |
+| `POST .../payment-destinations` | `payees.manage` | Cria. `method`: `pix_key` (com `keyType` `cpf`, `cnpj`, `email`, `phone` ou `evp` e `pixKey`), `pix_account` (Pix por dados bancários), `ted` ou `internal` (transferência no mesmo banco), estes com `ispb`, `bankCode` (obrigatório em `ted`), `branch`, `account`, `accountDigit`, `accountType` (`checking`, `savings`, `payment`, `salary`), `holderName` e `holderTaxId`. `preferred=true` o torna preferencial; o primeiro destino ativo do contato sempre é |
+| `PUT .../payment-destinations/{destinationId}` | `payees.manage` | Troca a chave ou a conta de um destino ativo; uma mudança real apaga a verificação |
+| `DELETE .../payment-destinations/{destinationId}` | `payees.manage` | Arquiva (nunca apaga: pagamentos passados continuam apontando para ele); deixa de ser preferencial |
+| `POST .../payment-destinations/{destinationId}/preferred` | `payees.manage` | Torna preferencial; qualquer outro do contato deixa de ser |
+| `POST .../payment-destinations/{destinationId}/verify` | `payees.manage` e `bank.read` | Consulta a chave Pix no DICT pelo banco de uma conexão (`connectionId` opcional; sem ele, a primeira conexão ativa capaz) e grava o nome do titular e se o CPF/CNPJ mascarado do titular confere com o do contato |
+
+Validação: CPF e CNPJ (inclusive o alfanumérico) pelo dígito verificador, e-mail em minúsculas até 77
+caracteres, celular `+55` com DDD, chave aleatória (EVP) em minúsculas, agência até 4 dígitos e conta até 20
+dígitos sem dígito, ISPB de 8 e código COMPE de 3 dígitos. Pontuação digitada (CPF com pontos, celular sem
+`+55`) é aceita e removida. Erros: 422 `invalid_pix_key` ou `invalid_payment_destination`; 409
+`payee_destination_duplicate` (o contato já tem esse destino ativo) ou `payee_destination_archived`; 404
+`contact_not_found` ou `payee_destination_not_found`.
+
+Verificação opcional: só funciona com um provedor bancário que implemente `OutboundPaymentProviderInterface`
+com a capacidade `pix_key_lookup`. Sem ele, e para destinos que não são chave Pix, a resposta é 422
+`payment_capability_unsupported` sem chamar banco algum (o Sicoob, primeiro banco integrado, não oferece a
+consulta). Outros erros: 422 `pix_key_not_found`, 429 `payment_rate_limited`, 503 `payment_provider_unavailable`.
+
+Permissões e LGPD: `contacts.read` (todos os papéis) vê os destinos **mascarados**: `pixKey`, `account`,
+`accountDigit` e `holderTaxId` vêm nulos e só aparecem `masked` (por exemplo `***.982.247-**` ou
+`756 ag 0001 cc ****5678-9`) e `holderTaxIdMasked`. `payees.read` (auditor, operador, gerente e dono) vê os
+dados completos; `payees.manage` (gerente e dono) cria, altera, arquiva, define o preferencial e verifica.
+Cada criação, alteração, preferência, verificação e arquivamento grava `lf_audit` (entidade
+`payee_destination`, ações `payee_destination.created`, `.updated`, `.preferred`, `.verified` e `.archived`,
+com o usuário e o horário).
+
+Sugestões a partir do histórico: o núcleo não guarda a chave Pix nem os dados bancários da contraparte de
+lançamentos de extrato (`lfb_transactions` tem só data, valor e uma descrição livre de até 255 caracteres) nem
+de pagamentos importados, então ainda não há sugestão automática. Os destinos são cadastrados à mão.
+
 ## Catálogo de produtos e serviços
 
 `GET /spaces/1/items?afterId=0` lista de forma paginada.
@@ -375,8 +415,16 @@ a importação manual CSV/OFX é inalterada.
 | `POST .../connections/{connectionId}/auto-sync` | `bank.manage` | Opt-in (padrão desligado) da sincronização agendada `BankSynchronizationJob` (#372, 900 s, até 10 conexões, com até 3 janelas por conexão (30 janelas por execução), cursor durável); corpo `enabled` e `expectedVersion` (obrigatórios); o status não muda; a conexão traz `autoSync` |
 | `GET .../connections/{connectionId}/pix?from&to` | `bank.read` | Pix recebidos lidos ao vivo do banco (provedor com `PixProviderInterface`), datas de Brasília `from`..`to` inclusivas, até 7 dias, nunca no futuro; cada item traz `endToEndId`, `amountCents`, `receivedAt`, `txid`, `payerName`, `refundableCents` (já descontadas devoluções pendentes registradas aqui) e `refunds`. Nada é gravado. Falhas: 422 `pix_unsupported`, `pix_window_invalid`, `pix_access_rejected`, `pix_binding_mismatch`; 404 `pix_not_found`; 429 `pix_rate_limited`; 503 `pix_provider_unavailable` |
 | `POST .../connections/{connectionId}/pix/{endToEndId}/refunds` | `bank.manage` | Devolução (total ou parcial) de um Pix recebido. MOVE DINHEIRO. Corpo `amountCents`, `description` (1-140, enviada ao banco) e `requestKey` (8-64, idempotência: a mesma chave devolve o mesmo registro, dados diferentes dão 409 `idempotency_conflict`). O núcleo relê o Pix no banco, recusa valor acima do saldo devolvível (422 `pix_refund_amount_exceeded`), grava o pedido em `lfb_pix_refunds` antes de chamar o provedor com um id de devolução próprio (idempotente no banco) e responde 201 com o registro: `refunded`, `processing` (inclusive resultado desconhecido, `failureCode` `pix_refund_unconfirmed`) ou `failed` (`pix_refund_rejected`, `pix_refund_not_sent` e afins: nada saiu da conta) |
+| `GET .../connections/{connectionId}/bank-balance` | `bank.read` | Saldo atual da conta lido ao vivo do banco (provedor com `BalanceProviderInterface`), somente leitura, nunca lançado: `balanceMinor`, `blockedMinor` e `limitMinor` (quando o banco informa), `asOf`, `date` (Brasília) e `pixNotInStatementMinor` (Pix recebidos ainda fora do extrato, já incluídos no saldo do banco). Para comparar com o razão, use a revisão de saldo do extrato com esse saldo e data. Falhas: 409 `sync_connection_inactive`; 422 `balance_unsupported`, `balance_access_rejected`, `balance_binding_mismatch`; 429 `balance_rate_limited`; 503 `balance_provider_unavailable` |
+| `GET .../connections/{connectionId}/pix-live` | `bank.read` | Pix recebidos gravados ao vivo (provisórios, ainda fora do extrato) com `pendingTotalCents`, os ligados a uma linha de extrato nos últimos 2 dias e o resultado da última leitura (`lastSuccessAt`, `lastFailureCode`, `lastFailureAt`). Só lê o banco de dados. Cada item: `endToEndId`, `txid`, `amountCents`, `receivedAt`, `bookingDate`, `payerName`, `transactionId` (linha ligada ou `null`) e `overdue` (provisório há mais de 3 dias) |
+| `POST .../connections/{connectionId}/pix-live/poll` | `bank.read` | Lê agora a API Pix do banco (somente leitura), grava Pix novos e tenta ligá-los ao extrato; responde como o GET. Falhas: 409 `sync_connection_inactive`; 422 `pix_unsupported`, `pix_access_rejected`, `pix_binding_mismatch`; 429 `pix_rate_limited`; 503 `pix_provider_unavailable` |
 | `GET .../connections/{connectionId}/pix-refunds` | `bank.read` | Até 200 devoluções pedidas por esta conexão, mais recentes primeiro |
 | `POST .../connections/{connectionId}/pix-refunds/{refundId}/refresh` | `bank.manage` | Consulta de novo no banco uma devolução `processing` e grava o novo estado; outras são devolvidas como estão |
+| `POST .../invoices/{invoiceId}/charges` | `invoice.manage` + `bank.read` | Cobrança bancária (Pix ou boleto) do valor em aberto de uma fatura de venda emitida, por uma conexão cujo provedor implementa `ChargeProviderInterface`. Corpo `connectionId`, `method` (`pix`\|`boleto`), `counterAccountId` (conta de receita da baixa), `requestKey` (8-64, idempotência), `dueOn` opcional (obrigatório para boleto; Pix com vencimento é `cobv`, sem vencimento é `cob` imediata válida por `expiresInSeconds`, padrão 7 dias). Nenhum dinheiro sai da conta. A linha é gravada em `lfb_charges` antes do provedor, com `chargeId` (txid) e `reference` (seu número) estáveis em toda nova tentativa; resposta 201 `open` (com `pixCopyPaste` ou `boletoLine`/`barcode`), `failed` (o banco recusou: `charge_rejected`, `charge_payer_invalid` e afins) ou `requested` (`failureCode` `charge_unconfirmed`: resposta perdida, conferida no banco antes de reenviar). Uma única cobrança viva por fatura (409 `charge_already_open`) |
+| `GET .../invoices/{invoiceId}/charges` | `invoice.read` | Até 100 cobranças da fatura, mais recentes primeiro |
+| `POST .../charges/{chargeId}/refresh` | `invoice.manage` + `bank.read` | Consulta a cobrança no banco. Paga: a fatura é baixada uma única vez pelo fluxo de recebimento (`cash-payments`) na conta bancária da conexão contra a conta de receita da cobrança, com chave `lfcharge:{chargeId}`; quando o fluxo recusa (por exemplo fatura com impostos, período fechado, valor pago diferente) fica `settlement` `manual` com `settlementCode` |
+| `POST .../charges/{chargeId}/cancel` | `invoice.manage` + `bank.read` | Cancela no banco uma cobrança `open` (409 `charge_not_confirmed` enquanto `requested`) |
+| PHP `ChargeService::refreshConnection(spaceId, connectionId)` / job `ChargeRefreshJob` (300 s) | contexto de execução (sem sessão) | Dica de webhook do provedor e rede de segurança agendada: relê no banco as cobranças vivas (e pagas ainda sem baixa) da conexão, nunca confia no corpo do webhook; a baixa automática é registrada em nome de quem emitiu a cobrança, com as permissões dele no momento |
 | `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal); corpo `expectedVersion` (obrigatório) |
 | PHP `ProviderStatementIngestionService::accept(spaceId, connectionId, batchKey, entries)` | contexto de execução (sem sessão de usuário) | Fronteira interna (sem rota HTTP): lote de 1–100 `BankStatementEntry` vira evidência `pending` com o ator de serviço reservado `librefinance:bank-provider`. Exige conexão ativa, workspace não arquivado (`space_not_found`, como na importação manual), política `imports.enabled` e moeda igual à da conta. Submissões concorrentes do mesmo lote resultam em uma criação e um `replayed=true`. Replay (mesma chave e payload) devolve o resultado original; conflito rejeita o lote inteiro; não cria lançamentos, conciliação nem pagamentos |
 

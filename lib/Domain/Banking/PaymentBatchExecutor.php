@@ -83,7 +83,9 @@ class PaymentBatchExecutor {
                         $q->expr()->lte('scheduled_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT)),
                         $q->expr()->eq('bank_scheduling', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))),
                 $q->expr()->eq('status', $q->createNamedParameter(PaymentBatchPolicy::EXECUTING))))
-            ->orderBy('scheduled_at', 'ASC')->addOrderBy('id', 'ASC')
+            // Least recently run first, so batches that stay open (waiting for the bank signature, an
+            // unknown outcome, a stopped connection) never starve newer ones.
+            ->orderBy('last_run_at', 'ASC')->addOrderBy('scheduled_at', 'ASC')->addOrderBy('id', 'ASC')
             ->setMaxResults(self::DUE_BATCHES);
         $summary = ['batches' => 0, 'sent' => 0, 'codes' => []];
         $deadline = $now + self::RUN_SECONDS;
@@ -153,6 +155,7 @@ class PaymentBatchExecutor {
             $q->update('lf_payment_batches')
                 ->set('lock_token', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
                 ->set('locked_until', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->set('last_run_at', $q->createNamedParameter($this->time->getTime(), IQueryBuilder::PARAM_INT))
                 ->where($q->expr()->eq('id', $q->createNamedParameter($batchId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('lock_token', $q->createNamedParameter($token)));
             $q->executeStatement();

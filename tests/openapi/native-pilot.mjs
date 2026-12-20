@@ -28,7 +28,9 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
   .librefinance.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
   .map(route => route.request + ' ' + route.path))
 
-const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Invoice charges by Pix or boleto are checked in their own group below.
+const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
+const invoicingPath = path => !chargePath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
@@ -172,7 +174,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 69) // includes imported member capital positions (cota parte), statement closings of a bank account, opening balances of imported source accounts (cash basis), native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 70) // includes the current bank balance of a connection, imported member capital positions (cota parte), statement closings of a bank account, opening balances of imported source accounts (cash basis), native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -199,6 +201,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     // Bank connection lifecycle (#332): secret references only, optimistic versions.
     'librefinance.banking.connections': ['200', ['401', '403', '404', '422'], ['connections', 'nextAfterId'],
       [['spaceId', true], ['afterId', false]], null],
+    'librefinance.banking.bankbalance': ['200', ['401', '403', '404', '409', '422', '429', '503'],
+      ['bankAccountId', 'currency', 'balanceMinor', 'blockedMinor', 'limitMinor', 'asOf', 'date', 'pixNotInStatementMinor'],
+      [['spaceId', true], ['connectionId', true]], null],
     'librefinance.banking.connection': ['200', ['401', '403', '404', '422'], ['connection', 'events', 'nextEventAfterId'],
       [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
     'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],
@@ -2100,6 +2105,35 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // (closed shapes, conditional token/subject rules, framework redirects and
   // exact numeric literals) are covered by installed HTTP/negative tests.
   console.log('Strict native OpenAPI group: 93 workspace, environment, catalogue, SaaS, governance, logo, evidence and search operations verified')
+}
+
+// Invoice charges by Pix or boleto: four operations, idempotent create, closed error statuses.
+{
+  const native = native30.standard
+  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => route.route.startsWith('librefinance.charge.'))
+  assert.equal(routes.length, 4)
+  const methods = ['get', 'post', 'put', 'patch', 'delete']
+  const operations = new Map(Object.entries(native.paths)
+    .filter(([path]) => chargePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+      methods.filter(method => item[method]).map(method =>
+        [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.deepEqual([...operations.keys()].sort(), routes.map(route => route.request + ' ' + route.path).sort())
+  for (const [key, operation] of operations) {
+    const statuses = Object.keys(operation.responses).sort()
+    const success = key.endsWith('/charges') && key.startsWith('POST') ? '201' : '200'
+    assert(statuses.includes(success), key + ': ' + success)
+    for (const status of ['401', '403', '404']) {
+      assert(statuses.includes(status), key + ': ' + status)
+    }
+  }
+  const create = operations.get('POST /apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/charges')
+  const body = create.requestBody.content['application/json'].schema
+  for (const name of ['connectionId', 'method', 'counterAccountId', 'requestKey']) {
+    assert(body.required.includes(name), 'charge create requires ' + name)
+  }
+  assert.deepEqual(body.properties.method.enum ?? ['pix', 'boleto'], ['pix', 'boleto'])
+  console.log('Strict native OpenAPI group: 4 invoice charge operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).

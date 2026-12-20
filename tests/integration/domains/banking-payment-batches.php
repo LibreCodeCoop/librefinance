@@ -162,6 +162,9 @@ $t->record('the job sends each item once: Pix paid, TED sent, unknown key failed
     $pbFirst['sent'] === 2 && $pbFake->sendCalls === 3 && $pbStatus($pbAfter) === ['paid', 'sent', 'failed']
     && $pbItem($pbAfter, 2)['failureCode'] === 'pix_key_not_found' && $pbAfter['status'] === 'executing'
     && $pbFake->paidCount() === 1, 'run', [$pbFirst, $pbAfter]);
+$pbLastRun = (int)$fxDb->executeQuery('SELECT last_run_at FROM *PREFIX*lf_payment_batches WHERE id = ?', [$pbBatch['id']])->fetchOne();
+$t->record('the run records when it last held the batch (least recently run batches go first)',
+    $pbLastRun > 0 && abs($pbTime->getTime() - $pbLastRun) <= 60, 'last run', ['lastRunAt' => $pbLastRun]);
 $pbSettled = $pbItem($pbAfter, 0);
 $t->record('the paid payable is settled on the bank account with a receipt', $pbSettled['settledJournalId'] !== null
     && $pbSettled['settlementError'] === null && $pbSettled['receiptNumber'] !== null
