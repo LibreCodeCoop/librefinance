@@ -108,6 +108,14 @@ Se o documento tiver tributos ou retencoes, as salvaguardas do servico
 contabil permanecem: nao e permitido presumir uma classificacao incorreta
 somente para simplificar a interface.
 
+Para desfazer um pagamento registrado por engano ou devolvido ao pagador, abra o
+documento, procure o pagamento em **Recebimentos registrados** (ou **Pagamentos
+registrados**) e clique em **Estornar**, informando o motivo. Um lancamento
+inverso e feito na data de hoje e o documento volta a ficar em aberto nesse
+valor; o estorno fica listado no documento. O estorno nao devolve dinheiro no
+banco: para devolver um Pix use **Pix recebidos** em Bancos. Se o pagamento
+estiver em um periodo fechado, reabra o periodo antes de estornar.
+
 ## Contas, bancos, extratos e transferencias
 
 O cadastro **Gerenciar > Cadastros > Contas e bancos** identifica onde o
