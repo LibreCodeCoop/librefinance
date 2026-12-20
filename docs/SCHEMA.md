@@ -13,6 +13,25 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 campos nulos (nulos não colidem no índice único); nada é preenchido
 retroativamente. O hash cobre documento, conta bancária, lançamento e valor.
 
+## Estorno de pagamento de fatura (`lfi_allocation_reversals`)
+
+`Version007100Date20261220230000` é aditiva: cria `lfi_allocation_reversals`
+(space_id, invoice_id, allocation_id, bank_account_id, journal_id,
+reversal_journal_id, amount_minor, allocated_at, reason ≤255, operation_key ≤64,
+request_hash, created_by, created_at), com únicos `(space_id, allocation_id)` e
+`(space_id, operation_key)` e índice `(space_id, invoice_id)`. O estorno
+(`POST /api/spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/reverse`)
+libera o vínculo `invoice:{id}` do lançamento, lança o inverso pelo estorno nativo
+(datado de hoje), remove a linha de `lfi_allocations` e a baixa
+`invoice:{id}:journal:{journal}` de `lfob_settlements`, devolve `paid_minor` e o
+status do documento e da obrigação e grava esta linha de histórico, tudo numa
+transação. Leitores de alocações e baixas não mudam: o documento simplesmente volta
+a ficar em aberto. Um vínculo de extrato (`librefinance_banking`) continua no
+lançamento original, porque o dinheiro de fato entrou; o lançamento inverso é o
+par do estorno ou da devolução. Uma cobrança (`lfb_charges`) baixada por esse
+lançamento passa a `settlement = reversed`. Um lançamento estornado nunca pode ser
+alocado de novo (`journal_reversed`).
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

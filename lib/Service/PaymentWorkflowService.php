@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Service;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Banking\ChargeService;
 use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
@@ -48,6 +49,145 @@ final class PaymentWorkflowService {
         string $paidOn, string $operationKey): array {
         return $this->pay('obligation', $spaceId, $obligationId, $bankAccountId,
             $counterAccountId, $amountMinor, $paidOn, $operationKey);
+    }
+
+    /**
+     * Reverse one recorded invoice payment (estorno) in one transaction: the invoice claim on its journal
+     * is released, the inverse journal is posted today through the native reversal, the allocation and its
+     * obligation settlement are removed (the document is open again for that amount) and a history row
+     * keeps what was undone. A bank charge settled by that payment is marked reversed, so it never
+     * settles again. A bank statement match of the original journal stays: the money did move, and the
+     * reversal journal is the entry for the refund or correction. A payment dated in a closed period is
+     * refused (fiscal_period_closed); reopen the period first. Idempotent per allocation and per key.
+     *
+     * @return array{replayed:bool,invoiceId:int,allocationId:int,journalId:int,reversalJournalId:int,amountMinor:int,status:string,paidMinor:int}
+     */
+    public function reverseInvoicePayment(int $spaceId, int $invoiceId, int $allocationId,
+        string $reason, string $operationKey): array {
+        $reason = trim($reason);
+        if ($invoiceId < 1 || $allocationId < 1) {
+            throw new DomainException('allocation_not_found');
+        }
+        if ($reason === '' || mb_strlen($reason) > 255 || preg_match('/[\x00-\x1F\x7F]/', $reason) === 1) {
+            throw new DomainException('invalid_reason');
+        }
+        if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/D', $operationKey)) {
+            throw new DomainException('invalid_idempotency_key');
+        }
+        $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.manage');
+        $hash = hash('sha256', json_encode([$invoiceId, $allocationId], JSON_THROW_ON_ERROR));
+        for ($busyRetries = 0; ; ) {
+            try {
+                return $this->reverseInvoicePaymentOnce($spaceId, $invoiceId, $allocationId, $reason,
+                    $operationKey, $hash);
+            } catch (DomainException $e) {
+                if (!FiscalPeriodService::isRetryableBusy($e) || $busyRetries >= 19) {
+                    throw $e;
+                }
+                ++$busyRetries;
+                usleep(30000);
+            }
+        }
+    }
+
+    /** @return array{replayed:bool,invoiceId:int,allocationId:int,journalId:int,reversalJournalId:int,amountMinor:int,status:string,paidMinor:int} */
+    private function reverseInvoicePaymentOnce(int $spaceId, int $invoiceId, int $allocationId,
+        string $reason, string $key, string $hash): array {
+        $prior = $this->recordedReversal($spaceId, 'operation_key', $key);
+        if ($prior !== null) {
+            return $this->reversalReplay($spaceId, $prior, $hash);
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $q->select('journal_id')->from('lfi_allocations')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($allocationId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
+            $journalId = $q->executeQuery()->fetchOne();
+            if ($journalId === false) {
+                // Already reversed under another key: the same allocation is never reversed twice.
+                $done = $this->recordedReversal($spaceId, 'allocation_id', $allocationId);
+                if ($done !== null && (int)$done['invoice_id'] === $invoiceId) {
+                    $this->db->commit();
+                    return $this->reversalReplay($spaceId, $done, (string)$done['request_hash']);
+                }
+                throw new DomainException('allocation_not_found');
+            }
+            $journalId = (int)$journalId;
+            // Lock order: the payment's period and journal (claim release), then the period of today,
+            // the accounts and the journal again (native reversal), then the document rows.
+            try {
+                $this->finance->releaseJournalClaim($spaceId, 'librefinance_invoicing', $journalId,
+                    'invoice:' . $invoiceId);
+            } catch (DomainException $e) {
+                if (in_array($e->getMessage(), ['journal_claim_not_found', 'journal_claim_owner_mismatch'], true)) {
+                    throw new DomainException('invoice_concurrent_change', previous: $e);
+                }
+                throw $e;
+            }
+            $reversal = (int)$this->ledger->reverse($spaceId, $journalId, ['librefinance_banking'])['id'];
+            $result = $this->invoices->reverseAllocation($spaceId, $invoiceId, $allocationId, $journalId,
+                $reversal, $reason, $key, $hash);
+            $c = $this->db->getQueryBuilder();
+            $c->update('lfb_charges')
+                ->set('settlement', $c->createNamedParameter(ChargeService::SETTLEMENT_REVERSED))
+                ->set('updated_at', $c->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($c->expr()->eq('invoice_id', $c->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($c->expr()->eq('journal_id', $c->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($c->expr()->eq('settlement', $c->createNamedParameter(ChargeService::SETTLEMENT_SETTLED)))
+                ->executeStatement();
+            $this->db->commit();
+            return ['replayed' => false, 'invoiceId' => $invoiceId, 'allocationId' => $allocationId,
+                'journalId' => $journalId, 'reversalJournalId' => $reversal,
+                'amountMinor' => $result['amountMinor'], 'status' => $result['status'],
+                'paidMinor' => $result['paidMinor']];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            // A concurrent identical request may have committed first: its key or its allocation decides.
+            $unique = $e instanceof \OCP\DB\Exception
+                && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION;
+            if ($unique || ($e instanceof DomainException && in_array($e->getMessage(),
+                ['invoice_concurrent_change', 'allocation_not_found', 'journal_not_found', 'invoice_not_paid'], true))) {
+                $done = $this->recordedReversal($spaceId, 'operation_key', $key)
+                    ?? $this->recordedReversal($spaceId, 'allocation_id', $allocationId);
+                if ($done !== null && (int)$done['invoice_id'] === $invoiceId
+                    && (int)$done['allocation_id'] === $allocationId) {
+                    return $this->reversalReplay($spaceId, $done, $hash);
+                }
+            }
+            if ($unique) {
+                throw new DomainException('idempotency_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /** @return array<string,mixed>|null */
+    private function recordedReversal(int $spaceId, string $column, string|int $value): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('invoice_id', 'allocation_id', 'journal_id', 'reversal_journal_id', 'amount_minor', 'request_hash')
+            ->from('lfi_allocation_reversals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq($column, $q->createNamedParameter($value,
+                is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR)));
+        return $q->executeQuery()->fetchAssociative() ?: null;
+    }
+
+    /**
+     * @param array<string,mixed> $prior
+     * @return array{replayed:bool,invoiceId:int,allocationId:int,journalId:int,reversalJournalId:int,amountMinor:int,status:string,paidMinor:int}
+     */
+    private function reversalReplay(int $spaceId, array $prior, string $hash): array {
+        if (!hash_equals((string)$prior['request_hash'], $hash)) {
+            throw new DomainException('idempotency_conflict');
+        }
+        $invoice = $this->invoices->show($spaceId, (int)$prior['invoice_id'])['invoice'];
+        return ['replayed' => true, 'invoiceId' => (int)$prior['invoice_id'],
+            'allocationId' => (int)$prior['allocation_id'], 'journalId' => (int)$prior['journal_id'],
+            'reversalJournalId' => (int)$prior['reversal_journal_id'], 'amountMinor' => (int)$prior['amount_minor'],
+            'status' => (string)$invoice['status'], 'paidMinor' => (int)$invoice['paid_minor']];
     }
 
     /**

@@ -51,6 +51,8 @@ class ChargeService {
     public const SETTLEMENT_NONE = 'none';
     public const SETTLEMENT_SETTLED = 'settled';
     public const SETTLEMENT_MANUAL = 'manual';
+    /** The settled invoice payment was reversed afterwards (PaymentWorkflowService::reverseInvoicePayment). */
+    public const SETTLEMENT_REVERSED = 'reversed';
     /** Default validity of a Pix charge without due date: 7 days. */
     public const DEFAULT_EXPIRES_IN = 604800;
     public const MAX_SCAN = 50;
