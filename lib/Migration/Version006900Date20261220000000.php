@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * never deleted, so a past payment can always name the destination it used. At most one active destination
  * per contact is preferred; the service enforces it inside a transaction (no partial unique index is portable).
  */
-final class Version006600Date20261219210000 extends SimpleMigrationStep {
+final class Version006900Date20261220000000 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_payee_destinations')) {
