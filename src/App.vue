@@ -53,6 +53,7 @@ import NfseView from './views/NfseView.vue'
 import CoopProductionView from './views/CoopProductionView.vue'
 import ImportView from './views/ImportView.vue'
 import PortalView from './views/PortalView.vue'
+import PaymentsView from './views/PaymentsView.vue'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 
@@ -94,6 +95,7 @@ const screens = {
   finance: MovementsView,
   bankAccounts: AccountsView,
   documents: DocumentsView,
+  payments: PaymentsView,
   spaces: SpacesView,
   receivables: CashflowView,
   payables: CashflowView,
@@ -334,6 +336,9 @@ function navigate(view, options = {}) {
   window.history.pushState(null, '', url.pathname + url.search)
 }
 provide('lfNavigate', navigate)
+// "Pay in batch" from the movements list opens the payments screen ready to pick payables.
+const paymentBatchStart = ref(false)
+provide('lfPaymentBatchStart', paymentBatchStart)
 function selectSpace(id) {
   if (!spaces.value.some(s => Number(s.id) === Number(id))) return
   activeId.value = Number(id)

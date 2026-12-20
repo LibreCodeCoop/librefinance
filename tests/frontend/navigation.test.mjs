@@ -21,17 +21,18 @@ const getSections=(modules=enabled,manager=true,loaded=true)=>
   availableSections({modules,manager,modulesLoaded:loaded})
 const nav=()=>menuEntries(getSections())
 
-test('two visible finance destinations: movements and optional invoices, no redundant dashboards',()=>{
+test('visible finance destinations: movements, optional invoices and optional payments, no redundant dashboards',()=>{
   const tree=getSections()
   const items=tree[0].items
   assert.deepEqual(items.map(item=>item.id),['dashboard','financeMenu','reports','management'])
   const finance=items.find(item=>item.id==='financeMenu')
   assert.deepEqual(finance.children.filter(child=>!child.hidden).map(child=>child.id),
-    ['finance','documents'])
+    ['finance','documents','payments'])
   assert.equal(finance.children.find(item=>item.id==='banking')?.hidden,true)
   assert.equal(defaultGroupOpen('financeMenu'),true)
   assert.equal(PAGE_NAMES.finance,'Movimentações')
   assert.equal(PAGE_NAMES.documents,'Faturas')
+  assert.equal(PAGE_NAMES.payments,'Pagamentos')
   assert.equal(nav().filter(item=>item.id==='dashboard').length,1)
   assert.equal(nav().filter(item=>item.id==='finance').length,1)
   assert.equal(nav().filter(item=>item.id==='documents').length,1)
@@ -71,6 +72,8 @@ test('financial movement list remains usable if optional modules are disabled',(
   assert.equal(canOpenView(onlyInvoices,'banking'),false)
   const noBank=getSections(enabled.filter(m=>m.id!=='librefinance_banking'))
   assert.equal(canOpenView(noBank,'banking'),false)
+  assert.equal(canOpenView(noBank,'payments'),false)
+  assert.equal(canOpenView(getSections(),'payments'),true)
   assert.equal(canOpenView(noBank,'bankAccounts'),true)
   const unloaded=getSections(enabled,false,false)
   assert.equal(canOpenView(unloaded,'finance'),true)
