@@ -121,8 +121,11 @@ com o hash, volta a rascunho (`payment_batch_changed`). Nada é enviado.
   a hoje, os itens são entregues ao banco já com a data; o banco guarda e paga
   no dia. O banco agenda por **data**, a hora do dia não é respeitada. No mesmo
   dia, ou sem a capacidade, vale o agendamento pelo LibreFinance.
-- Uma execução envia por no máximo 4 minutos; a seguinte continua. Lotes
-  grandes (centenas de itens) levam algumas execuções.
+- Uma execução trabalha por no máximo 4 minutos, tanto nos envios quanto nas
+  consultas de situação ao banco; a seguinte continua, começando pelos itens
+  consultados há mais tempo. Lotes grandes (centenas de itens) levam algumas
+  execuções, e uma execução nunca ultrapassa o arrendamento de 15 minutos. O
+  botão **Verificar situação com o banco** consulta por no máximo 1 minuto.
 
 ## Segurança do envio
 

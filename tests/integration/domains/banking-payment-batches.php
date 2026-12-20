@@ -43,7 +43,17 @@ $pbStub = new class('lfsynthpay', $bcStubApp, $pbFake) implements
     public function outboundCapabilities(PbContext $context): array { return $this->bank->outboundCapabilities($context); }
     public function lookupPixKey(PbContext $context, string $keyType, string $key): PbOwner { return $this->bank->lookupPixKey($context, $keyType, $key); }
     public function sendPayment(PbContext $context, PbPayment $payment): PbResult { return $this->bank->sendPayment($context, $payment); }
-    public function paymentStatus(PbContext $context, string $requestKey, ?string $bankReference): PbResult { return $this->bank->paymentStatus($context, $requestKey, $bankReference); }
+    /** When set (slow bank test), each status read is recorded and takes 25 s of this clock. */
+    public ?object $slowClock = null;
+    /** @var list<string> */
+    public array $asked = [];
+    public function paymentStatus(PbContext $context, string $requestKey, ?string $bankReference): PbResult {
+        if ($this->slowClock !== null) {
+            $this->asked[] = $requestKey;
+            $this->slowClock->offset += 25;
+        }
+        return $this->bank->paymentStatus($context, $requestKey, $bankReference);
+    }
     public function receipt(PbContext $context, string $bankReference): ?\OCA\LibreFinance\Domain\Banking\Providers\PaymentReceipt { return $this->bank->receipt($context, $bankReference); }
 };
 \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
@@ -275,6 +285,38 @@ $t->record('a paused connection keeps an approved batch waiting', $pbPAfter['sta
 $pbConnections->resume($pbId, $pbConn, (int)$pbPaused['version']);
 $pbRun->runDue();
 $t->record('once resumed the batch is paid', $pbStatus($pbSvc->show($pbId, $pbP['id'])) === ['paid'], 'resumed');
+
+// A slow bank: following a large batch honours the run deadline (the lease is never outlived) and the next
+// run asks first about the items the previous one did not reach. Each status read takes 25 s of a clock
+// that only this executor sees; a refresh may run 60 s.
+$pbS = $pbAuto(array_map(static fn(int $n): array => ['destination' => $pbTed, 'amountCents' => 120 + $n], range(1, 5)));
+$pbRun->runDue();
+$pbS = $pbSvc->show($pbId, $pbS['id']);
+$pbSlowClock = new class extends \OC\AppFramework\Utility\TimeFactory {
+    public int $offset = 0;
+    public function getTime(): int { return parent::getTime() + $this->offset; }
+    public function now(): \DateTimeImmutable { return parent::now()->modify('+' . $this->offset . ' seconds'); }
+};
+$pbSlowRun = new PbExecutor($pbSvc, $pbConnections, $pbRegistry,
+    \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class),
+    \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $fxDb, $pbSession,
+    \OC::$server->get(\OCP\IUserManager::class), $pbSlowClock, \OC::$server->get(\OCP\Security\ISecureRandom::class));
+$pbStub->slowClock = $pbSlowClock;
+$pbKeys = array_column($pbS['items'], 'requestKey');
+$pbSlowRun->refresh($pbId, $pbS['id']);
+$t->record('a slow bank stops the status reads at the run deadline', $pbStub->asked === array_slice($pbKeys, 0, 3)
+    && $pbStatus($pbSvc->show($pbId, $pbS['id'])) === ['sent', 'sent', 'sent', 'sent', 'sent'], 'deadline', $pbStub->asked);
+$pbLease = $fxDb->executeQuery('SELECT lock_token, locked_until FROM *PREFIX*lf_payment_batches WHERE id = ?', [$pbS['id']])->fetchAssociative();
+$t->record('the lease is released when the deadline stops the run', $pbLease['lock_token'] === null && $pbLease['locked_until'] === null, 'released', $pbLease);
+$pbStub->asked = [];
+$pbSlowRun->refresh($pbId, $pbS['id']);
+$t->record('the next run asks first about the items not reached', $pbStub->asked === [$pbKeys[3], $pbKeys[4], $pbKeys[0]], 'rotation', $pbStub->asked);
+$pbStub->slowClock = null;
+foreach ($pbKeys as $pbK) {
+    $pbFake->settle($pbK);
+}
+$pbRun->runDue();
+$t->record('a normal run then closes the slow batch', $pbSvc->show($pbId, $pbS['id'])['status'] === 'completed', 'closed');
 
 // --- approval rules ---
 $bcExpect('an exempt user must be a workspace member', static fn() => $pbSvc->setRule($pbId, 0, 1, null, false, ['lfnotamember' . $pbTag]),
