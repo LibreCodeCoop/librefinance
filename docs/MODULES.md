@@ -426,6 +426,13 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   space whose stored tax id with `.`, `/` and `-` removed and upper-cased
   equals one of them (`normalizedTaxId`), inactive contacts included. Several
   contacts may share a tax id: the module decides.
+- `payeeDestinationStatus(spaceId, moduleId, ids)` (`contacts.read`): for up to
+  500 contacts of the space (foreign or unknown ids are absent), `activeCount`
+  of active payment destinations and `preferred`, the one payments would use
+  (`null` when none): `id`, `method`, `masked`, `verified` and `destination`,
+  the full Pix key or bank account only for a caller with `payees.read`
+  (otherwise `null`). Lets a module list, for example, the members who still
+  lack a Pix key or account before paying them. Read-only.
 - `customFieldValues(spaceId, moduleId, entityKind, entityIds, fieldKeys)`
   (`custom_fields.read`, plus `invoice.read` for `invoice`, `invoice.read` and
   `obligations.read` for `bill`, `ledger.read` for `journal`): custom field

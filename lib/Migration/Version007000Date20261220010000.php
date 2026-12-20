@@ -22,7 +22,7 @@ use OCP\Migration\SimpleMigrationStep;
  * read or rewritten. The timed job is registered here on upgrade; clean installs skip
  * postSchemaChange(), so approving a batch registers it as well.
  */
-final class Version006600Date20261219200000 extends SimpleMigrationStep {
+final class Version007000Date20261220010000 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
 
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {

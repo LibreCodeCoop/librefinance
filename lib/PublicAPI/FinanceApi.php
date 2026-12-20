@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\PublicAPI;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Banking\PayeeDestinations;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Source\DiscoveryInventory;
 use OCA\LibreFinance\Import\Source\DiscoveryPage;
@@ -2421,6 +2422,67 @@ class FinanceApi {
                 'active' => (bool)$r['active']];
         }
         return ['contacts' => $contacts];
+    }
+
+    /**
+     * Read-only payment destination status of contacts of ONE space by id (at most DOCUMENTS_MAX_IDS), for a
+     * module that pays them (e.g. which cooperative members still lack a Pix key or account). Unknown or
+     * foreign ids are silently absent. `preferred` is the active destination payments would use, null when
+     * the contact has none. Values are masked; `destination` (the full PaymentDestination::toArray()) is
+     * only given to a caller with payees.read. Authorized by contacts.read.
+     *
+     * @param list<int> $ids
+     * @return array{contacts:list<array{contactId:int,activeCount:int,preferred:?array{id:int,method:string,masked:string,verified:bool,destination:?array<string,?string>}}>}
+     */
+    public function payeeDestinationStatus(int $spaceId, string $moduleId, array $ids): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'contacts.read');
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id <= 0) {
+                throw new DomainException('invalid_contact_id');
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if (count($ids) > self::DOCUMENTS_MAX_IDS) {
+            throw new DomainException('too_many_ids');
+        }
+        if ($ids === []) {
+            return ['contacts' => []];
+        }
+        try {
+            $this->requireModuleCapability($spaceId, $moduleId, 'payees.read');
+            $full = true;
+        } catch (DomainException) {
+            $full = false;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('id', 'ASC');
+        $out = [];
+        foreach ($q->executeQuery()->fetchFirstColumn() as $id) {
+            $out[(int)$id] = ['contactId' => (int)$id, 'activeCount' => 0, 'preferred' => null];
+        }
+        if ($out === []) {
+            return ['contacts' => []];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_payee_destinations')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('contact_id', $q->createNamedParameter(array_keys($out), IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($q->expr()->isNull('archived_at'))
+            ->orderBy('id', 'ASC');
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $contactId = (int)$row['contact_id'];
+            $out[$contactId]['activeCount']++;
+            if ((bool)$row['is_preferred']) {
+                $destination = PayeeDestinations::fromRow($row);
+                $out[$contactId]['preferred'] = ['id' => (int)$row['id'], 'method' => $destination->method,
+                    'masked' => $destination->masked(), 'verified' => $row['verified_at'] !== null,
+                    'destination' => $full ? $destination->toArray() : null];
+            }
+        }
+        return ['contacts' => array_values($out)];
     }
 
     /** Entity kinds whose custom field values a module may read, with the extra read capabilities each needs. */

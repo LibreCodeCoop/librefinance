@@ -2284,6 +2284,47 @@ namespace OCA\LibreFinance;
  *     deleted: bool,
  * }
  *
+ * Payment destination of a contact. pixKey, account, accountDigit and holderTaxId are null without
+ * payees.read; masked and holderTaxIdMasked never show them in full.
+ *
+ * @psalm-type LibreFinancePayeeVerification = array{
+ *     verifiedAt: int,
+ *     holderName: ?string,
+ *     provider: ?string,
+ *     taxIdMatch: ?bool,
+ * }
+ *
+ * @psalm-type LibreFinancePayeeDestination = array{
+ *     id: int,
+ *     contactId: int,
+ *     method: string,
+ *     keyType: ?string,
+ *     pixKey: ?string,
+ *     ispb: ?string,
+ *     bankCode: ?string,
+ *     branch: ?string,
+ *     account: ?string,
+ *     accountDigit: ?string,
+ *     accountType: ?string,
+ *     holderName: ?string,
+ *     holderTaxId: ?string,
+ *     holderTaxIdMasked: ?string,
+ *     masked: string,
+ *     preferred: bool,
+ *     verification: ?LibreFinancePayeeVerification,
+ *     source: string,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ *     archivedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePayeeDestinationList = array{
+ *     destinations: list<LibreFinancePayeeDestination>,
+ *     full: bool,
+ *     canManage: bool,
+ * }
+ *
  * Workspace and environment authority, catalogue and related endpoints (#187).
  * Custom-field values are keyed by the custom-field identifier (as a string).
  * PHP encodes an empty map as `[]`; clients must accept an empty list there.

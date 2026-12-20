@@ -178,7 +178,8 @@ assert_integration_complete "$1"
         scheduled = [name for loop in loops for name in loop.split()] + re.findall(pattern, grouped)
         self.assertEqual(scheduled.count("banking"), 1)
         # Nested suites run inside banking.php, never as matrix entries of their own.
-        nested = {"banking-provider-staging", "banking-pix-refunds", "banking-charges", "banking-payment-batches"}
+        nested = {"banking-provider-staging", "banking-pix-refunds", "banking-charges", "banking-payee-verify",
+                  "banking-payment-batches"}
         self.assertFalse(nested & set(scheduled))
         self.assertEqual(len(scheduled), len(set(scheduled)))
         discovered = {p.stem for p in (ROOT / "tests/integration/domains").glob("*.php")}

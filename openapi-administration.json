@@ -1534,6 +1534,10 @@
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },
         {
+            "name": "payee_destination",
+            "description": "Payment destinations of a contact: the Pix keys and bank accounts the workspace pays it with."
+        },
+        {
             "name": "payment_batch",
             "description": "Payment batches (lotes de pagamento): prepare, approve and follow outbound payments sent by the background job through a bank connection."
         },
