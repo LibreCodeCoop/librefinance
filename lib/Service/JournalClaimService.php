@@ -207,19 +207,31 @@ final class JournalClaimService {
         return $e;
     }
 
-    public function assertReversible(int $spaceId, int $journalId): void {
+    /**
+     * @param list<string> $keptModules claims of these modules stay valid after the reversal (the
+     *     original journal is never changed), so they do not block it; only core callers pass them
+     */
+    public function assertReversible(int $spaceId, int $journalId, array $keptModules = []): void {
         $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
         $this->journal($spaceId, $journalId);
-        $this->assertNotClaimedLockFree($spaceId, $journalId);
+        $this->assertNotClaimedLockFree($spaceId, $journalId, $keptModules);
     }
 
-    /** Lock-free claim check; requires ledger.reverse, never takes a row lock. */
-    public function assertNotClaimedLockFree(int $spaceId, int $journalId): void {
+    /**
+     * Lock-free claim check; requires ledger.reverse, never takes a row lock.
+     *
+     * @param list<string> $keptModules claims of these modules are ignored
+     */
+    public function assertNotClaimedLockFree(int $spaceId, int $journalId, array $keptModules = []): void {
         $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_journal_claims')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        if ($keptModules !== []) {
+            $q->andWhere($q->expr()->notIn('module_id',
+                $q->createNamedParameter(array_values($keptModules), IQueryBuilder::PARAM_STR_ARRAY)));
+        }
         if ($q->executeQuery()->fetchOne() !== false) {
             throw new DomainException('journal_claimed');
         }

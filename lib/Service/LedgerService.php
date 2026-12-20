@@ -2385,13 +2385,17 @@ final class LedgerService {
     }
 
     /** @return array<string,mixed> */
-    public function reverse(int $spaceId, int $journalId): array {
+    /**
+     * @param list<string> $keptClaimModules claims of these modules stay on the original journal and
+     *     do not block its reversal; for core workflows that undo their own claim first
+     */
+    public function reverse(int $spaceId, int $journalId, array $keptClaimModules = []): array {
         $sqlite = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
         $retriedKeyConflict = false;
         for ($lockRetries = 0; ; ) {
             $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
             try {
-                return $this->reverseOnce($spaceId, $journalId, $sqlite);
+                return $this->reverseOnce($spaceId, $journalId, $sqlite, $keptClaimModules);
             } catch (DatabaseException|DomainException|\PDOException|\Doctrine\DBAL\Exception $e) {
                 // A raw driver exception (e.g. from COMMIT) is retried only when it is a
                 // recognized lock failure; the transaction was already aborted.
@@ -2533,7 +2537,8 @@ final class LedgerService {
     }
 
     /** @return array<string,mixed> */
-    private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
+    /** @param list<string> $keptClaimModules */
+    private function reverseOnce(int $spaceId, int $journalId, bool $sqlite, array $keptClaimModules): array {
         // Read-only replay probe before any lock: an already committed
         // reversal is returned without contending for the period lock. The
         // locked re-check below still covers a reversal committing after it.
@@ -2576,7 +2581,7 @@ final class LedgerService {
                 throw new DomainException('journal_not_found');
             }
             // Preserve cross-module claims even when the claiming app is disabled.
-            $this->claims->assertReversible($spaceId, $journalId);
+            $this->claims->assertReversible($spaceId, $journalId, $keptClaimModules);
             if (!$sqlite) {
                 // Value-identical write that changes no fact. It gives the
                 // original row a newer committed version, so a claimer holding
