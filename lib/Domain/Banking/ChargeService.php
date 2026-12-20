@@ -389,7 +389,9 @@ class ChargeService {
             }
             $payment = $this->payments->forInvoice((int)$row['space_id'], (int)$row['invoice_id'], $context->bankAccountId,
                 (int)$row['counter_account_id'], (int)$row['paid_amount'], $paidOn, 'lfcharge:' . $row['charge_id']);
-            $this->settlement($id, self::SETTLEMENT_SETTLED, null, (int)$payment['journalId']);
+            // The payment may have been reversed between the workflow's commit and this mark.
+            $this->settlement($id, $this->journalReversed((int)$row['space_id'], (int)$payment['journalId'])
+                ? self::SETTLEMENT_REVERSED : self::SETTLEMENT_SETTLED, null, (int)$payment['journalId']);
         } catch (\Throwable $e) {
             $code = $e instanceof DomainException && preg_match('/^[a-z][a-z0-9_]{1,63}$/D', $e->getMessage()) === 1
                 ? $e->getMessage() : 'charge_settlement_failed';
@@ -411,9 +413,19 @@ class ChargeService {
             ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
             // A successful settlement also replaces a manual mark written by a concurrent attempt
             // that failed, so nobody settles by hand what the workflow already posted.
-            ->andWhere($q->expr()->in('settlement', $q->createNamedParameter($state === self::SETTLEMENT_SETTLED
+            ->andWhere($q->expr()->in('settlement', $q->createNamedParameter(
+                in_array($state, [self::SETTLEMENT_SETTLED, self::SETTLEMENT_REVERSED], true)
                 ? [self::SETTLEMENT_NONE, self::SETTLEMENT_MANUAL] : [self::SETTLEMENT_NONE], IQueryBuilder::PARAM_STR_ARRAY)))
             ->executeStatement();
+    }
+
+    private function journalReversed(int $spaceId, int $journalId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('reversed_journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     /** @param array<string,mixed> $row @param array<string,mixed>|null $invoice */

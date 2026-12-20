@@ -158,6 +158,24 @@ $t->checkModule('an issued invoice without payments can be cancelled after the r
     $base . '/invoices/' . $invoiceId . '/cancel',
     ['expectedVersion' => (int)$unpaid['invoice']['version'], 'reason' => 'Synthetic test invoice'], 200);
 
+// A linked movement: the allocation's own request key stays spent after its reversal.
+$linkedId = $issued('REVL-' . $tag, 2000);
+$deposit = static fn(string $name): int => (int)$t->check('post synthetic deposit ' . $name, $a, 'POST', $base . '/journals',
+    ['debitId' => $chart['1000'], 'creditId' => $chart['4000'], 'amountMinor' => 2000, 'date' => $date,
+        'memo' => 'Synthetic linked deposit', 'externalKey' => 'revl:' . $name . ':' . $tag], 201)['id'];
+$linkKey = 'reversal:link:' . $tag;
+$linkedJournal = $deposit('one');
+$link = $t->checkModule('link a recorded deposit to the invoice', $a, $app, 'POST', $base . '/invoices/' . $linkedId . '/allocations',
+    ['bankAccountId' => $chart['1000'], 'journalId' => $linkedJournal, 'amountMinor' => 2000, 'operationKey' => $linkKey], 201);
+$t->checkModule('reverse the linked deposit', $a, $app, 'POST',
+    $base . '/invoices/' . $linkedId . '/allocations/' . (int)$link['id'] . '/reverse',
+    ['reason' => 'Synthetic wrong link', 'operationKey' => 'reverse:link:' . $tag], 200,
+    static fn(array $r): bool => $r['status'] === 'issued' && $r['journalId'] === $linkedJournal);
+$t->checkModule('the reversed allocation key cannot link another movement', $a, $app, 'POST',
+    $base . '/invoices/' . $linkedId . '/allocations',
+    ['bankAccountId' => $chart['1000'], 'journalId' => $deposit('two'), 'amountMinor' => 2000, 'operationKey' => $linkKey], 409,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'allocation_reversed');
+
 // A payment dated in a closed period is not reversed until the period is reopened.
 $closedId = $issued('REVC-' . $tag, 3000);
 $pay($closedId, 3000, 'reversal:closed:' . $tag);

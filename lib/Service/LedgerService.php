@@ -2391,6 +2391,17 @@ final class LedgerService {
      */
     public function reverse(int $spaceId, int $journalId, array $keptClaimModules = []): array {
         $sqlite = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
+        if ($this->db->inTransaction()) {
+            // Inside a caller's transaction a failed attempt leaves that transaction rollback-only, so
+            // nothing can be retried or recovered here: one attempt, and lock contention is reported as
+            // a retryable busy denial for the caller to retry from a fresh transaction.
+            $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
+            try {
+                return $this->reverseOnce($spaceId, $journalId, $sqlite, $keptClaimModules);
+            } catch (DatabaseException $e) {
+                throw new DomainException('account_reference_busy', previous: $e);
+            }
+        }
         $retriedKeyConflict = false;
         for ($lockRetries = 0; ; ) {
             $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
@@ -2428,7 +2439,7 @@ final class LedgerService {
                             || !AccountReferenceGuard::isRetryableAccountLock($previous)) {
                             // A concurrent request may have committed this same
                             // reversal while we waited: a replay is never denied.
-                            $replay = $this->probeReversalReplay($spaceId, $journalId);
+                            $replay = $this->probeReversalReplay($spaceId, $journalId, $keptClaimModules);
                             if ($replay !== null) {
                                 return $replay;
                             }
@@ -2439,7 +2450,7 @@ final class LedgerService {
                         // The aborted transaction may have held a snapshot that
                         // predates a committed reversal. A fresh read decides
                         // whether this is a replay (returned) or a new denial.
-                        $replay = $this->probeReversalReplay($spaceId, $journalId);
+                        $replay = $this->probeReversalReplay($spaceId, $journalId, $keptClaimModules);
                         if ($replay !== null) {
                             return $replay;
                         }
@@ -2468,7 +2479,7 @@ final class LedgerService {
                 $pgLockTimeout = self::hasPgLockTimeout($e);
                 if ((!$sqlite && ($reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT || $pgLockTimeout))
                     || $lockRetries >= 19) {
-                    $replay = $this->probeReversalReplay($spaceId, $journalId);
+                    $replay = $this->probeReversalReplay($spaceId, $journalId, $keptClaimModules);
                     if ($replay !== null) {
                         return $replay;
                     }
@@ -2492,9 +2503,10 @@ final class LedgerService {
 
     /**
      * Read-only, lock-free lookup of an already committed reversal.
+     * @param list<string> $keptClaimModules
      * @return array<string,mixed>|null
      */
-    private function probeReversalReplay(int $spaceId, int $journalId): ?array {
+    private function probeReversalReplay(int $spaceId, int $journalId, array $keptClaimModules = []): ?array {
         $probe = $this->db->getQueryBuilder();
         $probe->select('id')->from('lf_journals')
             ->where($probe->expr()->eq('space_id', $probe->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -2506,7 +2518,7 @@ final class LedgerService {
             return null;
         }
         // Module claims still restrict a reversal replay (read-only, no lock).
-        $this->claims->assertNotClaimedLockFree($spaceId, $journalId);
+        $this->claims->assertNotClaimedLockFree($spaceId, $journalId, $keptClaimModules);
         return ['id' => (int)$probed, 'replayed' => true];
     }
 
@@ -2542,7 +2554,7 @@ final class LedgerService {
         // Read-only replay probe before any lock: an already committed
         // reversal is returned without contending for the period lock. The
         // locked re-check below still covers a reversal committing after it.
-        $replay = $this->probeReversalReplay($spaceId, $journalId);
+        $replay = $this->probeReversalReplay($spaceId, $journalId, $keptClaimModules);
         if ($replay !== null) {
             return $replay;
         }

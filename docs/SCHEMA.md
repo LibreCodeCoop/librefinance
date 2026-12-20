@@ -30,7 +30,11 @@ a ficar em aberto. Um vínculo de extrato (`librefinance_banking`) continua no
 lançamento original, porque o dinheiro de fato entrou; o lançamento inverso é o
 par do estorno ou da devolução. Uma cobrança (`lfb_charges`) baixada por esse
 lançamento passa a `settlement = reversed`. Um lançamento estornado nunca pode ser
-alocado de novo (`journal_reversed`).
+alocado de novo (`journal_reversed`), e a chave da alocação removida (`allocation_key`)
+continua gasta (`allocation_reversed`). Como a alocação e a baixa saem das tabelas vivas, relatórios
+de documentos "na data" (vencidos, resumo em regime de caixa) passam a mostrar o documento em aberto
+também em datas anteriores ao estorno; o razão continua com o pagamento na data dele e o inverso na data
+do estorno, e o histórico fica em `lfi_allocation_reversals`.
 
 ## Esquema físico consolidado do núcleo
 

@@ -1687,6 +1687,13 @@ final class InvoiceService {
                     $this->db->commit();
                     return $result;
                 }
+                // The key of a reversed allocation stays spent: never a second payment under it.
+                $r=$this->db->getQueryBuilder();
+                $r->select('id')->from('lfi_allocation_reversals')
+                    ->where($r->expr()->eq('space_id',$r->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($r->expr()->eq('allocation_key',$r->createNamedParameter($operationKey)))
+                    ->setMaxResults(1);
+                if($r->executeQuery()->fetchOne()!==false){throw new DomainException('allocation_reversed');}
             }
             $inv=$this->find($spaceId,$invoiceId);
             if(!$inv){throw new DomainException('invoice_not_found');}
@@ -1805,7 +1812,7 @@ final class InvoiceService {
             throw new \LogicException('allocation_reversal_requires_transaction');
         }
         $q=$this->db->getQueryBuilder();
-        $q->select('id','invoice_id','bank_account_id','journal_id','amount_minor','created_at')->from('lfi_allocations')
+        $q->select('id','invoice_id','bank_account_id','journal_id','amount_minor','created_at','operation_key','request_hash')->from('lfi_allocations')
             ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id',$q->createNamedParameter($allocationId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
@@ -1845,7 +1852,10 @@ final class InvoiceService {
             'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'allocation_id'=>$allocationId,
             'bank_account_id'=>(int)$row['bank_account_id'],'journal_id'=>$journalId,
             'reversal_journal_id'=>$reversalJournalId,'amount_minor'=>$amount,
-            'allocated_at'=>(int)$row['created_at'],'reason'=>$reason,'operation_key'=>$operationKey,
+            'allocated_at'=>(int)$row['created_at'],
+            'allocation_key'=>$row['operation_key']===null?null:(string)$row['operation_key'],
+            'allocation_hash'=>$row['request_hash']===null?null:(string)$row['request_hash'],
+            'reason'=>$reason,'operation_key'=>$operationKey,
             'request_hash'=>$requestHash,'created_by'=>$this->uid(),'created_at'=>time(),
         ]);
         $this->audit($spaceId,$invoiceId,'invoice.allocation_reversed',$reason);
@@ -1931,7 +1941,8 @@ final class InvoiceService {
     private function insert(string $table,array $values):void {
         $q=$this->db->getQueryBuilder();$params=[];
         foreach($values as $field=>$value){
-            $params[$field]=$q->createNamedParameter($value,is_int($value)?IQueryBuilder::PARAM_INT:IQueryBuilder::PARAM_STR);
+            $params[$field]=$q->createNamedParameter($value,$value===null?IQueryBuilder::PARAM_NULL
+                :(is_int($value)?IQueryBuilder::PARAM_INT:IQueryBuilder::PARAM_STR));
         }
         $q->insert($table)->values($params)->executeStatement();
     }

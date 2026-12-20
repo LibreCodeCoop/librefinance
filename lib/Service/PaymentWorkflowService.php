@@ -115,8 +115,7 @@ final class PaymentWorkflowService {
                 throw new DomainException('allocation_not_found');
             }
             $journalId = (int)$journalId;
-            // Lock order: the payment's period and journal (claim release), then the period of today,
-            // the accounts and the journal again (native reversal), then the document rows.
+            $this->lockForReversal($spaceId, $journalId);
             try {
                 $this->finance->releaseJournalClaim($spaceId, 'librefinance_invoicing', $journalId,
                     'invoice:' . $invoiceId);
@@ -161,6 +160,38 @@ final class PaymentWorkflowService {
                 throw new DomainException('idempotency_conflict', previous: $e);
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Take every period lock first, in the order of the rest of the ledger: the workspace row (as
+     * period definition and closure do), then the period of the payment date and the period of today
+     * in ascending date order. Only then are the journal (claim release), the accounts and the journal
+     * again (native reversal) and the document rows locked, so no writer that locks a period before
+     * accounts or the journal can wait in a cycle with this transaction.
+     */
+    private function lockForReversal(int $spaceId, int $journalId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('effective_on')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $paidOn = $q->executeQuery()->fetchOne();
+        if ($paidOn === false) {
+            throw new DomainException('journal_not_found');
+        }
+        $dates = array_values(array_unique([(string)$paidOn, date('Y-m-d')]));
+        sort($dates, SORT_STRING);
+        try {
+            $w = $this->db->getQueryBuilder();
+            $w->update('lf_spaces')->set('id', 'id')
+                ->where($w->expr()->eq('id', $w->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+        } catch (\OCP\DB\Exception $e) {
+            throw new DomainException('account_reference_busy', previous: $e);
+        }
+        foreach ($dates as $date) {
+            // Closed or open is decided again by the release and the reversal; only the lock matters here.
+            $this->periods->lockPeriodClosed($spaceId, $date);
         }
     }
 
