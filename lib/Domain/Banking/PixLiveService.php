@@ -416,7 +416,10 @@ class PixLiveService {
             ->set('transaction_id', $q->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT))
             ->set('linked_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
             ->where($q->expr()->eq('id', $q->createNamedParameter($pixId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->isNull('transaction_id'));
+            ->andWhere($q->expr()->isNull('transaction_id'))
+            // The line must still exist (a duplicate repair may remove it meanwhile).
+            ->andWhere($q->createFunction('EXISTS (SELECT 1 FROM *PREFIX*lfb_transactions lt WHERE lt.id = '
+                . $q->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT) . ')'));
         try {
             return $q->executeStatement() === 1;
         } catch (DbException $e) {

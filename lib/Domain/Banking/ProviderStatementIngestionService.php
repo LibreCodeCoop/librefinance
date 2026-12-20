@@ -34,11 +34,20 @@ use OCP\IDBConnection;
  * identical amount/date/description is a replay, anything else a conflict that
  * rejects the WHOLE batch in one transaction. lfb_provider_batches records
  * provenance and makes replays and concurrent submissions idempotent.
+ *
+ * A bank entry that is new to the provider but already present as a line
+ * imported another way (a statement file or a migrated history: same account,
+ * booking date and amount, not created by a provider and not adopted yet) is
+ * not inserted again: the provider identity adopts that line
+ * (lfb_provider_adoptions), so a sync that starts over imported history never
+ * duplicates it. Later replays of that entry resolve to the adopted line and
+ * only its amount and date must stay equal (its description is the importer's).
  */
 final class ProviderStatementIngestionService {
     public const SERVICE_ACTOR = 'librefinance:bank-provider';
     public const MAX_ENTRIES = 100;
     private const ACTION = 'bank_transaction.provider_imported';
+    public const ADOPT_ACTION = 'bank_transaction.provider_adopted';
 
     public function __construct(
         private IDBConnection $db,
@@ -164,15 +173,23 @@ final class ProviderStatementIngestionService {
             $groups = $this->identifiers->representatives(array_column($rows, 'id'));
             $prospective = [];
             $plan = [];
+            $adopt = [];
             foreach ($rows as $index => $row) {
                 $current = $existing[$row['id']] ?? $prospective[$groups[$index]] ?? null;
                 if ($current === null) {
+                    $line = $this->adoptable($spaceId, $accountId, $row['date'], $row['amountMinor'], array_values($adopt));
+                    if ($line !== null) {
+                        $adopt[$index] = $line;
+                        $prospective[$groups[$index]] = $row + ['dbId' => $line];
+                        $plan[$index] = $line;
+                        continue;
+                    }
                     $prospective[$groups[$index]] = $row;
                     $plan[$index] = null;
                     continue;
                 }
                 if ($current['amountMinor'] !== $row['amountMinor'] || $current['date'] !== $row['date']
-                    || $current['description'] !== $row['description']) {
+                    || (!($current['adopted'] ?? false) && $current['description'] !== $row['description'])) {
                     // One conflicting entry rejects the whole batch.
                     throw new DomainException('bank_import_conflict');
                 }
@@ -185,6 +202,17 @@ final class ProviderStatementIngestionService {
             foreach ($rows as $index => $row) {
                 if ($plan[$index] === false) {
                     continue;
+                }
+                if (isset($adopt[$index])) {
+                    $this->insert('lfb_provider_adoptions', [
+                        'space_id' => $spaceId, 'bank_account_id' => $accountId,
+                        'external_id' => $row['id'], 'transaction_id' => $adopt[$index], 'created_at' => $now,
+                    ]);
+                    $this->insert('lfb_audit', [
+                        'space_id' => $spaceId, 'transaction_id' => $adopt[$index],
+                        'actor_uid' => self::SERVICE_ACTOR, 'action' => self::ADOPT_ACTION,
+                        'occurred_at' => $now,
+                    ]);
                 }
                 if ($plan[$index] !== null) {
                     $ids[] = $plan[$index];
@@ -295,8 +323,55 @@ final class ProviderStatementIngestionService {
                     }
                 }
             }
+            // Identities that adopted a line imported another way.
+            $q = $this->db->getQueryBuilder();
+            $q->select('t.id', 't.amount_minor', 't.booking_date', 't.description')
+                ->from('lfb_provider_adoptions', 'a')
+                ->innerJoin('a', 'lfb_transactions', 't', 't.id = a.transaction_id')
+                ->where($q->expr()->eq('a.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('a.bank_account_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('a.external_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($ids as $index => $id) {
+                $parameter = $q->createNamedParameter($id);
+                $q->selectAlias($q->createFunction('CASE WHEN a.external_id = ' . $parameter
+                    . ' THEN 1 ELSE 0 END'), 'matches_' . $index);
+            }
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $current = ['dbId' => (int)$row['id'], 'amountMinor' => (int)$row['amount_minor'],
+                    'date' => (string)$row['booking_date'], 'description' => (string)$row['description'],
+                    'adopted' => true];
+                foreach ($ids as $index => $id) {
+                    if ((int)$row['matches_' . $index] === 1 && !isset($existing[$id])) {
+                        $existing[$id] = $current;
+                    }
+                }
+            }
         }
         return $existing;
+    }
+
+    /**
+     * Oldest line of the account with this date and amount that was imported another
+     * way (not by a provider) and is not adopted yet; null when there is none.
+     *
+     * @param list<int> $taken lines already adopted earlier in the same batch
+     */
+    public function adoptable(int $spaceId, int $accountId, string $date, int $amountMinor, array $taken = []): ?int {
+        $q = $this->db->getQueryBuilder();
+        $q->select('t.id')->from('lfb_transactions', 't')
+            ->leftJoin('t', 'lfb_provider_adoptions', 'a', 'a.transaction_id = t.id')
+            ->where($q->expr()->eq('t.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('t.bank_account_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('t.booking_date', $q->createNamedParameter($date)))
+            ->andWhere($q->expr()->eq('t.amount_minor', $q->createNamedParameter($amountMinor, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->neq('t.created_by', $q->createNamedParameter(self::SERVICE_ACTOR)))
+            ->andWhere($q->expr()->isNull('a.id'))
+            ->orderBy('t.id', 'ASC')->setMaxResults(1);
+        if ($taken !== []) {
+            $q->andWhere($q->expr()->notIn('t.id', $q->createNamedParameter($taken, IQueryBuilder::PARAM_INT_ARRAY)));
+        }
+        $id = $q->executeQuery()->fetchOne();
+        return $id === false ? null : (int)$id;
     }
 
     /** @param array<string,int|string|null> $values */
