@@ -197,6 +197,21 @@ export function listReceivedPix(spaceId, connectionId, from, to) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix?from=' + from + '&to=' + to)
 }
 
+/** Current balance of a connection's account, read live from the bank (read-only, never posted). */
+export function loadBankBalance(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/bank-balance')
+}
+
+/** Received Pix recorded live and not yet in the statement (provisional), plus the last poll (database read only). */
+export function listLivePix(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix-live')
+}
+
+/** Read the bank's Pix API now (read-only) and return the same view as listLivePix. */
+export function pollLivePix(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/pix-live/poll', 'POST', {})
+}
+
 /** New idempotency key for one Pix refund attempt (keep it while retrying the same attempt). */
 export function newPixRefundKey() {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))

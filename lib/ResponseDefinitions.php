@@ -268,6 +268,38 @@ namespace OCA\LibreFinance;
  *     to: string,
  * }
  *
+ * @psalm-type LibreFinanceBankLiveBalance = array{
+ *     bankAccountId: int,
+ *     currency: string,
+ *     balanceMinor: int,
+ *     blockedMinor: ?int,
+ *     limitMinor: ?int,
+ *     asOf: int,
+ *     date: string,
+ *     pixNotInStatementMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceLivePix = array{
+ *     id: int,
+ *     endToEndId: string,
+ *     txid: ?string,
+ *     amountCents: int,
+ *     receivedAt: int,
+ *     bookingDate: string,
+ *     payerName: ?string,
+ *     transactionId: ?int,
+ *     overdue: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceLivePixList = array{
+ *     pending: list<LibreFinanceLivePix>,
+ *     pendingTotalCents: int,
+ *     linked: list<LibreFinanceLivePix>,
+ *     lastSuccessAt: ?int,
+ *     lastFailureCode: ?string,
+ *     lastFailureAt: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceBankSyncRun = array{
  *     status: string,
  *     windowStart: ?int,
@@ -294,6 +326,7 @@ namespace OCA\LibreFinance;
  *     matched_journal_id: ?int,
  *     source_id: ?string,
  *     source_status: string,
+ *     pix?: ?array{endToEndId: string, payerName: ?string, txid: ?string},
  * }
  *
  * @psalm-type LibreFinanceBankStatementSource = array{
