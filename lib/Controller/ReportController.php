@@ -19,6 +19,7 @@ use OCA\LibreFinance\Domain\Reports\LedgerControlService;
 use OCA\LibreFinance\Domain\Reports\MemberCapitalPositionService;
 use OCA\LibreFinance\Domain\Reports\MemberEquityReportService;
 use OCA\LibreFinance\Domain\Reports\AuditInconsistenciesService;
+use OCA\LibreFinance\Domain\Reports\ProjectedCashFlowService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -32,6 +33,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceReportProfitLoss from ResponseDefinitions
  * @psalm-import-type LibreFinanceReportTrialBalance from ResponseDefinitions
  * @psalm-import-type LibreFinanceReportCashFlow from ResponseDefinitions
+ * @psalm-import-type LibreFinanceProjectedCashFlow from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerPage from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerJournal from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerControls from ResponseDefinitions
@@ -53,7 +55,8 @@ final class ReportController extends Controller {
         private LedgerControlService $ledgerControls, private MemberEquityReportService $memberEquity,
         private FinancialSummaryService $summaries, private CutoverReconciliationService $cutover,
         private AuditInconsistenciesService $auditInconsistencies,
-        private MemberCapitalPositionService $memberCapital) {
+        private MemberCapitalPositionService $memberCapital,
+        private ProjectedCashFlowService $projectedCashFlow) {
         parent::__construct($appName, $request);
     }
 
@@ -181,6 +184,34 @@ final class ReportController extends Controller {
     public function cashFlow(int $spaceId, string $from, string $through, int $bankAccountId = 0): JSONResponse {
         return $this->respond(fn() =>
             $this->finance->cashFlow($spaceId, 'librefinance_reports', $from, $through, $bankAccountId));
+    }
+
+    /**
+     * Get the projected monthly cash flow from open titles and draft documents
+     *
+     * Open and partially settled payables and receivables count by due date for
+     * their outstanding amount; draft sales and purchase documents are reported
+     * apart. Items already past due are listed as overdue and kept out of the
+     * projected balance. The opening balance is the realized bank balance.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $asOf Reference date (YYYY-MM-DD, today or later), empty for today
+     * @param int $months Number of months to project, from the reference month (1-24)
+     * @param bool $includeDrafts Whether draft documents are part of the projection
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceProjectedCashFlow, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Opening balance, overdue items, monthly projection and the items behind it
+     * 403: Capability reports.read or obligations.read denied, or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid or past date, period, too many upcoming items or money overflow
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/projected-cash-flow')]
+    public function projectedCashFlow(int $spaceId, string $asOf = '', int $months = 6,
+        bool $includeDrafts = true): JSONResponse {
+        return $this->respond(fn() =>
+            $this->projectedCashFlow->projection($spaceId, $asOf, $months, $includeDrafts));
     }
 
     /**
