@@ -740,9 +740,12 @@ bank's balance) and any amount the bank holds blocked.
 ## Outbound payments contract (banking providers)
 
 A bank provider app may also implement `OutboundPaymentProviderInterface` to
-send money from the connection's account. This is the provider contract only:
-core does not call it yet; the payment records, approvals, scheduling and
-batches (lotes) that use it come in later changes.
+send money from the connection's account. Core calls it only for payment
+batches (lotes) that people approved, from the scheduled `PaymentBatchJob`; see
+[PAYMENT-BATCHES.md](PAYMENT-BATCHES.md). An extension module can prepare such a
+batch for its payables with `FinanceApi::createPaymentBatchFromPayables()`
+(capability `payments.prepare` on the module; the batch is only a draft and
+still needs a person to submit and approvers to approve it).
 
 - `outboundCapabilities(context)`: any of `pix_key`, `pix_account` (Pix by bank
   data), `ted`, `internal` (same-bank transfer), `bank_scheduling` (the bank

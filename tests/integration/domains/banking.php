@@ -2442,4 +2442,5 @@ require __DIR__ . '/banking-provider-staging.php';
 require __DIR__ . '/banking-pix-refunds.php';
 require __DIR__ . '/banking-charges.php';
 require __DIR__ . '/banking-payee-verify.php';
+require __DIR__ . '/banking-payment-batches.php';
 $t->finish();

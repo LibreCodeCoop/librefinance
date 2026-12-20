@@ -300,6 +300,133 @@ namespace OCA\LibreFinance;
  *     lastFailureAt: ?int,
  * }
  *
+ * @psalm-type LibreFinancePaymentDestination = array{
+ *     method: string,
+ *     keyType: ?string,
+ *     key: ?string,
+ *     ispb: ?string,
+ *     bankCode: ?string,
+ *     branch: ?string,
+ *     account: ?string,
+ *     accountDigit: ?string,
+ *     accountType: ?string,
+ *     holderName: ?string,
+ *     holderTaxId: ?string,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentBatchItem = array{
+ *     id: int,
+ *     position: int,
+ *     contactId: ?int,
+ *     destinationRef: ?int,
+ *     destination: LibreFinancePaymentDestination,
+ *     destinationMasked: string,
+ *     payeeTaxId: ?string,
+ *     amountCents: int,
+ *     description: string,
+ *     obligationId: ?int,
+ *     invoiceId: ?int,
+ *     counterAccountId: ?int,
+ *     requestKey: string,
+ *     status: string,
+ *     bankReference: ?string,
+ *     failureCode: ?string,
+ *     bankMessage: ?string,
+ *     paidAt: ?int,
+ *     settledJournalId: ?int,
+ *     receiptNumber: ?string,
+ *     settlementError: ?string,
+ *     attempts: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentBatch = array{
+ *     id: int,
+ *     connectionId: int,
+ *     bankAccountId: int,
+ *     description: string,
+ *     source: string,
+ *     status: string,
+ *     scheduledAt: int,
+ *     bankScheduling: bool,
+ *     itemCount: int,
+ *     totalCents: int,
+ *     contentHash: ?string,
+ *     preparedBy: string,
+ *     submittedAt: ?int,
+ *     approvedAt: ?int,
+ *     startedAt: ?int,
+ *     completedAt: ?int,
+ *     cancelledBy: ?string,
+ *     lastError: ?string,
+ *     version: int,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentBatchList = array{
+ *     batches: list<LibreFinancePaymentBatch>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentEffectiveRule = array{
+ *     requiredApprovals: int,
+ *     twoApprovalsFromCents: ?int,
+ *     preparerMayApprove: bool,
+ *     exemptUserIds: list<string>,
+ *     scope: string,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentBatchApproval = array{
+ *     userId: string,
+ *     approvedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentBatchDetail = array{
+ *     id: int,
+ *     connectionId: int,
+ *     bankAccountId: int,
+ *     description: string,
+ *     source: string,
+ *     status: string,
+ *     scheduledAt: int,
+ *     bankScheduling: bool,
+ *     itemCount: int,
+ *     totalCents: int,
+ *     contentHash: ?string,
+ *     preparedBy: string,
+ *     submittedAt: ?int,
+ *     approvedAt: ?int,
+ *     startedAt: ?int,
+ *     completedAt: ?int,
+ *     cancelledBy: ?string,
+ *     lastError: ?string,
+ *     version: int,
+ *     createdAt: int,
+ *     updatedAt: int,
+ *     items: list<LibreFinancePaymentBatchItem>,
+ *     approvals: list<LibreFinancePaymentBatchApproval>,
+ *     rule: LibreFinancePaymentEffectiveRule,
+ *     requiredApprovals: int,
+ *     canApprove: bool,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentApprovalRule = array{
+ *     connectionId: ?int,
+ *     requiredApprovals: int,
+ *     twoApprovalsFromCents: ?int,
+ *     preparerMayApprove: bool,
+ *     exemptUserIds: list<string>,
+ *     updatedBy: string,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentApprovalRules = array{
+ *     global: ?LibreFinancePaymentApprovalRule,
+ *     connections: list<LibreFinancePaymentApprovalRule>,
+ *     default: LibreFinancePaymentEffectiveRule,
+ * }
+ *
  * @psalm-type LibreFinanceBankSyncRun = array{
  *     status: string,
  *     windowStart: ?int,

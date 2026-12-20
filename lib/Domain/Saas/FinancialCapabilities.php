@@ -62,6 +62,11 @@ final class FinancialCapabilities {
         'payment_methods.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'payment_methods.manage' => ['manager', 'owner'],
         'payment_methods.use' => ['operator', 'manager', 'owner'],
+        // Outbound payment batches (lotes): preparing never implies approving, and only the
+        // owner sets who must approve (an approver must not be able to relax its own control).
+        'payments.prepare' => ['operator', 'manager', 'owner'],
+        'payments.approve' => ['manager', 'owner'],
+        'payments.rules.manage' => ['owner'],
         'custom_fields.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'custom_fields.manage' => ['manager', 'owner'],
         'custom_fields.submit' => ['operator', 'manager', 'owner'],

@@ -456,6 +456,33 @@ um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
 `available: true`, enquanto os provedores automáticos habilitados continuam com
 `available: false`.
 
+### Lotes de pagamento
+
+Pagamentos que saem da conta de uma conexão bancária cujo provedor implementa
+`OutboundPaymentProviderInterface`, aprovados por pessoas e enviados pela tarefa
+`PaymentBatchJob`. Fluxo, regras, agendamento e segurança em
+[PAYMENT-BATCHES.md](PAYMENT-BATCHES.md). Valores em centavos, datas em
+segundos Unix UTC.
+
+| Rota | Capacidade | Efeito |
+| --- | --- | --- |
+| `GET /spaces/{spaceId}/payment-batches?status&afterId` | `payments.prepare` | Lotes, mais recentes primeiro (50 por página, `nextAfterId`) |
+| `POST /spaces/{spaceId}/payment-batches` | `payments.prepare` | Cria rascunho: `connectionId`, `description` (1-140), `scheduledAt`, `bankScheduling` (opcional) e `items` (1-1000: `destination` com os campos de `PaymentDestination`, `amountCents`, `description`, `contactId`, `destinationRef`, `payeeTaxId`, `obligationId` ou `invoiceId` com `counterAccountId`; o valor de uma conta a pagar é por padrão o valor em aberto). Nada é enviado. 409 `payable_in_other_batch`, `sync_connection_inactive`; 422 `payments_unsupported`, `payment_capability_unsupported`, `invalid_pix_key`, `invalid_payment_destination`, `payment_amount_exceeds_payable`, `payment_counter_account_required`, `payable_duplicated`, `payment_batch_too_large` |
+| `GET .../payment-batches/{batchId}` | `payments.prepare` | Lote com itens (destino completo e mascarado, estado, referência do banco, baixa), aprovações do envio atual, regra efetiva, `requiredApprovals` e `canApprove` |
+| `PUT .../payment-batches/{batchId}` | `payments.prepare` | Substitui descrição, data e itens (`expectedVersion`); lote aguardando aprovação ou aprovado volta a `draft` e perde as aprovações; itens recebem novas chaves |
+| `POST .../payment-batches/{batchId}/submit` | `payments.prepare` | `draft → pending_approval` (`expectedVersion`); confere as contas a pagar e congela `contentHash` |
+| `POST .../payment-batches/{batchId}/approve` | `payments.approve` | Corpo `contentHash` (o que o aprovador viu; diferente = 409 `payment_batch_changed`). 403 `payment_preparer_cannot_approve`, 409 `payment_already_approved`. Cumprida a regra: `approved` |
+| `POST .../payment-batches/{batchId}/return-to-draft` | `payments.prepare` | `pending_approval\|approved → draft` (`expectedVersion`) |
+| `POST .../payment-batches/{batchId}/cancel` | `payments.prepare` | Antes da execução cancela tudo; em execução cancela só itens pendentes (`expectedVersion`) |
+| `POST .../payment-batches/{batchId}/refresh` | `payments.prepare` | Consulta o banco para itens não finais e refaz baixas pendentes; nunca envia. 409 `payment_batch_busy` enquanto a tarefa processa o lote |
+| `GET /spaces/{spaceId}/payment-approval-rules` | `payments.prepare` | Regra global, regras por conexão e o padrão |
+| `PUT /spaces/{spaceId}/payment-approval-rules` | `payments.rules.manage` | `connectionId` (0 = global), `requiredApprovals` (1/2), `twoApprovalsFromCents`, `preparerMayApprove`, `exemptUserIds` (membros do espaço; 422 `payment_rule_exempt_not_member`) |
+| `DELETE /spaces/{spaceId}/payment-approval-rules/{connectionId}` | `payments.rules.manage` | Remove a regra da conexão (volta a valer a global) ou, com 0, a global |
+
+Capacidades: `payments.prepare` (operador, gestor, dono), `payments.approve`
+(gestor, dono), `payments.rules.manage` (dono). Administrador da instância:
+`occ librefinance:payments:approval-rule`.
+
 ### Diagnóstico do saldo do extrato (somente leitura)
 
 `POST /spaces/{spaceId}/statement-balance` compara a evidência explícita de
