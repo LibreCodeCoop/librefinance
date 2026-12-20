@@ -91,6 +91,11 @@ function enabled(moduleId) {
 }
 const canPlan = computed(() => enabled('librefinance_obligations'))
 const canReviewBank = computed(() => enabled('librefinance_banking'))
+const paymentBatchStart = inject('lfPaymentBatchStart', ref(false))
+function payInBatch() {
+  paymentBatchStart.value = true
+  navigate('payments')
+}
 const canInvoice = computed(() => enabled('librefinance_invoicing'))
 function query(cursor = '') {
   const query = new URLSearchParams({
@@ -924,6 +929,9 @@ const currency = row => w.money(row.amountMinor, row)
             </NcButton>
           </div>
         </NcPopover>
+        <NcButton v-if="w.writable.value && canReviewBank" variant="secondary" data-test="pay-in-batch" @click="payInBatch">
+          {{ t('librefinance', 'Pay in batch') }}
+        </NcButton>
         <NcButton v-if="w.writable.value" variant="primary" @click="start">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ t('librefinance', 'Record') }}
