@@ -709,6 +709,34 @@ can refund part or all of one. Refunds move money: each request is recorded in
 a bank-side refund id, and never exceeds what is still refundable. An unknown
 outcome stays `processing` until it is checked again with the bank.
 
+### Received Pix seen live
+
+Banks show a received Pix in the Pix API at once but in the account statement
+only later, and a Pix paid straight to a key triggers no webhook. For every
+auto-sync connection whose provider implements `PixProviderInterface`,
+`PixLiveJob` (each system cron pass, at most once a minute) and
+`occ librefinance:bank:pix-poll` (to schedule every minute when the system cron
+runs less often) read the last two days of received Pix and record each new one
+once in `lfb_pix_received`. These rows are provisional information only: no
+statement line, journal or match is created, so balances never count a Pix
+twice. Each poll then ties provisional Pix to credit statement lines staged
+later by the normal synchronization, per amount: same Brasília date and as many
+Pix as unlinked lines are paired in order; otherwise a Pix whose only candidate
+line (same or next day) no other Pix claims. Lines mentioning Pix are preferred.
+Anything ambiguous stays provisional and, after 3 days, is flagged overdue. The
+Banking screen shows the provisional Pix and their total per connection, and
+the statement list shows who paid next to a linked line.
+
+### Current bank balance
+
+A provider may also implement `BalanceProviderInterface`: the statement balance
+review then offers "Compare with the bank balance now", which reads the
+account's balance live from the bank (read-only, never posted), fills the
+review with it for today (coverage from the first day of the month unless set)
+and runs the usual read-only comparison with the ledger. The note next to it
+shows the received Pix that are not in the statement yet (already in the
+bank's balance) and any amount the bank holds blocked.
+
 ## Outbound payments contract (banking providers)
 
 A bank provider app may also implement `OutboundPaymentProviderInterface` to

@@ -94,6 +94,11 @@ class BankingService {
             }
         }
         unset($row);
+        $pix = $this->pixByTransactions($spaceId, array_column($rows, 'id'));
+        foreach ($rows as &$row) {
+            $row['pix'] = $pix[$row['id']] ?? null;
+        }
+        unset($row);
         $sources = [];
         foreach (array_keys($sourceIds) as $sourceId) {
             $source = $this->findSource($spaceId, (string)$sourceId);
@@ -113,6 +118,29 @@ class BankingService {
         }
         return ['transactions' => $rows, 'sources' => $sources,
             'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    /**
+     * Received Pix tied to statement lines (see PixLiveService): who paid and the end-to-end id.
+     *
+     * @param list<int> $ids
+     * @return array<int,array{endToEndId:string,payerName:?string,txid:?string}>
+     */
+    private function pixByTransactions(int $spaceId, array $ids): array {
+        if ($ids === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('transaction_id', 'end_to_end_id', 'payer_name', 'txid')->from('lfb_pix_received')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('transaction_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $out[(int)$r['transaction_id']] = ['endToEndId' => (string)$r['end_to_end_id'],
+                'payerName' => $r['payer_name'] === null ? null : (string)$r['payer_name'],
+                'txid' => $r['txid'] === null ? null : (string)$r['txid']];
+        }
+        return $out;
     }
 
     /** @return ?array<string,mixed> */

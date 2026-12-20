@@ -23,6 +23,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <commands>
     <command>OCA\LibreFinance\Command\MigrationHistory</command>
     <command>OCA\LibreFinance\Command\PortalReader</command>
+    <command>OCA\LibreFinance\Command\PixPoll</command>
   </commands>
   <settings>
     <admin>OCA\LibreFinance\Settings\Admin</admin>

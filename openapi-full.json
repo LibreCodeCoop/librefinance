@@ -1634,6 +1634,53 @@
                     }
                 }
             },
+            "BankLiveBalance": {
+                "type": "object",
+                "required": [
+                    "bankAccountId",
+                    "currency",
+                    "balanceMinor",
+                    "blockedMinor",
+                    "limitMinor",
+                    "asOf",
+                    "date",
+                    "pixNotInStatementMinor"
+                ],
+                "properties": {
+                    "bankAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "balanceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "blockedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "limitMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "asOf": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "pixNotInStatementMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "BankMatch": {
                 "type": "object",
                 "required": [
@@ -2191,6 +2238,28 @@
                     },
                     "source_status": {
                         "type": "string"
+                    },
+                    "pix": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "endToEndId",
+                            "payerName",
+                            "txid"
+                        ],
+                        "properties": {
+                            "endToEndId": {
+                                "type": "string"
+                            },
+                            "payerName": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "txid": {
+                                "type": "string",
+                                "nullable": true
+                            }
+                        }
                     }
                 }
             },
@@ -9085,6 +9154,99 @@
                     },
                     "runningMinor": {
                         "type": "string"
+                    }
+                }
+            },
+            "LivePix": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "endToEndId",
+                    "txid",
+                    "amountCents",
+                    "receivedAt",
+                    "bookingDate",
+                    "payerName",
+                    "transactionId",
+                    "overdue"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "endToEndId": {
+                        "type": "string"
+                    },
+                    "txid": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "amountCents": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "receivedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bookingDate": {
+                        "type": "string"
+                    },
+                    "payerName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "transactionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "overdue": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "LivePixList": {
+                "type": "object",
+                "required": [
+                    "pending",
+                    "pendingTotalCents",
+                    "linked",
+                    "lastSuccessAt",
+                    "lastFailureCode",
+                    "lastFailureAt"
+                ],
+                "properties": {
+                    "pending": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LivePix"
+                        }
+                    },
+                    "pendingTotalCents": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "linked": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LivePix"
+                        }
+                    },
+                    "lastSuccessAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "lastFailureCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lastFailureAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -22767,6 +22929,152 @@
                     },
                     "503": {
                         "description": "Provider or statement reader temporarily unavailable (checkpoint not advanced)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/bank-balance": {
+            "get": {
+                "operationId": "banking-bank-balance",
+                "summary": "Current balance of the connection's account, read live from the bank (read-only, never posted)",
+                "tags": [
+                    "banking"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "connectionId",
+                        "in": "path",
+                        "description": "Connection identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Bank balance now, with the received Pix not in the statement yet",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BankLiveBalance"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection not active",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Provider without balance support, rejected access or binding mismatch",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Bank rate limited",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Bank temporarily unavailable",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -46322,6 +46630,268 @@
                     },
                     "422": {
                         "description": "Rejected access or provider without Pix support",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Bank rate limited",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Bank temporarily unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-live": {
+            "get": {
+                "operationId": "pix-live",
+                "summary": "Received Pix recorded live and not yet in the statement (provisional), recently linked ones and the last poll",
+                "tags": [
+                    "pix"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "connectionId",
+                        "in": "path",
+                        "description": "Connection identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Provisional and recently linked received Pix, newest first",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LivePixList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-live/poll": {
+            "post": {
+                "operationId": "pix-poll",
+                "summary": "Read the bank's Pix API now and record new received Pix (read-only at the bank)",
+                "tags": [
+                    "pix"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "connectionId",
+                        "in": "path",
+                        "description": "Connection identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Updated provisional and recently linked received Pix",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LivePixList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection not active",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Provider without Pix support or rejected access",
                         "content": {
                             "application/json": {
                                 "schema": {
