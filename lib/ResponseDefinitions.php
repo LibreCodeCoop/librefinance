@@ -628,6 +628,61 @@ namespace OCA\LibreFinance;
  *     isForecast: bool,
  * }
  *
+ * @psalm-type LibreFinanceProjectedCashFlowBucket = array{
+ *     receivableMinor: int,
+ *     payableMinor: int,
+ *     draftReceivableMinor: int,
+ *     draftPayableMinor: int,
+ *     count: int,
+ * }
+ *
+ * @psalm-type LibreFinanceProjectedCashFlowMonth = array{
+ *     month: string,
+ *     receivableMinor: int,
+ *     payableMinor: int,
+ *     draftReceivableMinor: int,
+ *     draftPayableMinor: int,
+ *     count: int,
+ *     inflowMinor: int,
+ *     outflowMinor: int,
+ *     netMinor: int,
+ *     balanceMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceProjectedCashFlowItem = array{
+ *     source: 'title'|'draft',
+ *     id: int,
+ *     direction: 'receivable'|'payable',
+ *     reference: string,
+ *     description: string,
+ *     contactId: ?int,
+ *     contactName: ?string,
+ *     dueOn: string,
+ *     openMinor: int,
+ *     period: string,
+ * }
+ *
+ * @psalm-type LibreFinanceProjectedCashFlow = array{
+ *     asOf: string,
+ *     through: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
+ *     includeDrafts: bool,
+ *     draftsAvailable: bool,
+ *     openingMinor: int,
+ *     overdue: LibreFinanceProjectedCashFlowBucket,
+ *     months: list<LibreFinanceProjectedCashFlowMonth>,
+ *     inflowMinor: int,
+ *     outflowMinor: int,
+ *     closingMinor: int,
+ *     otherCurrencyCount: int,
+ *     items: list<LibreFinanceProjectedCashFlowItem>,
+ *     overdueItemsTruncated: bool,
+ *     basis: string,
+ *     isForecast: bool,
+ * }
+ *
  * @psalm-type LibreFinanceLedgerAccount = array{
  *     id: int,
  *     code: string,
