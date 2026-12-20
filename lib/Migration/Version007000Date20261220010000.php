@@ -50,6 +50,8 @@ final class Version007000Date20261220010000 extends SimpleMigrationStep {
             $t->addColumn('cancelled_by', 'string', ['notnull' => false, 'length' => 64]);
             $t->addColumn('lock_token', 'string', ['notnull' => false, 'length' => 32]);
             $t->addColumn('locked_until', 'bigint', ['notnull' => false]);
+            // When a scheduled run last held the batch: runs take the least recently run batches first.
+            $t->addColumn('last_run_at', 'bigint', ['notnull' => true, 'default' => 0]);
             $t->addColumn('last_error', 'string', ['notnull' => false, 'length' => 64]);
             $t->addColumn('version', 'integer', ['notnull' => true, 'default' => 1]);
             $t->addColumn('created_at', 'bigint', ['notnull' => true]);
