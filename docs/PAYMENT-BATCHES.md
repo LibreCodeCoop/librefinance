@@ -109,6 +109,12 @@ ficou mais exigente ou um aprovador perdeu o papel, o lote volta a aguardar
 aprovação (`payment_approval_insufficient`); se o conteúdo gravado não confere
 com o hash, volta a rascunho (`payment_batch_changed`). Nada é enviado.
 
+Toda alteração de regra (criar, alterar ou remover, pela tela, pela API ou pelo
+`occ`) grava uma entrada em `lf_audit` (`entity` = `payment_approval_rule`,
+`entity_id` = conexão, 0 para a regra global; `action` =
+`payment_approval_rule.created`, `.updated` ou `.deleted`; `actor_uid` = quem
+alterou, ou `occ`).
+
 ## Agendamento e precisão
 
 - A data/hora é guardada em UTC e mostrada no fuso do espaço/usuário.

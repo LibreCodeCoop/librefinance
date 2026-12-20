@@ -341,6 +341,15 @@ $pbSvc->deleteRule($pbId, $pbConn);
 $t->record('removing the override brings back the global rule', $pbSvc->show($pbId, $pbStrict['id'])['rule']['scope'] === 'global', 'removed');
 $pbSvc->setRuleAsAdministrator($pbId, 0, 1, null, false, [], 'occ');
 $t->record('the administrator path stores the rule', $pbSvc->rules($pbId)['global']['updatedBy'] === 'occ', 'occ');
+$pbAudit = $fxDb->executeQuery('SELECT actor_uid, action, entity_id FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ? ORDER BY id',
+    [$pbId, 'payment_approval_rule'])->fetchAllAssociative();
+$pbAudit = array_map(static fn(array $r): string => $r['actor_uid'] . ' ' . $r['action'] . ' ' . (int)$r['entity_id'], $pbAudit);
+$t->record('every approval rule change is audited with its actor, the occ path included', $pbAudit === [
+    $a . ' payment_approval_rule.created 0', $a . ' payment_approval_rule.created ' . $pbConn,
+    $a . ' payment_approval_rule.deleted ' . $pbConn, 'occ payment_approval_rule.updated 0'], 'rule audit', $pbAudit);
+$pbSvc->deleteRule($pbId, $pbConn);
+$t->record('removing a rule that does not exist writes no audit entry', (int)$fxDb->executeQuery(
+    'SELECT COUNT(*) FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ?', [$pbId, 'payment_approval_rule'])->fetchOne() === 4, 'no-op');
 
 // An approver who loses the right to approve before execution: back to pending approval, nothing sent.
 $pbLost = $pbAuto([['destination' => $pbKey, 'amountCents' => 109]]);

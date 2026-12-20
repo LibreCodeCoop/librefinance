@@ -18,6 +18,7 @@ use OCA\LibreFinance\Domain\Banking\Providers\OutboundPaymentProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPaymentResult;
 use OCA\LibreFinance\Domain\Banking\Providers\PaymentDestination;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\WriteService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -383,11 +384,32 @@ class PaymentBatchService {
     /** Remove a connection's override (it then follows the global rule) or the global rule (default applies). */
     public function deleteRule(int $spaceId, int $connectionId): void {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'payments.rules.manage');
-        $q = $this->db->getQueryBuilder();
-        $q->delete('lf_payment_approval_rules')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
-        $q->executeStatement();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $q->delete('lf_payment_approval_rules')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
+            if ($q->executeStatement() > 0) {
+                $this->auditRule($spaceId, $connectionId, 'payment_approval_rule.deleted', $this->uid());
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Audit entry of an approval rule change; entity_id is the connection
+     * (0 for the workspace's global rule), actor_uid the user or "occ".
+     */
+    private function auditRule(int $spaceId, int $connectionId, string $action, string $actor): void {
+        (new WriteService($this->db))->insert('lf_audit', [
+            'space_id' => $spaceId, 'actor_uid' => $actor, 'action' => $action,
+            'entity' => 'payment_approval_rule', 'entity_id' => $connectionId,
+            'occurred_at' => $this->time->getTime(),
+        ]);
     }
 
     /**
@@ -428,23 +450,33 @@ class PaymentBatchService {
             'updated_by' => $actor,
             'updated_at' => $now,
         ];
-        $q = $this->db->getQueryBuilder();
-        $q->update('lf_payment_approval_rules')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
-        foreach ($values as $column => $value) {
-            $q->set($column, $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT
-                : ($value === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_STR)));
-        }
-        if ($q->executeStatement() === 0) {
+        $this->db->beginTransaction();
+        try {
             $q = $this->db->getQueryBuilder();
-            $insert = ['space_id' => $spaceId, 'connection_id' => $connectionId, 'created_at' => $now] + $values;
-            $q->insert('lf_payment_approval_rules');
-            foreach ($insert as $column => $value) {
-                $q->setValue($column, $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT
+            $q->update('lf_payment_approval_rules')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
+            foreach ($values as $column => $value) {
+                $q->set($column, $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT
                     : ($value === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_STR)));
             }
-            $q->executeStatement();
+            $action = 'payment_approval_rule.updated';
+            if ($q->executeStatement() === 0) {
+                $q = $this->db->getQueryBuilder();
+                $insert = ['space_id' => $spaceId, 'connection_id' => $connectionId, 'created_at' => $now] + $values;
+                $q->insert('lf_payment_approval_rules');
+                foreach ($insert as $column => $value) {
+                    $q->setValue($column, $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT
+                        : ($value === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_STR)));
+                }
+                $q->executeStatement();
+                $action = 'payment_approval_rule.created';
+            }
+            $this->auditRule($spaceId, $connectionId, $action, $actor);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
         }
         foreach ($this->ruleRows($spaceId) as $row) {
             if ((int)$row['connection_id'] === $connectionId) {
