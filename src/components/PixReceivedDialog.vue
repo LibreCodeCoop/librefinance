@@ -13,7 +13,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import LfDateField from './LfDateField.vue'
-import { financeError, listReceivedPix, newPixRefundKey, refreshPixRefund, refundPix } from '../services/api.js'
+import { financeError, listLivePix, listReceivedPix, newPixRefundKey, pollLivePix, refreshPixRefund, refundPix } from '../services/api.js'
 import { formatLedgerMoney, formatMinorUnits, parseMinorUnits } from '../money.js'
 
 const props = defineProps({
@@ -23,7 +23,7 @@ const props = defineProps({
   accountName: { type: String, default: '' },
   canRefund: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'live'])
 
 /** Brasília calendar date (YYYY-MM-DD) offset by whole days from today. */
 function brasiliaDate(offsetDays = 0) {
@@ -44,7 +44,12 @@ const reason = ref('')
 const confirmed = ref(false)
 const busy = ref(false)
 let requestKey = ''
+const live = ref(null)
+const liveBusy = ref(false)
+const liveError = ref('')
 let generation = 0
+// Live reads have their own token: a period reload must not drop them.
+let liveGeneration = 0
 
 const refundCents = computed(() => {
   try {
@@ -86,6 +91,23 @@ async function load() {
     }
   } finally {
     if (token === generation) loading.value = false
+  }
+}
+
+async function loadLive(poll = false) {
+  if (!props.open || props.connectionId < 1) return
+  const token = ++liveGeneration
+  liveBusy.value = poll
+  liveError.value = ''
+  try {
+    const result = poll ? await pollLivePix(props.spaceId, props.connectionId) : await listLivePix(props.spaceId, props.connectionId)
+    if (token !== liveGeneration) return
+    live.value = result
+    emit('live', result)
+  } catch (cause) {
+    if (token === liveGeneration) liveError.value = financeError(cause)
+  } finally {
+    if (token === liveGeneration) liveBusy.value = false
   }
 }
 
@@ -150,6 +172,7 @@ async function refresh(refund) {
 
 watch(() => [props.open, props.connectionId], () => {
   generation++
+  liveGeneration++
   items.value = []
   error.value = ''
   notice.value = ''
@@ -158,7 +181,11 @@ watch(() => [props.open, props.connectionId], () => {
   busy.value = false
   from.value = brasiliaDate(-1)
   to.value = brasiliaDate(0)
+  live.value = null
+  liveError.value = ''
+  liveBusy.value = false
   load()
+  loadLive()
 }, { immediate: true })
 </script>
 <template>
@@ -167,6 +194,23 @@ watch(() => [props.open, props.connectionId], () => {
     @update:open="!$event && emit('close')">
     <div class="lf-dialog-form" data-test="pix-received-dialog">
       <p class="lf-muted">{{ accountName }}</p>
+      <section data-test="pix-live">
+        <h3>{{ t('librefinance', 'Not in the statement yet') }}</h3>
+        <p class="lf-muted">{{ t('librefinance', 'Pix the bank already reported but the statement does not show yet. They are not counted in balances and are matched to the statement line automatically when it arrives.') }}</p>
+        <p v-if="live?.lastSuccessAt" class="lf-muted">{{ t('librefinance', 'Last checked: {when}', { when: when(live.lastSuccessAt) }) }}</p>
+        <NcNoteCard v-if="liveError" type="error" role="alert">{{ liveError }}</NcNoteCard>
+        <NcNoteCard v-else-if="live?.lastFailureCode" type="warning">{{ t('librefinance', 'The last automatic check failed. Use "Check now" to try again.') }}</NcNoteCard>
+        <ul v-if="live?.pending?.length">
+          <li v-for="pix in live.pending" :key="pix.endToEndId" :data-pix-live="pix.endToEndId">
+            {{ when(pix.receivedAt) }} · {{ pix.payerName || t('librefinance', 'Not informed') }} · <strong>{{ money(pix.amountCents) }}</strong>
+            <span v-if="pix.overdue" class="lf-state lf-state-warning">{{ t('librefinance', 'Still not in the statement after 3 days') }}</span>
+          </li>
+        </ul>
+        <p v-else-if="live?.lastSuccessAt" class="lf-muted">{{ t('librefinance', 'No Pix waiting for the statement.') }}</p>
+        <p v-else-if="live" class="lf-muted">{{ t('librefinance', 'Not checked with the bank yet.') }}</p>
+        <NcButton variant="secondary" :disabled="liveBusy || busy" data-test="pix-live-poll" @click="loadLive(true)">{{ t('librefinance', 'Check now') }}</NcButton>
+      </section>
+      <h3>{{ t('librefinance', 'Pix received by period') }}</h3>
       <p class="lf-muted">{{ t('librefinance', 'Read directly from the bank, including Pix that are not in the statement yet. Up to 7 days at a time.') }}</p>
       <form class="lf-filter-row" @submit.prevent="load">
         <LfDateField id="lf-pix-from" v-model="from" :label="t('librefinance', 'From')" :disabled="loading || busy" />

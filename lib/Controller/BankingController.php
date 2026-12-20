@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Banking\BankBalanceService;
 use OCA\LibreFinance\Domain\Banking\BankConnectionService;
 use OCA\LibreFinance\Domain\Banking\BankingService;
 use OCA\LibreFinance\Domain\Banking\BankSyncCheckpointService;
@@ -33,6 +34,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankConnectionDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankSyncStatus from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankSyncRun from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankLiveBalance from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransactionList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransfer from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransferList from ResponseDefinitions
@@ -50,7 +52,8 @@ final class BankingController extends Controller {
         private BankTransferApi $transfers,
         private BankSyncCheckpointService $checkpoints,
         private BankSynchronizationService $synchronization,
-        private StatementClosingService $closings) {
+        private StatementClosingService $closings,
+        private BankBalanceService $balances) {
         parent::__construct($appName, $request);
     }
 
@@ -584,6 +587,29 @@ final class BankingController extends Controller {
         });
     }
 
+    /**
+     * Current balance of the connection's account, read live from the bank (read-only, never posted)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankLiveBalance, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_TOO_MANY_REQUESTS|Http::STATUS_SERVICE_UNAVAILABLE, LibreFinanceError, array{}>
+     *
+     * 200: Bank balance now, with the received Pix not in the statement yet
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 409: Connection not active
+     * 422: Provider without balance support, rejected access or binding mismatch
+     * 429: Bank rate limited
+     * 503: Bank temporarily unavailable
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/connections/{connectionId}/bank-balance')]
+    public function bankBalance(int $spaceId, int $connectionId): JSONResponse {
+        return $this->respond(fn() => $this->balances->current($spaceId, $connectionId));
+    }
+
     private function respond(callable $operation, int $status = 200): JSONResponse {
         try {
             return new JSONResponse($operation(), $status);
@@ -603,8 +629,8 @@ final class BankingController extends Controller {
                 'connection_state_conflict', 'sync_lease_held', 'sync_lease_stale',
                 'sync_connection_inactive', 'sync_evidence_conflict' => 409,
                 'authentication_required' => 401,
-                'sync_rate_limited' => 429,
-                'sync_provider_unavailable', 'sync_reader_unavailable' => 503,
+                'sync_rate_limited', 'balance_rate_limited' => 429,
+                'sync_provider_unavailable', 'sync_reader_unavailable', 'balance_provider_unavailable' => 503,
                 default => 422,
             });
         }
