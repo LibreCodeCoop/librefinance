@@ -434,7 +434,7 @@ $psManualRow->select('created_by')->from('lfb_transactions')
     ->andWhere($psManualRow->expr()->eq('description', $psManualRow->createNamedParameter('Synthetic manual after provider')));
 $t->record('the manual import actor is the session user', $psManualRow->executeQuery()->fetchOne() === $a, 'session actor');
 $t->record('provider batches accumulated only the accepted keys',
-    $psCount('lfb_provider_batches') === $psBatchesBefore + 7 + 1, 'seven accepted batches plus the reconnect batch (#437)');
+    $psCount('lfb_provider_batches') === $psBatchesBefore + 7 + 3 + 1, 'seven accepted batches, three adoption batches and the reconnect batch (#437)');
 
 // ---- #417: a window above 100 entries is staged in several batches; identities are stable ----
 // Snapshot after the manual import above: only the multi-batch staging may happen between the two reads.
