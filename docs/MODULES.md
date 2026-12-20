@@ -729,6 +729,106 @@ review with it for today (coverage from the first day of the month unless set)
 and runs the usual read-only comparison with the ledger. The note next to it
 shows the received Pix that are not in the statement yet (already in the
 bank's balance) and any amount the bank holds blocked.
+
+## Outbound payments contract (banking providers)
+
+A bank provider app may also implement `OutboundPaymentProviderInterface` to
+send money from the connection's account. This is the provider contract only:
+core does not call it yet; the payment records, approvals, scheduling and
+batches (lotes) that use it come in later changes.
+
+- `outboundCapabilities(context)`: any of `pix_key`, `pix_account` (Pix by bank
+  data), `ted`, `internal` (same-bank transfer), `bank_scheduling` (the bank
+  itself accepts a future payment date), `pix_key_lookup` (`lookupPixKey()`
+  works) and `bank_receipt` (`receipt()` can return the bank's receipts).
+- `lookupPixKey(context, keyType, key)`: DICT lookup returning `PixKeyOwner`
+  (holder name, masked tax id, ISPB). Core compares the masked tax id with the
+  expected payee (`matchesTaxId()`) before paying a key. Without
+  `pix_key_lookup` it throws `payment_capability_unsupported`; many bank
+  payment APIs offer no DICT lookup.
+- `sendPayment(context, OutboundPayment)`: MOVES MONEY. Returns an
+  `OutboundPaymentResult` (`sent`, `processing`, `awaiting_bank_signature`,
+  `paid`, `failed`, `cancelled`). `awaiting_bank_signature` is not final: the
+  bank accepted the payment, but a person must still sign it in the bank's own
+  channel (app or internet banking) before it runs; core keeps polling
+  `paymentStatus()` and shows it as waiting for that signature.
+- `paymentStatus(context, requestKey, bankReference?)` and
+  `receipt(context, bankReference)` (`PaymentReceipt`, at most 2 MiB; always
+  `null` without `bank_receipt`).
+
+**Bank scheduling is by date.** `bank_scheduling` means the bank accepts a
+future payment date, not a time. The provider receives `scheduledFor` and uses
+only its calendar date in the bank's own timezone (`America/Sao_Paulo` for
+Brazilian banks), ignoring the time of day. Core only hands a payment to bank
+scheduling when the scheduled local time does not matter; a payment due at a
+specific time is kept by core and sent at that time. A date that is today or
+earlier in the bank's timezone is sent as an immediate payment (banks refuse a
+schedule that is not in the future).
+
+**Payee tax id.** `OutboundPayment::$payeeTaxId` is optional in the contract,
+but some banks require it for a Pix by key (Sicoob's Pix Pagamentos asks for
+the payee's CPF/CNPJ and offers no DICT lookup); core passes it whenever it
+knows it. A provider whose bank needs data the payment lacks throws
+`payment_rejected` without calling the bank.
+
+Value objects validate themselves and throw `InvalidArgumentException` with a
+stable code (`invalid_payment_destination`, `invalid_pix_key`,
+`invalid_outbound_payment`, `invalid_outbound_payment_result`,
+`invalid_pix_key_owner`, `invalid_payment_receipt`). `PaymentDestination` holds
+either a Pix key (CPF and CNPJ keys with check digits, lowercase e-mail and EVP,
+`+55` phone) or bank data (ISPB, COMPE code, branch, account, account type,
+holder name and tax id); `masked()` is the only form meant for screens and
+logs, `toArray()` is the canonical form for storage and hashing, and
+`OutboundPayment::fingerprint()` identifies the payment apart from its key.
+
+**Idempotency.** `OutboundPayment::$requestKey` (1-35 alphanumerics) is chosen
+and recorded by core before the call. The provider must send it as the bank's
+idempotency id (or derive the bank id only from it): sending the same key again
+returns the existing payment and never pays twice. A bank without idempotency
+support must be asked for the key with `paymentStatus()` before every send.
+The request key is the only identity of a payment. When the bank wants ids of
+its own shape, such as client-generated UUIDs for a payment and for the batch
+that carries it, the provider derives them deterministically from the request
+key, never at random, so a retry reaches the bank with the same id.
+`OutboundPayment::deterministicUuid(requestKey, namespace)` returns a lowercase
+RFC 4122 UUID shaped as version 4 (version nibble `4`, variant `10xx`) from the
+SHA-256 of the namespace and the key; use a different namespace for each kind
+of id (for example `batch` and `item`).
+
+**Rate limits.** When the bank answers HTTP 429 (or otherwise asks to slow
+down) the provider throws `payment_rate_limited`; core backs off and retries
+later with the same request key. Providers do not sleep or retry on their own.
+
+**One payment per call.** Core sends payments one by one, also for a batch
+(lote) of hundreds of payments; the interface has no batch call. A provider
+whose bank API takes several items per request may group them internally
+later, keeping each item's idempotency by its request key.
+
+**Failures and recovery.** Throw `OutboundPaymentException` with one of its
+codes; the message is the code and never carries provider text:
+
+| Code | Meaning | What the caller does |
+| --- | --- | --- |
+| `payment_not_sent` | the request never reached the bank | may retry with the SAME request key |
+| `payment_unknown` | the request may have reached the bank (timeout, transport failure) | must call `paymentStatus()` first; never send again blindly |
+| `payment_rejected` | the bank refused it; nothing moved | fix the data; a new attempt uses a new key |
+| `payment_access_rejected` | credentials, scope or consent refuse payments | fix the connection |
+| `payment_rate_limited` | the bank asked to slow down (HTTP 429); nothing moved | core backs off, then retries with the same key |
+| `payment_capability_unsupported` | method or bank scheduling not offered | the bank is not called |
+| `pix_key_not_found` | the DICT has no such key | nothing moved |
+| `payment_provider_unavailable` | a read (status, lookup, receipt) failed | try the read again later |
+
+Any other throwable from `sendPayment()` counts as `payment_unknown`, and from
+the read methods as `payment_provider_unavailable`
+(`OutboundPaymentException::normalize()`, which also turns a
+`payment_provider_unavailable` thrown by `sendPayment()` into
+`payment_unknown`). `paymentStatus()` throws
+`payment_not_sent` only when the bank definitively answers that it has no
+payment with that key; only then is another send with the same key safe.
+`tests/php/Unit/Domain/Banking/Providers/FakeOutboundPaymentProvider.php` is a
+deterministic in-memory implementation for tests, including the
+"reached the bank, then timed out" case.
+
 ## Charges by Pix or boleto (invoicing + banking)
 
 A bank provider may also implement `ChargeProviderInterface`: an issued sales
