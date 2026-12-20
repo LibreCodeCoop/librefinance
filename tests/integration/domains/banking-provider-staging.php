@@ -225,6 +225,54 @@ $bcExpect('an empty batch is rejected', static fn() => $psIngest->accept($bcId, 
     "batch-empty-$psTag", [], 'BRL'), 'invalid_import_batch');
 $bcExpect('an invalid batch key is rejected', static fn() => $psIngest->accept($bcId, $psConn,
     'bad key', [$psE1], 'BRL'), 'invalid_import_batch');
+
+// ---- a bank entry already imported another way adopts that line instead of duplicating it ----
+$psLine = static function (string $date, int $amount, string $actor, string $description) use ($fxDb, $bcId, $bcBank): int {
+    $q = $fxDb->getQueryBuilder();
+    $q->insert('lfb_transactions')->values([
+        'space_id' => $q->createNamedParameter($bcId, PsQb::PARAM_INT),
+        'bank_account_id' => $q->createNamedParameter($bcBank, PsQb::PARAM_INT),
+        'external_id' => $q->createNamedParameter('lfm:' . bin2hex(random_bytes(16))),
+        'booking_date' => $q->createNamedParameter($date), 'amount_minor' => $q->createNamedParameter($amount, PsQb::PARAM_INT),
+        'description' => $q->createNamedParameter($description), 'status' => $q->createNamedParameter('pending'),
+        'created_by' => $q->createNamedParameter($actor), 'created_at' => $q->createNamedParameter(time(), PsQb::PARAM_INT),
+    ])->executeStatement();
+    return (int)$fxDb->lastInsertId('*PREFIX*lfb_transactions');
+};
+$psAdoptAmount = random_int(100000, 999999);
+$psImported = $psLine('2026-11-26', $psAdoptAmount, $a, 'Imported history line');
+$psTxAdopt = $psCount('lfb_transactions');
+$psAdopt = $psIngest->accept($bcId, $psConn, "batch-adopt-$psTag", [new PsEntry("ps-adopt-$psTag", '2026-11-26', $psAdoptAmount, 'BANK TEXT')], 'BRL');
+$psAdoptAudit = $fxDb->getQueryBuilder();
+$psAdoptAudit->select('action')->from('lfb_audit')
+    ->where($psAdoptAudit->expr()->eq('transaction_id', $psAdoptAudit->createNamedParameter($psImported, PsQb::PARAM_INT)));
+$t->record('a bank entry already imported another way adopts that line and inserts nothing',
+    $psAdopt['created'] === 0 && $psAdopt['transactionIds'] === [$psImported] && $psCount('lfb_transactions') === $psTxAdopt
+        && in_array('bank_transaction.provider_adopted', $psAdoptAudit->executeQuery()->fetchFirstColumn(), true), 'adopted', $psAdopt);
+$psAdoptAgain = $psIngest->accept($bcId, $psConn, "batch-adopt-again-$psTag", [new PsEntry("ps-adopt-$psTag", '2026-11-26', $psAdoptAmount, 'BANK TEXT')], 'BRL');
+$t->record('the adopted identity keeps resolving to the imported line', $psAdoptAgain['created'] === 0
+    && $psAdoptAgain['transactionIds'] === [$psImported] && $psCount('lfb_transactions') === $psTxAdopt, 'adopted replay', $psAdoptAgain);
+$bcExpect('an adopted identity with another amount is a conflict', static fn() => $psIngest->accept($bcId, $psConn,
+    "batch-adopt-conflict-$psTag", [new PsEntry("ps-adopt-$psTag", '2026-11-26', $psAdoptAmount + 1, 'BANK TEXT')], 'BRL'), 'bank_import_conflict');
+$psSecond = $psIngest->accept($bcId, $psConn, "batch-adopt-second-$psTag", [new PsEntry("ps-adopt2-$psTag", '2026-11-26', $psAdoptAmount, 'BANK TEXT')], 'BRL');
+$t->record('a second movement with the same date and amount is inserted (one adoption per line)',
+    $psSecond['created'] === 1 && $psSecond['transactionIds'] !== [$psImported], 'second', $psSecond);
+
+// ---- repair: lines staged before adoption existed are folded into the imported line ----
+$psRepair = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\ProviderDuplicateRepair::class);
+$psFoldAmount = random_int(100000, 999999);
+$psFoldImported = $psLine('2026-11-27', $psFoldAmount, $a, 'Imported history line');
+$psFoldStaged = $psLine('2026-11-27', $psFoldAmount, PsIngest::SERVICE_ACTOR, 'BANK TEXT');
+$psDry = array_values(array_filter($psRepair->run($bcId, (int)$bcBank, false), static fn(array $p): bool => $p['line'] === $psFoldStaged));
+$t->record('the repair dry run lists the duplicate and writes nothing', count($psDry) === 1 && $psDry[0]['adopts'] === $psFoldImported
+    && count($psRows([$psFoldStaged])) === 1, 'dry run', $psDry);
+$psRepair->run($bcId, (int)$bcBank, true);
+$psFoldAdoption = $fxDb->getQueryBuilder();
+$psFoldAdoption->select('transaction_id')->from('lfb_provider_adoptions')
+    ->where($psFoldAdoption->expr()->eq('transaction_id', $psFoldAdoption->createNamedParameter($psFoldImported, PsQb::PARAM_INT)));
+$t->record('applying the repair removes the staged duplicate and adopts the imported line',
+    $psRows([$psFoldStaged]) === [] && count($psRows([$psFoldImported])) === 1
+        && (int)$psFoldAdoption->executeQuery()->fetchOne() === $psFoldImported, 'folded');
 $psBig = [];
 for ($i = 0; $i <= PsIngest::MAX_ENTRIES; ++$i) {
     $psBig[] = new PsEntry("big-$i-$psTag", '2026-11-25', 1, 'Bounded');
