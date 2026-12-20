@@ -303,6 +303,10 @@ class BankConnectionService {
                 // failure rolls the enrollment back. An existing job is kept.
                 $this->jobs->add(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class);
             }
+            if ($enabled && $this->jobs !== null
+                && !$this->jobs->has(\OCA\LibreFinance\BackgroundJob\PixLiveJob::class, null)) {
+                $this->jobs->add(\OCA\LibreFinance\BackgroundJob\PixLiveJob::class);
+            }
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();

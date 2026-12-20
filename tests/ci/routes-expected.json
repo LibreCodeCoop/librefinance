@@ -476,6 +476,11 @@
       "route": "librefinance.banking.runsync"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/bank-balance",
+      "request": "GET",
+      "route": "librefinance.banking.bankbalance"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix",
       "request": "GET",
       "route": "librefinance.pix.received"
@@ -494,6 +499,36 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-refunds/{refundId}/refresh",
       "request": "POST",
       "route": "librefinance.pix.refresh"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-live",
+      "request": "GET",
+      "route": "librefinance.pix.live"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pix-live/poll",
+      "request": "POST",
+      "route": "librefinance.pix.poll"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/charges",
+      "request": "POST",
+      "route": "librefinance.charge.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/charges",
+      "request": "GET",
+      "route": "librefinance.charge.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/charges/{chargeId}/refresh",
+      "request": "POST",
+      "route": "librefinance.charge.refresh"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/charges/{chargeId}/cancel",
+      "request": "POST",
+      "route": "librefinance.charge.cancel"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches",

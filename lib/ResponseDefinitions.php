@@ -206,6 +206,39 @@ namespace OCA\LibreFinance;
  *     updatedAt: int,
  * }
  *
+ * @psalm-type LibreFinanceCharge = array{
+ *     id: int,
+ *     connectionId: int,
+ *     invoiceId: int,
+ *     method: string,
+ *     chargeId: string,
+ *     reference: string,
+ *     amountCents: int,
+ *     issuedOn: string,
+ *     dueOn: ?string,
+ *     expiresInSeconds: int,
+ *     counterAccountId: int,
+ *     status: string,
+ *     failureCode: ?string,
+ *     providerRef: ?string,
+ *     pixCopyPaste: ?string,
+ *     boletoLine: ?string,
+ *     barcode: ?string,
+ *     paidCents: ?int,
+ *     paidAt: ?int,
+ *     paymentRef: ?string,
+ *     settlement: string,
+ *     settlementCode: ?string,
+ *     journalId: ?int,
+ *     requestedBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceChargeList = array{
+ *     charges: list<LibreFinanceCharge>,
+ * }
+ *
  * @psalm-type LibreFinancePixRefundList = array{
  *     refunds: list<LibreFinancePixRefund>,
  * }
@@ -233,6 +266,38 @@ namespace OCA\LibreFinance;
  *     items: list<LibreFinanceReceivedPix>,
  *     from: string,
  *     to: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBankLiveBalance = array{
+ *     bankAccountId: int,
+ *     currency: string,
+ *     balanceMinor: int,
+ *     blockedMinor: ?int,
+ *     limitMinor: ?int,
+ *     asOf: int,
+ *     date: string,
+ *     pixNotInStatementMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceLivePix = array{
+ *     id: int,
+ *     endToEndId: string,
+ *     txid: ?string,
+ *     amountCents: int,
+ *     receivedAt: int,
+ *     bookingDate: string,
+ *     payerName: ?string,
+ *     transactionId: ?int,
+ *     overdue: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceLivePixList = array{
+ *     pending: list<LibreFinanceLivePix>,
+ *     pendingTotalCents: int,
+ *     linked: list<LibreFinanceLivePix>,
+ *     lastSuccessAt: ?int,
+ *     lastFailureCode: ?string,
+ *     lastFailureAt: ?int,
  * }
  *
  * @psalm-type LibreFinancePaymentDestination = array{
@@ -388,6 +453,7 @@ namespace OCA\LibreFinance;
  *     matched_journal_id: ?int,
  *     source_id: ?string,
  *     source_status: string,
+ *     pix?: ?array{endToEndId: string, payerName: ?string, txid: ?string},
  * }
  *
  * @psalm-type LibreFinanceBankStatementSource = array{

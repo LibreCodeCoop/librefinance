@@ -702,6 +702,34 @@ can refund part or all of one. Refunds move money: each request is recorded in
 a bank-side refund id, and never exceeds what is still refundable. An unknown
 outcome stays `processing` until it is checked again with the bank.
 
+### Received Pix seen live
+
+Banks show a received Pix in the Pix API at once but in the account statement
+only later, and a Pix paid straight to a key triggers no webhook. For every
+auto-sync connection whose provider implements `PixProviderInterface`,
+`PixLiveJob` (each system cron pass, at most once a minute) and
+`occ librefinance:bank:pix-poll` (to schedule every minute when the system cron
+runs less often) read the last two days of received Pix and record each new one
+once in `lfb_pix_received`. These rows are provisional information only: no
+statement line, journal or match is created, so balances never count a Pix
+twice. Each poll then ties provisional Pix to credit statement lines staged
+later by the normal synchronization, per amount: same Brasília date and as many
+Pix as unlinked lines are paired in order; otherwise a Pix whose only candidate
+line (same or next day) no other Pix claims. Lines mentioning Pix are preferred.
+Anything ambiguous stays provisional and, after 3 days, is flagged overdue. The
+Banking screen shows the provisional Pix and their total per connection, and
+the statement list shows who paid next to a linked line.
+
+### Current bank balance
+
+A provider may also implement `BalanceProviderInterface`: the statement balance
+review then offers "Compare with the bank balance now", which reads the
+account's balance live from the bank (read-only, never posted), fills the
+review with it for today (coverage from the first day of the month unless set)
+and runs the usual read-only comparison with the ledger. The note next to it
+shows the received Pix that are not in the statement yet (already in the
+bank's balance) and any amount the bank holds blocked.
+
 ## Outbound payments contract (banking providers)
 
 A bank provider app may also implement `OutboundPaymentProviderInterface` to
@@ -803,3 +831,17 @@ payment with that key; only then is another send with the same key safe.
 `tests/php/Unit/Domain/Banking/Providers/FakeOutboundPaymentProvider.php` is a
 deterministic in-memory implementation for tests, including the
 "reached the bank, then timed out" case.
+
+## Charges by Pix or boleto (invoicing + banking)
+
+A bank provider may also implement `ChargeProviderInterface`: an issued sales
+invoice can then be charged by Pix (immediate, or with a due date) or by
+boleto through an active connection. The charge is recorded in `lfb_charges`
+before the provider is called, with ids that stay the same on every retry, so a
+lost answer is checked at the bank before anything is sent again. When the
+bank reports the charge paid (manual check, a webhook hint from the provider
+app, or the 5-minute `ChargeRefreshJob`), the invoice is settled once through
+the regular cash payment workflow in the name of the user who issued the
+charge. When that workflow refuses (taxed invoice, closed period, different
+amount paid), the charge stays paid with settlement `manual` for a person to
+record. Nothing ever leaves the account.
