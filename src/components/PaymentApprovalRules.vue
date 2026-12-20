@@ -8,6 +8,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // approve alone, including batches they prepared themselves.
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
+import { PasswordConfirmationCancelledError, confirmPassword } from '@nextcloud/password-confirmation'
+import '@nextcloud/password-confirmation/style.css'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -100,6 +102,8 @@ async function save() {
   error.value = ''
   notice.value = ''
   try {
+    // Rules decide who may move money: Nextcloud asks for the password again.
+    await confirmPassword()
     await savePaymentApprovalRule(props.spaceId, {
       connectionId: scope.value, requiredApprovals: form.value.requiredApprovals,
       twoApprovalsFromCents: twoFromCents.value || null, preparerMayApprove: form.value.preparerMayApprove,
@@ -109,7 +113,7 @@ async function save() {
     fill()
     notice.value = t('librefinance', 'Approval rule saved.')
   } catch (cause) {
-    error.value = paymentError(cause)
+    if (!(cause instanceof PasswordConfirmationCancelledError)) error.value = paymentError(cause)
   } finally {
     busy.value = false
   }
@@ -119,11 +123,12 @@ async function remove() {
   error.value = ''
   notice.value = ''
   try {
+    await confirmPassword()
     rules.value = await deletePaymentApprovalRule(props.spaceId, scope.value)
     fill()
     notice.value = t('librefinance', 'Approval rule removed.')
   } catch (cause) {
-    error.value = paymentError(cause)
+    if (!(cause instanceof PasswordConfirmationCancelledError)) error.value = paymentError(cause)
   } finally {
     busy.value = false
   }

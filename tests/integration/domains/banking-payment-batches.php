@@ -367,6 +367,33 @@ $t->checkModule('a batch is shown over HTTP with its items', $a, $app, 'GET', $p
     static fn(array $v): bool => $v['status'] === 'completed_with_failures' && count($v['items']) === 3);
 $t->checkModule('an operator cannot change the rules over HTTP', $b, $app, 'PUT', $pbBase . '/payment-approval-rules',
     ['connectionId' => 0, 'requiredApprovals' => 1], 403);
+// Password confirmation (#[PasswordConfirmationRequired]): a login-password request confirms the password at
+// login, an app-password request cannot confirm it and is refused before the controller runs.
+$t->checkModule('the owner sets a rule over HTTP with the login password (confirmed at login)', $a, $app, 'PUT',
+    $pbBase . '/payment-approval-rules', ['connectionId' => 0, 'requiredApprovals' => 1, 'preparerMayApprove' => true], 200,
+    static fn(array $v): bool => $v['preparerMayApprove'] === true && $v['updatedBy'] === $a);
+$pbAppPassword = \OC::$server->get(\OCP\Security\ISecureRandom::class)->generate(72, \OCP\Security\ISecureRandom::CHAR_ALPHANUMERIC);
+\OC::$server->get(\OC\Authentication\Token\IProvider::class)->generateToken($pbAppPassword, $a, $a, null,
+    'payment batches synthetic client', \OCP\Authentication\Token\IToken::PERMANENT_TOKEN);
+$pbAuditBefore = (int)$fxDb->executeQuery('SELECT COUNT(*) FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ?',
+    [$pbId, 'payment_approval_rule'])->fetchOne();
+$pbAppCall = static function (string $method, string $route, ?array $body) use ($a, $pbAppPassword): int {
+    $h = curl_init(rtrim((string)getenv('LF_BASE_URL'), '/') . $route);
+    curl_setopt_array($h, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
+        CURLOPT_USERPWD => $a . ':' . $pbAppPassword, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+        CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => ['OCS-APIREQUEST: true', 'Accept: application/json', 'Content-Type: application/json'],
+        CURLOPT_POSTFIELDS => $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR)]);
+    curl_exec($h);
+    return (int)curl_getinfo($h, CURLINFO_RESPONSE_CODE);
+};
+$t->record('an app password reads the rules', $pbAppCall('GET', $pbBase . '/payment-approval-rules', null) === 200, 'app read');
+$t->record('an app password cannot change a rule or approve: the password cannot be confirmed',
+    $pbAppCall('PUT', $pbBase . '/payment-approval-rules', ['connectionId' => 0, 'requiredApprovals' => 2]) === 403
+    && $pbAppCall('DELETE', $pbBase . '/payment-approval-rules/0', null) === 403
+    && $pbAppCall('POST', $pbBase . '/payment-batches/' . $pbBatch['id'] . '/approve', ['contentHash' => str_repeat('0', 64)]) === 403
+    && $pbSvc->rules($pbId)['global']['requiredApprovals'] === 1
+    && (int)$fxDb->executeQuery('SELECT COUNT(*) FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ?',
+        [$pbId, 'payment_approval_rule'])->fetchOne() === $pbAuditBefore, 'app write');
 $t->checkModule('an unknown batch is 404 over HTTP', $a, $app, 'GET', $pbBase . '/payment-batches/999999999', null, 404);
 $t->check('demote B to viewer', $a, 'POST', $pbBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->checkModule('a viewer cannot read payment batches over HTTP', $b, $app, 'GET', $pbBase . '/payment-batches', null, 403);
