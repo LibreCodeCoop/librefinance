@@ -137,6 +137,19 @@ $t->checkModule('the invoice is paid through the regular payment workflow', $a, 
 $chAgain = $ch->refresh($bcId, $chFirst['id']);
 $t->record('refreshing a settled charge never settles twice', $chAgain['settlement'] === 'settled' && $chAgain['journalId'] === $chPaid['journalId'], 'again');
 $bcExpect('a paid invoice cannot be charged again', static fn() => $ch->create($bcId, $chInvoice, $chConn, 'pix', null, $chRevenue, $chKey . 'p'), 'invoice_not_issued');
+// The payer got the money back (Pix refund): reversing the settled payment reopens the invoice and marks the
+// charge reversed, so no later refresh settles it again.
+$chWorkflow = \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class);
+$chAllocation = (int)\OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
+    ->show($bcId, $chInvoice)['allocations'][0]['id'];
+$chReversed = $chWorkflow->reverseInvoicePayment($bcId, $chInvoice, $chAllocation, 'Pix refunded to the payer', 'chrev' . $chTag . 'xxxxxx');
+$chAfter = $ch->refresh($bcId, $chFirst['id']);
+$t->record('reversing a charge-settled payment reopens the invoice and marks the charge reversed',
+    $chReversed['status'] === 'issued' && $chReversed['journalId'] === $chPaid['journalId']
+    && $chAfter['status'] === ChCharge::PAID && $chAfter['settlement'] === ChargeService::SETTLEMENT_REVERSED
+    && $chAfter['journalId'] === $chPaid['journalId'], 'reversed', $chAfter);
+$t->checkModule('the reopened invoice is unpaid', $a, $chInv, 'GET', $bcBase . '/invoices/' . $chInvoice, null, 200,
+    static fn(array $r): bool => ($r['invoice']['status'] ?? null) === 'issued' && (int)($r['invoice']['paid_minor'] ?? -1) === 0);
 
 $chRejectedInv = $chIssued('Rejected payer', '11144477735', 500);
 $chRejected = $ch->create($bcId, $chRejectedInv, $chConn, 'pix', null, $chRevenue, $chKey . 'r');
