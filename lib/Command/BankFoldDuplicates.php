@@ -32,9 +32,15 @@ final class BankFoldDuplicates extends Command {
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int {
-        $space = (int)$input->getArgument('space');
-        $account = (int)$input->getArgument('account');
-        if ($space < 1 || $account < 1) {
+        $rawSpace = (string)$input->getArgument('space');
+        $rawAccount = (string)$input->getArgument('account');
+        if (preg_match('/\A[1-9][0-9]{0,9}\z/D', $rawSpace) !== 1 || preg_match('/\A[1-9][0-9]{0,9}\z/D', $rawAccount) !== 1) {
+            $output->writeln('invalid space or account');
+            return self::INVALID;
+        }
+        $space = (int)$rawSpace;
+        $account = (int)$rawAccount;
+        if ($space > 2147483647 || $account > 2147483647) {
             $output->writeln('invalid space or account');
             return self::INVALID;
         }
