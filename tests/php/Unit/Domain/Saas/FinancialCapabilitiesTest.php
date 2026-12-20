@@ -24,21 +24,23 @@ final class FinancialCapabilitiesTest extends TestCase {
         'payment_methods.use', 'custom_fields.submit', 'evidence.link',
     ];
     private const EVIDENCE_READER = ['evidence.read'];
+    // Full payment destinations (personal data): never the plain viewer.
+    private const PAYEE_READER = ['payees.read'];
     private const MANAGER = [
         'workspace.configure', 'ledger.reverse', 'accounts.manage', 'bank.manage',
         'invoice.issue', 'imports.read', 'imports.apply', 'contacts.manage',
         'companies.manage', 'invoices.tax.manage', 'obligations.cancel', 'reports.manage',
         'reports.analyze', 'items.manage', 'categories.manage', 'payment_methods.manage',
         'custom_fields.manage', 'modules.configure', 'roles.read', 'currency.rates.manage',
-        'evidence.revoke',
+        'evidence.revoke', 'payees.manage',
     ];
 
     private const MATRIX = [
         'viewer' => self::READER,
-        'auditor' => [...self::READER, ...self::EVIDENCE_READER, 'audit.read', 'reports.export'],
-        'operator' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, 'reports.export'],
-        'manager' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export'],
-        'owner' => [...self::READER, ...self::EVIDENCE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export', 'roles.manage'],
+        'auditor' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, 'audit.read', 'reports.export'],
+        'operator' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, 'reports.export'],
+        'manager' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export'],
+        'owner' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export', 'roles.manage'],
         'instance_admin' => [],
         'group_subadmin' => [],
         'unknown' => [],
@@ -69,6 +71,14 @@ final class FinancialCapabilitiesTest extends TestCase {
             ['operator', 'evidence.revoke', false],
             ['manager', 'evidence.revoke', true],
             ['instance_admin', 'evidence.read', false],
+            // Payment destinations: a viewer sees them only masked (contacts.read), never in full.
+            ['viewer', 'payees.read', false],
+            ['auditor', 'payees.read', true],
+            ['auditor', 'payees.manage', false],
+            ['operator', 'payees.read', true],
+            ['operator', 'payees.manage', false],
+            ['manager', 'payees.manage', true],
+            ['instance_admin', 'payees.read', false],
             // Administrative Nextcloud identities are never financial roles.
             ['instance_admin', 'ledger.read', false],
             ['group_subadmin', 'ledger.read', false],

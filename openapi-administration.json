@@ -1534,6 +1534,10 @@
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },
         {
+            "name": "payee_destination",
+            "description": "Payment destinations of a contact: the Pix keys and bank accounts the workspace pays it with."
+        },
+        {
             "name": "portal",
             "description": "The portal: Nextcloud accounts (guest or regular) that see only the documents of the contact they were granted. A grant is not a workspace membership and opens no other endpoint."
         },

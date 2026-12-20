@@ -2441,4 +2441,5 @@ $t->record('a corrupted stored identifier fails closed instead of yielding a con
 require __DIR__ . '/banking-provider-staging.php';
 require __DIR__ . '/banking-pix-refunds.php';
 require __DIR__ . '/banking-charges.php';
+require __DIR__ . '/banking-payee-verify.php';
 $t->finish();
