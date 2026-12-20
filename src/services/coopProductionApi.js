@@ -11,6 +11,11 @@ import { financeApi, financeError } from './api.js'
 import { neutralizeCsvText } from '../reportCsv.js'
 
 export const COOP_PRODUCTION_APP = 'librefinance_coop_production'
+/** Optional apps that take over screens of the module, listed by its capabilities. */
+export const COOP_LIBRECODE_APP = 'librefinance_coop_librecode'
+export const COOP_KIMAI_APP = 'librefinance_kimai'
+const MAPPING_SOURCES = Object.freeze(['csv', 'kimai'])
+const capabilityKey = /^[a-z0-9_]{1,32}$/
 
 const competencePattern = /^[0-9]{4}-(0[1-9]|1[0-2])$/
 
@@ -39,20 +44,82 @@ export function previousCompetence(today = new Date()) {
   return month === 0 ? (year - 1) + '-12' : year + '-' + String(month).padStart(2, '0')
 }
 
-/** Bound client of one workspace. Arguments are validated before any request. */
-export function coopProductionApi(spaceId) {
-  const call = (route, method = 'GET', data) => financeApi(COOP_PRODUCTION_APP, spaceId, route, method, data)
-  const query = value => value ? '?competence=' + competence(value) : ''
+/**
+ * Which app serves each screen, from the module's capabilities. null (a module
+ * without the capabilities route, or a failed read) keeps the module's own
+ * routes and every screen, as before the optional apps existed.
+ */
+export function coopRouting(capabilities = null) {
+  const known = capabilities !== null && typeof capabilities === 'object' && !Array.isArray(capabilities)
+  const list = value => Array.isArray(value) ? value.filter(item => typeof item === 'string' && capabilityKey.test(item)) : []
+  const settings = known && Array.isArray(capabilities.settings) ? capabilities.settings : []
+  const screens = key => {
+    const entry = settings.find(item => item?.key === key)
+    return entry ? list(entry.capabilities) : []
+  }
+  const librecode = screens('librecode')
+  const kimai = screens('kimai')
+  const models = known ? list(capabilities.models) : null
+  return Object.freeze({
+    known,
+    overrides: librecode.includes('overrides') ? COOP_LIBRECODE_APP : COOP_PRODUCTION_APP,
+    sectorContacts: librecode.includes('sector_contacts') ? COOP_LIBRECODE_APP : COOP_PRODUCTION_APP,
+    kimaiConnection: kimai.includes('connection') ? COOP_KIMAI_APP : COOP_PRODUCTION_APP,
+    kimaiLinks: kimai.includes('links') ? COOP_KIMAI_APP : COOP_PRODUCTION_APP,
+    kimaiCustomers: kimai.includes('customers') ? COOP_KIMAI_APP : COOP_PRODUCTION_APP,
+    hoursSources: known ? list(capabilities.hoursSources) : [...MAPPING_SOURCES],
+    // Overrides and sector contacts only matter to the revenue distribution model.
+    revenueModel: models === null || models.includes('revenue_distribution'),
+  })
+}
+
+/** Display label of an hours or contract source id: unknown sources show their id. */
+export function hoursSourceLabel(source) {
+  if (source === 'csv') return 'CSV'
+  if (source === 'kimai') return 'Kimai'
+  if (source === 'manual') return t('librefinance', 'Manual')
+  return source === null || source === undefined || source === '' ? '—' : String(source)
+}
+
+// A Kimai customer of the connector app in the module's customer mapping shape.
+function kimaiCustomerMapping(customer) {
   return {
+    id: customer.id, source: 'kimai', externalId: customer.kimaiCustomerId,
+    externalName: customer.kimaiCustomerName ?? null, contactId: customer.contactId,
+    updatedBy: customer.updatedBy, updatedAt: customer.updatedAt,
+  }
+}
+
+/**
+ * Bound client of one workspace. Arguments are validated before any request.
+ * `routing` returns the current coopRouting(): screens taken over by an
+ * optional app call that app's routes, everything else the module's.
+ */
+export function coopProductionApi(spaceId, routing = () => coopRouting(null)) {
+  const call = (route, method = 'GET', data) => financeApi(COOP_PRODUCTION_APP, spaceId, route, method, data)
+  const callApp = (app, route, method = 'GET', data) => financeApi(app, spaceId, route, method, data)
+  const query = value => value ? '?competence=' + competence(value) : ''
+  const viaKimai = screen => routing()[screen] === COOP_KIMAI_APP
+  const mappingSource = source => {
+    if (!MAPPING_SOURCES.includes(source)) throw invalid()
+    return source
+  }
+  return {
+    capabilities: () => call('/capabilities'),
     settings: () => call('/settings'),
     saveSettings: body => call('/settings', 'PUT', body),
     publicationSettings: () => call('/settings/publication'),
     savePublicationSettings: body => call('/settings/publication', 'PUT', body),
-    kimai: () => call('/kimai'),
-    saveKimai: body => call('/kimai', 'PUT', body),
-    kimaiLinks: () => call('/kimai/links'),
-    linkKimai: (memberId, kimaiUser) => call('/members/' + id(memberId) + '/kimai', 'PUT',
-      { kimaiUser: kimaiUser === '' ? null : kimaiUser }),
+    kimai: () => viaKimai('kimaiConnection') ? callApp(COOP_KIMAI_APP, '/connection') : call('/kimai'),
+    saveKimai: body => viaKimai('kimaiConnection')
+      ? callApp(COOP_KIMAI_APP, '/connection', 'PUT', body) : call('/kimai', 'PUT', body),
+    kimaiLinks: () => viaKimai('kimaiLinks') ? callApp(COOP_KIMAI_APP, '/links') : call('/kimai/links'),
+    linkKimai: (memberId, kimaiUser) => {
+      const body = { kimaiUser: kimaiUser === '' ? null : kimaiUser }
+      return viaKimai('kimaiLinks')
+        ? callApp(COOP_KIMAI_APP, '/members/' + id(memberId) + '/link', 'PUT', body)
+        : call('/members/' + id(memberId) + '/kimai', 'PUT', body)
+    },
     members: (month = null) => call('/members' + query(month)),
     member: memberId => call('/members/' + id(memberId)),
     createMember: body => call('/members', 'POST', body),
@@ -62,13 +129,40 @@ export function coopProductionApi(spaceId) {
     importHoursKimai: (month, contracted = true) => call('/hours/' + competence(month) + '/kimai', 'POST',
       { contracted: Boolean(contracted) }),
     saveContracted: (month, contracts) => call('/hours/' + competence(month) + '/contracted', 'PUT', { contracts }),
-    customerMappings: (source = null) => call('/customer-mappings'
-      + (source === null ? '' : '?source=' + (['csv', 'kimai'].includes(source) ? source : (() => { throw invalid() })()))),
-    saveCustomerMapping: body => call('/customer-mappings', 'PUT', body),
-    deleteCustomerMapping: mappingId => call('/customer-mappings/' + id(mappingId), 'DELETE'),
-    overrides: () => call('/overrides'),
-    saveOverride: body => call('/overrides', 'PUT', body),
-    deleteOverride: overrideId => call('/overrides/' + id(overrideId), 'DELETE'),
+    // With the Kimai connector the Kimai mappings are its customers; the CSV ones stay in the module.
+    customerMappings: (source = null) => {
+      if (source !== null) mappingSource(source)
+      if (!viaKimai('kimaiCustomers')) return call('/customer-mappings' + (source === null ? '' : '?source=' + source))
+      return Promise.all([
+        source === 'kimai' ? { mappings: [] } : call('/customer-mappings?source=csv'),
+        source === 'csv' ? { customers: [] } : callApp(COOP_KIMAI_APP, '/customers'),
+      ]).then(([csv, kimai]) => ({ mappings: [...csv.mappings, ...kimai.customers.map(kimaiCustomerMapping)] }))
+    },
+    saveCustomerMapping: body => {
+      if (body?.source !== 'kimai' || !viaKimai('kimaiCustomers')) return call('/customer-mappings', 'PUT', body)
+      return callApp(COOP_KIMAI_APP, '/customers', 'PUT', {
+        kimaiCustomerId: body.externalId, contactId: body.contactId, kimaiCustomerName: body.externalName || null,
+      }).then(kimaiCustomerMapping)
+    },
+    // Mapping ids are per app: the source says which app holds the mapping.
+    deleteCustomerMapping: (mappingId, source = 'csv') => mappingSource(source) === 'kimai' && viaKimai('kimaiCustomers')
+      ? callApp(COOP_KIMAI_APP, '/customers/' + id(mappingId), 'DELETE')
+      : call('/customer-mappings/' + id(mappingId), 'DELETE'),
+    overrides: () => callApp(routing().overrides, '/overrides'),
+    saveOverride: body => callApp(routing().overrides, '/overrides', 'PUT', body),
+    deleteOverride: overrideId => callApp(routing().overrides, '/overrides/' + id(overrideId), 'DELETE'),
+    sectorContacts: () => callApp(routing().sectorContacts,
+      routing().sectorContacts === COOP_LIBRECODE_APP ? '/sector-contacts' : '/settings/sector-contacts'),
+    // Replaces the whole list: a row left out is removed.
+    saveSectorContacts: rows => {
+      if (!Array.isArray(rows)) throw invalid()
+      const sectorContacts = rows.map(row => ({
+        taxId: String(row?.taxId ?? '').trim(), sector: String(row?.sector ?? '').trim(), contactId: id(row?.contactId),
+      }))
+      return callApp(routing().sectorContacts,
+        routing().sectorContacts === COOP_LIBRECODE_APP ? '/sector-contacts' : '/settings/sector-contacts',
+        'PUT', { sectorContacts })
+    },
     runs: (month = null) => call('/runs' + query(month)),
     run: runId => call('/runs/' + id(runId)),
     statement: (runId, memberId) => call('/runs/' + id(runId) + '/members/' + id(memberId)),
@@ -153,6 +247,9 @@ const messages = {
   mapping_not_found: () => t('librefinance', 'Customer mapping not found.'),
   contact_not_found: () => t('librefinance', 'Contact not found or inactive.'),
   category_not_found: () => t('librefinance', 'Category not found.'),
+  production_model_unavailable: () => t('librefinance', 'The production model configured for this workspace is not installed or not enabled.'),
+  kimai_managed_by_connector: () => t('librefinance', 'The Kimai connector app manages these Kimai settings. Refresh the page.'),
+  librecode_managed_by_app: () => t('librefinance', 'The LibreCode production app manages these settings. Refresh the page.'),
 }
 
 /** Closed mapping of module error codes; unknown codes fall back to the core messages. */

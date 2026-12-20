@@ -23,6 +23,7 @@ const { bindFinanceSelection } = await import('../../src/services/api.js')
 const {
   coopProductionApi, coopProductionError, importErrorRows, closingsImportBody, formatSeconds, parseHours,
   groupRunLines, lineDocument, runActions, runMembersCsv, statementCsv, isCompetence, previousCompetence,
+  coopRouting, hoursSourceLabel,
 } = await import('../../src/services/coopProductionApi.js')
 
 const context = 'ad0d4e8b-78f9-49e5-bf58-d34b0cbb4d33'
@@ -175,4 +176,103 @@ test('a pending publication can be published again or withdrawn', () => {
   assert.deepEqual(runActions(run, { published: 'pending' }), { approve: false, supersede: false, publish: true, unpublish: true })
   assert.deepEqual(runActions(run, { published: 'published' }), { approve: false, supersede: false, publish: false, unpublish: true })
   assert.deepEqual(runActions(run, { published: null }), { approve: false, supersede: false, publish: true, unpublish: false })
+})
+
+test('without capabilities every screen stays on the module routes', () => {
+  for (const capabilities of [null, undefined, [], 'x']) {
+    const routing = coopRouting(capabilities)
+    assert.equal(routing.known, false)
+    assert.equal(routing.overrides, 'librefinance_coop_production')
+    assert.equal(routing.kimaiCustomers, 'librefinance_coop_production')
+    assert.deepEqual(routing.hoursSources, ['csv', 'kimai'])
+    assert.equal(routing.revenueModel, true)
+  }
+  const only = coopRouting({ models: ['valued_entries'], hoursSources: ['csv', 'Bad id', 'x-y'], settings: [] })
+  assert.deepEqual(only.hoursSources, ['csv'])
+  assert.equal(only.revenueModel, false)
+  assert.equal(only.sectorContacts, 'librefinance_coop_production')
+})
+
+const allApps = {
+  models: ['revenue_distribution', 'valued_entries'], hoursSources: ['csv', 'kimai', 'shifts'],
+  settings: [{ key: 'kimai', capabilities: ['connection', 'customers', 'links'] },
+    { key: 'librecode', capabilities: ['overrides', 'sector_contacts'] }],
+}
+
+test('screens taken over by the optional apps call their routes', async (t) => {
+  const requests = capture(t)
+  globalThis.coopRequestStub = config => {
+    requests.push(config)
+    if (config.url.endsWith('/customers') && config.method === 'GET') {
+      return Promise.resolve({ data: { customers: [{ id: 3, kimaiCustomerId: '41', kimaiCustomerName: 'K', contactId: 9, updatedBy: 'u', updatedAt: 1 }] } })
+    }
+    if (config.url.endsWith('/customers') && config.method === 'PUT') {
+      return Promise.resolve({ data: { id: 4, kimaiCustomerId: '42', kimaiCustomerName: null, contactId: 8, updatedBy: 'u', updatedAt: 2 } })
+    }
+    if (config.url.includes('/customer-mappings')) return Promise.resolve({ data: { mappings: [{ id: 3, source: 'csv', externalId: 'C' }] } })
+    return Promise.resolve({ data: { ok: true } })
+  }
+  const routing = coopRouting(allApps)
+  const api = coopProductionApi(7, () => routing)
+  await api.kimai()
+  await api.saveKimai({ baseUrl: 'https://kimai.example', userField: 'id' })
+  await api.kimaiLinks()
+  await api.linkKimai(4, 'user')
+  const merged = await api.customerMappings()
+  const saved = await api.saveCustomerMapping({ source: 'kimai', externalId: '42', contactId: 8, externalName: '' })
+  await api.saveCustomerMapping({ source: 'csv', externalId: 'C2', contactId: 8 })
+  await api.deleteCustomerMapping(3, 'kimai')
+  await api.deleteCustomerMapping(3)
+  await api.overrides()
+  await api.deleteOverride(9)
+  await api.sectorContacts()
+  await api.saveSectorContacts([{ taxId: ' 123 ', sector: ' Saude ', contactId: 5, updatedBy: 'x' }])
+  await api.importHoursKimai('2026-03')
+  const app = name => '/index.php/apps/' + name + '/api/spaces/7'
+  const [m, k, l] = [app('librefinance_coop_production'), app('librefinance_kimai'), app('librefinance_coop_librecode')]
+  assert.deepEqual(requests.map(r => [r.method, r.url, r.data]), [
+    ['GET', k + '/connection', undefined],
+    ['PUT', k + '/connection', { baseUrl: 'https://kimai.example', userField: 'id' }],
+    ['GET', k + '/links', undefined],
+    ['PUT', k + '/members/4/link', { kimaiUser: 'user' }],
+    ['GET', m + '/customer-mappings?source=csv', undefined],
+    ['GET', k + '/customers', undefined],
+    ['PUT', k + '/customers', { kimaiCustomerId: '42', contactId: 8, kimaiCustomerName: null }],
+    ['PUT', m + '/customer-mappings', { source: 'csv', externalId: 'C2', contactId: 8 }],
+    ['DELETE', k + '/customers/3', undefined],
+    ['DELETE', m + '/customer-mappings/3', undefined],
+    ['GET', l + '/overrides', undefined],
+    ['DELETE', l + '/overrides/9', undefined],
+    ['GET', l + '/sector-contacts', undefined],
+    ['PUT', l + '/sector-contacts', { sectorContacts: [{ taxId: '123', sector: 'Saude', contactId: 5 }] }],
+    ['POST', m + '/hours/2026-03/kimai', { contracted: true }],
+  ])
+  assert.deepEqual(merged.mappings.map(row => [row.source, row.id, row.externalId]), [['csv', 3, 'C'], ['kimai', 3, '41']])
+  assert.deepEqual(saved, { id: 4, source: 'kimai', externalId: '42', externalName: null, contactId: 8, updatedBy: 'u', updatedAt: 2 })
+  assert.deepEqual(routing.hoursSources, ['csv', 'kimai', 'shifts'])
+})
+
+test('without the optional apps the module serves sector contacts and Kimai', async (t) => {
+  const requests = capture(t)
+  const api = coopProductionApi(7, () => coopRouting({ models: ['revenue_distribution'], hoursSources: ['csv', 'kimai'], settings: [] }))
+  await api.sectorContacts()
+  await api.saveSectorContacts([])
+  await api.customerMappings('kimai')
+  await api.kimai()
+  const base = '/index.php/apps/librefinance_coop_production/api/spaces/7'
+  assert.deepEqual(requests.map(r => [r.method, r.url.slice(base.length), r.data]), [
+    ['GET', '/settings/sector-contacts', undefined],
+    ['PUT', '/settings/sector-contacts', { sectorContacts: [] }],
+    ['GET', '/customer-mappings?source=kimai', undefined],
+    ['GET', '/kimai', undefined],
+  ])
+  assert.throws(() => api.saveSectorContacts([{ taxId: '1', sector: 's', contactId: 0 }]), /Invalid financial request/)
+  assert.throws(() => api.saveSectorContacts('x'), /Invalid financial request/)
+})
+
+test('hours sources show a label, unknown ones their id', () => {
+  assert.deepEqual(['csv', 'kimai', 'manual', 'shifts', null, ''].map(hoursSourceLabel),
+    ['CSV', 'Kimai', 'Manual', 'shifts', '—', '—'])
+  assert.match(coopProductionError({ response: { status: 409, data: { error: 'kimai_managed_by_connector' } } }), /Kimai connector/)
+  assert.match(coopProductionError({ response: { status: 409, data: { error: 'librecode_managed_by_app' } } }), /LibreCode/)
 })
