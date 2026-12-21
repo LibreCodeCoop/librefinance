@@ -12368,14 +12368,23 @@
             "ObligationOccurrence": {
                 "type": "object",
                 "required": [
+                    "index",
                     "issuedOn",
-                    "dueOn"
+                    "dueOn",
+                    "generateOn"
                 ],
                 "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
                     "issuedOn": {
                         "type": "string"
                     },
                     "dueOn": {
+                        "type": "string"
+                    },
+                    "generateOn": {
                         "type": "string"
                     }
                 }
@@ -12494,6 +12503,8 @@
                     "amountMinor",
                     "currency",
                     "contactId",
+                    "rule",
+                    "complete",
                     "occurrences"
                 ],
                 "properties": {
@@ -12518,6 +12529,12 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "rule": {
+                        "$ref": "#/components/schemas/RecurrenceRule"
+                    },
+                    "complete": {
+                        "type": "boolean"
                     },
                     "occurrences": {
                         "type": "array",
@@ -14768,6 +14785,8 @@
                     "currencyMetadataVersion",
                     "includeDrafts",
                     "draftsAvailable",
+                    "includeScheduled",
+                    "scheduledDocumentsAvailable",
                     "openingMinor",
                     "overdue",
                     "months",
@@ -14803,6 +14822,12 @@
                         "type": "boolean"
                     },
                     "draftsAvailable": {
+                        "type": "boolean"
+                    },
+                    "includeScheduled": {
+                        "type": "boolean"
+                    },
+                    "scheduledDocumentsAvailable": {
                         "type": "boolean"
                     },
                     "openingMinor": {
@@ -14858,6 +14883,8 @@
                     "payableMinor",
                     "draftReceivableMinor",
                     "draftPayableMinor",
+                    "scheduledReceivableMinor",
+                    "scheduledPayableMinor",
                     "count"
                 ],
                 "properties": {
@@ -14874,6 +14901,14 @@
                         "format": "int64"
                     },
                     "draftPayableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "scheduledReceivableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "scheduledPayableMinor": {
                         "type": "integer",
                         "format": "int64"
                     },
@@ -14902,7 +14937,8 @@
                         "type": "string",
                         "enum": [
                             "title",
-                            "draft"
+                            "draft",
+                            "scheduled"
                         ]
                     },
                     "id": {
@@ -14951,6 +14987,8 @@
                     "payableMinor",
                     "draftReceivableMinor",
                     "draftPayableMinor",
+                    "scheduledReceivableMinor",
+                    "scheduledPayableMinor",
                     "count",
                     "inflowMinor",
                     "outflowMinor",
@@ -14974,6 +15012,14 @@
                         "format": "int64"
                     },
                     "draftPayableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "scheduledReceivableMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "scheduledPayableMinor": {
                         "type": "integer",
                         "format": "int64"
                     },
@@ -15492,6 +15538,7 @@
                     "index",
                     "issuedOn",
                     "dueOn",
+                    "generateOn",
                     "status",
                     "obligationId",
                     "blockedReason"
@@ -15517,6 +15564,9 @@
                         "type": "string"
                     },
                     "dueOn": {
+                        "type": "string"
+                    },
+                    "generateOn": {
                         "type": "string"
                     },
                     "status": {
@@ -15553,6 +15603,50 @@
                     }
                 }
             },
+            "RecurrenceRule": {
+                "type": "object",
+                "required": [
+                    "frequency",
+                    "interval",
+                    "limitBy",
+                    "count",
+                    "untilOn",
+                    "endOfMonth",
+                    "leadDays",
+                    "rrule"
+                ],
+                "properties": {
+                    "frequency": {
+                        "type": "string"
+                    },
+                    "interval": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "limitBy": {
+                        "type": "string"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "untilOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "endOfMonth": {
+                        "type": "string"
+                    },
+                    "leadDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "rrule": {
+                        "type": "string"
+                    }
+                }
+            },
             "RecurrenceTemplate": {
                 "type": "object",
                 "required": [
@@ -15573,6 +15667,8 @@
                     "contactId",
                     "lastRunAt",
                     "lastRunCreated",
+                    "rule",
+                    "scheduledThrough",
                     "createdBy",
                     "updatedBy",
                     "counts"
@@ -15641,6 +15737,13 @@
                         "type": "integer",
                         "format": "int64"
                     },
+                    "rule": {
+                        "$ref": "#/components/schemas/RecurrenceRule"
+                    },
+                    "scheduledThrough": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "createdBy": {
                         "type": "string"
                     },
@@ -15692,7 +15795,10 @@
                     "status",
                     "invoiceId",
                     "blockedReason",
-                    "expectedTotalMinor"
+                    "expectedTotalMinor",
+                    "generateOn",
+                    "autoIssueState",
+                    "issueError"
                 ],
                 "properties": {
                     "index": {
@@ -15720,6 +15826,17 @@
                     "expectedTotalMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "generateOn": {
+                        "type": "string"
+                    },
+                    "autoIssueState": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "issueError": {
+                        "type": "string",
+                        "nullable": true
                     }
                 }
             },
@@ -15729,6 +15846,7 @@
                     "index",
                     "issueOn",
                     "dueOn",
+                    "generateOn",
                     "baseMinor",
                     "taxMinor",
                     "withheldMinor",
@@ -15743,6 +15861,9 @@
                         "type": "string"
                     },
                     "dueOn": {
+                        "type": "string"
+                    },
+                    "generateOn": {
                         "type": "string"
                     },
                     "baseMinor": {
@@ -15768,6 +15889,9 @@
                 "required": [
                     "kind",
                     "currency",
+                    "rule",
+                    "autoIssue",
+                    "complete",
                     "occurrences",
                     "totalMinor"
                 ],
@@ -15777,6 +15901,15 @@
                     },
                     "currency": {
                         "type": "string"
+                    },
+                    "rule": {
+                        "$ref": "#/components/schemas/RecurrenceRule"
+                    },
+                    "autoIssue": {
+                        "type": "boolean"
+                    },
+                    "complete": {
+                        "type": "boolean"
                     },
                     "occurrences": {
                         "type": "array",
@@ -15806,6 +15939,9 @@
                     "stepMonths",
                     "endOfMonth",
                     "dueDays",
+                    "rule",
+                    "autoIssue",
+                    "scheduledThrough",
                     "status",
                     "approvedBy",
                     "approvedAt",
@@ -15860,6 +15996,16 @@
                     "dueDays": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "rule": {
+                        "$ref": "#/components/schemas/RecurrenceRule"
+                    },
+                    "autoIssue": {
+                        "type": "boolean"
+                    },
+                    "scheduledThrough": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "status": {
                         "type": "string"
@@ -41525,7 +41671,6 @@
                                     "country",
                                     "lines",
                                     "startOn",
-                                    "count",
                                     "approvedIssueOn",
                                     "approvedTotalsMinor"
                                 ],
@@ -41558,11 +41703,6 @@
                                         "type": "string",
                                         "description": "Issue date of the first occurrence (YYYY-MM-DD)"
                                     },
-                                    "count": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "description": "Number of occurrences, 1 to 24"
-                                    },
                                     "approvedIssueOn": {
                                         "type": "array",
                                         "description": "Issue dates the approver reviewed",
@@ -41577,6 +41717,12 @@
                                             "type": "integer",
                                             "format": "int64"
                                         }
+                                    },
+                                    "count": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Number of occurrences: 1 to 24 in the monthly count form, 1 to 999 with limitBy count"
                                     },
                                     "stepMonths": {
                                         "type": "integer",
@@ -41605,6 +41751,38 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Optional region code"
+                                    },
+                                    "frequency": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form"
+                                    },
+                                    "interval": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Every N units of the frequency (0 = stepMonths for monthly, else 1)"
+                                    },
+                                    "limitBy": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "End of the rule: count, until or never; empty means count"
+                                    },
+                                    "untilOn": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Last possible issue date (YYYY-MM-DD) when limitBy is until"
+                                    },
+                                    "leadDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Create each draft this many days before its issue date, 0 to 365"
+                                    },
+                                    "autoIssue": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Issue each draft automatically on its issue date (off by default)"
                                     }
                                 }
                             }
@@ -41738,8 +41916,7 @@
                                     "contactId",
                                     "country",
                                     "lines",
-                                    "startOn",
-                                    "count"
+                                    "startOn"
                                 ],
                                 "properties": {
                                     "kind": {
@@ -41769,7 +41946,8 @@
                                     "count": {
                                         "type": "integer",
                                         "format": "int64",
-                                        "description": "Number of occurrences, 1 to 24"
+                                        "default": 0,
+                                        "description": "Number of occurrences: 1 to 24 in the monthly count form, 1 to 999 with limitBy count"
                                     },
                                     "stepMonths": {
                                         "type": "integer",
@@ -41798,6 +41976,38 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Optional region code"
+                                    },
+                                    "frequency": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form"
+                                    },
+                                    "interval": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Every N units of the frequency (0 = stepMonths for monthly, else 1)"
+                                    },
+                                    "limitBy": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "End of the rule: count, until or never; empty means count"
+                                    },
+                                    "untilOn": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Last possible issue date (YYYY-MM-DD) when limitBy is until"
+                                    },
+                                    "leadDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Create each draft this many days before its issue date, 0 to 365"
+                                    },
+                                    "autoIssue": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Issue each draft automatically on its issue date (off by default)"
                                     }
                                 }
                             }
@@ -45038,29 +45248,76 @@
                         "name": "count",
                         "in": "query",
                         "description": "Number of occurrences",
-                        "required": true,
                         "schema": {
                             "type": "integer",
-                            "format": "int64"
+                            "format": "int64",
+                            "default": 0
                         }
                     },
                     {
                         "name": "stepMonths",
                         "in": "query",
                         "description": "Months between occurrences",
-                        "required": true,
                         "schema": {
                             "type": "integer",
-                            "format": "int64"
+                            "format": "int64",
+                            "default": 1
                         }
                     },
                     {
                         "name": "endOfMonth",
                         "in": "query",
                         "description": "End-of-month policy accepted by the recurrence schedule",
-                        "required": true,
                         "schema": {
-                            "type": "string"
+                            "type": "string",
+                            "default": "clamp"
+                        }
+                    },
+                    {
+                        "name": "frequency",
+                        "in": "query",
+                        "description": "Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "interval",
+                        "in": "query",
+                        "description": "Every N units of the frequency (0 = stepMonths for monthly, else 1)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "limitBy",
+                        "in": "query",
+                        "description": "End of the rule: count, until or never; empty means count",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "untilOn",
+                        "in": "query",
+                        "description": "Last possible date (YYYY-MM-DD) when limitBy is until",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "leadDays",
+                        "in": "query",
+                        "description": "Create each entry this many days before its date, 0 to 365",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
                         }
                     },
                     {
@@ -45713,27 +45970,10 @@
                             "schema": {
                                 "type": "object",
                                 "required": [
-                                    "count",
-                                    "stepMonths",
-                                    "endOfMonth",
                                     "approvedIssuedOn",
                                     "approvedAmountMinor"
                                 ],
                                 "properties": {
-                                    "count": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "description": "Number of occurrences"
-                                    },
-                                    "stepMonths": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "description": "Months between occurrences"
-                                    },
-                                    "endOfMonth": {
-                                        "type": "string",
-                                        "description": "End-of-month policy: clamp or reject"
-                                    },
                                     "approvedIssuedOn": {
                                         "type": "array",
                                         "description": "The previewed issue dates, in order",
@@ -45745,6 +45985,50 @@
                                         "type": "integer",
                                         "format": "int64",
                                         "description": "The previewed amount in minor units"
+                                    },
+                                    "count": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Number of occurrences"
+                                    },
+                                    "stepMonths": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 1,
+                                        "description": "Months between occurrences"
+                                    },
+                                    "endOfMonth": {
+                                        "type": "string",
+                                        "default": "clamp",
+                                        "description": "End-of-month policy: clamp or reject"
+                                    },
+                                    "frequency": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form"
+                                    },
+                                    "interval": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Every N units of the frequency (0 = stepMonths for monthly, else 1)"
+                                    },
+                                    "limitBy": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "End of the rule: count, until or never; empty means count"
+                                    },
+                                    "untilOn": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Last possible date (YYYY-MM-DD) when limitBy is until"
+                                    },
+                                    "leadDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Create each entry this many days before its date, 0 to 365"
                                     }
                                 }
                             }
@@ -45884,27 +46168,10 @@
                             "schema": {
                                 "type": "object",
                                 "required": [
-                                    "count",
-                                    "stepMonths",
-                                    "endOfMonth",
                                     "approvedIssuedOn",
                                     "approvedAmountMinor"
                                 ],
                                 "properties": {
-                                    "count": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "description": "Number of occurrences"
-                                    },
-                                    "stepMonths": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "description": "Months between occurrences"
-                                    },
-                                    "endOfMonth": {
-                                        "type": "string",
-                                        "description": "End-of-month policy: clamp or reject"
-                                    },
                                     "approvedIssuedOn": {
                                         "type": "array",
                                         "description": "The previewed issue dates, in order",
@@ -45916,6 +46183,50 @@
                                         "type": "integer",
                                         "format": "int64",
                                         "description": "The previewed amount in minor units"
+                                    },
+                                    "count": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Number of occurrences"
+                                    },
+                                    "stepMonths": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 1,
+                                        "description": "Months between occurrences"
+                                    },
+                                    "endOfMonth": {
+                                        "type": "string",
+                                        "default": "clamp",
+                                        "description": "End-of-month policy: clamp or reject"
+                                    },
+                                    "frequency": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form"
+                                    },
+                                    "interval": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Every N units of the frequency (0 = stepMonths for monthly, else 1)"
+                                    },
+                                    "limitBy": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "End of the rule: count, until or never; empty means count"
+                                    },
+                                    "untilOn": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Last possible date (YYYY-MM-DD) when limitBy is until"
+                                    },
+                                    "leadDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Create each entry this many days before its date, 0 to 365"
                                     }
                                 }
                             }
@@ -55523,6 +55834,15 @@
                         "name": "includeDrafts",
                         "in": "query",
                         "description": "Whether draft documents are part of the projection",
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    },
+                    {
+                        "name": "includeScheduled",
+                        "in": "query",
+                        "description": "Whether approved recurrences not generated yet are part of the projection",
                         "schema": {
                             "type": "boolean",
                             "default": true
