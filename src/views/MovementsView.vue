@@ -38,6 +38,7 @@ import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } f
 import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
+import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -899,31 +900,9 @@ function clearFilters() {
   if (amountRange.value.min || amountRange.value.max) amountRange.value = { min: 0, max: 0 }
 }
 // Filter bar: one search field that opens these filters, applied filters shown as chips.
-function categoryPath(category, byId) {
-  const names = [category.name]
-  let parent = byId.get(category.parent_id)
-  for (let depth = 0; parent && depth < 10; depth++) {
-    names.unshift(parent.name)
-    parent = byId.get(parent.parent_id)
-  }
-  return names.join(' › ')
-}
-const categoryOptions = computed(() => {
-  const records = w.categoryRecords?.value || []
-  const byId = new Map(records.map(c => [c.id, c]))
-  return [{ value: 0, label: t('librefinance', 'All categories') },
-    ...records.map(c => ({ value: Number(c.id), label: categoryPath(c, byId) }))
-      .sort((a, b) => a.label.localeCompare(b.label))]
-})
-const contactOptions = computed(() => [{ value: 0, label: t('librefinance', 'All contacts') },
-  ...(w.contacts?.value || []).map(c => ({ value: Number(c.id), label: c.name }))
-    .sort((a, b) => a.label.localeCompare(b.label))])
-function parseAmount(text) {
-  try {
-    const minor = Math.abs(Number(w.parseMoney(text)))
-    return Number.isSafeInteger(minor) ? minor : null
-  } catch { return null }
-}
+const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
+const contactOptions = computed(() => contactFilterOptions(w.contacts?.value))
+const parseAmount = amountParser(text => w.parseMoney(text))
 const filterDescriptors = computed(() => [
   { id: 'direction', label: t('librefinance', 'Type'), icon: mdiSwapVertical, type: 'choice',
     options: filterOptions, value: directionFilter.value, defaultValue: 'all' },

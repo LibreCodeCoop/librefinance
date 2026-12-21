@@ -3418,6 +3418,8 @@ OC.L10N.register(
     "Remove filter" : "Remover filtro",
     "Search categories" : "Pesquisar categorias",
     "Until {date}" : "Até {date}",
-    "Up to {amount}" : "Até {amount}"
+    "Up to {amount}" : "Até {amount}",
+    "Search invoices" : "Pesquisar faturas",
+    "Number or contact" : "Número ou contato"
 },
 "nplurals=2; plural=(n > 1);");

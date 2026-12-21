@@ -213,6 +213,10 @@ onBeforeUnmount(() => {
                   :label="t('librefinance', 'From')" @validity-change="value => valid[filter.id].from = value" />
                 <LfDateField :id="id + '-' + filter.id + '-through'" v-model="drafts[filter.id].through"
                   :label="t('librefinance', 'Through')" @validity-change="value => valid[filter.id].through = value" />
+                <p v-if="periodInvalid(filter) && (drafts[filter.id].from || drafts[filter.id].through
+                  || !valid[filter.id].from || !valid[filter.id].through)" class="lf-error" role="alert">
+                  {{ t('librefinance', 'Enter a valid date.') }}
+                </p>
                 <NcButton type="submit" variant="secondary" :disabled="periodInvalid(filter)">
                   {{ t('librefinance', 'Apply period') }}
                 </NcButton>

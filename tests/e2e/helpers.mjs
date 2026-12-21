@@ -333,11 +333,12 @@ export async function openListFilter(page, barId, filterId, label) {
   return group
 }
 
-// Applied filters are chips under the search field.
+// Applied filters are chips under the search field; a chip is removed by its
+// filter name or value.
 export function listFilterChips(page, barId) {
   return page.locator(`#${barId}-chips`)
 }
 
 export async function removeListFilter(page, barId, text) {
-  await listFilterChips(page, barId).getByRole('button', { name: new RegExp(': ' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') }).click()
+  await listFilterChips(page, barId).getByRole('button', { name: new RegExp(': .*' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click()
 }

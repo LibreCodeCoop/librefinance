@@ -14,7 +14,9 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
-import { mdiPlus, mdiFileDocumentOutline, mdiInformationOutline, mdiPencil, mdiContentCopy, mdiDelete } from '@mdi/js'
+import { mdiPlus, mdiFileDocumentOutline, mdiInformationOutline, mdiPencil, mdiContentCopy, mdiDelete,
+  mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiCalendarClock, mdiAccountOutline, mdiShapeOutline,
+  mdiCashMultiple } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -51,7 +53,9 @@ const linePayloadOptions = {
 }
 import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
-import { isoDate, oneOf } from '../urlFilters.js'
+import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
+import LfFilterBar from '../components/LfFilterBar.vue'
+import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
 const props = defineProps({
@@ -100,25 +104,21 @@ const invoiceStatuses=[
   {value:'cancelled',label:t('librefinance', 'Cancelled (commercial)')},
   {value:'archived',label:t('librefinance', 'Archived (deleted in the source)')},
 ]
-const issueFromDraft=ref('')
-const issueThroughDraft=ref('')
-const issueFromValid=ref(true)
-const issueThroughValid=ref(true)
-const appliedIssueFrom=ref('')
-const appliedIssueThrough=ref('')
-const hasPeriod=computed(() => !!appliedIssueFrom.value || !!appliedIssueThrough.value)
-const invalidPeriod=computed(() => {
-  if (!issueFromValid.value || !issueThroughValid.value) return true
-  if (issueFromDraft.value && issueThroughDraft.value && issueFromDraft.value > issueThroughDraft.value) {
-    return true
-  }
-  return false
-})
+const noRange={from:'',through:''}
+const issuePeriod=ref({...noRange})
+const duePeriod=ref({...noRange})
+const invoiceSearch=ref('')
+const contactFilter=ref(0)
+const categoryFilter=ref(0)
+const amountRange=ref({min:0,max:0})
+const hasFilters=computed(() => !!invoiceStatus.value || !!invoiceSearch.value
+  || !!issuePeriod.value.from || !!issuePeriod.value.through || !!duePeriod.value.from || !!duePeriod.value.through
+  || !!contactFilter.value || !!categoryFilter.value || !!amountRange.value.min || !!amountRange.value.max)
 const hasOtherDocs=ref(false)
 const hasListedInvoices=ref(false)
 const showInvoiceFilters=computed(() => invoices.value.length > 0 || !!invoiceNext.value
-  || hasOtherDocs.value || hasListedInvoices.value || !!invoiceStatus.value
-  || hasPeriod.value || invalidPeriod.value || !!issueFromDraft.value || !!issueThroughDraft.value)
+  || hasOtherDocs.value || hasListedInvoices.value || hasFilters.value
+  || (urlFiltersOwner && invoiceFilter.value !== 'all'))
 const localSort=useLoadedSort('')
 const orderedInvoices=computed(()=>localSort.order(invoices.value,{category:row=>categoryLabel(row.category_id)}))
 // Document classification: only leaf categories (without subcategories) of the document's nature.
@@ -343,26 +343,28 @@ function rateBps(value) {
   if(n>100000)throw new Error(t('librefinance', 'Tax rate exceeds the 1000% limit'))
   return n
 }
-function applyPeriodFilter() {
-  if (invalidPeriod.value || busy.value) return
-  appliedIssueFrom.value = issueFromDraft.value
-  appliedIssueThrough.value = issueThroughDraft.value
-}
-function clearPeriodFilter() {
+function clearFilters() {
   invoiceStatus.value = ''
-  issueFromDraft.value = ''
-  issueThroughDraft.value = ''
-  issueFromValid.value = true
-  issueThroughValid.value = true
-  appliedIssueFrom.value = ''
-  appliedIssueThrough.value = ''
+  invoiceSearch.value = ''
+  issuePeriod.value = {...noRange}
+  duePeriod.value = {...noRange}
+  contactFilter.value = 0
+  categoryFilter.value = 0
+  amountRange.value = {min:0,max:0}
 }
 function invoiceQuery(afterId = 0) {
   const params = new URLSearchParams()
   if (invoiceFilter.value !== 'all') params.set('kind', invoiceFilter.value)
   if (invoiceStatus.value) params.set('status', invoiceStatus.value)
-  if (appliedIssueFrom.value) params.set('issueFrom', appliedIssueFrom.value)
-  if (appliedIssueThrough.value) params.set('issueThrough', appliedIssueThrough.value)
+  if (invoiceSearch.value) params.set('search', invoiceSearch.value)
+  if (issuePeriod.value.from) params.set('issueFrom', issuePeriod.value.from)
+  if (issuePeriod.value.through) params.set('issueThrough', issuePeriod.value.through)
+  if (duePeriod.value.from) params.set('dueFrom', duePeriod.value.from)
+  if (duePeriod.value.through) params.set('dueThrough', duePeriod.value.through)
+  if (contactFilter.value) params.set('contactId', String(contactFilter.value))
+  if (categoryFilter.value) params.set('categoryId', String(categoryFilter.value))
+  if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
+  if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
   if (afterId) params.set('afterId', String(afterId))
   const query = params.toString()
   return '/invoices' + (query ? '?' + query : '')
@@ -890,27 +892,71 @@ watch(activeId, () => {
   hasListedInvoices.value=false
   hasOtherDocs.value=false
   filterAvailable.value=false
-  invoiceStatus.value=''
-  issueFromDraft.value=''
-  issueThroughDraft.value=''
-  issueFromValid.value=true
-  issueThroughValid.value=true
-  appliedIssueFrom.value=''
-  appliedIssueThrough.value=''
+  clearFilters()
 })
-// On the Invoices page the applied status and issue period live in the URL
-// (reload and shared links keep them); embedded copies elsewhere do not sync.
+// On the Invoices page the applied filters live in the URL (reload and shared
+// links keep them); embedded copies elsewhere do not sync.
 const urlFiltersOwner=inject('lfInvoiceUrlFilters',false)
+const rangeEnd=(target,key)=>({get:()=>target.value[key],set:value=>{target.value={...target.value,[key]:value}}})
 useUrlFilters({
   status:{default:'',parse:oneOf(invoiceStatuses.map(option=>option.value).filter(Boolean))},
+  search:{default:'',parse:text},
   issueFrom:{default:'',parse:isoDate},
   issueThrough:{default:'',parse:isoDate},
+  dueFrom:{default:'',parse:isoDate},
+  dueThrough:{default:'',parse:isoDate},
+  contactId:{default:0,parse:positiveId},
+  categoryId:{default:0,parse:positiveId},
+  amountMin:{default:0,parse:positiveId},
+  amountMax:{default:0,parse:positiveId},
 },{
   status:invoiceStatus,
-  issueFrom:{get:()=>appliedIssueFrom.value,set:value=>{appliedIssueFrom.value=value;issueFromDraft.value=value}},
-  issueThrough:{get:()=>appliedIssueThrough.value,set:value=>{appliedIssueThrough.value=value;issueThroughDraft.value=value}},
-},{enabled:()=>urlFiltersOwner&&tab.value==='invoices',ranges:[['issueFrom','issueThrough']]})
-watch([activeId,invoiceFilter,invoiceStatus,appliedIssueFrom,appliedIssueThrough],async()=>{
+  search:invoiceSearch,
+  issueFrom:rangeEnd(issuePeriod,'from'),
+  issueThrough:rangeEnd(issuePeriod,'through'),
+  dueFrom:rangeEnd(duePeriod,'from'),
+  dueThrough:rangeEnd(duePeriod,'through'),
+  contactId:contactFilter,
+  categoryId:categoryFilter,
+  amountMin:rangeEnd(amountRange,'min'),
+  amountMax:rangeEnd(amountRange,'max'),
+},{enabled:()=>urlFiltersOwner&&tab.value==='invoices',
+  ranges:[['issueFrom','issueThrough'],['dueFrom','dueThrough'],['amountMin','amountMax']]})
+// Filter bar: the type filter belongs to the Invoices page, which owns it.
+const kindOptions=[
+  {value:'all',label:t('librefinance', 'All')},{value:'invoice',label:t('librefinance', 'Sales')},
+  {value:'bill',label:t('librefinance', 'Purchases')},
+]
+const parseFilterAmount=amountParser(text=>w.parseMoney(text))
+const filterDescriptors=computed(()=>[
+  ...(urlFiltersOwner&&(filterAvailable.value||invoiceFilter.value!=='all')?[{id:'kind',label:t('librefinance', 'Type'),
+    icon:mdiSwapVertical,type:'choice',options:kindOptions,value:invoiceFilter.value,defaultValue:'all'}]:[]),
+  {id:'status',label:t('librefinance', 'Status'),icon:mdiCheckCircleOutline,type:'choice',
+    options:invoiceStatuses,value:invoiceStatus.value,defaultValue:''},
+  {id:'issue',label:t('librefinance', 'Issue date'),icon:mdiCalendarRange,type:'period',
+    value:{...issuePeriod.value},defaultValue:{...noRange}},
+  {id:'due',label:t('librefinance', 'Due date'),icon:mdiCalendarClock,type:'period',
+    value:{...duePeriod.value},defaultValue:{...noRange}},
+  {id:'contact',label:t('librefinance', 'Contact'),icon:mdiAccountOutline,type:'choice',
+    searchable:true,searchLabel:t('librefinance', 'Search contacts'),
+    options:contactFilterOptions(contacts.value),value:Number(contactFilter.value)||0,defaultValue:0},
+  {id:'category',label:t('librefinance', 'Category'),icon:mdiShapeOutline,type:'choice',
+    searchable:true,searchLabel:t('librefinance', 'Search categories'),
+    options:categoryFilterOptions(categoryRecords.value),value:Number(categoryFilter.value)||0,defaultValue:0},
+  {id:'amount',label:t('librefinance', 'Total'),icon:mdiCashMultiple,type:'amount',
+    value:{...amountRange.value},defaultValue:{min:0,max:0},
+    parse:parseFilterAmount,format:minor=>w.amountInput(minor)},
+])
+function updateFilter(id,value){
+  if(id==='kind')invoiceFilter.value=value
+  else if(id==='status')invoiceStatus.value=value
+  else if(id==='issue')issuePeriod.value={...value}
+  else if(id==='due')duePeriod.value={...value}
+  else if(id==='contact')contactFilter.value=Number(value)||0
+  else if(id==='category')categoryFilter.value=Number(value)||0
+  else if(id==='amount')amountRange.value={min:value.min||0,max:value.max||0}
+}
+watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange],async()=>{
   invoices.value=[]
   invoiceNext.value=null
   closeDetails(false)
@@ -970,23 +1016,13 @@ function openLinkedObligation() {
       <div v-if="showInvoiceFilters" class="lf-section-heading">
         <h2>{{ invoiceFilter === 'all' ? t('librefinance', 'Registered invoices')
           : invoiceFilter === 'bill' ? t('librefinance', 'Registered purchases') : t('librefinance', 'Registered sales') }}</h2>
-        <div class="lf-invoice-filter-controls">
-          <LfSelect id="lf-invoice-status-filter" v-model="invoiceStatus"
-            :label="t('librefinance', 'Status')" :options="invoiceStatuses" />
-          <div class="lf-filter-row">
-            <LfDateField id="lf-invoice-from" v-model="issueFromDraft" @validity-change="issueFromValid = $event" :label="t('librefinance', 'From')" />
-            <LfDateField id="lf-invoice-through" v-model="issueThroughDraft" @validity-change="issueThroughValid = $event" :label="t('librefinance', 'Through')" />
-            <NcButton :disabled="invalidPeriod || busy" @click="applyPeriodFilter">{{ t('librefinance', 'Apply period') }}</NcButton>
-            <NcButton variant="tertiary" :disabled="busy" @click="clearPeriodFilter">{{ t('librefinance', 'Clear filters') }}</NcButton>
-          </div>
-          <p v-if="invalidPeriod" class="lf-error" role="alert">{{ t('librefinance', 'Enter a valid date.') }}</p>
-          <p v-if="hasPeriod" class="lf-muted">
-            <span v-if="appliedIssueFrom">{{ t('librefinance', 'From') }}: <time :datetime="appliedIssueFrom">{{ formatLedgerDate(appliedIssueFrom) }}</time></span>
-            <span v-if="appliedIssueFrom && appliedIssueThrough"> · </span>
-            <span v-if="appliedIssueThrough">{{ t('librefinance', 'Through') }}: <time :datetime="appliedIssueThrough">{{ formatLedgerDate(appliedIssueThrough) }}</time></span>
-          </p>
-        </div>
       </div>
+      <LfFilterBar v-if="showInvoiceFilters" id="lf-invoice" :search="invoiceSearch"
+        :search-label="t('librefinance', 'Search invoices')"
+        :placeholder="t('librefinance', 'Number or contact')"
+        :filters="filterDescriptors" :disabled="busy && !invoices.length"
+        @update:search="value => { invoiceSearch = value }"
+        @update="updateFilter" @clear="clearFilters" />
       <div v-if="busy && !invoices.length" class="lf-loading" role="status">
         {{ t('librefinance', 'Loading invoices…') }}
       </div>
@@ -1042,12 +1078,12 @@ function openLinkedObligation() {
         </table>
       </div>
       <NcEmptyContent v-else-if="!error"
-        :name="hasOtherDocs || invoiceStatus || hasPeriod ? t('librefinance', 'No invoices match this filter') : t('librefinance', 'No invoices registered')"
-        :description="invoiceStatus || hasPeriod ? '' : hasOtherDocs
+        :name="hasOtherDocs || hasFilters ? t('librefinance', 'No invoices match this filter') : t('librefinance', 'No invoices registered')"
+        :description="hasFilters ? '' : hasOtherDocs
           ? t('librefinance', 'Use the Type filter and choose All to view the other records.')
           : t('librefinance', 'Use New invoice to record a sale or purchase. Confirming the invoice creates the corresponding amount in Financial movements.')">
-        <template v-if="invoiceStatus || hasPeriod" #action>
-          <NcButton @click="invoiceStatus=''; clearPeriodFilter()">{{ t('librefinance', 'Clear filters') }}</NcButton>
+        <template v-if="hasFilters" #action>
+          <NcButton @click="clearFilters">{{ t('librefinance', 'Clear filters') }}</NcButton>
         </template>
       </NcEmptyContent>
       <p v-if="localSort.column.value && invoiceNext" class="lf-muted">
