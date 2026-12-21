@@ -248,12 +248,12 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/balance-sheet",
       "request": "GET",
-      "route": "librefinance.financialstatement.balanceSheet"
+      "route": "librefinance.financialstatement.balancesheet"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/income-statement",
       "request": "GET",
-      "route": "librefinance.financialstatement.incomeStatement"
+      "route": "librefinance.financialstatement.incomestatement"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
