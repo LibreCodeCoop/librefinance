@@ -21,6 +21,8 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { oneOf, text } from '../urlFilters.js'
 import { financeApi, financeError } from '../services/api.js'
 
 // Actionable messages for fixed hierarchy codes; anything else keeps the generic mapping.
@@ -228,6 +230,11 @@ const filters = [
   { value: 'equity', label: t('librefinance', 'Equity') }, { value: 'revenue', label: t('librefinance', 'Revenue') },
   { value: 'expense', label: t('librefinance', 'Expense') },
 ]
+// Class filter and search stay in the URL (reload and shared links keep them).
+useUrlFilters({
+  class: { default: 'all', parse: oneOf(filters.map(option => option.value)) },
+  search: { default: '', parse: text },
+}, { class: filter, search })
 const explanations = [
   [t('librefinance', 'Asset'), t('librefinance', 'what the organization owns or is owed (e.g. cash and bank accounts)')],
   [t('librefinance', 'Liability'), t('librefinance', 'obligations to pay (e.g. loans and suppliers)')],
