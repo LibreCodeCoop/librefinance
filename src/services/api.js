@@ -52,6 +52,8 @@ const accepted = new Set([
   'librefinance_import', 'librefinance_nfse',
   // Optional external module: its own app routes, gated by the core module check.
   'librefinance_coop_production',
+  // Optional apps of that module (its gate applies): Kimai connector, LibreCode production rules.
+  'librefinance_kimai', 'librefinance_coop_librecode',
 ])
 
 /**

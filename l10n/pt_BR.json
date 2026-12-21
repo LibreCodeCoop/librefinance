@@ -3126,6 +3126,16 @@
     "Cancel batch" : "Cancelar lote",
     "Recorded in the books" : "Registrado na contabilidade",
     "Paid, but not recorded in the books automatically. Record the payment by hand." : "Pago, mas não registrado na contabilidade automaticamente. Registre o pagamento manualmente.",
-    "Pay in batch" : "Pagar em lote"
+    "Pay in batch" : "Pagar em lote",
+    "The production model configured for this workspace is not installed or not enabled." : "O modelo de produção configurado neste espaço não está instalado ou não está habilitado.",
+    "The Kimai connector app manages these Kimai settings. Refresh the page." : "O app conector do Kimai gerencia estas configurações do Kimai. Atualize a página.",
+    "The LibreCode production app manages these settings. Refresh the page." : "O app de produção da LibreCode gerencia estas configurações. Atualize a página.",
+    "Sector contacts" : "Contatos por setor",
+    "Sector contact saved." : "Contato do setor salvo.",
+    "Sector contact removed." : "Contato do setor removido.",
+    "A customer tax ID with sectors in the time tracker (tax ID|sector) counts each sector as its own contact." : "Um CPF/CNPJ de cliente com setores no controle de horas (documento|setor) conta cada setor como um contato próprio.",
+    "Sector" : "Setor",
+    "No sector contacts" : "Nenhum contato por setor",
+    "Save sector contact" : "Salvar contato do setor"
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }
