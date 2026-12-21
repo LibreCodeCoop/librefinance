@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, openFinanceAction, selectFinanceSpace, openListFilter, listFilterChips } from './helpers.mjs'
+import { login, makeSpace, goToView, openFinanceAction, selectFinanceSpace, openListFilter, listFilterChips, useWholeImage } from './helpers.mjs'
 
 for (const viewport of ['desktop', 'mobile']) {
   test(`Escape clears a menu search and keeps keyboard focus on ${viewport}`, async ({ page }) => {
@@ -423,14 +423,15 @@ test('company private AppData logo is uploaded, displayed, retrieved and removed
   await page.getByRole('button', { name: 'Editar Empresa com logo' }).click()
   const edit = page.getByRole('dialog', { name: 'Editar empresa' })
   await edit.locator('input[type="file"]').setInputFiles('tests/e2e/fixtures/logo.png')
-  await expect(edit.getByRole('img', { name: 'Logotipo atual da empresa' })).toBeVisible()
-  const path = await edit.getByRole('img', { name: 'Logotipo atual da empresa' }).getAttribute('src')
+  await useWholeImage(page)
+  await expect(edit.getByRole('img', { name: 'Imagem atual' })).toBeVisible()
+  const path = await edit.getByRole('img', { name: 'Imagem atual' }).getAttribute('src')
   const response = await page.request.get(path)
   expect(response.status()).toBe(200)
   expect(response.headers()['content-type']).toContain('image/png')
   expect(response.headers()['cache-control']).toContain('private')
-  await edit.getByRole('button', { name: 'Remover logotipo' }).click()
-  await expect(edit.getByRole('img', { name: 'Logotipo atual da empresa' })).toHaveCount(0)
+  await edit.getByRole('button', { name: 'Remover imagem' }).click()
+  await expect(edit.getByRole('img', { name: 'Imagem atual' })).toHaveCount(0)
   const gone = await page.request.get(path)
   expect(gone.status()).toBe(404)
 })
