@@ -252,7 +252,7 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $f->order_reference = 'PO-7788';
         $f->order_reference_verified = true;
         self::assertTrue(self::item(self::go($r), 'A/bills/bill-1')['qualified']);
-        foreach (['source_number' => 81, 'notes' => 1001, 'order_reference' => 81] as $field => $length) {
+        foreach (['source_number' => 81, 'notes' => 10001, 'order_reference' => 81] as $field => $length) {
             $r = self::resources();
             $r['A']['bills'][0]['fields']->{$field} = str_repeat('x', $length);
             self::assertSame(['field_invalid:' . $field], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
@@ -263,8 +263,17 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $item = self::item(self::go($r), 'A/bills/bill-1');
         self::assertTrue($item['qualified']);
         self::assertSame(' Nb 30 ', $item['values']['source_number']);
-        $r['A']['bills'][0]['fields']->notes = "line\nbreak";
-        self::assertSame(['field_invalid:notes'], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        // Notes keep several lines and tabs exactly, up to 10000 characters; other controls are refused.
+        $r['A']['bills'][0]['fields']->notes = "Cooperado: A, CPF: 1, Valor: R$ 1,00\n\tsecond line\n";
+        $item = self::item(self::go($r), 'A/bills/bill-1');
+        self::assertTrue($item['qualified']);
+        self::assertSame("Cooperado: A, CPF: 1, Valor: R$ 1,00\n\tsecond line\n", $item['values']['notes']);
+        $r['A']['bills'][0]['fields']->notes = str_repeat('x', 10000);
+        self::assertTrue(self::item(self::go($r), 'A/bills/bill-1')['qualified']);
+        foreach (["line\r\nbreak", "a\x00b", "\n\n"] as $invalid) {
+            $r['A']['bills'][0]['fields']->notes = $invalid;
+            self::assertSame(['field_invalid:notes'], self::item(self::go($r), 'A/bills/bill-1')['reasons']);
+        }
         foreach (["\0bad", '   '] as $invalid) {
             $r = self::resources();
             $r['A']['bills'][0]['fields']->source_number = $invalid;

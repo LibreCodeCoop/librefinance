@@ -143,6 +143,8 @@ $t->record('five documents, seven lines, five payables, five mappings and no jou
 
 $docs = $as($a, fn() => $api->documents($space, $module, $ids));
 $doc = array_column($docs['documents'], null, 'id');
+$t->record('documents() returns the notes the module wrote on its bill',
+    ($doc[$m1['id']]['notes'] ?? null) === "Produção realizada no mês: 2026-03\nCompetência: 2026-04", 'notes');
 $t->record('documents() marks each bill with its module and reference', count($doc) === 5
     && ($doc[$m1['id']]['createdByModule'] ?? null) === ['moduleId' => $module, 'reference' => 'run:' . $run]
     && $doc[$m1['id']]['kind'] === 'bill' && $doc[$m1['id']]['status'] === 'issued'

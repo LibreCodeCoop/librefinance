@@ -2790,11 +2790,11 @@ final class NeutralBundleImportService {
         }
         // Original document evidence: exact canonical text, no trimming or case-folding.
         $evidence = ['source_number' => null, 'notes' => null, 'order_reference' => null];
-        foreach (['source_number' => 80, 'notes' => 1000, 'order_reference' => 80] as $field => $limit) {
+        foreach (['source_number' => 80, 'notes' => 10000, 'order_reference' => 80] as $field => $limit) {
             if (!array_key_exists($field, $o) || $o[$field] === null) {
                 continue;
             }
-            $evidence[$field] = self::exactText($o[$field], $limit);
+            $evidence[$field] = self::exactText($o[$field], $limit, $field === 'notes');
             if ($evidence[$field] === null) {
                 $bad($field);
             }
@@ -3725,9 +3725,10 @@ final class NeutralBundleImportService {
     }
 
     /** Exact canonical text: no trimming or case-folding; empty, oversized or control text is rejected. */
-    private static function exactText(mixed $value, int $max): ?string {
+    private static function exactText(mixed $value, int $max, bool $multiline = false): ?string {
+        // Multiline text (document notes) keeps tab and line feed; no other control character anywhere.
         if (!is_string($value) || $value === '' || mb_strlen($value) > $max
-            || preg_match('/[\x00-\x1F\x7F]/', $value) === 1
+            || preg_match($multiline ? '/[\x00-\x08\x0B-\x1F\x7F]/' : '/[\x00-\x1F\x7F]/', $value) === 1
             || preg_match('//u', $value) !== 1) {
             return null;
         }

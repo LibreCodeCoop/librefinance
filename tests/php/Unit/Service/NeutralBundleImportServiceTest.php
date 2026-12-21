@@ -480,6 +480,11 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(' Original-Nº 0042/a ', $bill['sourceNumber'], 'no trimming or case-folding');
         self::assertSame($markup, $bill['notes']);
         self::assertSame('po-9001', $bill['orderReference']);
+        // Notes over several lines and longer than the former 1000 characters are kept exactly.
+        $notes = "Cooperado: A, CPF: 1, Valor: R$ 1,00\n\t" . str_repeat('y', 3000);
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', ['notes' => $notes]);
+        $bill = json_decode($this->buildCompany(['co-a' => $resources])['batches'][1]['json'], true)['bills'][0];
+        self::assertSame($notes, $bill['notes']);
     }
 
     public function testRoundingAdjustmentBecomesOneSourcelessLineAndInvalidOnesWithholdTheBill(): void {

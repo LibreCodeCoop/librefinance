@@ -3842,6 +3842,37 @@ $seDetail('the evidence is unchanged after the conflicting replay and the balanc
         && (int)$v['invoice']['remaining_minor'] === 11000);
 $t->check('the evidence import created no journal entry', $a, 'GET', $swBase . '/journals', null, 200,
     static fn(array $v): bool => $v['journals'] === $seJournalsBefore);
+
+// Notes sent only after the first import: the replay is unchanged and fills the empty notes once, over
+// several lines; later different notes never overwrite them.
+$snApply = static function (string $label, array $row, callable $check) use ($t, $a, $app, $swBase, $swFixture): void {
+    $json = json_encode($swFixture(['salesInvoices' => [$row]]), JSON_THROW_ON_ERROR);
+    $plan = $t->checkModule($label . ': plan', $a, $app, 'POST', $swBase . '/mapping-plan', ['exportJson' => $json], 200,
+        static fn(array $v): bool => ($v['ready'] ?? null) === true);
+    $preview = $t->checkModule($label . ': preview', $a, $app, 'POST', $swBase . '/preview', ['exportJson' => $json], 200);
+    $t->checkModule($label, $a, $app, 'POST', $swBase . '/import', ['exportJson' => $json,
+        'previewHash' => $preview['previewHash'], 'planHash' => $plan['planHash'], 'confirmed' => true], 200, $check);
+};
+$snRow = $swInvoice('latenotes');
+$snApply('an invoice imported without notes', $snRow, static fn(array $v): bool => $v['created'] === 1);
+$snId = 0;
+foreach ($t->check('read the late-notes invoice', $a, 'GET', $swBase . '/invoices?kind=invoice', null, 200)['invoices'] as $row) {
+    if ($row['number'] === strtoupper($snRow['number'])) { $snId = (int)$row['id']; }
+}
+$snNotes = "Cooperado: Teste, CPF: 00000000191, Valor: R$ 10,00\n\tCooperado: Outro, CPF: 00000000272, Valor: R$ 5,00";
+$snApply('the same invoice with notes replays unchanged and fills its empty notes', $snRow + ['notes' => $snNotes],
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 1
+        && ($v['items'][0]['notesFilled'] ?? false) === true);
+$t->checkModule('the filled notes keep their lines exactly', $a, 'librefinance_invoicing', 'GET',
+    $swBase . '/invoices/' . $snId, null, 200,
+    static fn(array $v): bool => ($v['sourceEvidence']['notes'] ?? null) === $snNotes
+        && (int)$v['invoice']['remaining_minor'] === 11000);
+$snApply('different notes later never overwrite the stored notes', $snRow + ['notes' => 'other text'],
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 1
+        && !array_key_exists('notesFilled', $v['items'][0]));
+$t->checkModule('the stored notes are unchanged', $a, 'librefinance_invoicing', 'GET',
+    $swBase . '/invoices/' . $snId, null, 200,
+    static fn(array $v): bool => ($v['sourceEvidence']['notes'] ?? null) === $snNotes);
 $t->checkModule('a user without invoice access cannot read the source evidence', $b,
     'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $seId, null, 404,
     static fn(array $v): bool => !array_key_exists('sourceEvidence', $v));

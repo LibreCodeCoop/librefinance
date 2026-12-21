@@ -171,6 +171,9 @@ final class ImportServiceTest extends TestCase {
         self::assertSame(' nf-0042/a ', $rows[0]['sourceNumber']);
         self::assertSame($markup, $rows[0]['notes']);
         self::assertSame('po-9', $rows[0]['orderReference']);
+        $multiline = "Cooperado: A, CPF: 1, Valor: R$ 1,00\n\tCooperado: B";
+        $rows = $this->call('normalizeBills', [self::bill(['notes' => $multiline . str_repeat('x', 9000)])]);
+        self::assertSame($multiline . str_repeat('x', 9000), $rows[0]['notes'], 'notes keep lines and tabs');
         $sales = $this->call('normalizeSalesInvoices', [(function (): array {
             $row = self::bill(['sourceNumber' => 'S-1']);
             $row['customerSourceId'] = $row['supplierSourceId'];
@@ -181,7 +184,7 @@ final class ImportServiceTest extends TestCase {
     }
 
     public function testBillSourceEvidenceRejectsOversizedEmptyOrControlText(): void {
-        foreach ([['sourceNumber' => str_repeat('x', 81)], ['notes' => str_repeat('x', 1001)],
+        foreach ([['sourceNumber' => str_repeat('x', 81)], ['notes' => str_repeat('x', 10001)], ['notes' => "a\r\nb"],
             ['orderReference' => str_repeat('x', 81)], ['sourceNumber' => ''],
             ['notes' => "a\x00b"], ['orderReference' => 5]] as $bad) {
             try {
