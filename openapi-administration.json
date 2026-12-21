@@ -1568,6 +1568,10 @@
         {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
+        },
+        {
+            "name": "year_end_closing",
+            "description": "Year-end result closing of a prepared fiscal year: preview and confirm. Needs ledger.post and accounts.read."
         }
     ]
 }
