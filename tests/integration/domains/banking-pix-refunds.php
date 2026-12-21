@@ -182,12 +182,12 @@ $pxLiveA = 'E00000000' . gmdate('YmdHi') . 'LIVEA' . strtoupper(bin2hex(random_b
 $pxLiveB = 'E00000000' . gmdate('YmdHi') . 'LIVEB' . strtoupper(bin2hex(random_bytes(3)));
 // Both receipts on the same Brasília date, whatever the time of day.
 $pxAtB = $pxNow - 300;
-if (\OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB - 1) !== \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB)) {
+if ($pxLive->localDate($pxAtB - 1, $bcId, $pxConn) !== $pxLive->localDate($pxAtB, $bcId, $pxConn)) {
     $pxAtB++;
 }
 $pxStub->live = [new PxReceived($pxLiveA, 4321, $pxAtB - 1, null, 'Live payer A'),
     new PxReceived($pxLiveB, 4321, $pxAtB, 'LF' . bin2hex(random_bytes(4)), 'Live payer B')];
-$pxLiveDate = \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxAtB);
+$pxLiveDate = $pxLive->localDate($pxAtB, $bcId, $pxConn);
 $pxView = $pxLive->pollNow($bcId, $pxConn);
 $pxPendingIds = array_column($pxView['pending'], 'endToEndId');
 $t->record('polling records every received Pix as provisional', in_array($pxLiveA, $pxPendingIds, true)
@@ -239,7 +239,7 @@ $pxBalances = new \OCA\LibreFinance\Domain\Banking\BankBalanceService($pxConnect
 $pxBalance = $pxBalances->current($bcId, $pxConn);
 $t->record('the bank balance is read live with its blocked amount, limit and Brasília date', $pxBalance['balanceMinor'] === 123456
     && $pxBalance['blockedMinor'] === 700 && $pxBalance['limitMinor'] === 50000 && $pxBalance['bankAccountId'] === $bcBank
-    && $pxBalance['date'] === \OCA\LibreFinance\Domain\Banking\PixLiveService::localDate($pxBalance['asOf'])
+    && $pxBalance['date'] === $pxLive->localDate($pxBalance['asOf'], $bcId, $pxConn)
     && $pxBalance['pixNotInStatementMinor'] === 0, 'balance', $pxBalance);
 $bcExpect('a provider without balance support is refused', static fn() => $pxBalances->current($bcId, $pxPlain), 'balance_unsupported');
 $bcActAs($b);

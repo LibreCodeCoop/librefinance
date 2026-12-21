@@ -54,7 +54,13 @@ class PixLiveService {
         private ITimeFactory $time,
         private ?ChargeService $charges = null,
         private ?LoggerInterface $logger = null,
+        private ?BankCalendar $calendar = null,
     ) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function calendar(): BankCalendar {
+        return $this->calendar ??= \OCP\Server::get(BankCalendar::class);
+    }
 
     /** Whether the connection's provider speaks the Pix API. */
     public function supportsPix(BankConnectionContext $context): bool {
@@ -236,7 +242,7 @@ class PixLiveService {
             'txid' => $q->createNamedParameter($pix->txid),
             'amount' => $q->createNamedParameter($pix->amountCents, IQueryBuilder::PARAM_INT),
             'received_at' => $q->createNamedParameter($pix->receivedAt, IQueryBuilder::PARAM_INT),
-            'booking_date' => $q->createNamedParameter(self::localDate($pix->receivedAt)),
+            'booking_date' => $q->createNamedParameter($this->calendar()->dateOf($pix->receivedAt, $spaceId, $this->connections->executionContext($spaceId, $connectionId)?->providerId)),
             'payer_name' => $q->createNamedParameter($pix->payerName === null ? null : trim($pix->payerName)),
             'created_at' => $q->createNamedParameter($now, IQueryBuilder::PARAM_INT),
         ]);
@@ -473,9 +479,9 @@ class PixLiveService {
         }
     }
 
-    public static function localDate(int $timestamp): string {
-        return (new DateTimeImmutable('@' . $timestamp))
-            ->setTimezone(new DateTimeZone(PixRefundService::TIMEZONE))->format('Y-m-d');
+    /** Calendar date of an instant for a connection's bank (BankCalendar). */
+    public function localDate(int $timestamp, int $spaceId, int $connectionId): string {
+        return $this->calendar()->dateOf($timestamp, $spaceId, $this->connections->executionContext($spaceId, $connectionId)?->providerId);
     }
 
     /** @return array<string,mixed> */

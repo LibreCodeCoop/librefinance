@@ -65,7 +65,13 @@ class PaymentBatchExecutor {
         private IUserManager $users,
         private ITimeFactory $time,
         private ISecureRandom $random,
+        private ?BankCalendar $calendar = null,
     ) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function calendar(): BankCalendar {
+        return $this->calendar ??= \OCP\Server::get(BankCalendar::class);
+    }
 
     /**
      * One scheduled pass: approved batches whose moment came (or that the bank
@@ -189,8 +195,9 @@ class PaymentBatchExecutor {
             if (!$send) {
                 return ['sent' => 0, 'code' => null];
             }
+            $bankZone = $this->calendar()->zone($spaceId, $context->providerId);
             $mode = PaymentBatchPolicy::sendMode((int)$batch['scheduled_at'], $this->time->getTime(),
-                (bool)$batch['bank_scheduling'], $capabilities);
+                (bool)$batch['bank_scheduling'], $capabilities, $bankZone);
             if ($mode === 'wait') {
                 return ['sent' => 0, 'code' => null];
             }
@@ -236,11 +243,12 @@ class PaymentBatchExecutor {
             }
         }
         if ($send && $code === null && $batch['status'] === PaymentBatchPolicy::EXECUTING) {
+            $bankZone = $this->calendar()->zone($spaceId, $context->providerId);
             $mode = PaymentBatchPolicy::sendMode((int)$batch['scheduled_at'], $this->time->getTime(),
-                (bool)$batch['bank_scheduling'], $capabilities);
+                (bool)$batch['bank_scheduling'], $capabilities, $bankZone);
             if ($mode !== 'wait') {
                 $scheduledFor = $mode === 'bank'
-                    ? (new DateTimeImmutable('@' . (int)$batch['scheduled_at']))->setTimezone(new DateTimeZone(PaymentBatchPolicy::BANK_TIMEZONE))
+                    ? (new DateTimeImmutable('@' . (int)$batch['scheduled_at']))->setTimezone($bankZone)
                     : null;
                 foreach ($this->batches->itemRows($batchId) as $item) {
                     if ($item['status'] !== PaymentBatchPolicy::ITEM_PENDING) {
@@ -517,7 +525,8 @@ class PaymentBatchExecutor {
      * @return array<string,mixed>
      */
     private function settle(array $batch, array $item): array {
-        $paidOn = PaymentBatchPolicy::bankDate((int)($item['paid_at'] ?? $this->time->getTime()));
+        $paidOn = $this->calendar()->dateOf((int)($item['paid_at'] ?? $this->time->getTime()),
+            (int)$batch['space_id'], $this->connections->executionContext((int)$batch['space_id'], (int)$batch['connection_id'])?->providerId);
         $key = self::operationKey((string)$item['request_key']);
         if ($item['invoice_id'] !== null) {
             return $this->workflow->forInvoice((int)$batch['space_id'], (int)$item['invoice_id'],

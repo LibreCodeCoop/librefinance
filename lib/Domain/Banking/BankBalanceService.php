@@ -26,7 +26,13 @@ class BankBalanceService {
         private BankConnectionService $connections,
         private BankProviderRegistry $providers,
         private IDBConnection $db,
+        private ?BankCalendar $calendar = null,
     ) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function calendar(): BankCalendar {
+        return $this->calendar ??= \OCP\Server::get(BankCalendar::class);
+    }
 
     /** @return array<string,mixed> */
     public function current(int $spaceId, int $connectionId): array {
@@ -50,7 +56,7 @@ class BankBalanceService {
             'bankAccountId' => $context->bankAccountId, 'currency' => $context->currency,
             'balanceMinor' => $balance->balanceMinor, 'blockedMinor' => $balance->blockedMinor,
             'limitMinor' => $balance->limitMinor, 'asOf' => $balance->asOf,
-            'date' => PixLiveService::localDate($balance->asOf),
+            'date' => $this->calendar()->dateOf($balance->asOf, $spaceId, $context->providerId),
             'pixNotInStatementMinor' => $this->provisionalPix($spaceId, $connectionId, $balance->asOf),
         ];
     }
