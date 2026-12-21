@@ -16,11 +16,11 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import LfSelect from '../LfSelect.vue'
 import CoopImportErrors from './CoopImportErrors.vue'
 import {
-  coopProductionError, formatSeconds, importErrorRows, parseHours,
+  coopProductionError, formatSeconds, hoursSourceLabel, importErrorRows, parseHours,
 } from '../../services/coopProductionApi.js'
 
 const props = defineProps({ competence: { type: String, default: '' } })
-const { api, contactName } = inject('lfCoop')
+const { api, routing, contactName } = inject('lfCoop')
 const w = inject('lfWorkspace')
 const summary = ref(null)
 const memberContacts = ref({})
@@ -37,7 +37,10 @@ const mapping = ref({ source: 'csv', externalId: '', contactId: '', externalName
 let generation = 0
 
 const contactOptions = computed(() => w.contacts.value.map(c => ({ value: Number(c.id), label: c.name })))
-const sourceOptions = [{ value: 'csv', label: 'CSV' }, { value: 'kimai', label: 'Kimai' }]
+// Customer mappings exist for the CSV and Kimai sources the module offers.
+const sourceOptions = computed(() => ['csv', 'kimai'].filter(source => routing.value.hoursSources.includes(source))
+  .map(source => ({ value: source, label: hoursSourceLabel(source) })))
+const kimaiSource = computed(() => routing.value.hoursSources.includes('kimai'))
 const memberName = id => memberContacts.value[id] ? contactName(memberContacts.value[id]) : '#' + id
 const contractRows = computed(() => Object.keys(contracts.value).map(Number))
 
@@ -125,7 +128,7 @@ function saveMapping() {
   }, t('librefinance', 'Customer mapping saved.'))
 }
 function removeMapping(row) {
-  act(() => api.deleteCustomerMapping(row.id), t('librefinance', 'Customer mapping removed.'))
+  act(() => api.deleteCustomerMapping(row.id, row.source), t('librefinance', 'Customer mapping removed.'))
 }
 watch(() => props.competence, load, { immediate: true })
 onBeforeUnmount(() => { ++generation })
@@ -152,12 +155,14 @@ onBeforeUnmount(() => { ++generation })
         <div class="lf-form-actions">
           <NcButton :disabled="busy || !file" @click="importCsv">{{ t('librefinance', 'Import CSV') }}</NcButton>
         </div>
-        <NcCheckboxRadioSwitch v-model="withContracts" type="checkbox">
-          {{ t('librefinance', 'Also import the contracted hours from the Kimai budgets') }}
-        </NcCheckboxRadioSwitch>
-        <div class="lf-form-actions">
-          <NcButton :disabled="busy" @click="importKimai">{{ t('librefinance', 'Import from Kimai') }}</NcButton>
-        </div>
+        <template v-if="kimaiSource">
+          <NcCheckboxRadioSwitch v-model="withContracts" type="checkbox">
+            {{ t('librefinance', 'Also import the contracted hours from the Kimai budgets') }}
+          </NcCheckboxRadioSwitch>
+          <div class="lf-form-actions">
+            <NcButton :disabled="busy" @click="importKimai">{{ t('librefinance', 'Import from Kimai') }}</NcButton>
+          </div>
+        </template>
       </div>
     </section>
 
@@ -177,7 +182,7 @@ onBeforeUnmount(() => { ++generation })
         <h3 v-if="summary.batches.length">{{ t('librefinance', 'Current imports') }}</h3>
         <ul v-if="summary.batches.length">
           <li v-for="b in summary.batches" :key="b.id">
-            {{ b.source.toUpperCase() }} · {{ t('librefinance', '{entries} entries, {skipped} skipped, {hours} hours', { entries: b.entryCount, skipped: b.skippedCount, hours: formatSeconds(b.totalSeconds) }) }}
+            {{ hoursSourceLabel(b.source) }} · {{ t('librefinance', '{entries} entries, {skipped} skipped, {hours} hours', { entries: b.entryCount, skipped: b.skippedCount, hours: formatSeconds(b.totalSeconds) }) }}
             · {{ b.createdBy }} · {{ new Date(b.createdAt * 1000).toLocaleString() }}
           </li>
         </ul>
@@ -195,7 +200,7 @@ onBeforeUnmount(() => { ++generation })
               <td>{{ contactName(c.contactId) }}</td>
               <td class="lf-numeric">{{ formatSeconds(c.seconds) }}</td>
               <td class="lf-numeric">{{ c.contractedSeconds === null ? '—' : formatSeconds(c.contractedSeconds) }}</td>
-              <td>{{ c.contractSource === 'manual' ? t('librefinance', 'Manual') : c.contractSource === 'kimai' ? 'Kimai' : '—' }}</td>
+              <td>{{ hoursSourceLabel(c.contractSource) }}</td>
               <td><input v-model="contracts[c.contactId]" type="text" inputmode="decimal" :disabled="summary.closed"
                 :aria-label="t('librefinance', 'Manual contract of {name}', { name: contactName(c.contactId) }, { escape: false, sanitize: false })"></td>
             </tr>
@@ -222,7 +227,7 @@ onBeforeUnmount(() => { ++generation })
             <th class="lf-numeric">{{ t('librefinance', 'Hours') }}</th></tr></thead>
           <tbody><tr v-for="(r, i) in summary.rows" :key="i">
             <td>{{ memberName(r.memberId) }}</td><td>{{ contactName(r.contactId) }}</td>
-            <td>{{ r.source.toUpperCase() }}</td><td class="lf-numeric">{{ r.entryCount }}</td>
+            <td>{{ hoursSourceLabel(r.source) }}</td><td class="lf-numeric">{{ r.entryCount }}</td>
             <td class="lf-numeric">{{ formatSeconds(r.seconds) }}</td>
           </tr></tbody>
         </table></div>
@@ -235,8 +240,8 @@ onBeforeUnmount(() => { ++generation })
       <div v-if="mappings.length" class="lf-table-scroll"><table class="lf-data-table">
         <thead><tr><th>{{ t('librefinance', 'Source') }}</th><th>{{ t('librefinance', 'External reference') }}</th>
           <th>{{ t('librefinance', 'External name') }}</th><th>{{ t('librefinance', 'Contact') }}</th><th /></tr></thead>
-        <tbody><tr v-for="m in mappings" :key="m.id">
-          <td>{{ m.source.toUpperCase() }}</td><td class="lf-code">{{ m.externalId }}</td><td>{{ m.externalName || '—' }}</td>
+        <tbody><tr v-for="m in mappings" :key="m.source + ':' + m.id">
+          <td>{{ hoursSourceLabel(m.source) }}</td><td class="lf-code">{{ m.externalId }}</td><td>{{ m.externalName || '—' }}</td>
           <td>{{ contactName(m.contactId) }}</td>
           <td><NcButton variant="tertiary" :disabled="busy" @click="removeMapping(m)">{{ t('librefinance', 'Remove') }}</NcButton></td>
         </tr></tbody>

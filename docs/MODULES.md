@@ -709,6 +709,10 @@ can refund part or all of one. Refunds move money: each request is recorded in
 a bank-side refund id, and never exceeds what is still refundable. An unknown
 outcome stays `processing` until it is checked again with the bank.
 
+### Bank sync over imported history
+
+When a bank connection starts syncing an account whose statement lines were already imported another way (a statement file or migrated history), a bank entry with the same account, booking date and amount as a line not created by a provider adopts that line instead of inserting a duplicate (one adoption per line; a second movement with the same date and amount is still inserted). Lines staged before this existed are listed by `occ librefinance:bank:fold-duplicates <space> <account>` and folded with `--apply`: only untouched provider lines (pending, never matched, no received Pix, release or adoption) are removed, and their identity adopts the imported line.
+
 ### Received Pix seen live
 
 Banks show a received Pix in the Pix API at once but in the account statement
