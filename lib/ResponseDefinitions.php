@@ -2082,6 +2082,51 @@ namespace OCA\LibreFinance;
  *     nextAfterKey: ?string,
  * }
  *
+ * @psalm-type LibreFinanceYearEndClosingLine = array{
+ *     accountId: int,
+ *     code: string,
+ *     name: string,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingShare = array{
+ *     accountId: int,
+ *     code: string,
+ *     name: string,
+ *     amountMinor: int,
+ *     basisPoints: int,
+ *     targetMinor: int,
+ *     postedMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingUnresolved = array{
+ *     accountId: int,
+ *     code: string,
+ *     reason: string,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingPreview = array{
+ *     yearId: int,
+ *     yearLabel: string,
+ *     endsOn: string,
+ *     currency: string,
+ *     netResultMinor: int,
+ *     lines: list<LibreFinanceYearEndClosingLine>,
+ *     shares: list<LibreFinanceYearEndClosingShare>,
+ *     remainder: LibreFinanceYearEndClosingLine,
+ *     remainingAccounts: int,
+ *     finalStep: bool,
+ *     unresolved: list<LibreFinanceYearEndClosingUnresolved>,
+ *     canConfirm: bool,
+ *     previewHash: string,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingResult = array{
+ *     journalId: int,
+ *     replayed: bool,
+ *     previewHash: string,
+ * }
+ *
  * @psalm-type LibreFinanceAccountList = array{
  *     accounts: list<LibreFinanceAccount>,
  * }

@@ -236,6 +236,16 @@
       "route": "librefinance.fiscaldocument.index"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview",
+      "request": "POST",
+      "route": "librefinance.yearendclosing.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/confirm",
+      "request": "POST",
+      "route": "librefinance.yearendclosing.confirm"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
       "request": "GET",
       "route": "librefinance.accountmapping.index"
