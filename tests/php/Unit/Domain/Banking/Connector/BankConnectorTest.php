@@ -104,6 +104,15 @@ final class BankConnectorTest extends TestCase {
         new BankConnector('librefinance_b', 'b1', 'B', pix: $nested);
     }
 
+    public function testDeclaresTheBankTimeZoneOnlyWhenGiven(): void {
+        $this->assertSame('', (new BankConnector('librefinance_mybank', 'mybank', 'My Bank'))->bankTimeZone());
+        $c = new BankConnector('librefinance_mybank', 'mybank', 'My Bank', timeZone: 'America/Sao_Paulo');
+        $this->assertInstanceOf(\OCA\LibreFinance\Domain\Banking\Providers\BankTimeZoneInterface::class, $c);
+        $this->assertSame('America/Sao_Paulo', $c->bankTimeZone());
+        $this->expectException(\InvalidArgumentException::class);
+        new BankConnector('librefinance_mybank', 'mybank', 'My Bank', timeZone: 'Mars/Olympus');
+    }
+
     private static function charge(): ChargeRequest {
         return new ChargeRequest('pix', str_repeat('A', 26), 'INV1', 100, null, 3600, 'Fatura', new ChargePayer('Cliente', null), '2026-12-01');
     }

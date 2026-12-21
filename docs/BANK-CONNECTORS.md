@@ -76,6 +76,13 @@ token and quirks, and pass a resolver to `BacenPixProvider`. A charge part can u
 `BacenPix::chargeBody()` and `chargeFrom()` for Pix charges with the core charge id
 as `txid`, which is what links a received Pix with txid `LF...` back to its charge.
 
+## Bank calendar
+
+Pass `timeZone:` (an IANA name such as `America/Sao_Paulo`) when the bank's
+days, statement cut-offs and due dates follow its own calendar. The core then
+uses it instead of the workspace zone for that connection (see `docs/DATES.md`).
+Without it the connector follows the workspace zone.
+
 ## Real time
 
 The core polls received Pix every minute and statements every few minutes, so a

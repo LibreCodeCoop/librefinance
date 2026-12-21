@@ -13,6 +13,7 @@ use InvalidArgumentException;
 use OCA\LibreFinance\Domain\Banking\Providers\BalanceProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface;
+use OCA\LibreFinance\Domain\Banking\Providers\BankTimeZoneInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeRequest;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPayment;
@@ -42,7 +43,7 @@ use OCA\LibreFinance\Domain\Banking\Providers\ReceivedPix;
  *         statements: new MyBankStatements(...), pix: new BacenPixProvider(...)));
  */
 final class BankConnector implements BankProviderInterface, PixProviderInterface, BalanceProviderInterface,
-    ChargeProviderInterface, OutboundPaymentProviderInterface {
+    ChargeProviderInterface, OutboundPaymentProviderInterface, BankTimeZoneInterface {
     public function __construct(
         private readonly string $appId,
         private readonly string $providerId,
@@ -52,9 +53,11 @@ final class BankConnector implements BankProviderInterface, PixProviderInterface
         private readonly ?BalanceProviderInterface $balance = null,
         private readonly ?ChargeProviderInterface $charges = null,
         private readonly ?OutboundPaymentProviderInterface $payments = null,
+        private readonly ?string $timeZone = null,
     ) {
         if (!preg_match('/^[a-z][a-z0-9_]{1,63}$/D', $appId) || !preg_match('/^[a-z][a-z0-9_]{1,40}$/D', $providerId)
-            || trim($name) === '' || mb_strlen($name) > 120) {
+            || trim($name) === '' || mb_strlen($name) > 120
+            || ($timeZone !== null && !in_array($timeZone, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true))) {
             throw new InvalidArgumentException('invalid_bank_connector');
         }
         foreach ([$statements, $pix, $balance, $charges, $payments] as $part) {
@@ -75,6 +78,14 @@ final class BankConnector implements BankProviderInterface, PixProviderInterface
 
     public function name(): string {
         return $this->name;
+    }
+
+    /**
+     * IANA zone of the bank's own calendar (statement days, due dates), when the
+     * connector declares one; an empty answer means "use the space's zone".
+     */
+    public function bankTimeZone(): string {
+        return $this->timeZone ?? '';
     }
 
     /** Parts this connector offers, for diagnostics and tests. @return list<string> */
