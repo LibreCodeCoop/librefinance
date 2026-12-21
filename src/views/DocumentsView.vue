@@ -11,6 +11,8 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiFilterVariant } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import InvoicesView from './InvoicesView.vue'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { oneOf } from '../urlFilters.js'
 
 const w = inject('lfWorkspace')
 const navigate = inject('lfNavigate', () => {})
@@ -27,6 +29,10 @@ const filterOptions = [
   {value:'bill', label:t('librefinance', 'Purchases')},
 ]
 provide('lfInvoiceFilter', filterKind)
+// This page owns the invoice list filters kept in the URL.
+provide('lfInvoiceUrlFilters', true)
+useUrlFilters({ kind: { default: 'all', parse: oneOf(filterOptions.map(option => option.value)) } },
+  { kind: filterKind })
 provide('lfInvoiceFilterAvailable', filterAvailable)
 provide('lfFlowContext', {
   newDetailed,

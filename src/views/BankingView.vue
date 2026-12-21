@@ -33,6 +33,8 @@ import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, chan
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { businessToday, formatInstant, formatLedgerDate } from '../date.js'
 import { formatLedgerMoney, parseContextMoney } from '../money.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { isoDate, oneOf, positiveId } from '../urlFilters.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
 const navigate=inject('lfNavigate')
@@ -252,6 +254,19 @@ const statuses=[
   {value:'pending',label:t('librefinance', 'Pending movements')},
   {value:'matched',label:t('librefinance', 'Reconciled movements')},
 ]
+// The statement's account, status and applied period live in the URL, so a
+// reload keeps them and the link can be shared (the server authorizes reads).
+useUrlFilters({
+  accountId:{default:0,parse:positiveId},
+  status:{default:'all',parse:oneOf(statuses.map(option=>option.value))},
+  from:{default:'',parse:isoDate},
+  through:{default:'',parse:isoDate},
+},{
+  accountId:{get:()=>Number(chosenAccount.value)||0,set:id=>{chosenAccount.value=id;bankContext.value=id}},
+  status:filter,
+  from:{get:()=>period.value.from,set:value=>{period.value={...period.value,from:value};draftFrom.value=value}},
+  through:{get:()=>period.value.through,set:value=>{period.value={...period.value,through:value};draftThrough.value=value}},
+},{ranges:[['from','through']]})
 function bankName(id) {
   return banks.value.find(a=>a.id===Number(id))?.name
     || t('librefinance', 'Account #{id}', { id: String(id) }, { escape: false, sanitize: false })
@@ -514,6 +529,11 @@ watch([bankContext,()=>w.accounts.value],([target,accounts])=>{
     chosenAccount.value=Number(target)
   }
 },{immediate:true})
+// An account from a link that is not a bank account of this workspace never scopes the list.
+watch([() => w.accounts.value, w.modulesLoadedFor, activeId], ([list]) => {
+  if (!Number(chosenAccount.value) || w.modulesLoadedFor.value !== Number(activeId.value)) return
+  if (!list.some(a => a.is_bank && Number(a.id) === Number(chosenAccount.value))) chosenAccount.value = 0
+}, { immediate: true })
 watch(chosenAccount, id => {
   if (Number(id) >= 0 && Number(bankContext.value) !== Number(id)) {
     bankContext.value = Number(id)
