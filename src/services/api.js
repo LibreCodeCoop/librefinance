@@ -611,23 +611,29 @@ export function recurrenceOccurrences(spaceId, templateId, afterId = 0) {
     '/recurrence-templates/' + template + '/occurrences?afterId=' + Number(afterId))
 }
 
+/** Only the known rule fields of a recurrence request are sent. */
+function recurrenceRuleFields(rule) {
+  const keys = ['count', 'stepMonths', 'endOfMonth', 'frequency', 'interval', 'limitBy', 'untilOn', 'leadDays']
+  return Object.fromEntries(keys.filter(key => rule[key] !== undefined).map(key => [key, rule[key]]))
+}
+
 /**
  * Enable generation by approving the exact previewed dates and amount.
  * Creating the template creates no obligation, settlement, posting or bank instruction.
  */
-export function approveRecurrence(spaceId, obligationId, { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor }) {
+export function approveRecurrence(spaceId, obligationId, { approvedIssuedOn, approvedAmountMinor, ...rule }) {
   const source = Number(obligationId)
   if (!Number.isSafeInteger(source) || source < 1) throw new Error(invalidRequestMessage())
   return financeApi(recurrenceModule, spaceId, '/obligations/' + source + '/recurrence-templates', 'POST',
-    { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor })
+    { ...recurrenceRuleFields(rule), approvedIssuedOn, approvedAmountMinor })
 }
 
 /** Change a template to a new version; only pending occurrences are replaced. */
-export function reviseRecurrence(spaceId, templateId, { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor }) {
+export function reviseRecurrence(spaceId, templateId, { approvedIssuedOn, approvedAmountMinor, ...rule }) {
   const template = Number(templateId)
   if (!Number.isSafeInteger(template) || template < 1) throw new Error(invalidRequestMessage())
   return financeApi(recurrenceModule, spaceId, '/recurrence-templates/' + template + '/revisions', 'POST',
-    { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor })
+    { ...recurrenceRuleFields(rule), approvedIssuedOn, approvedAmountMinor })
 }
 
 /** Pause, resume or stop a template; existing obligations are never deleted. */
