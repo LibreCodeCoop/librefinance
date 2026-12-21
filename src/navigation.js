@@ -23,7 +23,6 @@ export const PAGE_NAMES = Object.freeze({
   purchases: t('librefinance', 'Invoices'),
   taxes: t('librefinance', 'Tax rules'),
   exchangeRates: t('librefinance', 'Exchange rates'),
-  nfse: t('librefinance', 'Brazilian NFS-e'),
   cooperativeProduction: t('librefinance', 'Cooperative production'),
   contacts: t('librefinance', 'Customers and suppliers'),
   items: t('librefinance', 'Products and services'),
@@ -95,8 +94,6 @@ export const MENU_STRUCTURE = Object.freeze([
         keywords: t('librefinance', 'exchange rates currency foreign exchange history') },
       { id: 'taxes', icon: 'fiscal', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'), module: 'librefinance_invoicing',
         keywords: t('librefinance', 'taxes jurisdiction rates withholding') },
-      { id: 'nfse', icon: 'fiscal', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'), module: 'librefinance_nfse',
-        keywords: t('librefinance', 'service invoice draft national') },
 
       { id: 'access', icon: 'contacts', group: 'team', groupLabel: t('librefinance', 'Team and customization'), managerOnly: true,
         keywords: t('librefinance', 'access team permissions members users groups sharing') },

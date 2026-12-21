@@ -51,7 +51,6 @@ import DocumentsView from './views/DocumentsView.vue'
 import SpacesView from './views/SpacesView.vue'
 import TaxRulesView from './views/TaxRulesView.vue'
 import ExchangeRatesView from './views/ExchangeRatesView.vue'
-import NfseView from './views/NfseView.vue'
 import CoopProductionView from './views/CoopProductionView.vue'
 import ImportView from './views/ImportView.vue'
 import PortalView from './views/PortalView.vue'
@@ -120,7 +119,6 @@ const screens = {
   companies: CompaniesView,
   categories: CategoriesView,
   import: ImportView,
-  nfse: NfseView,
   cooperativeProduction: CoopProductionView,
   ai: AiView,
   settings: SettingsView, // compatibility for historic links
