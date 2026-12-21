@@ -3369,6 +3369,21 @@ OC.L10N.register(
     "Amount: %s" : "Valor: %s",
     "Approved recurrence; the entry is created on %s." : "Recorrência aprovada; o lançamento é criado em %s.",
     "Draft document, not issued yet." : "Documento em rascunho, ainda não emitido.",
-    "Overdue." : "Vencido."
+    "Overdue." : "Vencido.",
+    "Not shown in calendars" : "Não aparece nas agendas",
+    "Separate read-only calendar" : "Agenda própria, somente leitura",
+    "Copy into a new calendar for this workspace" : "Copiar para uma agenda nova deste espaço",
+    "Copy into my calendar \"{name}\"" : "Copiar para a minha agenda \"{name}\"",
+    "Financial dates of {name} were removed from your calendars." : "As datas financeiras de {name} foram removidas das suas agendas.",
+    "Financial dates of {name} now appear in your calendars." : "As datas financeiras de {name} agora aparecem nas suas agendas.",
+    "CalDAV address copied." : "Endereço CalDAV copiado.",
+    "Could not copy. Address: {url}" : "Não foi possível copiar. Endereço: {url}",
+    "Financial dates in my calendars" : "Datas financeiras nas minhas agendas",
+    "Show due dates of open titles, drafts and approved recurrences in the Nextcloud calendar, on the phone or in any CalDAV client. Only you see your choice. Events follow the books: change the entry in LibreFinance, not in the calendar." : "Mostre os vencimentos de títulos em aberto, rascunhos e recorrências aprovadas na agenda do Nextcloud, no celular ou em qualquer cliente CalDAV. Só você vê a sua escolha. Os eventos seguem os lançamentos: altere no LibreFinance, não na agenda.",
+    "Copy CalDAV address" : "Copiar endereço CalDAV",
+    "The target calendar no longer exists or is no longer yours. Choose another one." : "A agenda de destino não existe mais ou não é mais sua. Escolha outra.",
+    "You no longer have access to this workspace; its events were removed from the calendar." : "Você não tem mais acesso a este espaço; os eventos dele foram removidos da agenda.",
+    "The account is disabled." : "A conta está desativada.",
+    "The last copy to the calendar failed. It will be tried again automatically." : "A última cópia para a agenda falhou. Será tentada de novo automaticamente."
 },
 "nplurals=2; plural=(n > 1);");
