@@ -484,7 +484,7 @@ test('purchase payment stays payable after language change and reopening the inv
   expect(draft.lines[0].description).toBe('Compra sintética locale')
   const row = page.getByRole('row', { name: new RegExp(number) })
   await expect(row).toContainText('Draft')
-  await row.getByRole('button', { name: 'Details' }).click()
+  await openRowAction(row, 'View details')
   const detail = page.getByRole('dialog', { name: 'Invoice details' })
   await detail.getByRole('button', { name: 'Confirm purchase' }).click()
   await expect(detail.getByRole('button', { name: 'Record payment', exact: true })).toBeVisible()
