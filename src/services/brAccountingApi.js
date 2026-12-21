@@ -75,7 +75,95 @@ export function brAccountingApi(spaceId) {
     cbsRequest: (value, kind) => call(company(value) + '/cbs/requests', 'POST', { cnpj: cnpj(value), kind: oneOf(kind, CBS_KINDS) }),
     cbsRefresh: (value, requestId) => call(company(value) + '/cbs/requests/' + id(requestId) + '/refresh', 'POST', { cnpj: cnpj(value) }),
     cbsItems: (value, kind, period) => call(company(value) + '/cbs/items?kind=' + oneOf(kind, CBS_KINDS) + '&period=' + month(period)),
+    postingAccounts: value => call(company(value) + '/posting-accounts'),
+    // Only the roles with an account chosen are sent; the others keep what is stored.
+    savePostingAccounts: (value, choices) => call(company(value) + '/posting-accounts', 'PUT', {
+      cnpj: cnpj(value),
+      accounts: postingChoices(choices),
+    }),
+    cbsPostings: value => call(company(value) + '/cbs/postings'),
+    cbsPostingPreview: (value, period) => call(company(value) + '/cbs/postings/' + month(period)),
+    // Posts the monthly CBS journals in the ledger; a repeat with the same data changes nothing.
+    cbsPost: (value, period) => call(company(value) + '/cbs/postings/' + month(period), 'POST', { cnpj: cnpj(value) }),
+    // Posts the CBS and IBS payable of each NFS-e issued in the period (reverses what changed).
+    nfsePostings: (value, period) => call(company(value) + '/nfse-postings/' + month(period), 'POST', { cnpj: cnpj(value) }),
+    darfs: value => call(company(value) + '/cbs/darfs'),
+    // Asks the Receita for the CBS DARF of the period: the whole balance, or a partial amount in cents.
+    darfRequest: (value, period, amount = null) => call(company(value) + '/cbs/darfs', 'POST', {
+      cnpj: cnpj(value),
+      period: month(period),
+      ...amount === null ? {} : { amount: id(amount) },
+    }),
+    darfRefresh: (value, darfId) => call(company(value) + '/cbs/darfs/' + id(darfId) + '/refresh', 'POST', { cnpj: cnpj(value) }),
+    // Accounts of the workspace ledger (core), to choose the account of each posting role.
+    ledgerAccounts: () => financeApi('librefinance', spaceId, '/accounts'),
   }
+}
+
+/** Roles posted by the module, in the order the screen shows them. */
+export const POSTING_ROLES = Object.freeze(['sales_tax', 'cbs_payable', 'ibs_payable', 'cbs_credit_appropriated', 'purchase_credit_recovery'])
+
+function postingChoices(choices) {
+  const accounts = {}
+  for (const [role, value] of Object.entries(choices || {})) {
+    if (!POSTING_ROLES.includes(role)) throw invalid()
+    if (value === '' || value === null || value === undefined) continue
+    accounts[role] = id(value)
+  }
+  if (!Object.keys(accounts).length) throw invalid()
+  return accounts
+}
+
+/** Active leaf accounts of the ledger: the only ones a journal line may use. */
+export function postableAccounts(accounts) {
+  return (accounts || []).filter(a => a.active && a.kind === 'leaf')
+}
+
+/** The month (YYYY-MM) before the one of `today` (YYYY-MM-DD): the usual period to close. */
+export function previousMonth(today) {
+  const [year, number] = String(today).split('-').map(Number)
+  if (!Number.isInteger(year) || !Number.isInteger(number) || number < 1 || number > 12) throw invalid()
+  const index = year * 12 + number - 2
+  return Math.floor(index / 12) + '-' + String(index % 12 + 1).padStart(2, '0')
+}
+
+/**
+ * Cents of an amount typed in reais ("1.234,56", "1234.5" or "10"); null when
+ * empty. Anything else is refused before it reaches the network.
+ */
+export function parseCents(text) {
+  let value = String(text ?? '').replace(/\s/g, '')
+  if (value === '') return null
+  if (value.includes(',')) value = value.replace(/\./g, '').replace(',', '.')
+  const match = /^([0-9]{1,13})(?:\.([0-9]{1,2}))?$/.exec(value)
+  if (!match) throw invalid()
+  const cents = Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(cents) || cents < 1) throw invalid()
+  return cents
+}
+
+export function darfOpen(darf) {
+  return Boolean(darf && CBS_OPEN.includes(darf.status))
+}
+
+export function postingRoleLabel(role) {
+  return {
+    sales_tax: t('librefinance', 'CBS and IBS on sales (deduction from revenue)'),
+    cbs_payable: t('librefinance', 'CBS payable'),
+    ibs_payable: t('librefinance', 'IBS payable'),
+    cbs_credit_appropriated: t('librefinance', 'Appropriated CBS credits'),
+    purchase_credit_recovery: t('librefinance', 'Recovery of credits on purchases'),
+  }[role] || role
+}
+
+export function postingKindLabel(kind) {
+  return kind === 'nfse' ? t('librefinance', 'NFS-e issued') : t('librefinance', 'CBS month')
+}
+
+/** Why a period cannot be posted, in words; null when it can. */
+export function postingBlockerLabel(code) {
+  if (!code) return null
+  return Object.hasOwn(messages, code) ? messages[code]() : code
 }
 
 /** First and last month (YYYY-MM) of a window of `months` months starting at `today` (YYYY-MM-DD). */
@@ -177,6 +265,23 @@ const messages = {
   rfb_unavailable: () => t('librefinance', 'The Receita did not answer. Try again later.'),
   rfb_file_unavailable: () => t('librefinance', 'The file of the Receita is not available yet.'),
   invalid_cbs_file: () => t('librefinance', 'The file of the Receita could not be read.'),
+  invalid_month: () => t('librefinance', 'Choose a month as YYYY-MM.'),
+  invalid_posting_role: () => t('librefinance', 'Unknown posting role.'),
+  invalid_account: () => t('librefinance', 'Choose an active leaf account of the ledger.'),
+  posting_accounts_missing: () => t('librefinance', 'Choose the ledger account of every posting role first.'),
+  postings_need_production: () => t('librefinance', 'Only data of the production environment is posted in the ledger.'),
+  period_not_posted: () => t('librefinance', 'Periods before January 2027 are informational and are not posted.'),
+  nothing_to_post: () => t('librefinance', 'The files of the Receita have no credit to post in this period.'),
+  invalid_cbs_totals: () => t('librefinance', 'The credits of the Receita for this period are inconsistent. Ask for the credits again.'),
+  idempotency_conflict: () => t('librefinance', 'This period was posted with other data. Reload and try again.'),
+  fiscal_source_unavailable: () => t('librefinance', 'The NFS-e module did not answer. Try again later.'),
+  fiscal_source_not_found: () => t('librefinance', 'Install and enable the NFS-e module to post issued notes.'),
+  core_upgrade_required: () => t('librefinance', 'Update LibreFinance to post issued notes.'),
+  too_many_documents: () => t('librefinance', 'Too many notes in this period to post at once.'),
+  invalid_amount: () => t('librefinance', 'Enter a positive amount in reais, or leave it empty for the whole balance.'),
+  darf_request_open: () => t('librefinance', 'A DARF of this period is still waiting for the Receita.'),
+  darf_not_found: () => t('librefinance', 'The DARF was not found.'),
+  invalid_darf_file: () => t('librefinance', 'The DARF of the Receita could not be read.'),
 }
 
 /** Closed mapping of module error codes; unknown codes fall back to the core messages. */

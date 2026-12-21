@@ -21,7 +21,8 @@ register('data:text/javascript,' + encodeURIComponent(`
 `))
 const { bindFinanceSelection } = await import('../../src/services/api.js')
 const {
-  brAccountingApi, brAccountingError, brazilianCompanies, cbsKindState, monthWindow, setupSteps,
+  brAccountingApi, brAccountingError, brazilianCompanies, cbsKindState, darfOpen, monthWindow, parseCents, postableAccounts,
+  postingBlockerLabel, postingKindLabel, postingRoleLabel, previousMonth, setupSteps,
 } = await import('../../src/services/brAccountingApi.js')
 
 const context = 'ad0d4e8b-78f9-49e5-bf58-d34b0cbb4d33'
@@ -127,4 +128,67 @@ test('CBS assisted assessment calls and request state', async (t) => {
     [['debitos', 3, true], ['creditos', 1, false], ['pagamentos', null, false], ['recolhimentos', null, false]])
   assert.equal(brAccountingError({ response: { status: 429, data: { error: 'cbs_daily_limit' } } }),
     'The Receita accepts 4 requests a day of each kind. Try again tomorrow.')
+})
+
+test('ledger postings and DARF calls', async (t) => {
+  const requests = capture(t)
+  const api = brAccountingApi(7)
+  await api.postingAccounts(company)
+  await api.savePostingAccounts(company, { sales_tax: 41, cbs_payable: '42', ibs_payable: '' })
+  await api.cbsPostings(company)
+  await api.cbsPostingPreview(company, '2027-01')
+  await api.cbsPost(company, '2027-01')
+  await api.nfsePostings(company, '2027-01')
+  await api.darfs(company)
+  await api.darfRequest(company, '2027-01')
+  await api.darfRequest(company, '2027-02', 12345)
+  await api.darfRefresh(company, 9)
+  await api.ledgerAccounts()
+  const base = '/index.php/apps/librefinance_br_accounting/api/spaces/7'
+  const cnpj = '11222333000181'
+  assert.deepEqual(requests.slice(0, 10).map(r => [r.method, r.url.slice(base.length), r.data]), [
+    ['GET', '/companies/3/posting-accounts', undefined],
+    ['PUT', '/companies/3/posting-accounts', { cnpj, accounts: { sales_tax: 41, cbs_payable: 42 } }],
+    ['GET', '/companies/3/cbs/postings', undefined],
+    ['GET', '/companies/3/cbs/postings/2027-01', undefined],
+    ['POST', '/companies/3/cbs/postings/2027-01', { cnpj }],
+    ['POST', '/companies/3/nfse-postings/2027-01', { cnpj }],
+    ['GET', '/companies/3/cbs/darfs', undefined],
+    ['POST', '/companies/3/cbs/darfs', { cnpj, period: '2027-01' }],
+    ['POST', '/companies/3/cbs/darfs', { cnpj, period: '2027-02', amount: 12345 }],
+    ['POST', '/companies/3/cbs/darfs/9/refresh', { cnpj }],
+  ])
+  assert.equal(requests[10].method, 'GET')
+  assert.equal(requests[10].url, '/index.php/apps/librefinance/api/spaces/7/accounts')
+  assert.throws(() => api.savePostingAccounts(company, { unknown_role: 1 }))
+  assert.throws(() => api.savePostingAccounts(company, { sales_tax: '' }))
+  assert.throws(() => api.savePostingAccounts(company, { sales_tax: 1.5 }))
+  assert.throws(() => api.cbsPost(company, '2027-13'))
+  assert.throws(() => api.nfsePostings({ ...company, tax_id: '1' }, '2027-01'))
+  assert.throws(() => api.darfRequest(company, '2027-01', 0))
+  assert.throws(() => api.darfRefresh(company, -1))
+  assert.equal(requests.length, 11)
+})
+
+test('posting helpers', () => {
+  assert.deepEqual(postableAccounts([
+    { id: 1, active: true, kind: 'leaf' }, { id: 2, active: false, kind: 'leaf' }, { id: 3, active: true, kind: 'group' },
+  ]).map(a => a.id), [1])
+  assert.equal(previousMonth('2027-01-10'), '2026-12')
+  assert.equal(previousMonth('2027-03-31'), '2027-02')
+  assert.throws(() => previousMonth('2027-13-01'))
+  assert.equal(parseCents(''), null)
+  assert.equal(parseCents(' 1.234,56 '), 123456)
+  assert.equal(parseCents('1234.5'), 123450)
+  assert.equal(parseCents('10'), 1000)
+  for (const bad of ['0', '0,00', '-1', '1,234', 'abc', '1e3']) assert.throws(() => parseCents(bad), bad)
+  assert.equal(darfOpen({ status: 'processing' }), true)
+  assert.equal(darfOpen({ status: 'completed' }), false)
+  assert.equal(postingBlockerLabel(null), null)
+  assert.equal(postingBlockerLabel('period_not_posted'), 'Periods before January 2027 are informational and are not posted.')
+  assert.equal(postingBlockerLabel('something_new'), 'something_new')
+  assert.equal(postingRoleLabel('cbs_payable'), 'CBS payable')
+  assert.equal(postingKindLabel('nfse'), 'NFS-e issued')
+  assert.equal(brAccountingError({ response: { status: 409, data: { error: 'darf_request_open' } } }),
+    'A DARF of this period is still waiting for the Receita.')
 })

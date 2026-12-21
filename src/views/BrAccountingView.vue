@@ -14,7 +14,9 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
-import { formatLedgerDate } from '../date.js'
+import BrDarfPanel from '../components/BrDarfPanel.vue'
+import BrPostingsPanel from '../components/BrPostingsPanel.vue'
+import { businessToday, formatLedgerDate } from '../date.js'
 import { formatLedgerMoney } from '../money.js'
 import {
   brAccountingApi, brAccountingError, brazilianCompanies, cbsKindLabel, cbsKindState, cbsStatusLabel, credentialLabel,
@@ -45,6 +47,7 @@ const form = ref(blankForm())
 const secretForms = ref({ rfb_integra: { clientId: '', clientSecret: '' }, cgibs: { clientId: '', clientSecret: '' } })
 let alive = true
 let generation = 0
+const todayValue = businessToday()
 onBeforeUnmount(() => { alive = false })
 
 const profile = computed(() => profiles.value.find(p => p.companyId === Number(companyId.value)) || null)
@@ -243,6 +246,11 @@ function removeCredential(kind) {
           </table>
         </template>
       </section>
+
+      <template v-if="profile && company">
+        <BrPostingsPanel :key="'postings-' + company.id" :api="api" :company="company" :can-configure="canConfigure" :today="todayValue" />
+        <BrDarfPanel :key="'darf-' + company.id" :api="api" :company="company" :can-configure="canConfigure" :ready="rfbReady" :today="todayValue" />
+      </template>
 
       <nav class="lf-br-steps" :aria-label="t('librefinance', 'Setup steps')">
         <NcButton v-for="(item, index) in steps" :key="item.id" :variant="step === item.id ? 'primary' : 'tertiary'"
