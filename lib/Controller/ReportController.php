@@ -198,6 +198,7 @@ final class ReportController extends Controller {
      * @param string $asOf Reference date (YYYY-MM-DD, today or later), empty for today
      * @param int $months Number of months to project, from the reference month (1-24)
      * @param bool $includeDrafts Whether draft documents are part of the projection
+     * @param bool $includeScheduled Whether approved recurrences not generated yet are part of the projection
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceProjectedCashFlow, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Opening balance, overdue items, monthly projection and the items behind it
@@ -209,9 +210,9 @@ final class ReportController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/projected-cash-flow')]
     public function projectedCashFlow(int $spaceId, string $asOf = '', int $months = 6,
-        bool $includeDrafts = true): JSONResponse {
+        bool $includeDrafts = true, bool $includeScheduled = true): JSONResponse {
         return $this->respond(fn() =>
-            $this->projectedCashFlow->projection($spaceId, $asOf, $months, $includeDrafts));
+            $this->projectedCashFlow->projection($spaceId, $asOf, $months, $includeDrafts, $includeScheduled));
     }
 
     /**

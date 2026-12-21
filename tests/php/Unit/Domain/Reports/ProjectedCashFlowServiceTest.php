@@ -19,6 +19,21 @@ final class ProjectedCashFlowServiceTest extends TestCase {
             'currency' => $currency];
     }
 
+    public function testScheduledRecurrencesAreReportedApartAndJoinTheBalance(): void {
+        $rows = [
+            self::row('title', 1, 'receivable', '2027-01-10', 1000),
+            self::row('scheduled', 2, 'receivable', '2027-01-10', 500),
+            self::row('scheduled', 3, 'payable', '2027-02-05', 300),
+        ];
+        $r = ProjectedCashFlowService::aggregate($rows, '2026-12-19',
+            ProjectedCashFlowService::monthKeys('2026-12-19', 3), 0, 'BRL');
+        [, $jan, $feb] = $r['months'];
+        self::assertSame([1000, 500, 1500, 1500], [$jan['receivableMinor'], $jan['scheduledReceivableMinor'],
+            $jan['inflowMinor'], $jan['balanceMinor']]);
+        self::assertSame([300, 300, 1200], [$feb['scheduledPayableMinor'], $feb['outflowMinor'], $feb['balanceMinor']]);
+        self::assertSame(['scheduled', 'title'], [$r['items'][0]['source'], $r['items'][1]['source']]);
+    }
+
     public function testMonthKeysCrossTheYear(): void {
         self::assertSame(['2026-12', '2027-01', '2027-02'],
             ProjectedCashFlowService::monthKeys('2026-12-19', 3));
@@ -43,7 +58,8 @@ final class ProjectedCashFlowServiceTest extends TestCase {
 
         self::assertSame(10000, $r['openingMinor']);
         self::assertSame(['receivableMinor' => 3000, 'payableMinor' => 0,
-            'draftReceivableMinor' => 900, 'draftPayableMinor' => 0, 'count' => 2], $r['overdue']);
+            'draftReceivableMinor' => 900, 'draftPayableMinor' => 0,
+            'scheduledReceivableMinor' => 0, 'scheduledPayableMinor' => 0, 'count' => 2], $r['overdue']);
         [$dec, $jan, $feb] = $r['months'];
         self::assertSame(['2026-12', 10100, 0, 10100, 20100],
             [$dec['month'], $dec['inflowMinor'], $dec['outflowMinor'], $dec['netMinor'], $dec['balanceMinor']]);
@@ -73,7 +89,8 @@ final class ProjectedCashFlowServiceTest extends TestCase {
         ];
         $r = ProjectedCashFlowService::aggregate($rows, '2026-12-19', ['2026-12'], 1000, 'BRL', $totals);
         self::assertSame(['receivableMinor' => 9000, 'payableMinor' => 0,
-            'draftReceivableMinor' => 0, 'draftPayableMinor' => 150, 'count' => 9], $r['overdue']);
+            'draftReceivableMinor' => 0, 'draftPayableMinor' => 150,
+            'scheduledReceivableMinor' => 0, 'scheduledPayableMinor' => 0, 'count' => 9], $r['overdue']);
         self::assertSame(600, $r['closingMinor']);
         self::assertSame(['overdue', '2026-12'], array_column($r['items'], 'period'));
     }
