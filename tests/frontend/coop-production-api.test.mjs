@@ -23,7 +23,7 @@ const { bindFinanceSelection } = await import('../../src/services/api.js')
 const {
   coopProductionApi, coopProductionError, importErrorRows, closingsImportBody, formatSeconds, parseHours,
   groupRunLines, lineDocument, runActions, runMembersCsv, statementCsv, isCompetence, previousCompetence,
-  coopRouting, hoursSourceLabel,
+  coopRouting, hoursSourceLabel, membersWithoutDestination,
 } = await import('../../src/services/coopProductionApi.js')
 
 const context = 'ad0d4e8b-78f9-49e5-bf58-d34b0cbb4d33'
@@ -153,13 +153,44 @@ test('memory lines are grouped by kind in a stable order, with document links by
 
 test('run actions follow the status, source and publication', () => {
   const run = { id: 2, status: 'calculated', source: 'calculated' }
-  assert.deepEqual(runActions(run), { approve: true, supersede: false, publish: false, unpublish: false })
+  assert.deepEqual(runActions(run), { approve: true, supersede: false, publish: false, unpublish: false, payBatch: false })
   assert.equal(runActions(run, { approvedRunId: 1 }).supersede, true)
-  assert.deepEqual(runActions({ ...run, status: 'approved' }), { approve: false, supersede: false, publish: true, unpublish: false })
+  assert.deepEqual(runActions({ ...run, status: 'approved' }), { approve: false, supersede: false, publish: true, unpublish: false, payBatch: false })
   assert.equal(runActions({ ...run, status: 'approved' }, { published: true }).unpublish, true)
   assert.deepEqual(runActions({ ...run, status: 'approved', source: 'imported' }),
-    { approve: false, supersede: false, publish: false, unpublish: false })
+    { approve: false, supersede: false, publish: false, unpublish: false, payBatch: false })
   assert.equal(runActions({ ...run, status: 'blocked' }).approve, false)
+})
+
+test('a payment batch is prepared only from a published run, as a draft request to the module', async (t) => {
+  const run = { id: 2, status: 'approved', source: 'calculated' }
+  assert.equal(runActions(run, { published: 'published' }).payBatch, true)
+  assert.equal(runActions(run, { published: 'pending' }).payBatch, false)
+  assert.equal(runActions({ ...run, source: 'imported' }, { published: 'published' }).payBatch, false)
+  const requests = capture(t)
+  const api = coopProductionApi(7)
+  await api.paymentBatchPreview(12)
+  await api.createPaymentBatch(12, { connectionId: 3, counterAccountId: 60, scheduledAt: 1775100000,
+    description: '  June  ', excludeWithoutDestination: 1 })
+  const base = '/index.php/apps/librefinance_coop_production/api/spaces/7'
+  assert.deepEqual(requests.map(r => [r.method, r.url.slice(base.length), r.data]), [
+    ['GET', '/runs/12/payment-batch/preview', undefined],
+    ['POST', '/runs/12/payment-batch', { connectionId: 3, counterAccountId: 60, scheduledAt: 1775100000,
+      description: 'June', bankScheduling: false, excludeWithoutDestination: true, again: false }],
+  ])
+  for (const call of [
+    () => api.createPaymentBatch(12, { connectionId: 0, counterAccountId: 60, scheduledAt: 1 }),
+    () => api.createPaymentBatch(12, { connectionId: 3, counterAccountId: 60, scheduledAt: 0 }),
+    () => api.createPaymentBatch('1/2', { connectionId: 3, counterAccountId: 60, scheduledAt: 1 }),
+  ]) {
+    assert.throws(call, /Invalid financial request/)
+  }
+  assert.equal(requests.length, 2)
+  const refused = { response: { status: 422, data: { error: 'members_without_destination',
+    members: [{ memberId: 3, contactId: 502, name: 'Synthetic member' }, { memberId: 'x' }] } } }
+  assert.deepEqual(membersWithoutDestination(refused), [{ memberId: 3, contactId: 502, name: 'Synthetic member' }])
+  assert.deepEqual(membersWithoutDestination({ response: { data: { error: 'other', members: [{ memberId: 1, contactId: 2 }] } } }), [])
+  assert.match(coopProductionError(refused), /Pix key or bank account/)
 })
 
 test('production and statement CSV keep exact cents, empty non-applicable values and neutral names', () => {
@@ -179,9 +210,9 @@ test('production and statement CSV keep exact cents, empty non-applicable values
 
 test('a pending publication can be published again or withdrawn', () => {
   const run = { id: 7, status: 'approved', source: 'calculated' }
-  assert.deepEqual(runActions(run, { published: 'pending' }), { approve: false, supersede: false, publish: true, unpublish: true })
-  assert.deepEqual(runActions(run, { published: 'published' }), { approve: false, supersede: false, publish: false, unpublish: true })
-  assert.deepEqual(runActions(run, { published: null }), { approve: false, supersede: false, publish: true, unpublish: false })
+  assert.deepEqual(runActions(run, { published: 'pending' }), { approve: false, supersede: false, publish: true, unpublish: true, payBatch: false })
+  assert.deepEqual(runActions(run, { published: 'published' }), { approve: false, supersede: false, publish: false, unpublish: true, payBatch: true })
+  assert.deepEqual(runActions(run, { published: null }), { approve: false, supersede: false, publish: true, unpublish: false, payBatch: false })
 })
 
 test('without capabilities every screen stays on the module routes', () => {

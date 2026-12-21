@@ -179,7 +179,27 @@ export function coopProductionApi(spaceId, routing = () => coopRouting(null)) {
       return call('/runs/' + id(runId) + '/unpublish', 'POST', { reason: text })
     },
     importClosings: body => call('/closings/import', 'POST', body),
+    // A draft LibreFinance payment batch of the members' open production bills of a published run.
+    paymentBatchPreview: runId => call('/runs/' + id(runId) + '/payment-batch/preview'),
+    createPaymentBatch: (runId, { connectionId, counterAccountId, scheduledAt, description = '',
+      bankScheduling = false, excludeWithoutDestination = false, again = false } = {}) => {
+      if (!Number.isSafeInteger(scheduledAt) || scheduledAt <= 0) throw invalid()
+      return call('/runs/' + id(runId) + '/payment-batch', 'POST', {
+        connectionId: id(connectionId), counterAccountId: id(counterAccountId), scheduledAt,
+        description: String(description ?? '').trim(), bankScheduling: Boolean(bankScheduling),
+        excludeWithoutDestination: Boolean(excludeWithoutDestination), again: Boolean(again),
+      })
+    },
   }
+}
+
+/** Members listed by a refused payment batch (`members_without_destination`), never the raw body. */
+export function membersWithoutDestination(error) {
+  const rows = error?.response?.data?.members
+  if (error?.response?.data?.error !== 'members_without_destination' || !Array.isArray(rows)) return []
+  return rows.filter(row => row && Number.isSafeInteger(row.memberId) && Number.isSafeInteger(row.contactId))
+    .slice(0, 1000)
+    .map(row => ({ memberId: row.memberId, contactId: row.contactId, name: typeof row.name === 'string' ? row.name : '' }))
 }
 
 /**
@@ -255,6 +275,18 @@ const messages = {
   user_not_found: () => t('librefinance', 'Nextcloud account not found.'),
   member_user_conflict: () => t('librefinance', 'This Nextcloud account is already linked to another member.'),
   librecode_managed_by_app: () => t('librefinance', 'The LibreCode production app manages these settings. Refresh the page.'),
+  run_not_published: () => t('librefinance', 'Publish the run before preparing its payment batch.'),
+  members_without_destination: () => t('librefinance', 'Some members have no Pix key or bank account. Register them or leave them out of the batch.'),
+  payment_batch_empty: () => t('librefinance', 'No open production bill has a payment destination: there is nothing to pay.'),
+  payment_batch_in_progress: () => t('librefinance', 'A payment batch of this run is being prepared. Try again in a few minutes.'),
+  payees_read_required: () => t('librefinance', 'You may not read payment destinations, so you cannot prepare this batch.'),
+  payable_in_other_batch: () => t('librefinance', 'A bill of this run is already in another payment batch. Cancel that batch first.'),
+  payable_not_open: () => t('librefinance', 'A bill of this run is no longer open. Refresh the preview.'),
+  connection_not_found: () => t('librefinance', 'Bank connection not found.'),
+  payments_unsupported: () => t('librefinance', 'This bank connection cannot send payments.'),
+  payment_capability_unsupported: () => t('librefinance', 'The bank of this connection does not support the payment method of a member.'),
+  payment_counter_account_required: () => t('librefinance', 'Choose the account that the payments settle.'),
+  payment_provider_unavailable: () => t('librefinance', 'The bank did not respond. Try again later.'),
 }
 
 /** Closed mapping of module error codes; unknown codes fall back to the core messages. */
@@ -348,6 +380,7 @@ export function runActions(run, { approvedRunId = null, published = null } = {})
     supersede: run?.status === 'calculated' && approvedRunId !== null && approvedRunId !== run.id,
     publish: run?.status === 'approved' && calculated && state !== 'published',
     unpublish: run?.status === 'approved' && calculated && state !== null,
+    payBatch: run?.status === 'approved' && calculated && state === 'published',
   }
 }
 

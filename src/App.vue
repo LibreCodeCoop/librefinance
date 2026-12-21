@@ -339,6 +339,9 @@ provide('lfNavigate', navigate)
 // "Pay in batch" from the movements list opens the payments screen ready to pick payables.
 const paymentBatchStart = ref(false)
 provide('lfPaymentBatchStart', paymentBatchStart)
+// A module (cooperative production) that prepared a draft batch opens it on the payments screen.
+const paymentBatchFocus = ref(0)
+provide('lfPaymentBatchFocus', paymentBatchFocus)
 function selectSpace(id) {
   if (!spaces.value.some(s => Number(s.id) === Number(id))) return
   activeId.value = Number(id)
