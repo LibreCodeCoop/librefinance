@@ -685,7 +685,8 @@ async function changeRecurrenceState(action) {
     if (recurrenceRow.value === row) recurrenceBusy.value = false
   }
 }
-watch([recurrenceCount, recurrenceStepMonths, recurrencePolicy], invalidateRecurrence, { flush: 'sync' })
+watch([recurrenceCount, recurrenceStepMonths, recurrencePolicy, recurrenceFrequency, recurrenceLimitBy,
+  recurrenceUntil, recurrenceLead], invalidateRecurrence, { flush: 'sync' })
 watch(canPlan, available => { if (!available) closeRecurrence() })
 
 const payment = ref(null)
