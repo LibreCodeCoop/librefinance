@@ -3315,7 +3315,7 @@
     "CBS credits of the month posted in the ledger." : "Créditos de CBS do mês lançados na contabilidade.",
     "{documents} NFS-e read: {posted} posted, {reversed} reversed, {unchanged} unchanged." : "{documents} NFS-e lidas: {posted} lançadas, {reversed} estornadas, {unchanged} sem alteração.",
     "Ledger postings" : "Lançamentos contábeis",
-    "From January 2027 each NFS-e issued posts its CBS and IBS payable, and each month posts the CBS credits appropriated and used according to the Receita. Only data of the production environment is posted." : "A partir de janeiro de 2027, cada NFS-e emitida lança a CBS e o IBS a recolher, e cada mês lança os créditos de CBS apropriados e utilizados segundo a Receita. Só dados do ambiente de produção são lançados.",
+    "From the start of the CBS and IBS collection (March 2027, unless the administrator sets another month), each NFS-e issued posts its CBS and IBS payable, and each month posts the CBS credits appropriated and used according to the Receita. Only data of the production environment is posted." : "A partir do início da cobrança da CBS e do IBS (março de 2027, salvo outro mês definido pelo administrador), cada NFS-e emitida lança a CBS e o IBS a recolher, e cada mês lança os créditos de CBS apropriados e utilizados segundo a Receita. Só dados do ambiente de produção são lançados.",
     "Account of each role" : "Conta de cada papel",
     "Choose the ledger account of every posting role first." : "Escolha antes a conta contábil de cada papel de lançamento.",
     "Save posting accounts" : "Salvar contas de lançamento",
@@ -3357,7 +3357,7 @@
     "Unknown posting role." : "Papel de lançamento desconhecido.",
     "Choose an active leaf account of the ledger." : "Escolha uma conta analítica ativa da contabilidade.",
     "Only data of the production environment is posted in the ledger." : "Só dados do ambiente de produção são lançados na contabilidade.",
-    "Periods before January 2027 are informational and are not posted." : "Períodos antes de janeiro de 2027 são informativos e não são lançados.",
+    "This period is before the start of the CBS and IBS collection: it is informational and is not posted." : "Este período é anterior ao início da cobrança da CBS e do IBS: é informativo e não é lançado.",
     "The files of the Receita have no credit to post in this period." : "Os arquivos da Receita não têm crédito a lançar neste período.",
     "The credits of the Receita for this period are inconsistent. Ask for the credits again." : "Os créditos da Receita deste período estão inconsistentes. Peça os créditos de novo.",
     "This period was posted with other data. Reload and try again." : "Este período foi lançado com outros dados. Recarregue e tente de novo.",
@@ -3368,6 +3368,7 @@
     "Enter a positive amount in reais, or leave it empty for the whole balance." : "Informe um valor positivo em reais, ou deixe vazio para o saldo total.",
     "A DARF of this period is still waiting for the Receita." : "Um DARF deste período ainda aguarda a Receita.",
     "The DARF was not found." : "O DARF não foi encontrado.",
-    "The DARF of the Receita could not be read." : "Não foi possível ler o DARF da Receita."
+    "The DARF of the Receita could not be read." : "Não foi possível ler o DARF da Receita.",
+    "There is no CBS to pay for a period before the start of the collection." : "Não há CBS a pagar de período anterior ao início da cobrança."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }

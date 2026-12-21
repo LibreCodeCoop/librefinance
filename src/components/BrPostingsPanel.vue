@@ -127,7 +127,7 @@ function postNotes() {
 <template>
   <section v-if="available" class="lf-surface" data-testid="br-postings">
     <h2>{{ t('librefinance', 'Ledger postings') }}</h2>
-    <p class="lf-muted">{{ t('librefinance', 'From January 2027 each NFS-e issued posts its CBS and IBS payable, and each month posts the CBS credits appropriated and used according to the Receita. Only data of the production environment is posted.') }}</p>
+    <p class="lf-muted">{{ t('librefinance', 'From the start of the CBS and IBS collection (March 2027, unless the administrator sets another month), each NFS-e issued posts its CBS and IBS payable, and each month posts the CBS credits appropriated and used according to the Receita. Only data of the production environment is posted.') }}</p>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
     <NcNoteCard v-if="success" type="success" role="status">{{ success }}</NcNoteCard>
 

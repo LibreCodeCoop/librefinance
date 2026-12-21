@@ -185,7 +185,8 @@ test('posting helpers', () => {
   assert.equal(darfOpen({ status: 'processing' }), true)
   assert.equal(darfOpen({ status: 'completed' }), false)
   assert.equal(postingBlockerLabel(null), null)
-  assert.equal(postingBlockerLabel('period_not_posted'), 'Periods before January 2027 are informational and are not posted.')
+  assert.equal(postingBlockerLabel('period_not_posted'),
+    'This period is before the start of the CBS and IBS collection: it is informational and is not posted.')
   assert.equal(postingBlockerLabel('something_new'), 'something_new')
   assert.equal(postingRoleLabel('cbs_payable'), 'CBS payable')
   assert.equal(postingKindLabel('nfse'), 'NFS-e issued')

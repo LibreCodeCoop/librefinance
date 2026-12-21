@@ -270,7 +270,7 @@ const messages = {
   invalid_account: () => t('librefinance', 'Choose an active leaf account of the ledger.'),
   posting_accounts_missing: () => t('librefinance', 'Choose the ledger account of every posting role first.'),
   postings_need_production: () => t('librefinance', 'Only data of the production environment is posted in the ledger.'),
-  period_not_posted: () => t('librefinance', 'Periods before January 2027 are informational and are not posted.'),
+  period_not_posted: () => t('librefinance', 'This period is before the start of the CBS and IBS collection: it is informational and is not posted.'),
   nothing_to_post: () => t('librefinance', 'The files of the Receita have no credit to post in this period.'),
   invalid_cbs_totals: () => t('librefinance', 'The credits of the Receita for this period are inconsistent. Ask for the credits again.'),
   idempotency_conflict: () => t('librefinance', 'This period was posted with other data. Reload and try again.'),
@@ -281,6 +281,7 @@ const messages = {
   invalid_amount: () => t('librefinance', 'Enter a positive amount in reais, or leave it empty for the whole balance.'),
   darf_request_open: () => t('librefinance', 'A DARF of this period is still waiting for the Receita.'),
   darf_not_found: () => t('librefinance', 'The DARF was not found.'),
+  before_collection_start: () => t('librefinance', 'There is no CBS to pay for a period before the start of the collection.'),
   invalid_darf_file: () => t('librefinance', 'The DARF of the Receita could not be read.'),
 }
 
