@@ -17,7 +17,7 @@ use OCP\Migration\SimpleMigrationStep;
  * are counted in (docs/DATES.md). NULL keeps the default (the owner's Nextcloud
  * time zone, then the instance's), so no existing row is read or rewritten.
  */
-final class Version007200Date20261221030000 extends SimpleMigrationStep {
+final class Version007600Date20261221130000 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_spaces')) {
