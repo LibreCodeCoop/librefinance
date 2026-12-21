@@ -23069,6 +23069,44 @@
                         }
                     },
                     {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Optional text found in the description (at most 120 characters)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "direction",
+                        "in": "query",
+                        "description": "Direction filter: all, in (credits) or out (debits)",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "amountMin",
+                        "in": "query",
+                        "description": "Optional minimum amount magnitude in minor units; 0 for no minimum",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMax",
+                        "in": "query",
+                        "description": "Optional maximum amount magnitude in minor units; 0 for no maximum",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -23136,7 +23174,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid cursor, status, date or period",
+                        "description": "Invalid cursor, status, date, period or filter",
                         "content": {
                             "application/json": {
                                 "schema": {

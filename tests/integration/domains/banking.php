@@ -649,6 +649,26 @@ $t->checkModule('reversed statement period is rejected', $a, $app, 'GET',
     static fn(array $v): bool => $v['error'] === 'invalid_period');
 $t->checkModule('period filter does not reveal another workspace', $b, $app,
     'GET', $periodPath, null, 404);
+$dayPath = $base . '/transactions?from=2026-12-01&through=2026-12-02';
+$t->checkModule('statement text search matches the description, ignoring case', $a, $app, 'GET',
+    $dayPath . '&search=PERIOD%20END', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-end-$tag"]);
+$t->checkModule('statement credits only', $a, $app, 'GET', $dayPath . '&direction=in', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag"]);
+$t->checkModule('statement debits only', $a, $app, 'GET', $dayPath . '&direction=out', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-end-$tag"]);
+$t->checkModule('statement minimum amount compares magnitudes', $a, $app, 'GET', $dayPath . '&amountMin=250', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-end-$tag"]);
+$t->checkModule('statement maximum amount compares magnitudes', $a, $app, 'GET', $dayPath . '&amountMax=250', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag"]);
+$t->checkModule('statement amount range includes both bounds', $a, $app, 'GET',
+    $dayPath . '&amountMin=200&amountMax=300', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag", "period-end-$tag"]);
+foreach (['direction=sideways', 'amountMin=300&amountMax=200', 'amountMin=-1', 'search=' . str_repeat('y', 121)] as $bad) {
+    $t->checkModule('invalid statement filter rejected: ' . substr($bad, 0, 24), $a, $app, 'GET',
+        $dayPath . '&' . $bad, null, 422,
+        static fn(array $v): bool => $v['error'] === 'invalid_transaction_filter');
+}
 
 // Two confirmations of the very same new evidence must not silently
 // reinterpret the second confirmation as a replay of a different state.
