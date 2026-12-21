@@ -583,6 +583,7 @@ final class InvoiceController extends Controller {
                 'permission_denied','module_disabled'=>403,
                 'invoice_not_draft','invoice_concurrent_change','invoice_overpayment',
                 'invoice_not_issued','invoice_number_conflict','journal_already_allocated',
+                'journal_reversed','allocation_reversed',
                 'account_reference_busy',
                 'journal_already_claimed','journal_not_available',
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',

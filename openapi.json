@@ -7443,6 +7443,7 @@
                     "invoice",
                     "lines",
                     "allocations",
+                    "paymentReversals",
                     "obligationId",
                     "cancellation",
                     "sourceEvidence"
@@ -7461,6 +7462,12 @@
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/InvoiceAllocation"
+                        }
+                    },
+                    "paymentReversals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoicePaymentReversal"
                         }
                     },
                     "obligationId": {
@@ -8245,6 +8252,56 @@
                                 "$ref": "#/components/schemas/PartySnapshotIdentity"
                             }
                         ]
+                    }
+                }
+            },
+            "InvoicePaymentReversal": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "allocation_id",
+                    "bank_account_id",
+                    "journal_id",
+                    "reversal_journal_id",
+                    "amount_minor",
+                    "reason",
+                    "created_by",
+                    "created_at"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "allocation_id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bank_account_id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journal_id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reversal_journal_id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amount_minor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "created_by": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -13296,6 +13353,51 @@
                     "receiptNumber": {
                         "type": "string",
                         "nullable": true
+                    }
+                }
+            },
+            "PaymentReversed": {
+                "type": "object",
+                "required": [
+                    "replayed",
+                    "invoiceId",
+                    "allocationId",
+                    "journalId",
+                    "reversalJournalId",
+                    "amountMinor",
+                    "status",
+                    "paidMinor"
+                ],
+                "properties": {
+                    "replayed": {
+                        "type": "boolean"
+                    },
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "allocationId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reversalJournalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "paidMinor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -48139,6 +48241,167 @@
                     },
                     "422": {
                         "description": "Invalid payment, date, idempotency key, document not found or counterpart class",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/reverse": {
+            "post": {
+                "operationId": "payment_workflow-reverse-invoice",
+                "summary": "Reverse one recorded payment of an invoice or bill (estorno)",
+                "description": "Releases the document's claim on the payment journal, posts its inverse journal today, removes the allocation and its obligation settlement (the document is open again for that amount) and keeps a history row. A bank charge settled by that payment is marked reversed. An exact retry of the same operation key, or a second request for an allocation already reversed, is replayed.",
+                "tags": [
+                    "payment_workflow"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "reason",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Why the payment is reversed, 1 to 255 characters"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters of A-Z a-z 0-9 _ . : -"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "allocationId",
+                        "in": "path",
+                        "description": "Payment allocation identifier, from the document's allocations",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payment reversed or replayed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentReversed"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage, ledger.post or ledger.reverse denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, document or allocation not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Payment period closed, journal claimed by another module, concurrent change or idempotency conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid reason or idempotency key",
                         "content": {
                             "application/json": {
                                 "schema": {

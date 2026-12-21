@@ -3171,6 +3171,22 @@ OC.L10N.register(
     "Reject payment details" : "Recusar dados de pagamento",
     "Reject {destination}? It will be archived and never used for payments." : "Recusar {destination}? Será arquivado e nunca usado em pagamentos.",
     "Saving your correction confirms these payment details." : "Salvar a sua correção confirma estes dados de pagamento.",
-    "My payment details" : "Meus dados de pagamento"
+    "My payment details" : "Meus dados de pagamento",
+    "Paid; the receipt was reversed" : "Pago; o recebimento foi estornado",
+    "The payment is in a closed period. Reopen the period before reversing it." : "O pagamento está em um período fechado. Reabra o período antes de estorná-lo.",
+    "Another module still uses this movement. Undo that link first." : "Outro módulo ainda usa esta movimentação. Desfaça esse vínculo primeiro.",
+    "The document changed meanwhile. Close and open it again." : "O documento mudou nesse meio-tempo. Feche e abra de novo.",
+    "This payment is no longer recorded on the document." : "Este pagamento não está mais registrado no documento.",
+    "Give a reason of up to 255 characters." : "Informe um motivo de até 255 caracteres.",
+    "Recorded payments" : "Pagamentos registrados",
+    "Recorded receipts" : "Recebimentos registrados",
+    "Reverse" : "Estornar",
+    "Reverse the payment of {amount} (journal entry #{id})? An inverse journal entry is posted today and the document is open again for that amount. Nothing is refunded at the bank: refund a Pix from Received Pix in Banking." : "Estornar o pagamento de {amount} (lançamento #{id})? Um lançamento inverso é feito hoje e o documento volta a ficar em aberto nesse valor. Nada é devolvido no banco: para devolver um Pix, use Pix recebidos em Bancos.",
+    "Reversal reason" : "Motivo do estorno",
+    "Keep payment" : "Manter pagamento",
+    "Confirm reversal" : "Confirmar estorno",
+    "Reversed payments" : "Pagamentos estornados",
+    "Journal entry #{id} reversed by #{reversal}" : "Lançamento #{id} estornado pelo #{reversal}",
+    "Payment reversed. Journal entry #{id} posts the inverse movement and the document is open again." : "Pagamento estornado. O lançamento #{id} registra a movimentação inversa e o documento voltou a ficar em aberto."
 },
 "nplurals=2; plural=(n > 1);");

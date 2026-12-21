@@ -361,6 +361,21 @@ final class InvoiceService {
             foreach(['id','bank_account_id','journal_id','amount_minor','created_at'] as $f){$a[$f]=(int)$a[$f];}
         }
         unset($a);
+        // Reversed payments (estornos): history only, never part of paid_minor.
+        $q=$this->db->getQueryBuilder();
+        $q->select('id','allocation_id','bank_account_id','journal_id','reversal_journal_id','amount_minor',
+            'reason','created_by','created_at')
+            ->from('lfi_allocation_reversals')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->orderBy('id','ASC');
+        $reversals=[];
+        foreach($q->executeQuery()->fetchAllAssociative() as $r){
+            $reversals[]=['id'=>(int)$r['id'],'allocation_id'=>(int)$r['allocation_id'],
+                'bank_account_id'=>(int)$r['bank_account_id'],'journal_id'=>(int)$r['journal_id'],
+                'reversal_journal_id'=>(int)$r['reversal_journal_id'],'amount_minor'=>(int)$r['amount_minor'],
+                'reason'=>(string)$r['reason'],'created_by'=>(string)$r['created_by'],'created_at'=>(int)$r['created_at']];
+        }
         $cast=self::cast($invoice);
         $cast['custom_fields']=$this->customFields->valuesForEntities($spaceId,
             $cast['kind'],[$invoiceId])[$invoiceId]??[];
@@ -371,7 +386,7 @@ final class InvoiceService {
         $cast['historical_paid_minor']=$historical;
         $cast['remaining_minor']=in_array($cast['status'],[self::CANCELLED,self::ARCHIVED],true)?0
             :max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
-        return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
+        return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,'paymentReversals'=>$reversals,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId),
             'cancellation'=>$cast['status']===self::CANCELLED?$this->cancellationEvidence($spaceId,$invoiceId):null,
             'sourceEvidence'=>$this->sourceEvidence($spaceId,$invoiceId),
@@ -1672,6 +1687,13 @@ final class InvoiceService {
                     $this->db->commit();
                     return $result;
                 }
+                // The key of a reversed allocation stays spent: never a second payment under it.
+                $r=$this->db->getQueryBuilder();
+                $r->select('id')->from('lfi_allocation_reversals')
+                    ->where($r->expr()->eq('space_id',$r->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($r->expr()->eq('allocation_key',$r->createNamedParameter($operationKey)))
+                    ->setMaxResults(1);
+                if($r->executeQuery()->fetchOne()!==false){throw new DomainException('allocation_reversed');}
             }
             $inv=$this->find($spaceId,$invoiceId);
             if(!$inv){throw new DomainException('invoice_not_found');}
@@ -1695,6 +1717,14 @@ final class InvoiceService {
                 }
                 throw $e;
             }
+            // A reversed journal moved no money in the end: it can never pay a document again,
+            // e.g. a replayed allocation after its payment was reversed.
+            $r=$this->db->getQueryBuilder();
+            $r->select('id')->from('lf_journals')
+                ->where($r->expr()->eq('space_id',$r->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($r->expr()->eq('reversed_journal_id',$r->createNamedParameter($journalId,IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(1);
+            if($r->executeQuery()->fetchOne()!==false){throw new DomainException('journal_reversed');}
             $bankCurrencies=$this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
             if(($bankCurrencies[$bankAccountId]??null)!==(string)$inv['currency']
                 ||(string)$inv['currency']!==$this->finance->currency($spaceId,self::MODULE)){
@@ -1764,6 +1794,74 @@ final class InvoiceService {
             }
             throw $e;
         }
+    }
+
+    /**
+     * Undo one live allocation inside the caller's transaction (PaymentWorkflowService::reverseInvoicePayment,
+     * which has already released the journal claim and posted the inverse journal). The allocation row and its
+     * obligation settlement are removed, so every reader of allocations and settlements sees the document open
+     * again, and one lfi_allocation_reversals row keeps what was undone. Returns the removed allocation and the
+     * new state.
+     *
+     * @return array{allocationId:int,invoiceId:int,journalId:int,bankAccountId:int,amountMinor:int,createdAt:int,status:string,paidMinor:int}
+     */
+    public function reverseAllocation(int $spaceId,int $invoiceId,int $allocationId,int $journalId,
+        int $reversalJournalId,string $reason,string $operationKey,string $requestHash):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        if(!$this->db->inTransaction()){
+            throw new \LogicException('allocation_reversal_requires_transaction');
+        }
+        $q=$this->db->getQueryBuilder();
+        $q->select('id','invoice_id','bank_account_id','journal_id','amount_minor','created_at','operation_key','request_hash')->from('lfi_allocations')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id',$q->createNamedParameter($allocationId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        if($this->db->getDatabaseProvider()!==\OCP\IDBConnection::PLATFORM_SQLITE){$q->forUpdate();}
+        $row=$q->executeQuery()->fetchAssociative();
+        if(!$row){throw new DomainException('allocation_not_found');}
+        if((int)$row['journal_id']!==$journalId){throw new DomainException('invoice_concurrent_change');}
+        $amount=(int)$row['amount_minor'];
+        $inv=$this->find($spaceId,$invoiceId);
+        if(!$inv){throw new DomainException('invoice_not_found');}
+        if(!in_array($inv['status'],['partially_paid','paid'],true)||(int)$inv['paid_minor']<$amount){
+            throw new DomainException('invoice_not_paid');
+        }
+        $historical=$this->historicalPaid($spaceId,$invoiceId);
+        $paid=(int)$inv['paid_minor']-$amount;
+        // Back to the state before the first payment: an imported partial bill stays partially paid.
+        $status=$paid===0&&$historical===0?'issued':'partially_paid';
+        $d=$this->db->getQueryBuilder();
+        $deleted=$d->delete('lfi_allocations')
+            ->where($d->expr()->eq('space_id',$d->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('id',$d->createNamedParameter($allocationId,IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        if($deleted!==1){throw new DomainException('invoice_concurrent_change');}
+        $u=$this->db->getQueryBuilder();
+        $updated=$u->update('lfi_invoices')
+            ->set('paid_minor',$u->createNamedParameter($paid,IQueryBuilder::PARAM_INT))
+            ->set('status',$u->createNamedParameter($status))
+            ->set('version',$u->createNamedParameter((int)$inv['version']+1,IQueryBuilder::PARAM_INT))
+            ->where($u->expr()->eq('id',$u->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('space_id',$u->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('version',$u->createNamedParameter((int)$inv['version'],IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        if($updated!==1){throw new DomainException('invoice_concurrent_change');}
+        // The receivable/payable projection moves back in the same transaction.
+        $this->obligations->reverseInvoiceAllocation($spaceId,$invoiceId,$journalId,$amount);
+        $this->insert('lfi_allocation_reversals',[
+            'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'allocation_id'=>$allocationId,
+            'bank_account_id'=>(int)$row['bank_account_id'],'journal_id'=>$journalId,
+            'reversal_journal_id'=>$reversalJournalId,'amount_minor'=>$amount,
+            'allocated_at'=>(int)$row['created_at'],
+            'allocation_key'=>$row['operation_key']===null?null:(string)$row['operation_key'],
+            'allocation_hash'=>$row['request_hash']===null?null:(string)$row['request_hash'],
+            'reason'=>$reason,'operation_key'=>$operationKey,
+            'request_hash'=>$requestHash,'created_by'=>$this->uid(),'created_at'=>time(),
+        ]);
+        $this->audit($spaceId,$invoiceId,'invoice.allocation_reversed',$reason);
+        return ['allocationId'=>$allocationId,'invoiceId'=>$invoiceId,'journalId'=>$journalId,
+            'bankAccountId'=>(int)$row['bank_account_id'],'amountMinor'=>$amount,
+            'createdAt'=>(int)$row['created_at'],'status'=>$status,'paidMinor'=>$paid];
     }
 
     /** @return array<string,mixed>|null */
@@ -1843,7 +1941,8 @@ final class InvoiceService {
     private function insert(string $table,array $values):void {
         $q=$this->db->getQueryBuilder();$params=[];
         foreach($values as $field=>$value){
-            $params[$field]=$q->createNamedParameter($value,is_int($value)?IQueryBuilder::PARAM_INT:IQueryBuilder::PARAM_STR);
+            $params[$field]=$q->createNamedParameter($value,$value===null?IQueryBuilder::PARAM_NULL
+                :(is_int($value)?IQueryBuilder::PARAM_INT:IQueryBuilder::PARAM_STR));
         }
         $q->insert($table)->values($params)->executeStatement();
     }

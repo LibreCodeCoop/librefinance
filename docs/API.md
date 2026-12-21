@@ -85,6 +85,19 @@ aplicam às repetições do estorno. Se a disputa pela gravação persistir, a A
 pode retornar HTTP 409 com `{"error":"concurrent_change"}`. O cliente pode
 repetir a mesma chamada de estorno.
 
+## Estorno de pagamento de fatura
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/reverse` (`invoice.manage`, `ledger.post`
+e `ledger.reverse`) com `reason` (1 a 255 caracteres) e `operationKey` (12 a 64 caracteres) desfaz um pagamento
+registrado (o `id` vem de `allocations` no detalhe do documento). Numa transação: libera o vínculo do documento com
+o lançamento, lança o inverso hoje pelo estorno nativo, remove a alocação e a baixa da obrigação e grava o
+histórico, devolvido no detalhe do documento em `paymentReversals`. Responde 200 com `replayed`, `invoiceId`,
+`allocationId`, `journalId`, `reversalJournalId`, `amountMinor`, `status` e `paidMinor`; a mesma chave, ou outro
+pedido para a mesma alocação, repete a resposta. Um vínculo de extrato continua no lançamento original; um vínculo
+de outro módulo recusa com 409 `journal_claimed`; pagamento em período fechado recusa com 409
+`fiscal_period_closed`. Uma cobrança baixada por esse lançamento fica com `settlement` `reversed`. Um lançamento
+estornado não pode ser alocado de novo (409 `journal_reversed`). O estorno não devolve dinheiro no banco.
+
 ## Número do comprovante de pagamento
 
 Cada pagamento lançado recebe um número de comprovante atribuído pelo servidor, na mesma transação do
