@@ -2387,6 +2387,7 @@ namespace OCA\LibreFinance;
  *     accountId: ?int,
  *     obligationId: ?int,
  *     invoiceId: ?int,
+ *     categoryId: ?int,
  *     reversal?: bool,
  *     reference?: string,
  * }

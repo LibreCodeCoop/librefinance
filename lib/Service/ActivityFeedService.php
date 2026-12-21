@@ -180,7 +180,7 @@ final class ActivityFeedService {
         ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
         $sum = $q->createFunction('SUM(p.amount_minor)');
-        $q->select('j.id', 'j.effective_on', 'j.memo', 'j.reversed_journal_id')
+        $q->select('j.id', 'j.effective_on', 'j.memo', 'j.reversed_journal_id', 'j.category_id')
             ->selectAlias($sum, 'cash_minor')
             ->selectAlias($q->createFunction('MIN(p.account_id)'), 'bank_id')
             ->selectAlias($q->createFunction('COUNT(p.id)'), 'legs')
@@ -196,6 +196,7 @@ final class ActivityFeedService {
                 $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
             ->groupBy('j.id')->addGroupBy('j.effective_on')
             ->addGroupBy('j.memo')->addGroupBy('j.reversed_journal_id')
+            ->addGroupBy('j.category_id')
             ->orderBy('j.effective_on', 'DESC')->addOrderBy('j.id', 'DESC')
             ->setMaxResults(self::PAGE_SIZE + 1);
         if ($accountId > 0) {
@@ -250,6 +251,7 @@ final class ActivityFeedService {
                 'accountId' => $accountId > 0 ? $accountId
                     : ((int)$row['legs'] === 1 ? (int)$row['bank_id'] : null),
                 'obligationId' => null, 'invoiceId' => null,
+                'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
                 'reversal' => $row['reversed_journal_id'] !== null,
             ];
         }
@@ -264,7 +266,8 @@ final class ActivityFeedService {
         $q = $this->db->getQueryBuilder();
         $q->select('o.id', 'o.kind', 'o.description', 'o.reference',
                 'o.due_on', 'o.amount_minor', 'o.paid_minor', 'o.status')
-            ->addSelect('l.invoice_id')
+            // A planned item is classified by the invoice that created it.
+            ->addSelect('l.invoice_id', 'i.category_id')
             ->from('lfob_obligations', 'o')
             ->leftJoin('o', 'lf_invoice_obligation_links', 'l',
                 'l.obligation_id = o.id AND l.space_id = o.space_id')
@@ -319,6 +322,7 @@ final class ActivityFeedService {
                 'state' => 'planned', 'countsAsCash' => false,
                 'accountId' => null, 'obligationId' => (int)$row['id'],
                 'invoiceId' => $row['invoice_id'] === null ? null : (int)$row['invoice_id'],
+                'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
                 'reference' => (string)$row['reference'],
             ];
         }
@@ -365,7 +369,7 @@ final class ActivityFeedService {
                 'kind' => $minor >= 0 ? 'in' : 'out',
                 'state' => 'pending', 'countsAsCash' => false,
                 'accountId' => (int)$row['bank_account_id'],
-                'obligationId' => null, 'invoiceId' => null,
+                'obligationId' => null, 'invoiceId' => null, 'categoryId' => null,
             ];
         }
         return $items;

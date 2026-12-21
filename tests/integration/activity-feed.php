@@ -37,8 +37,10 @@ $planned = $t->check('create expected income', $a, 'POST', $base.'/obligations',
     ['kind'=>'receivable','description'=>'Scheduled rental payment '.$nonce,
      'reference'=>'ACT-'.$nonce, 'amountMinor'=>15000,
      'issuedOn'=>'2026-11-15','dueOn'=>'2026-11-23'],201);
+$category = $t->check('create category of the actual expense', $a, 'POST', $base.'/categories',
+    ['code'=>'ACT_'.strtoupper($nonce),'name'=>'Synthetic energy','kind'=>'expense','accountId'=>$expense],201);
 $posted = $t->check('create actual expense', $a, 'POST', $base.'/journals',
-    ['debitId'=>$expense, 'creditId'=>$bank, 'amountMinor'=>2340,
+    ['categoryId'=>(int)$category['id'], 'debitId'=>$expense, 'creditId'=>$bank, 'amountMinor'=>2340,
      'date'=>'2026-11-20','memo'=>'Actual electricity expense '.$nonce,
      'externalKey'=>'activity:expense:'.$nonce],201);
 $import = $t->check('import independent bank evidence', $a, 'POST',
@@ -63,6 +65,9 @@ $t->record('only journal affects booked cash', $map['journal']['countsAsCash'] =
     'cash != imported evidence != future due');
 // Native OpenAPI contract (#184): source-specific optional fields and
 // nullable links keep exactly the documented types.
+$t->record('activity items carry the category of the movement',
+    $map['journal']['categoryId'] === (int)$category['id'] && $map['obligation']['categoryId'] === null
+        && $map['statement']['categoryId'] === null, 'categorised journal, plain obligation and statement', $map);
 $t->record('activity item scalar types match the documented contract',
     is_int($map['journal']['sourceId']) && $map['journal']['accountId'] === $bank
         && $map['journal']['obligationId'] === null && $map['journal']['invoiceId'] === null
