@@ -292,7 +292,7 @@ test('@extensions manage owned workspaces and hide the select when only one rema
   await page.getByRole('menuitem',{name:'Editar nome e cor'}).click()
   const rename=page.getByRole('dialog',{name:'Editar gestão financeira'})
   await rename.getByRole('textbox',{name:'Nome da gestão'}).fill('Revised finance workspace')
-  await rename.getByRole("button",{name:"Salvar",exact:true}).click()
+  await rename.getByRole('button',{name:'Salvar',exact:true}).click()
   const edited=page.locator('.lf-native-space-list > li')
     .filter({hasText:'Revised finance workspace'})
   await expect(edited).toBeVisible()
