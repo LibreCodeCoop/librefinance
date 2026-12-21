@@ -620,12 +620,13 @@ The NFS-e screen comes from the `librefinance_nfse` app through the module scree
 
 ### Cooperative production screens (`librefinance_coop_production`)
 
-The optional cooperative production app has a JSON API only; its screens live
-in the core shell, like NFS-e. The view `cooperativeProduction`
-(`src/views/CoopProductionView.vue`, components in `src/components/coop/`) calls
-`/apps/librefinance_coop_production/api/spaces/{spaceId}/...` through
-`financeApi()` with the request token and the selected financial context
-(`src/services/coopProductionApi.js`). The menu entry "Produção cooperativista"
+The cooperative production screens come from the `librefinance_coop_production`
+app through the module screens extension point (`docs/MODULE_SCREENS.md`); core
+keeps no production view. The screen calls its routes, and those of the
+`librefinance_kimai` and `librefinance_coop_librecode` apps it declares, through
+the context the core passes, so the three apps stay in the `financeApi`
+allow-list. The static menu entry `cooperativeProduction` stays: the app's screen
+takes its place. The menu entry "Produção cooperativista"
 is shown only when the server lists the module as enabled for the workspace;
 the module descriptor requires the manager role, so the core does not list it
 for other roles, and the entry is also manager-only. The PHP gate of the module
