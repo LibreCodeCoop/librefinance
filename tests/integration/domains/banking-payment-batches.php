@@ -428,9 +428,14 @@ $pbP = $pbSvc->create($pbId, $pbConn, 'Producao portal', $pbPast, false, $pbPort
 $bcExpect('a batch paying unconfirmed portal details cannot be submitted', static fn() => $pbSvc->submit($pbId, $pbP['id'],
     $pbP['version']), 'payee_destination_unconfirmed');
 $t->record('the refused batch stays a draft', $pbSvc->show($pbId, $pbP['id'])['status'] === 'draft', 'draft');
-$t->checkModule('over HTTP the refusal is 422 payee_destination_unconfirmed', $a, $app, 'POST',
-    $pbBase . '/payment-batches/' . $pbP['id'] . '/submit', ['expectedVersion' => $pbP['version']], 422,
-    static fn(array $v): bool => ($v['error'] ?? null) === 'payee_destination_unconfirmed');
+// The stub bank provider exists only in this process, so the endpoint is called through its controller here
+// (over HTTP the connection would be refused before the items are looked at).
+$pbController = new \OCA\LibreFinance\Controller\PaymentBatchController('librefinance',
+    \OC::$server->get(\OCP\IRequest::class), $pbSvc, $pbRun);
+$pbRefusal = $pbController->submit($pbId, $pbP['id'], $pbP['version']);
+$t->record('the submit endpoint answers 422 payee_destination_unconfirmed',
+    $pbRefusal->getStatus() === 422 && ($pbRefusal->getData()['error'] ?? null) === 'payee_destination_unconfirmed',
+    $pbRefusal->getStatus() . ' ' . json_encode($pbRefusal->getData()));
 $pbDestinations = \OC::$server->get(\OCA\LibreFinance\Service\PayeeDestinationService::class);
 $bcExpect('the finance team cannot prefer unconfirmed portal details', static fn() => $pbDestinations->setPreferred($pbId,
     $pbMember, $pbPortalId), 'payee_destination_unconfirmed');
