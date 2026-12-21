@@ -410,6 +410,16 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `paidMinor = 0`; use the evidence fields. `createdByModule` (`{moduleId, reference}` or `null`) marks
   a bill created through `createModuleBills()`. `archived` (deleted in the source
   system) is returned with `archived: true`; `removed` draft tombstones never.
+  Each line has `taxRuleId` (single-rule lines) and `taxComponents`: empty for
+  single-rule and untaxed lines; for a multi-component line (`taxRuleIds`,
+  `taxRuleId: null`) one entry per component read from the stored snapshot,
+  `{taxRuleId, code, sourceTaxId, kind, rateBps, inclusive, taxMinor,
+  withheldMinor, baseMinor, recorded}`, plus the line `discountMinor`.
+  Historical recorded withholdings come with `recorded: true`,
+  `taxRuleId: null`, the source label as `code` and the source tax id as
+  `sourceTaxId`: evidence, never a core rule. A snapshot that does not
+  reconcile with the stored amounts yields no components, so a reader that
+  needs them must fail closed on the line's non-zero `taxMinor`/`withheldMinor`.
 - `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
   category with `parentId` and `active`, parents and inactive imported
   categories included (100 per page).
