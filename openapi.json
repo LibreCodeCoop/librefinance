@@ -4886,6 +4886,186 @@
                     }
                 }
             },
+            "FiscalDocument": {
+                "type": "object",
+                "required": [
+                    "key",
+                    "model",
+                    "direction",
+                    "status",
+                    "number",
+                    "issuedAt",
+                    "competence",
+                    "issuerTaxId",
+                    "counterpartyTaxId",
+                    "totalMinor",
+                    "currency",
+                    "invoiceId",
+                    "taxes"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": [
+                            "outbound",
+                            "inbound"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "authorized",
+                            "cancelled",
+                            "replaced"
+                        ]
+                    },
+                    "number": {
+                        "type": "string"
+                    },
+                    "issuedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "competence": {
+                        "type": "string"
+                    },
+                    "issuerTaxId": {
+                        "type": "string"
+                    },
+                    "counterpartyTaxId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "taxes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalDocumentTax"
+                        }
+                    }
+                }
+            },
+            "FiscalDocumentPage": {
+                "type": "object",
+                "required": [
+                    "source",
+                    "from",
+                    "to",
+                    "documents",
+                    "nextAfterKey"
+                ],
+                "properties": {
+                    "source": {
+                        "type": "string"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    },
+                    "documents": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalDocument"
+                        }
+                    },
+                    "nextAfterKey": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "FiscalDocumentSource": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "label",
+                    "appId"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "appId": {
+                        "type": "string"
+                    }
+                }
+            },
+            "FiscalDocumentSourceList": {
+                "type": "object",
+                "required": [
+                    "sources"
+                ],
+                "properties": {
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalDocumentSource"
+                        }
+                    }
+                }
+            },
+            "FiscalDocumentTax": {
+                "type": "object",
+                "required": [
+                    "tax",
+                    "baseMinor",
+                    "amountMinor",
+                    "rate",
+                    "withheld",
+                    "situation",
+                    "classification"
+                ],
+                "properties": {
+                    "tax": {
+                        "type": "string"
+                    },
+                    "baseMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "rate": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "withheld": {
+                        "type": "boolean"
+                    },
+                    "situation": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "classification": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "FiscalLookup": {
                 "type": "object",
                 "required": [
@@ -32693,6 +32873,264 @@
                     },
                     "422": {
                         "description": "Invalid kind, subject, description, empty or too large file",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-document-sources": {
+            "get": {
+                "operationId": "fiscal_document-sources",
+                "summary": "List the installed fiscal document sources",
+                "tags": [
+                    "fiscal_document"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Sources sorted by identifier (empty when no app provides one)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiscalDocumentSourceList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-documents": {
+            "get": {
+                "operationId": "fiscal_document-index",
+                "summary": "List the fiscal documents of a source by competence date",
+                "tags": [
+                    "fiscal_document"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "description": "Source identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "First competence day (Y-m-d, inclusive)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Last competence day (Y-m-d, inclusive; at most 366 days after from)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterKey",
+                        "in": "query",
+                        "description": "Cursor: only documents with a greater key (empty for the first page)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of up to 200 documents ordered by key",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiscalDocumentPage"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or source not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid dates, range or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "The source returned an invalid page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The source failed",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -63745,6 +64183,10 @@
         {
             "name": "file_store",
             "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
+        },
+        {
+            "name": "fiscal_document",
+            "description": "Read-only fiscal documents (for example NFS-e) that installed apps provide, for reports and statutory accounting. Needs reports.read."
         },
         {
             "name": "fiscal_period",

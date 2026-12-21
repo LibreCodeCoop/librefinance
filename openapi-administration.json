@@ -1522,6 +1522,10 @@
             "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
         },
         {
+            "name": "fiscal_document",
+            "description": "Read-only fiscal documents (for example NFS-e) that installed apps provide, for reports and statutory accounting. Needs reports.read."
+        },
+        {
             "name": "fiscal_period",
             "description": "Accounting period definitions and closure. Defining or preparing a year never blocks a posting; closing a period denies new postings dated inside it until an explicit reopen. Every route requires capability workspace.configure."
         },

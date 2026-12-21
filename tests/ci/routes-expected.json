@@ -226,6 +226,16 @@
       "route": "librefinance.accountmapping.schemes"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-document-sources",
+      "request": "GET",
+      "route": "librefinance.fiscaldocument.sources"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-documents",
+      "request": "GET",
+      "route": "librefinance.fiscaldocument.index"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
       "request": "GET",
       "route": "librefinance.accountmapping.index"

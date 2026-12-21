@@ -2038,6 +2038,50 @@ namespace OCA\LibreFinance;
  *     natureOverride: ?string,
  * }
  *
+ * @psalm-type LibreFinanceFiscalDocumentSource = array{
+ *     id: string,
+ *     label: string,
+ *     appId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentSourceList = array{
+ *     sources: list<LibreFinanceFiscalDocumentSource>,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentTax = array{
+ *     tax: string,
+ *     baseMinor: int,
+ *     amountMinor: int,
+ *     rate: ?string,
+ *     withheld: bool,
+ *     situation: ?string,
+ *     classification: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocument = array{
+ *     key: string,
+ *     model: string,
+ *     direction: 'outbound'|'inbound',
+ *     status: 'authorized'|'cancelled'|'replaced',
+ *     number: string,
+ *     issuedAt: int,
+ *     competence: string,
+ *     issuerTaxId: string,
+ *     counterpartyTaxId: ?string,
+ *     totalMinor: int,
+ *     currency: string,
+ *     invoiceId: ?int,
+ *     taxes: list<LibreFinanceFiscalDocumentTax>,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentPage = array{
+ *     source: string,
+ *     from: string,
+ *     to: string,
+ *     documents: list<LibreFinanceFiscalDocument>,
+ *     nextAfterKey: ?string,
+ * }
+ *
  * @psalm-type LibreFinanceAccountList = array{
  *     accounts: list<LibreFinanceAccount>,
  * }
