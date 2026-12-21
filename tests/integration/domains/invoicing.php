@@ -699,7 +699,8 @@ $t->checkModule('outsider denied filtered invoices', $b, $app, 'GET',
 // Latest due date first, ties by id; the cursor carries the last due date and id.
 $t->checkModule('recent order lists the latest due date first', $a, $app, 'GET',
     $periodBase . '/invoices?order=recent&search=pinv', null, 200,
-    static fn(array $v): bool => $listIds($v) === [$inv3Id, $inv2Id, $inv1Id] && ($v['nextAfterDue'] ?? 'x') === null);
+    static fn(array $v): bool => $listIds($v) === [$inv3Id, $inv2Id, $inv1Id]
+        && array_key_exists('nextAfterDue', $v) && $v['nextAfterDue'] === null);
 $t->checkModule('recent order continues after the due date and id cursor', $a, $app, 'GET',
     $periodBase . '/invoices?order=recent&search=pinv&afterId=' . $inv2Id . '&afterDue=2026-12-20', null, 200,
     static fn(array $v): bool => $listIds($v) === [$inv1Id]);

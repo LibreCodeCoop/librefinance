@@ -290,7 +290,7 @@ export async function userApiContext(playwright, page, uid) {
 
 // Row actions in Financial movements live in a per-row NcActions menu.
 export function movementActionsToggle(row) {
-  return row.locator('.lf-row-actions').getByRole('button', { name: /^Ações para / })
+  return row.locator('.lf-row-actions').getByRole('button', { name: /^(Ações para|Actions for) / })
 }
 
 export function movementAction(row, name) {

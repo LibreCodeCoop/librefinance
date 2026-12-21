@@ -96,6 +96,9 @@ const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.active
 const { activeId, contacts, contactNextAfterId, loadMoreCatalog, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
 const current='librefinance_invoicing'
 const today=businessToday()
+// Which list columns are cut or leave first when space is short (see style.css).
+const columnClass={kind:'lf-col-secondary',status:'lf-col-secondary',paid_minor:'lf-col-extra',
+  category:'lf-col-clip lf-col-category lf-col-detail'}
 const tab=computed(() => props.section === 'taxes' ? 'taxes' : 'invoices')
 const invoices=ref([])
 const invoiceStatus=ref('')
@@ -1047,7 +1050,7 @@ function openLinkedObligation() {
               {key:'due_on',label:t('librefinance', 'Due date')},
               {key:'total_minor',label:t('librefinance', 'Total')}, {key:'paid_minor',label:t('librefinance', 'Settled')},
               {key:'category',label:t('librefinance', 'Category')}]"
-              :key="col.key" :class="{'lf-numeric':['total_minor','paid_minor'].includes(col.key)}"
+              :key="col.key" :class="[{'lf-numeric':['total_minor','paid_minor'].includes(col.key)}, columnClass[col.key]]"
               :aria-sort="localSort.ariaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
@@ -1057,12 +1060,12 @@ function openLinkedObligation() {
           </tr></thead>
           <tbody><tr v-for="invoice in orderedInvoices" :key="invoice.id">
             <td class="lf-code">{{invoice.number}}</td>
-            <td>{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</td>
-            <td><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></td>
+            <td :class="columnClass.kind">{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</td>
+            <td :class="columnClass.status"><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></td>
             <td><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></td>
-            <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}</td>
-            <td class="lf-numeric">{{money(invoice.paid_minor, invoice)}}</td>
-            <td><LfCategory :category-id="invoice.category_id" /></td>
+            <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}<span class="lf-narrow-only"><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></span></td>
+            <td class="lf-numeric" :class="columnClass.paid_minor">{{money(invoice.paid_minor, invoice)}}</td>
+            <td :class="columnClass.category"><LfCategory :category-id="invoice.category_id" /></td>
             <td class="lf-row-actions">
               <NcActions force-menu data-testid="invoice-actions"
                 :aria-label="t('librefinance', 'Actions for {document}', { document: invoice.number }, { escape: false, sanitize: false })">
@@ -1112,17 +1115,17 @@ function openLinkedObligation() {
       <div class="lf-section-heading"><h2>{{ t('librefinance', 'Tax calculation rules') }}</h2></div>
       <div v-if="taxes.length" class="lf-table-scroll"><table class="lf-data-table">
         <thead><tr><th>{{ t('librefinance', 'Code') }}</th>
-            <th>{{ t('librefinance', 'Jurisdiction') }}</th>
-            <th>{{ t('librefinance', 'Type') }}</th>
+            <th class="lf-col-secondary">{{ t('librefinance', 'Jurisdiction') }}</th>
+            <th class="lf-col-secondary">{{ t('librefinance', 'Type') }}</th>
           <th>{{ t('librefinance', 'Tax rate') }}</th>
             <th>{{ t('librefinance', 'Validity') }}</th>
-            <th>{{ t('librefinance', 'Source') }}</th></tr></thead>
+            <th class="lf-col-detail">{{ t('librefinance', 'Source') }}</th></tr></thead>
         <tbody><tr v-for="tax in taxes" :key="tax.id">
-          <td><strong>{{tax.code}} · {{tax.label}}</strong></td>
-          <td>{{tax.country}} {{tax.region||''}}</td><td>{{ ruleKinds.find(option => option.value === tax.kind)?.label || tax.kind }}</td>
+          <td class="lf-col-wrap"><strong>{{tax.code}} · {{tax.label}}</strong></td>
+          <td class="lf-col-secondary">{{tax.country}} {{tax.region||''}}</td><td class="lf-col-secondary">{{ ruleKinds.find(option => option.value === tax.kind)?.label || tax.kind }}</td>
           <td>{{ percentDisplay(tax.rate_bps) }} {{tax.inclusive?t('librefinance', '(included)'):''}}</td>
           <td>{{ t('librefinance', '{start} to {end}', { start: formatLedgerDate(tax.valid_from), end: tax.valid_through ? formatLedgerDate(tax.valid_through) : t('librefinance', 'indefinite') }, { escape: false, sanitize: false }) }}</td>
-          <td>{{tax.source_ref}}</td>
+          <td class="lf-col-wrap lf-col-detail">{{tax.source_ref}}</td>
         </tr></tbody>
       </table></div>
       <NcEmptyContent v-else :name="t('librefinance', 'No rules registered')" />

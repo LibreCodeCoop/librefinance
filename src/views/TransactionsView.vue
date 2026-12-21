@@ -175,20 +175,20 @@ const postingAccounts = (entry, debit) => [...new Set((entry.postings ?? [])
           <thead><tr>
             <th>{{ t('librefinance', 'Date') }}</th>
             <th>{{ t('librefinance', 'Description') }}</th>
-            <th>{{ t('librefinance', 'Classification') }}</th>
-            <th>{{ t('librefinance', 'Debit') }}</th>
-            <th>{{ t('librefinance', 'Credit') }}</th>
+            <th class="lf-col-clip lf-col-category lf-col-detail">{{ t('librefinance', 'Classification') }}</th>
+            <th class="lf-col-secondary">{{ t('librefinance', 'Debit') }}</th>
+            <th class="lf-col-secondary">{{ t('librefinance', 'Credit') }}</th>
             <th class="lf-numeric">{{ t('librefinance', 'Amount') }}</th>
           </tr></thead>
           <tbody>
             <tr v-for="entry in filtered" :key="entry.id">
               <td><time :datetime="entry.effective_on">{{ formatLedgerDate(entry.effective_on) }}</time></td>
-              <td><strong>{{ entry.memo }}</strong>
+              <td class="lf-col-wrap"><strong>{{ entry.memo }}</strong>
                 <small v-if="entry.notes_md" class="lf-muted">{{ t('librefinance', 'Markdown notes attached') }}</small><small v-if="entry.payment_method_id && paymentLabel(entry.payment_method_id)"
                   class="lf-muted"> · {{ paymentLabel(entry.payment_method_id) }}</small></td>
-              <td><LfCategory :category-id="entry.category_id" :empty="t('librefinance', 'Unclassified')" /></td>
-              <td>{{ postingAccounts(entry, true) }}</td>
-              <td>{{ postingAccounts(entry, false) }}</td>
+              <td class="lf-col-clip lf-col-category lf-col-detail"><LfCategory :category-id="entry.category_id" :empty="t('librefinance', 'Unclassified')" /></td>
+              <td class="lf-col-secondary">{{ postingAccounts(entry, true) }}</td>
+              <td class="lf-col-secondary">{{ postingAccounts(entry, false) }}</td>
               <td class="lf-numeric lf-nowrap"><strong>{{ formatted(entry) }}</strong></td>
             </tr>
           </tbody>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { invoiceLineAmount, toggleLineComponents } from '../../src/invoiceLines.js'
+import { applyInvoiceTax, invoiceLineAmount, invoiceTaxOf, toggleLineComponents } from '../../src/invoiceLines.js'
 
 const parse = text => {
   if (!/^\d+(,\d{2})?$/.test(text)) throw new Error('invalid')
@@ -30,4 +30,20 @@ test('switching the tax mode keeps a single chosen rule', () => {
   const off = toggleLineComponents({ ...on, discount: '1', persisted: {} })
   assert.deepEqual([off.components, off.taxRuleId, off.taxRuleIds, off.discount, off.persisted], [false, 7, [], '', null])
   assert.equal(toggleLineComponents({ components: true, taxRuleIds: [1, 2] }).taxRuleId, 0)
+})
+
+test('the invoice tax is the most used one and exceptions are detected', () => {
+  assert.deepEqual(invoiceTaxOf([{ taxRuleId: 7 }, { taxRuleId: '7' }]), { rule: 7, perLine: false })
+  assert.deepEqual(invoiceTaxOf([{ taxRuleId: 0 }, { taxRuleId: 7 }, { taxRuleId: 7 }]), { rule: 7, perLine: true })
+  assert.deepEqual(invoiceTaxOf([{ components: true, taxRuleIds: [1, 2] }]), { rule: 0, perLine: false })
+  assert.deepEqual(invoiceTaxOf([]), { rule: 0, perLine: false })
+})
+
+test('the invoice tax reaches the items that follow it and keeps the exceptions', () => {
+  const lines = [{ taxRuleId: 7 }, { taxRuleId: 3 }, { components: true, taxRuleId: 0, taxRuleIds: [1, 2] }]
+  applyInvoiceTax(lines, 9, 7)
+  assert.deepEqual(lines.map(line => line.taxRuleId), [9, 3, 0])
+  applyInvoiceTax(lines, 5)
+  assert.deepEqual(lines.map(line => line.taxRuleId), [5, 5, 0])
+  assert.deepEqual(lines[2].taxRuleIds, [1, 2])
 })

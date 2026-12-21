@@ -273,7 +273,7 @@ test('4K and mobile financial history use full Nextcloud content width without p
     tableVisible:document.querySelector('.lf-table-scroll')?.clientWidth,
   }))
   expect(mobile.doc).toBeLessThanOrEqual(mobile.viewport+2)
-  expect(mobile.tableWidth).toBeGreaterThan(mobile.tableVisible)
+  expect(mobile.tableWidth).toBeLessThanOrEqual(mobile.tableVisible+1)
 })
 
 test('all sales and purchases share one invoice list with a server-side type filter', async ({page})=>{
@@ -378,7 +378,12 @@ test('all sales and purchases share one invoice list with a server-side type fil
   expect((await sameDay).status()).toBe(200)
   await expect(salesRow).toBeVisible()
   await expect(purchaseRow).toHaveCount(0)
-  await expect(page.locator('time[datetime="'+saleDate+'"]').first()).toBeVisible()
+  // The list shows the due date; the issue date used by the filter is in the details.
+  await expect(salesRow.locator('time')).toHaveAttribute('datetime','2028-12-31')
+  await openRowAction(salesRow, 'Ver detalhes')
+  await expect(details.locator('time[datetime="'+saleDate+'"]').first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
   await expect(chips).toContainText('10/03/2028')
 
   const allDates=invoiceRead({issueFrom:null,issueThrough:null})
@@ -444,16 +449,17 @@ test('invoice period pagination retains applied filters and ignores a superseded
   const contact = await post('/contacts', { name: 'Synthetic pagination contact', kind: 'both' })
   const date = '2028-03-20'
   const suffix = Date.now().toString(36).toUpperCase()
-  const create = (kind, label, issueOn = date) => post('/invoices', {
-    number: suffix + '-' + label, kind, contactId: contact.id, issueOn, dueOn: '2028-12-31',
+  // The list starts with the latest due date and, within a day, the newest invoice.
+  const create = (kind, label, issueOn = date, dueOn = '2028-12-31') => post('/invoices', {
+    number: suffix + '-' + label, kind, contactId: contact.id, issueOn, dueOn,
     country: 'BR', lines: [{ description: 'Synthetic line', quantity: 1, unitPriceMinor: 2500 }],
   })
-  const outside = await create('bill', 'OUTSIDE', '2028-03-19')
-  const sale = await create('invoice', 'SALE')
-  const issued = await create('bill', 'ISSUED')
+  const outside = await create('bill', 'OUTSIDE', '2028-03-19', '2029-01-31')
+  const sale = await create('invoice', 'SALE', date, '2029-01-31')
+  const issued = await create('bill', 'ISSUED', date, '2029-01-31')
   await post('/invoices/' + issued.id + '/issue', {}, 200)
   const bills = []
-  for (let i = 0; i < 51; i++) bills.push(await create('bill', 'BILL-' + i))
+  for (let i = 0; i < 51; i++) bills.unshift(await create('bill', 'BILL-' + i))
 
   const matches = (url, query) => url.pathname.endsWith('/api/spaces/' + spaceId + '/invoices')
     && Object.entries(query).every(([key, value]) => url.searchParams.get(key) === value)
@@ -509,6 +515,8 @@ test('invoice period pagination retains applied filters and ignores a superseded
   expect(second.nextAfterId).toBeNull()
   await expect(cell(bills[50])).toHaveCount(1)
   await expect(cell(bills[0])).toHaveCount(1)
+  await expect(cell(outside)).toHaveCount(0)
+  await expect(cell(issued)).toHaveCount(0)
   await expect(more).toHaveCount(0)
 
   // Revisit the same applied filter, then delay a real backend continuation

@@ -312,9 +312,9 @@ onBeforeUnmount(() => { alive = false; ++generation; closePreview() })
             <th scope="col">{{ t('librefinance', 'Target currency') }}</th>
             <th scope="col" class="lf-numeric">{{ t('librefinance', 'Exchange rate') }}</th>
             <th scope="col">{{ t('librefinance', 'Effective date') }}</th>
-            <th scope="col">{{ t('librefinance', 'Source') }}</th>
-            <th scope="col">{{ t('librefinance', 'Source reference') }}</th>
-            <th scope="col">{{ t('librefinance', 'Recorded by') }}</th>
+            <th scope="col" class="lf-col-secondary">{{ t('librefinance', 'Source') }}</th>
+            <th scope="col" class="lf-col-secondary">{{ t('librefinance', 'Source reference') }}</th>
+            <th scope="col" class="lf-col-extra">{{ t('librefinance', 'Recorded by') }}</th>
             <th v-if="applied" scope="col">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody><tr v-for="row in rows" :key="row.id" :data-rate-id="row.id">
@@ -322,8 +322,8 @@ onBeforeUnmount(() => { alive = false; ++generation; closePreview() })
             <td>{{ row.targetCurrency }}<div class="lf-muted">{{ t('librefinance', 'Decimal places: {precision}', { precision: row.targetPrecision }) }}</div></td>
             <td class="lf-numeric">{{ row.rate }}<div class="lf-muted">#{{ row.id }}</div></td>
             <td><time :datetime="row.effectiveOn">{{ formatLedgerDate(row.effectiveOn) }}</time></td>
-            <td>{{ typeLabel(row.sourceType) }}</td><td>{{ row.sourceRef }}</td>
-            <td>{{ row.createdBy }}</td>
+            <td class="lf-col-secondary">{{ typeLabel(row.sourceType) }}</td><td class="lf-col-secondary lf-col-wrap">{{ row.sourceRef }}</td>
+            <td class="lf-col-extra">{{ row.createdBy }}</td>
             <td v-if="applied">
               <NcButton :disabled="!canPreview" @click="openPreview(row)">
                 {{ t('librefinance', 'Preview conversion') }}

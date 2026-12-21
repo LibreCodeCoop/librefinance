@@ -97,6 +97,8 @@ async function remove() {
     await load()
   } catch(e) { problem.value = financeError(e); loading.value = false }
 }
+// List columns that leave first when space is short (see style.css).
+const columnClass = { kind: 'lf-col-detail', bank: 'lf-col-secondary' }
 </script>
 <template>
   <div class="lf-payment-settings">
@@ -124,7 +126,7 @@ async function remove() {
           <th v-for="col in [
             {key:'name',label:t('librefinance', 'Name')}, {key:'kind',label:t('librefinance', 'Type')},
             {key:'bank',label:t('librefinance', 'Associated account')}, {key:'active',label:t('librefinance', 'Status')}]"
-            :key="col.key" :aria-sort="sort.ariaSort(col.key)">
+            :key="col.key" :class="columnClass[col.key]" :aria-sort="sort.ariaSort(col.key)">
             <LfSortableHeader :label="col.label" :column="col.key"
               :active-column="sort.column.value" :direction="sort.direction.value"
               scope="loaded" @sort="sort.sort" />
@@ -132,8 +134,8 @@ async function remove() {
           <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
         <tbody><tr v-for="method in orderedMethods" :key="method.id">
           <td><strong>{{ method.name }}</strong></td>
-          <td>{{ kinds.find(k => k.value === method.kind)?.label }}</td>
-          <td>{{ accounts.find(a => a.id === method.bank_account_id)?.name || t('librefinance', 'None') }}</td>
+          <td :class="columnClass.kind">{{ kinds.find(k => k.value === method.kind)?.label }}</td>
+          <td :class="columnClass.bank">{{ accounts.find(a => a.id === method.bank_account_id)?.name || t('librefinance', 'None') }}</td>
           <td>{{ method.active ? t('librefinance', 'Enabled payment method') : t('librefinance', 'Disabled payment method') }}</td>
           <td v-if="manager">
             <NcActions :aria-label="t('librefinance', 'Actions for payment method {name}', { name: method.name }, { escape: false, sanitize: false })" :force-menu="true">

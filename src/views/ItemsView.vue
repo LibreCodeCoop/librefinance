@@ -254,6 +254,8 @@ async function save() {
     problem.value = financeError(e)
   } finally { if (token === dialogGeneration) working.value = false }
 }
+// List columns that leave first when space is short (see style.css).
+const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku: 'lf-col-detail', active: 'lf-col-detail' }
 </script>
 <template>
   <div class="lf-view">
@@ -287,24 +289,24 @@ async function save() {
               {key:'kind',label:t('librefinance', 'Type')}, {key:'unit_label',label:t('librefinance', 'Unit')},
               {key:'unit_price_minor',label:t('librefinance', 'Unit price')},
               {key:'active',label:t('librefinance', 'Status')}]" :key="col.key"
-              :class="{'lf-numeric':col.key==='unit_price_minor'}"
+              :class="[{'lf-numeric':col.key==='unit_price_minor'}, columnClass[col.key]]"
               :aria-sort="localSort.ariaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
                 scope="loaded" @sort="localSort.sort" />
             </th>
-            <th class="lf-numeric">{{ t('librefinance', 'Sale price') }}</th>
-            <th class="lf-numeric">{{ t('librefinance', 'Purchase price') }}</th>
+            <th class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Sale price') }}</th>
+            <th class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Purchase price') }}</th>
             <th>{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody><tr v-for="i in shownItems" :key="i.id" :data-item-sku="i.sku">
-            <td class="lf-code">{{ i.sku }}</td><td><strong>{{ i.name }}</strong></td>
-            <td>{{ i.kind==='service'?t('librefinance', 'Service'):t('librefinance', 'Product') }}</td>
-            <td>{{ unitText(i) }}</td>
+            <td class="lf-code" :class="columnClass.sku">{{ i.sku }}</td><td><strong>{{ i.name }}</strong></td>
+            <td :class="columnClass.kind">{{ i.kind==='service'?t('librefinance', 'Service'):t('librefinance', 'Product') }}</td>
+            <td :class="columnClass.unit_label">{{ unitText(i) }}</td>
             <td class="lf-numeric">{{ money(i.unit_price_minor, i) }}</td>
-            <td>{{ i.active?t('librefinance', 'Active'):t('librefinance', 'Inactive') }}</td>
-            <td data-col="sale" style="text-align: end">{{ priceCell(i.sale_price_minor, i) }}</td>
-            <td data-col="purchase" style="text-align: end">{{ priceCell(i.purchase_price_minor, i) }}</td>
+            <td :class="columnClass.active">{{ i.active?t('librefinance', 'Active'):t('librefinance', 'Inactive') }}</td>
+            <td data-col="sale" class="lf-col-secondary lf-nowrap" style="text-align: end">{{ priceCell(i.sale_price_minor, i) }}</td>
+            <td data-col="purchase" class="lf-col-secondary lf-nowrap" style="text-align: end">{{ priceCell(i.purchase_price_minor, i) }}</td>
             <td><NcButton variant="tertiary"
               :aria-label="manager ? t('librefinance', 'Edit {name}', { name: i.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: i.name }, { escape: false, sanitize: false })"
               @click="openItem(i, $event)">

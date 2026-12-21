@@ -1112,6 +1112,8 @@ const transferSections = computed(() => [
 defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog })
 onMounted(() => { load(); loadConnections(); livePixTimer=setInterval(()=>{ if (!document.hidden) loadLivePix() }, 60000) })
 onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(livePixTimer) })
+// List columns that leave first when space is short (see style.css).
+const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detail' }
 </script>
 <template>
   <div class="lf-view">
@@ -1315,24 +1317,24 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
               {key:'booking_date',label:t('librefinance', 'Date')}, {key:'bank_account_id',label:t('librefinance', 'Account')},
               {key:'description',label:t('librefinance', 'Description')}, {key:'amount_minor',label:t('librefinance', 'Amount')},
               {key:'status',label:t('librefinance', 'State')}]" :key="col.key"
-              :class="{'lf-numeric':col.key==='amount_minor'}"
+              :class="[{'lf-numeric':col.key==='amount_minor'}, columnClass[col.key]]"
               :aria-sort="localSort.ariaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
                 scope="loaded" @sort="localSort.sort" />
-            </th><th>{{ t('librefinance', 'Original statement') }}</th>
+            </th><th class="lf-col-secondary">{{ t('librefinance', 'Original statement') }}</th>
             <th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody><tr v-for="row in orderedRows" :key="row.id">
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
-            <td><LfAccountName :id="row.bank_account_id" :name="bankName(row.bank_account_id)" /></td>
-            <td><strong>{{row.description}}</strong>
+            <td :class="columnClass.bank_account_id"><LfAccountName :id="row.bank_account_id" :name="bankName(row.bank_account_id)" /></td>
+            <td class="lf-col-wrap"><strong>{{row.description}}</strong>
               <div v-if="row.pix" class="lf-muted" :data-pix-payer="row.id">{{ row.pix.payerName
                 ? t('librefinance', 'Pix from {payer}', {payer: row.pix.payerName}) : t('librefinance', 'Pix') }}</div></td>
             <td class="lf-numeric">{{money(row.amount_minor, row)}}</td>
-            <td><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
+            <td :class="columnClass.status"><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
               {{row.status==='matched'?t('librefinance', 'Reconciled'):t('librefinance', 'Pending')}}</span></td>
-            <td class="lf-bank-original" :data-source-status="row.source_status">
+            <td class="lf-bank-original lf-col-secondary" :data-source-status="row.source_status">
               <span :class="row.source_status==='preserved' && originalOf(row)?.evidenceStatus!=='unavailable'?'lf-state lf-state-good':'lf-state lf-state-warning'">
                 {{row.source_status!=='preserved'?t('librefinance', 'Original not preserved')
                   :originalOf(row)?.evidenceStatus==='unavailable'?t('librefinance', 'Original unavailable')

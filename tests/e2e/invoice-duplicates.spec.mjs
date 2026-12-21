@@ -35,7 +35,8 @@ test('native duplicate review distinguishes evidence, discards stale results and
   const pageIds = [near.id]
   for (let i = 0; i < 50; i++) {
     const extra = await request('POST', '/invoices', 201,
-      { ...payload, number: 'DUP-PAGE-' + i, issueOn: '2026-11-21' })
+      // Due earlier, so the reviewed document stays on the first page of the list.
+      { ...payload, number: 'DUP-PAGE-' + i, issueOn: '2026-11-21', dueOn: '2026-12-10' })
     pageIds.push(extra.id)
   }
   const readInvoices = async () => {

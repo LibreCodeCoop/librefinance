@@ -1013,8 +1013,8 @@ for (const scheme of ['light', 'dark']) {
       syntheticRow({ sourceId: 9002, kind: 'out', state: 'pending', source: 'statement',
         description: 'Pagamento sintetico', amountMinor: 2590 }),
     ], nextCursor: null } }), { expandNavigation: true, viewport: { width: 390, height: 844 } })
-    await expect(page.locator('.lf-activity-table .lf-state-good')).toBeVisible()
-    const selectors = ['.lf-activity-table .lf-state-good', '.lf-activity-table .lf-state-warning',
+    await expect(page.locator('.lf-activity-table .lf-narrow-only .lf-state-good')).toBeVisible()
+    const selectors = ['.lf-activity-table .lf-narrow-only .lf-state-good', '.lf-activity-table .lf-narrow-only .lf-state-warning',
       '.lf-activity-table .lf-amount-in', '.lf-activity-table .lf-amount-out']
     for (const selector of selectors) {
       const ratio = await textContrast(page, selector, scheme)
