@@ -2127,6 +2127,41 @@ namespace OCA\LibreFinance;
  *     previewHash: string,
  * }
  *
+ * @psalm-type LibreFinanceBalanceSheetAccount = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     kind: string,
+ *     parentId: ?int,
+ *     depth: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBalanceSheetSection = array{
+ *     totalMinor: int,
+ *     accounts: list<LibreFinanceBalanceSheetAccount>,
+ * }
+ *
+ * @psalm-type LibreFinanceBalanceSheet = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     date: string,
+ *     sections: array{asset: LibreFinanceBalanceSheetSection, liability: LibreFinanceBalanceSheetSection, equity: LibreFinanceBalanceSheetSection, memorandum: LibreFinanceBalanceSheetSection, other: LibreFinanceBalanceSheetSection},
+ *     unclosedResultMinor: int,
+ *     liabilitiesAndEquityMinor: int,
+ *     differenceMinor: int,
+ *     balanced: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceIncomeStatement = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     from: string,
+ *     to: string,
+ *     sections: array{revenue: LibreFinanceBalanceSheetSection, expense: LibreFinanceBalanceSheetSection},
+ *     netResultMinor: int,
+ * }
+ *
  * @psalm-type LibreFinanceAccountList = array{
  *     accounts: list<LibreFinanceAccount>,
  * }
