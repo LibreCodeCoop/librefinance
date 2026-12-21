@@ -7,9 +7,10 @@
 /** Parameters owned by the app shell; a screen never uses them as filters. */
 export const SHELL_URL_PARAMS = Object.freeze(['spaceId', 'view', 'section', 'entity'])
 
-// Search fields accept long text; the same cap applies on read and write so a
-// reload never turns a search into a different, truncated one.
-export const MAX_URL_TEXT = 500
+// The server accepts search terms up to 120 characters. The same cap applies
+// on read and write, so a reload never turns a search into a different,
+// truncated one and a link never sends a term the server rejects.
+export const MAX_URL_TEXT = 120
 
 /** A value from a closed list (status, direction, kind...). */
 export function oneOf(values) {
