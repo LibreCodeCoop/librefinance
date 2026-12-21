@@ -490,7 +490,7 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
             </th>
             <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
           <tbody><tr v-for="cat in categories" :key="cat.id">
-            <td><strong><LfCategory :category-id="cat.id" /></strong></td>
+            <td><strong><LfCategory :category-id="cat.id" name-only /></strong></td>
             <td :class="columnClass.kind">{{cat.kind==='income'?t('librefinance', 'Revenue'):t('librefinance', 'Expense')}}</td>
             <td><LfCategory :category-id="cat.parent_id" :empty="t('librefinance', 'Root')" /></td>
             <td :class="columnClass.account">{{cat.effective_account_id ?

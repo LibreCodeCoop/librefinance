@@ -18,6 +18,16 @@ test('category options show the path and the colour, never the code', () => {
   assert.deepEqual(categoryOptions(undefined), [])
 })
 
+test('parents written in the name are not repeated', () => {
+  const index = categoryIndex([{ id: 1, name: 'Cliente' }, { id: 2, name: 'Cliente > Interno', parent_id: 1 },
+    { id: 3, name: 'Cliente > Interno > Rendimento', parent_id: 2 }, { id: 4, name: 'Juros', parent_id: 2 },
+    { id: 5, name: 'Externo > Outros', parent_id: 1 }])
+  const path = id => categoryPath(index.get(id), index)
+  assert.equal(path(3), 'Cliente › Interno › Rendimento')
+  assert.equal(path(4), 'Cliente › Interno › Juros')
+  assert.equal(path(5), 'Cliente › Externo › Outros')
+})
+
 test('a parent loop in bad data does not hang the path', () => {
   const loop = [{ id: 1, name: 'A', parent_id: 2 }, { id: 2, name: 'B', parent_id: 1 }]
   assert.match(categoryPath(loop[0], categoryIndex(loop)), /A$/)

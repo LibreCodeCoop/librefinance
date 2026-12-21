@@ -14,16 +14,27 @@ export function categoryIndex(records) {
   return new Map((records || []).map(category => [Number(category.id), category]))
 }
 
-/** "Parent › Child" for a category record. */
-export function categoryPath(category, index) {
-  const names = [category.name]
+const nameParts = category => String(category.name).split(/\s+[>›]\s+/).filter(Boolean)
+
+/**
+ * Names from the topmost parent down to the category itself. People also write the whole
+ * path in the name ("Customer > Internal"); those parents are not repeated.
+ */
+export function categoryTrail(category, index) {
+  let names = nameParts(category)
   let parent = category.parent_id ? index.get(Number(category.parent_id)) : null
   for (let depth = 0; parent && depth < 10; depth++) {
-    names.unshift(parent.name)
+    const above = nameParts(parent)
+    if (!above.every((name, position) => names.length > above.length && names[position] === name)) {
+      names = [...above, ...names]
+    }
     parent = parent.parent_id ? index.get(Number(parent.parent_id)) : null
   }
-  return names.join(' › ')
+  return names
 }
+
+/** "Parent › Child" for a category record. */
+export const categoryPath = (category, index) => categoryTrail(category, index).join(' › ')
 
 /** Select options with the full path and the colour, sorted by path. */
 export function categoryOptions(records, include = () => true) {
