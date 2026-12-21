@@ -13,6 +13,8 @@ export const BR_ACCOUNTING_APP = 'librefinance_br_accounting'
 export const TAX_REGIMES = Object.freeze(['simples_nacional', 'lucro_presumido', 'lucro_real'])
 export const CREDENTIAL_KINDS = Object.freeze(['rfb_integra', 'cgibs'])
 export const ENVIRONMENTS = Object.freeze(['restricted', 'production'])
+export const CBS_KINDS = Object.freeze(['debitos', 'creditos', 'pagamentos', 'recolhimentos'])
+export const CBS_OPEN = Object.freeze(['pending', 'processing'])
 const monthPattern = /^[0-9]{4}-(0[1-9]|1[0-2])$/
 
 function invalid() {
@@ -67,6 +69,12 @@ export function brAccountingApi(spaceId) {
     deleteCredential: (value, kind, environment) => call(credential(value, kind, environment)
       + '?cnpj=' + cnpj(value), 'DELETE'),
     obligations: (value, from, to) => call(company(value) + '/obligations?from=' + month(from) + '&to=' + month(to)),
+    cbsSummary: value => call(company(value) + '/cbs/summary'),
+    cbsRequests: value => call(company(value) + '/cbs/requests'),
+    // Sends one request to the Receita Federal (at most 4 a day per kind, checked by the server).
+    cbsRequest: (value, kind) => call(company(value) + '/cbs/requests', 'POST', { cnpj: cnpj(value), kind: oneOf(kind, CBS_KINDS) }),
+    cbsRefresh: (value, requestId) => call(company(value) + '/cbs/requests/' + id(requestId) + '/refresh', 'POST', { cnpj: cnpj(value) }),
+    cbsItems: (value, kind, period) => call(company(value) + '/cbs/items?kind=' + oneOf(kind, CBS_KINDS) + '&period=' + month(period)),
   }
 }
 
@@ -94,6 +102,34 @@ export function setupSteps(company, profile, credentials) {
     { id: 'cgibs', done: set('cgibs') },
     { id: 'review', done: Boolean(profile) && set('rfb_integra') && set('cgibs') },
   ]
+}
+
+/** The newest request of each kind, and whether a new one can be sent (none open). */
+export function cbsKindState(requests) {
+  return CBS_KINDS.map(kind => {
+    const last = (requests || []).find(r => r.kind === kind) || null
+    return { kind, last, open: Boolean(last && CBS_OPEN.includes(last.status)) }
+  })
+}
+
+export function cbsKindLabel(kind) {
+  return {
+    debitos: t('librefinance', 'Debits'),
+    creditos: t('librefinance', 'Credits'),
+    pagamentos: t('librefinance', 'Payments'),
+    recolhimentos: t('librefinance', 'Payments as acquirer'),
+  }[kind] || kind
+}
+
+export function cbsStatusLabel(status) {
+  return {
+    pending: t('librefinance', 'Waiting for the Receita'),
+    processing: t('librefinance', 'Being processed by the Receita'),
+    completed: t('librefinance', 'Received'),
+    error: t('librefinance', 'Refused by the Receita'),
+    expired: t('librefinance', 'Expired'),
+    failed: t('librefinance', 'Not sent'),
+  }[status] || status
 }
 
 export function taxRegimeLabel(value) {
@@ -132,6 +168,15 @@ const messages = {
   client_secret_required: () => t('librefinance', 'Enter the client secret: it is required for a new client ID.'),
   range_too_long: () => t('librefinance', 'Choose at most 24 months.'),
   concurrent_change: () => t('librefinance', 'Someone else saved at the same time. Reload and try again.'),
+  credential_not_configured: () => t('librefinance', 'Save the Receita Federal credential of the company first.'),
+  cbs_request_open: () => t('librefinance', 'A request of this kind is still waiting for the Receita.'),
+  cbs_daily_limit: () => t('librefinance', 'The Receita accepts 4 requests a day of each kind. Try again tomorrow.'),
+  rfb_rate_limited: () => t('librefinance', 'The Receita accepts 4 requests a day of each kind. Try again tomorrow.'),
+  rfb_credential_rejected: () => t('librefinance', 'The Receita refused the client ID or secret. Check the credential.'),
+  rfb_unauthorized: () => t('librefinance', 'The Receita did not authorize this credential for the company.'),
+  rfb_unavailable: () => t('librefinance', 'The Receita did not answer. Try again later.'),
+  rfb_file_unavailable: () => t('librefinance', 'The file of the Receita is not available yet.'),
+  invalid_cbs_file: () => t('librefinance', 'The file of the Receita could not be read.'),
 }
 
 /** Closed mapping of module error codes; unknown codes fall back to the core messages. */
