@@ -55,7 +55,7 @@ final class ActivityFeedService {
             throw new DomainException('invalid_activity_filter');
         }
         $filters = new ActivityFilters(
-            $categoryId > 0 ? $this->categoryTree($spaceId, $categoryId) : [],
+            $categoryId > 0 ? CategoryTree::withDescendants($this->db, $spaceId, $categoryId) : [],
             $contactId, $amountMin, $amountMax);
         $marker = $this->cursor($cursor);
         $term = trim($search);
@@ -113,33 +113,6 @@ final class ActivityFeedService {
         }
         return ['date' => $matches[1], 'rank' => (int)$matches[2],
             'id' => (int)$matches[3]];
-    }
-
-    /**
-     * The chosen category and all its descendants in this workspace. A category
-     * of another workspace yields only its own id, which matches nothing here.
-     *
-     * @return list<int>
-     */
-    private function categoryTree(int $spaceId, int $categoryId): array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('id', 'parent_id')->from('lf_categories')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
-        $children = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            if ($row['parent_id'] !== null) {
-                $children[(int)$row['parent_id']][] = (int)$row['id'];
-            }
-        }
-        $ids = [$categoryId];
-        for ($i = 0; $i < count($ids); $i++) {
-            foreach ($children[$ids[$i]] ?? [] as $child) {
-                if (!in_array($child, $ids, true)) {
-                    $ids[] = $child;
-                }
-            }
-        }
-        return $ids;
     }
 
     /** Amount bounds compare magnitudes (minor units), so they work for inflows and outflows. */

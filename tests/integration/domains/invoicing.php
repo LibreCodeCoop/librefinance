@@ -648,6 +648,55 @@ $t->checkModule('terminal newline date rejected', $a, $app, 'GET',
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_period');
 
 
+// List filters beyond kind, status and issue period; all applied before pagination.
+$secondClient = $t->check('create second period client', $a, 'POST', $periodBase . '/contacts', [
+    'name' => 'Synthetic Second Client',
+    'kind' => 'both',
+], 201);
+$inv3 = $t->checkModule('create larger invoice for another client', $a, $app, 'POST', $periodBase . '/invoices',
+    array_replace($periodPayload1, ['number' => 'PINV3-' . $tag, 'contactId' => (int)$secondClient['id'],
+        'issueOn' => '2026-04-05', 'dueOn' => '2027-01-15',
+        'lines' => [['description' => 'Synthetic project', 'quantity' => 1, 'unitPriceMinor' => 25000, 'taxRuleId' => null]]]),
+    201, static fn(array $v): bool => ($v['totalMinor'] ?? null) === 25000);
+$inv3Id = (int)$inv3['id'];
+$listIds = static fn(array $v): array => array_map(static fn(array $row): int => (int)$row['id'], $v['invoices'] ?? []);
+$t->checkModule('search finds the document number', $a, $app, 'GET',
+    $periodBase . '/invoices?search=' . rawurlencode('pinv2-' . $tag), null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv2Id]);
+$t->checkModule('search finds the contact name, ignoring case', $a, $app, 'GET',
+    $periodBase . '/invoices?search=second%20client', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id]);
+$t->checkModule('contact filter', $a, $app, 'GET',
+    $periodBase . '/invoices?contactId=' . $periodClientDid, null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv1Id, $inv2Id]);
+$t->checkModule('due period from', $a, $app, 'GET',
+    $periodBase . '/invoices?dueFrom=2027-01-01', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id]);
+$t->checkModule('due period through', $a, $app, 'GET',
+    $periodBase . '/invoices?dueThrough=2026-12-31', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv1Id, $inv2Id]);
+$t->checkModule('minimum total', $a, $app, 'GET',
+    $periodBase . '/invoices?amountMin=20000', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id]);
+$t->checkModule('maximum total composes with search and cursor', $a, $app, 'GET',
+    $periodBase . '/invoices?amountMax=15000&search=pinv&afterId=' . $inv1Id, null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv2Id]);
+$t->checkModule('reversed amount range rejected', $a, $app, 'GET',
+    $periodBase . '/invoices?amountMin=30000&amountMax=1000', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');
+$t->checkModule('negative contact rejected', $a, $app, 'GET',
+    $periodBase . '/invoices?contactId=-1', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');
+$t->checkModule('overlong search rejected', $a, $app, 'GET',
+    $periodBase . '/invoices?search=' . str_repeat('x', 121), null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');
+$t->checkModule('reversed due period rejected', $a, $app, 'GET',
+    $periodBase . '/invoices?dueFrom=2027-02-01&dueThrough=2027-01-01', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_period');
+$t->checkModule('outsider denied filtered invoices', $b, $app, 'GET',
+    $periodBase . '/invoices?contactId=' . $periodClientDid, null, 404);
+
+
 // Commercial duplicate review is advisory and scoped before pagination.
 $dupSpace = $t->check('create duplicate review workspace', $a, 'POST', '/spaces',
     ['name' => 'Synthetic duplicate review', 'kind' => 'organization', 'currency' => 'BRL'], 201);
@@ -2213,6 +2262,12 @@ $t->checkModule('category: detail and list carry the classification',$a,$app,'GE
     $base.'/invoices?kind=invoice&status=draft',null,200,
     static fn(array $v):bool=>count(array_filter($v['invoices']??[],static fn(array $r):bool=>
         (int)$r['id']===$catInvoiceId && ($r['category_id']??null)===(int)$catIncomeLeaf['id']))===1);
+$t->checkModule('category: a group filter includes documents of its subcategories',$a,$app,'GET',
+    $base.'/invoices?categoryId='.(int)$catIncomeRoot['id'],null,200,
+    static fn(array $v):bool=>array_map(static fn(array $r):int=>(int)$r['id'],$v['invoices']??[])===[$catInvoiceId]);
+$t->checkModule('category: another category filters the document out',$a,$app,'GET',
+    $base.'/invoices?categoryId='.(int)$catExpense['id'],null,200,
+    static fn(array $v):bool=>($v['invoices']??null)===[]);
 $t->check('category: a used category cannot receive subcategories',$a,'POST',$base.'/categories',
     ['code'=>'DCS_'.$tag,'name'=>'Too late','kind'=>'income','parentId'=>(int)$catIncomeLeaf['id']],409,
     static fn(array $v):bool=>($v['error']??null)==='category_in_use');
