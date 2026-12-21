@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openRowAction } from './helpers.mjs'
 
 // Issue #378: an interrupted response to a manual allocation is retried with the
 // same operation key and produces exactly one allocation. Synthetic data only;
@@ -69,7 +69,7 @@ test('interrupted invoice allocation response is retried without duplicating the
   const openAllocation = async (number) => {
     await page.reload()
     await goToView(page, 'Faturas')
-    await page.getByRole('row').filter({ hasText: number }).getByRole('button', { name: 'Detalhes' }).click()
+    await openRowAction(page.getByRole('row').filter({ hasText: number }), 'Ver detalhes')
     const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
     await dialog.getByRole('button', { name: 'Vincular movimentação já registrada' }).click()
     return dialog

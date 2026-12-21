@@ -313,3 +313,11 @@ export async function movementActionNames(row) {
   await expect(menu).toHaveCount(0)
   return names
 }
+
+// Any list row with an "Ações para …" menu (movements, invoices).
+export const openRowAction = openMovementAction
+
+// Closes a dialog with its own header close button.
+export async function closeDialog(dialog) {
+  await dialog.getByRole('button', { name: 'Fechar', exact: true }).first().click()
+}

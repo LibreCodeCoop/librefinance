@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, selectFinanceSpace } from './helpers.mjs'
+import { login, makeSpace, goToView, selectFinanceSpace, openRowAction } from './helpers.mjs'
 
 // Synthetic neutral bundles only. The real authorized /preview, /mapping-plan,
 // /import and /coverage endpoints are used; network mocks only reshape
@@ -1024,7 +1024,7 @@ test('imported historical withholding is displayed without recalculating the rec
       unitPriceMinor: 1000, discountMinor: 100, taxRuleSourceIds: [], recordedWithholdings: recorded }] }] })
   await page.reload()
   await goToView(page, 'Faturas')
-  await page.getByRole('row').filter({ hasText: 'HIST-WHT-1' }).getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(page.getByRole('row').filter({ hasText: 'HIST-WHT-1' }), 'Ver detalhes')
   const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(detail.getByTestId('component-gross')).toContainText('10,00')
   await expect(detail.getByTestId('component-discount')).toContainText('1,00')
@@ -1100,7 +1100,7 @@ test('imported source evidence renders as escaped text and never as markup', asy
   })
   await page.reload()
   await goToView(page, 'Faturas')
-  await page.getByRole('row', { name: /EVID-SALE-1/ }).getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(page.getByRole('row', { name: /EVID-SALE-1/ }), 'Ver detalhes')
   const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   const evidence = dialog.locator('[data-testid="invoice-source-evidence"]')
   await expect(evidence).toBeVisible()

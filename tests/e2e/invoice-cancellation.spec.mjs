@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openRowAction, closeDialog } from './helpers.mjs'
 
 test('native commercial cancellation of an unpaid invoice and bill, denials and zero ledger change', async ({ page }) => {
   test.setTimeout(120_000)
@@ -45,14 +45,14 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
   const row = number => page.getByRole('row').filter({ hasText: number })
 
   // A draft offers no commercial cancellation.
-  await row('CANCEL-DRAFT').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CANCEL-DRAFT'), 'Ver detalhes')
   const draftDetail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(draftDetail).toContainText('CANCEL-DRAFT')
   await expect(draftDetail.getByRole('button', { name: 'Cancelar venda' })).toHaveCount(0)
-  await draftDetail.getByRole('button', { name: 'Fechar detalhes' }).click()
+  await closeDialog(draftDetail)
 
   // Native confirmation with a mandatory reason; keeping the document changes nothing.
-  await row('CANCEL-INV').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CANCEL-INV'), 'Ver detalhes')
   await page.getByRole('dialog', { name: 'Detalhes da fatura' })
     .getByRole('button', { name: 'Cancelar venda' }).click()
   const confirm = page.getByRole('dialog', { name: 'Cancelar venda' })
@@ -62,7 +62,7 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
   await confirm.getByRole('button', { name: 'Manter documento' }).click()
   expect((await request('GET', '/invoices/' + invoiceId, 200)).invoice.status).toBe('issued')
 
-  await row('CANCEL-INV').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CANCEL-INV'), 'Ver detalhes')
   await page.getByRole('dialog', { name: 'Detalhes da fatura' })
     .getByRole('button', { name: 'Cancelar venda' }).click()
   const reasonDialog = page.getByRole('dialog', { name: 'Cancelar venda' })
@@ -85,11 +85,11 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
   await expect(cancelledDetail).toContainText('Cliente desistiu do pedido')
   await expect(cancelledDetail.getByRole('button', { name: 'Cancelar venda' })).toHaveCount(0)
   await expect(cancelledDetail.getByRole('button', { name: 'Registrar recebimento' })).toHaveCount(0)
-  await cancelledDetail.getByRole('button', { name: 'Fechar detalhes' }).click()
+  await closeDialog(cancelledDetail)
   await expect(row('CANCEL-INV')).toContainText('Cancelado (comercial)')
 
   // An unpaid supplier bill is cancelled through the purchase wording.
-  await row('CANCEL-BILL').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CANCEL-BILL'), 'Ver detalhes')
   await page.getByRole('dialog', { name: 'Detalhes da fatura' })
     .getByRole('button', { name: 'Cancelar compra' }).click()
   const billDialog = page.getByRole('dialog', { name: 'Cancelar compra' })
@@ -97,11 +97,10 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
   await billDialog.getByRole('button', { name: 'Confirmar cancelamento' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Documento cancelado comercialmente' })).toBeVisible()
   expect((await request('GET', '/invoices/' + billId, 200)).invoice.status).toBe('cancelled')
-  await page.getByRole('dialog', { name: 'Detalhes da fatura' })
-    .getByRole('button', { name: 'Fechar detalhes' }).click()
+  await closeDialog(page.getByRole('dialog', { name: 'Detalhes da fatura' }))
 
   // A competing cancellation committed while the dialog was open yields a localized error.
-  await row('CANCEL-STALE').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CANCEL-STALE'), 'Ver detalhes')
   await page.getByRole('dialog', { name: 'Detalhes da fatura' })
     .getByRole('button', { name: 'Cancelar venda' }).click()
   const staleDialog = page.getByRole('dialog', { name: 'Cancelar venda' })

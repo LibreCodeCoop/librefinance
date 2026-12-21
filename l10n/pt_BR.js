@@ -3395,6 +3395,11 @@ OC.L10N.register(
     "Obligation status" : "Situação do título",
     "Remaining amount" : "Valor em aberto",
     "Total amount" : "Valor total",
-    "View details" : "Ver detalhes"
+    "View details" : "Ver detalhes",
+    "Actions for {document}" : "Ações para {document}",
+    "Copy of {number}. Review the number and the dates before saving. Payments, charges and fiscal data are not copied." : "Cópia de {number}. Confira o número e as datas antes de salvar. Pagamentos, cobranças e dados fiscais não são copiados.",
+    "Region" : "Região",
+    "Taxes" : "Impostos",
+    "Duplicate document" : "Duplicar"
 },
 "nplurals=2; plural=(n > 1);");

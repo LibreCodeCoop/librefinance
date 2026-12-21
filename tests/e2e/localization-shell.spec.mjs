@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { login, makeSpace } from './helpers.mjs'
+import { login, makeSpace, openRowAction } from './helpers.mjs'
 
 test('native language selection localizes shell without changing workspace or route identities', async ({ page }) => {
   await login(page)
@@ -493,7 +493,7 @@ test('purchase payment stays payable after language change and reopening the inv
   // payment direction must not depend on this unrelated creation state.
   await page.goto(url + '&view=documents&forceLanguage=pt_BR')
   await expect(row).toContainText('Compra confirmada')
-  await row.getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row, 'Ver detalhes')
   const ptDetail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await ptDetail.getByRole('button', { name: 'Registrar pagamento', exact: true }).click()
   const payment = page.getByRole('dialog', { name: 'Registrar pagamento' })
