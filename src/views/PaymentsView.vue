@@ -222,7 +222,10 @@ const focusRequest = inject('lfPaymentBatchFocus', ref(0))
 if (Number(focusRequest.value) > 0) {
   const batchId = Number(focusRequest.value)
   focusRequest.value = 0
-  open(batchId)
+  // Without the detail section its error would not show: report a failed load at the top.
+  open(batchId).then(() => {
+    if (!detail.value && actionError.value) error.value = actionError.value
+  })
 }
 // Opened from "Pay in batch": start a new batch with the payable picker open.
 if (startRequest.value) {

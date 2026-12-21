@@ -18,7 +18,7 @@ import LfDateField from '../LfDateField.vue'
 import LfSelect from '../LfSelect.vue'
 import { listBankConnections } from '../../services/api.js'
 import { coopProductionError, membersWithoutDestination } from '../../services/coopProductionApi.js'
-import { methodLabel, scheduleSeconds } from '../../services/paymentBatches.js'
+import { methodLabel, scheduleParts, scheduleSeconds } from '../../services/paymentBatches.js'
 
 const props = defineProps({ run: { type: Object, required: true } })
 const emit = defineEmits(['close'])
@@ -76,7 +76,7 @@ async function load() {
     if (token !== generation) return
     preview.value = data
     const due = data.members.find(m => m.payable)
-    if (!date.value) date.value = new Date().toISOString().slice(0, 10)
+    if (!date.value) date.value = scheduleParts(Date.now() / 1000).date
     if (due === undefined && !data.batch) error.value = t('librefinance', 'No production bill of this run is open.')
   } catch (cause) {
     if (token === generation) error.value = coopProductionError(cause)
@@ -113,8 +113,19 @@ async function create() {
     if (token !== generation) return
     refused.value = membersWithoutDestination(cause)
     error.value = coopProductionError(cause)
+    if (refused.value.length) await refreshPreview(token)
   } finally {
     if (token === generation) busy.value = false
+  }
+}
+// A refusal listing members without a destination: show the current destinations (and the option to
+// leave them out), keeping the refusal visible.
+async function refreshPreview(token) {
+  try {
+    const data = await api.paymentBatchPreview(props.run.id)
+    if (token === generation) preview.value = data
+  } catch {
+    // The refusal already explains what to do; a failed refresh keeps the previous preview.
   }
 }
 function openBatch(batchId) {
@@ -155,7 +166,7 @@ onBeforeUnmount(() => { ++generation })
       <template v-else-if="preview">
         <NcNoteCard v-if="existing" type="warning">
           {{ t('librefinance', 'Batch #{id} was already prepared for this run ({count} payments, {total}).', { id: existing.batchId, count: existing.itemCount, total: money(existing.totalCents) }) }}
-          <NcButton variant="tertiary" @click="openBatch(existing.batchId)">{{ t('librefinance', 'Open in Payments') }}</NcButton>
+          <NcButton variant="tertiary" :disabled="busy" @click="openBatch(existing.batchId)">{{ t('librefinance', 'Open in Payments') }}</NcButton>
           <NcCheckboxRadioSwitch v-model="again" type="checkbox" :disabled="busy">
             {{ t('librefinance', 'It was cancelled: prepare a new batch') }}
           </NcCheckboxRadioSwitch>
@@ -209,7 +220,7 @@ onBeforeUnmount(() => { ++generation })
             {{ t('librefinance', 'Connect a bank account that can make payments before preparing a batch.') }}
           </p>
           <div class="lf-form-actions">
-            <NcButton variant="tertiary" type="button" @click="emit('close')">{{ t('librefinance', 'Cancel') }}</NcButton>
+            <NcButton variant="tertiary" type="button" :disabled="busy" @click="emit('close')">{{ t('librefinance', 'Cancel') }}</NcButton>
             <NcButton variant="primary" type="submit" :disabled="!valid" data-testid="coop-payment-batch-create">
               {{ t('librefinance', 'Create draft batch') }}
             </NcButton>
