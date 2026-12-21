@@ -51,6 +51,7 @@ import TaxRulesView from './views/TaxRulesView.vue'
 import ExchangeRatesView from './views/ExchangeRatesView.vue'
 import NfseView from './views/NfseView.vue'
 import CoopProductionView from './views/CoopProductionView.vue'
+import BrAccountingView from './views/BrAccountingView.vue'
 import ImportView from './views/ImportView.vue'
 import PortalView from './views/PortalView.vue'
 import PaymentsView from './views/PaymentsView.vue'
@@ -114,6 +115,7 @@ const screens = {
   import: ImportView,
   nfse: NfseView,
   cooperativeProduction: CoopProductionView,
+  brAccounting: BrAccountingView,
   ai: AiView,
   settings: SettingsView, // compatibility for historic links
   access: SettingsView,

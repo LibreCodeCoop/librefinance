@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Client of the optional Brazilian accounting module
+// (librefinance_br_accounting). Every call goes through financeApi(): the
+// module's own routes under /apps/librefinance_br_accounting/api/spaces/{id},
+// with the Nextcloud request token and the selected financial context. The PHP
+// module gate stays authoritative; secrets are sent once and never read back.
+
+import { t } from '@nextcloud/l10n'
+import { financeApi, financeError } from './api.js'
+
+export const BR_ACCOUNTING_APP = 'librefinance_br_accounting'
+export const TAX_REGIMES = Object.freeze(['simples_nacional', 'lucro_presumido', 'lucro_real'])
+export const CREDENTIAL_KINDS = Object.freeze(['rfb_integra', 'cgibs'])
+export const ENVIRONMENTS = Object.freeze(['restricted', 'production'])
+const monthPattern = /^[0-9]{4}-(0[1-9]|1[0-2])$/
+
+function invalid() {
+  return new Error(t('librefinance', 'Invalid financial request'))
+}
+function id(value) {
+  const number = Number(value)
+  if (!Number.isSafeInteger(number) || number < 1) throw invalid()
+  return number
+}
+function cnpj(company) {
+  const value = String(company?.tax_id ?? '')
+  if (!/^[0-9]{14}$/.test(value)) throw invalid()
+  return value
+}
+function oneOf(value, allowed) {
+  if (!allowed.includes(value)) throw invalid()
+  return value
+}
+function month(value) {
+  if (typeof value !== 'string' || !monthPattern.test(value)) throw invalid()
+  return value
+}
+
+/** Active Brazilian companies with a CNPJ: the only ones the module accepts. */
+export function brazilianCompanies(companies) {
+  return (companies || []).filter(c => c.active && c.country === 'BR' && /^[0-9]{14}$/.test(String(c.tax_id)))
+}
+
+export function brAccountingApi(spaceId) {
+  const call = (route, method = 'GET', data) => financeApi(BR_ACCOUNTING_APP, spaceId, route, method, data)
+  const company = value => '/companies/' + id(value.id)
+  const credential = (value, kind, environment) => company(value) + '/credentials/'
+    + oneOf(kind, CREDENTIAL_KINDS) + '/' + oneOf(environment, ENVIRONMENTS)
+  return {
+    profiles: () => call('/profiles'),
+    saveProfile: (value, profile) => call(company(value) + '/profile', 'PUT', {
+      cnpj: cnpj(value),
+      taxRegime: oneOf(profile.taxRegime, TAX_REGIMES),
+      cooperative: profile.cooperative === true,
+      cooperativeRegimeYear: profile.cooperative === true && profile.cooperativeRegimeYear
+        ? id(profile.cooperativeRegimeYear) : null,
+      environment: oneOf(profile.environment, ENVIRONMENTS),
+    }),
+    credentials: value => call(company(value) + '/credentials'),
+    // An empty secret keeps the stored one (the server refuses it when the client id changes).
+    saveCredential: (value, kind, environment, clientId, clientSecret) => call(credential(value, kind, environment), 'PUT', {
+      cnpj: cnpj(value),
+      clientId: String(clientId ?? '').trim(),
+      ...clientSecret ? { clientSecret: String(clientSecret) } : {},
+    }),
+    deleteCredential: (value, kind, environment) => call(credential(value, kind, environment)
+      + '?cnpj=' + cnpj(value), 'DELETE'),
+    obligations: (value, from, to) => call(company(value) + '/obligations?from=' + month(from) + '&to=' + month(to)),
+  }
+}
+
+/** First and last month (YYYY-MM) of a window of `months` months starting at `today` (YYYY-MM-DD). */
+export function monthWindow(today, months = 3) {
+  const [year, number] = String(today).split('-').map(Number)
+  if (!Number.isInteger(year) || !Number.isInteger(number) || number < 1 || number > 12 || months < 1) throw invalid()
+  const end = year * 12 + number - 1 + months - 1
+  const pad = value => String(value).padStart(2, '0')
+  return { from: year + '-' + pad(number), to: Math.floor(end / 12) + '-' + pad(end % 12 + 1) }
+}
+
+/**
+ * The five setup steps of a company and whether each is done: the company,
+ * its tax regime, the Receita Federal and the CGIBS credentials (in the
+ * profile's environment) and the review of the obligations calendar.
+ */
+export function setupSteps(company, profile, credentials) {
+  const environment = profile?.environment || 'restricted'
+  const set = kind => (credentials || []).some(c => c.kind === kind && c.environment === environment && c.secretSet)
+  return [
+    { id: 'company', done: Boolean(company) },
+    { id: 'regime', done: Boolean(profile) },
+    { id: 'rfb_integra', done: set('rfb_integra') },
+    { id: 'cgibs', done: set('cgibs') },
+    { id: 'review', done: Boolean(profile) && set('rfb_integra') && set('cgibs') },
+  ]
+}
+
+export function taxRegimeLabel(value) {
+  return {
+    simples_nacional: t('librefinance', 'Simples Nacional'),
+    lucro_presumido: t('librefinance', 'Presumed profit (lucro presumido)'),
+    lucro_real: t('librefinance', 'Actual profit (lucro real)'),
+  }[value] || value
+}
+
+export function credentialLabel(kind) {
+  return {
+    rfb_integra: t('librefinance', 'Receita Federal (CBS assisted assessment)'),
+    cgibs: t('librefinance', 'IBS Management Committee (CGIBS)'),
+  }[kind] || kind
+}
+
+export function environmentLabel(value) {
+  return value === 'production'
+    ? t('librefinance', 'Production')
+    : t('librefinance', 'Restricted production (government test environment)')
+}
+
+const messages = {
+  invalid_tax_regime: () => t('librefinance', 'Choose a tax regime.'),
+  cooperative_regime_requires_cooperative: () => t('librefinance', 'Only cooperatives can opt for the cooperative specific regime.'),
+  invalid_cooperative_regime_year: () => t('librefinance', 'The cooperative specific regime starts in 2026 or later.'),
+  invalid_environment: () => t('librefinance', 'Choose an environment.'),
+  production_unavailable: () => t('librefinance', 'The administrator has not enabled the production environment of the government services.'),
+  issuer_company_mismatch: () => t('librefinance', 'The profile CNPJ does not match the company.'),
+  company_not_found: () => t('librefinance', 'The company was not found in this workspace.'),
+  profile_not_found: () => t('librefinance', 'Save the fiscal profile of the company first.'),
+  invalid_credential_kind: () => t('librefinance', 'Unknown credential.'),
+  invalid_client_id: () => t('librefinance', 'Enter the client ID exactly as the government portal shows it.'),
+  invalid_client_secret: () => t('librefinance', 'Enter the client secret exactly as the government portal shows it.'),
+  client_secret_required: () => t('librefinance', 'Enter the client secret: it is required for a new client ID.'),
+  range_too_long: () => t('librefinance', 'Choose at most 24 months.'),
+  concurrent_change: () => t('librefinance', 'Someone else saved at the same time. Reload and try again.'),
+}
+
+/** Closed mapping of module error codes; unknown codes fall back to the core messages. */
+export function brAccountingError(error) {
+  const code = error?.response?.data?.error
+  if (typeof code === 'string' && Object.hasOwn(messages, code)) return messages[code]()
+  return financeError(error)
+}
