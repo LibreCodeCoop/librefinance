@@ -14,6 +14,7 @@ use DomainException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDateTimeZone;
+use OCP\IConfig;
 use OCP\IDBConnection;
 
 /**
@@ -27,19 +28,22 @@ use OCP\IDBConnection;
  * user's browser: two members in different places see the same "today", and a
  * background job decides like an interactive request. A space's time zone is,
  * in order: its own setting (lf_spaces.timezone), its owner's Nextcloud time
- * zone (IDateTimeZone, Personal settings), the instance default
- * (default_timezone in config.php, UTC when unset).
+ * zone (Personal settings, user config core/timezone), the instance default
+ * (default_timezone in config.php, UTC when unset). The owner's zone is read
+ * from the setting itself, never guessed from the browser offset of whoever
+ * is signed in, so every member and every background job get the same day.
  */
 class BusinessClock {
     public const MAX_NAME = 64;
 
-    /** @var array<int,DateTimeZone> */
+    /** @var array<int,array{0:DateTimeZone,1:string}> */
     private array $spaceZones = [];
 
     public function __construct(
         private ITimeFactory $time,
         private IDateTimeZone $dateTimeZone,
         private IDBConnection $db,
+        private IConfig $config,
     ) {
     }
 
@@ -55,6 +59,16 @@ class BusinessClock {
 
     /** The calendar a space's business dates are counted in. */
     public function timeZone(int $spaceId): DateTimeZone {
+        return $this->resolve($spaceId)[0];
+    }
+
+    /** Where the space's time zone comes from: space, owner or instance. */
+    public function timeZoneSource(int $spaceId): string {
+        return $this->resolve($spaceId)[1];
+    }
+
+    /** @return array{0:DateTimeZone,1:string} */
+    private function resolve(int $spaceId): array {
         if (isset($this->spaceZones[$spaceId])) {
             return $this->spaceZones[$spaceId];
         }
@@ -62,27 +76,17 @@ class BusinessClock {
         $q->select('timezone', 'owner_uid')->from('lf_spaces')
             ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         $row = $q->executeQuery()->fetchAssociative();
-        $zone = null;
+        $resolved = null;
         if ($row !== false) {
             $zone = self::zone((string)($row['timezone'] ?? ''));
-            if ($zone === null && (string)$row['owner_uid'] !== '') {
-                $zone = $this->dateTimeZone->getTimeZone(false, (string)$row['owner_uid']);
+            if ($zone !== null) {
+                $resolved = [$zone, 'space'];
+            } elseif ((string)$row['owner_uid'] !== '') {
+                $zone = self::zone($this->config->getUserValue((string)$row['owner_uid'], 'core', 'timezone', ''));
+                $resolved = $zone === null ? null : [$zone, 'owner'];
             }
         }
-        return $this->spaceZones[$spaceId] = $zone ?? $this->dateTimeZone->getDefaultTimeZone();
-    }
-
-    /** Where the space's time zone comes from: space, owner or instance. */
-    public function timeZoneSource(int $spaceId): string {
-        $q = $this->db->getQueryBuilder();
-        $q->select('timezone')->from('lf_spaces')
-            ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
-        $stored = $q->executeQuery()->fetchOne();
-        if ($stored !== false && self::zone((string)$stored) !== null) {
-            return 'space';
-        }
-        return $this->timeZone($spaceId)->getName() === $this->dateTimeZone->getDefaultTimeZone()->getName()
-            ? 'instance' : 'owner';
+        return $this->spaceZones[$spaceId] = $resolved ?? [$this->dateTimeZone->getDefaultTimeZone(), 'instance'];
     }
 
     /** Today (Y-m-d) in the space's calendar. */

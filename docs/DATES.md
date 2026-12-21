@@ -26,8 +26,11 @@ and never from the browser's alone.
 
 1. the workspace's own setting, `lf_spaces.timezone` (edited by the owner in
    Workspaces > Edit, or `PUT /api/spaces/{spaceId}/timezone`);
-2. the workspace owner's Nextcloud time zone (`IDateTimeZone::getTimeZone(false, $owner)`,
-   Personal settings);
+2. the workspace owner's Nextcloud time zone (Personal settings, user config
+   `core`/`timezone`), read from the setting itself: when the owner never set one
+   it is not guessed from the browser offset of whoever is signed in (as
+   `IDateTimeZone::getTimeZone()` would), so every member and every background
+   job get the same day;
 3. the instance default (`default_timezone` in `config.php`; UTC when unset,
    `IDateTimeZone::getDefaultTimeZone()`).
 
