@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, movementActionNames, movementActionsToggle, openMovementAction } from './helpers.mjs'
 
 test('recurrence preview uses live scoped dates without creating financial records', async ({ page }) => {
   test.setTimeout(120_000)
@@ -38,7 +38,9 @@ test('recurrence preview uses live scoped dates without creating financial recor
   const row = page.getByRole('row').filter({ hasText: description })
   const dialog = page.getByRole('dialog', { name: 'Prévia de recorrência', exact: true })
   const preview = dialog.getByRole('button', { name: 'Pré-visualizar recorrência', exact: true })
-  const trigger = row.getByRole('button', { name: 'Pré-visualizar recorrência', exact: true })
+  // The preview is a row menu action; focus returns to that row's menu toggle.
+  const trigger = movementActionsToggle(row)
+  const openPreview = () => openMovementAction(row, 'Pré-visualizar recorrência')
   const dates = () => dialog.locator('tbody tr').evaluateAll(rows => rows.map(row =>
     Array.from(row.querySelectorAll('time'), time => time.dateTime)))
   const choose = async (id, name) => {
@@ -53,10 +55,10 @@ test('recurrence preview uses live scoped dates without creating financial recor
   })
   await goToView(page, 'Movimentações')
   await expect(row).toBeVisible()
-  await expect(row.getByRole('button', { name: 'Pagar', exact: true })).toBeVisible()
+  expect(await movementActionNames(row)).toEqual(expect.arrayContaining(['Ver detalhes', 'Pagar', 'Pré-visualizar recorrência']))
 
   const opened = responseFor(monthly)
-  await trigger.click()
+  await openPreview()
   const openedResponse = await opened
   expect(openedResponse.status()).toBe(200)
   expect(await openedResponse.json()).toMatchObject({
@@ -138,7 +140,7 @@ test('recurrence preview uses live scoped dates without creating financial recor
     await dialog.locator('.lf-form-actions').getByRole('button', { name: 'Fechar', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     const reopened = responseFor(monthly)
-    await trigger.click()
+    await openPreview()
     expect((await reopened).status()).toBe(200)
     await expect.poll(dates).toEqual([['2028-02-29', '2028-02-29'], ['2028-03-31', '2028-03-31']])
   })
@@ -176,7 +178,7 @@ test('recurrence preview uses live scoped dates without creating financial recor
   for (const label of ['Synthetic partially settled recurrence', number]) {
     const ineligible = page.getByRole('row').filter({ hasText: label })
     await expect(ineligible).toBeVisible()
-    await expect(ineligible.getByRole('button', { name: 'Pré-visualizar recorrência', exact: true })).toHaveCount(0)
+    expect(await movementActionNames(ineligible)).not.toContain('Pré-visualizar recorrência')
   }
   await expect(trigger).toBeVisible()
 })

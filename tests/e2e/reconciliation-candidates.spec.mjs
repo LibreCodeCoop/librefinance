@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openMovementAction } from './helpers.mjs'
 
 test('reconciliation suggestions find unloaded journals, ignore stale results and require manual confirmation', async ({ page }) => {
   test.setTimeout(120_000)
@@ -125,7 +125,7 @@ test('reconciliation suggestions find unloaded journals, ignore stale results an
   await search.fill('Synthetic evidence target')
   await search.press('Enter')
   await expect(nativeRow).toBeVisible()
-  await nativeRow.getByRole('button', { name: 'Conferir', exact: true }).click()
+  await openMovementAction(nativeRow, 'Conferir')
   const native = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
   const nativeSuggestions = native.getByRole('region', { name: 'Sugestões de conciliação', exact: true })
   await nativeSuggestions.getByRole('button', { name: 'Buscar sugestões de conciliação' }).click()

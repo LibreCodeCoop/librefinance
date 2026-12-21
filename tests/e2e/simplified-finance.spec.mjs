@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openMovementAction } from './helpers.mjs'
 
 test('simple movement flow: planned and posted in the same activity, no double posting', async ({page}) => {
   await login(page)
@@ -163,7 +163,7 @@ test('bank evidence is imported and reconciled inline without a second financial
   await expect(posted).toHaveCount(1)
   const pending=page.getByRole('row',{name:/E2E bank evidence of water/})
   await expect(pending).toContainText('A conferir')
-  await pending.getByRole('button',{name:'Conferir',exact:true}).click()
+  await openMovementAction(pending,'Conferir')
   const confirmation=page.getByRole('dialog',{name:'Conferir movimentação'})
   await expect(confirmation).toBeVisible()
   await confirmation.locator('#lf-bank-journal').click()
@@ -207,7 +207,7 @@ test('confirmed sale becomes one planned line and partial payment has only the r
   await expect(planned).toHaveCount(1)
   await expect(planned).toContainText('Prevista')
   await expect(planned).toContainText('R$ 100,00')
-  await planned.getByRole('button',{name:'Receber'}).click()
+  await openMovementAction(planned,'Receber')
   const payment=page.getByRole('dialog',{name:'Registrar recebimento'})
   await expect(payment).toBeVisible()
   await payment.getByRole('textbox',{name:'Valor recebido ou pago'}).fill('40,00')
