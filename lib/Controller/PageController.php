@@ -13,12 +13,15 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCA\LibreFinance\PublicAPI\LoadModuleScreensEvent;
+use OCP\App\IAppManager;
 use OCP\IRequest;
 use OCP\EventDispatcher\IEventDispatcher;
+use OCP\Util;
 
 final class PageController extends Controller {
     public function __construct(string $appName, IRequest $request,
-        private IEventDispatcher $events) {
+        private IEventDispatcher $events, private IAppManager $apps) {
         parent::__construct($appName, $request);
     }
 
@@ -35,6 +38,15 @@ final class PageController extends Controller {
         // the Vue field has a Markdown textarea fallback if unavailable.
         if (class_exists(\OCA\Text\Event\LoadEditor::class)) {
             $this->events->dispatchTyped(new \OCA\Text\Event\LoadEditor());
+        }
+        // Module apps add the scripts of their own screens. Core still shows a
+        // screen only where the server lists its module as enabled for the space.
+        $screens = new LoadModuleScreensEvent();
+        $this->events->dispatchTyped($screens);
+        foreach ($screens->scripts() as $appId => $file) {
+            if ($this->apps->isEnabledForUser($appId)) {
+                Util::addScript($appId, $file, 'librefinance');
+            }
         }
         return new TemplateResponse($this->appName, 'index');
     }

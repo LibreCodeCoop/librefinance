@@ -30,7 +30,9 @@ import {
 import { useFinanceWorkspace } from './state/useFinanceWorkspace.js'
 import { contextKey, financialContexts } from './financialContexts.js'
 import LfSelect from './components/LfSelect.vue'
-import { pageNameForSpace, fieldEntityKind } from './navigation.js'
+import { pageNameForSpace, fieldEntityKind, staticScreenOwner } from './navigation.js'
+import { installModuleScreens } from './moduleScreens.js'
+import ModuleScreenHost from './components/ModuleScreenHost.vue'
 import DashboardView from './views/DashboardView.vue'
 import TransactionsView from './views/TransactionsView.vue'
 import AccountsView from './views/AccountsView.vue'
@@ -85,8 +87,12 @@ const bankContext = ref(0)
 provide('lfBankContext', bankContext)
 // The navigation follows user tasks, not the internal extension layout.
 // Server-authorized module discovery is still the only source of availability.
-const labels = computed(() => Object.fromEntries(
-  Object.keys(PAGE_NAMES).map(id => [id, pageNameForSpace(id, space.value?.kind)])))
+// Screens that enabled module apps bring in their own script.
+const moduleScreens = installModuleScreens(window, staticScreenOwner)
+const labels = computed(() => ({
+  ...Object.fromEntries(Object.keys(PAGE_NAMES).map(id => [id, pageNameForSpace(id, space.value?.kind)])),
+  ...Object.fromEntries(moduleScreens.value.map(screen => [screen.id, screen.label])),
+}))
 const fieldStudioEntity = ref(fieldEntityKind(
   new URLSearchParams(window.location.search).get('entity')))
 provide('lfFieldStudioEntity', fieldStudioEntity)
@@ -176,6 +182,7 @@ const availableNav = computed(() => availableSections({
   manager: manager.value,
   modules: modules.value,
   modulesLoaded: modulesLoadedFor.value === Number(activeId.value),
+  moduleScreens: moduleScreens.value,
 }))
 const migrationAvailable = computed(() => manager.value
   && modulesLoadedFor.value === Number(activeId.value)
@@ -277,7 +284,8 @@ const readyView = computed(() => (
     ? canonicalView(activeTab.value)
     : 'dashboard'
 ))
-const currentScreen = computed(() => screens[readyView.value] || DashboardView)
+const activeModuleScreen = computed(() => moduleScreens.value.find(screen => screen.id === readyView.value) || null)
+const currentScreen = computed(() => activeModuleScreen.value ? ModuleScreenHost : screens[readyView.value] || DashboardView)
 const financeDirectionHint = ref(financeDirectionForView(
   new URLSearchParams(window.location.search).get('view')))
 provide('lfFinanceDirectionHint', financeDirectionHint)
@@ -601,7 +609,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
         </div>
         <component :is="currentScreen" v-else
           :key="activeId + ':' + readyView + ':' + urlSearchTerm"
-          v-bind="readyView === 'bankAccounts' ? { bankOnly: true }
+          v-bind="activeModuleScreen ? { screen: activeModuleScreen } : readyView === 'bankAccounts' ? { bankOnly: true }
             : ['finance','sales','purchases','banking'].includes(readyView)
               ? { section: readyView } : {}" />
       </div>

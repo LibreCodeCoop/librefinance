@@ -876,3 +876,7 @@ the regular cash payment workflow in the name of the user who issued the
 charge. When that workflow refuses (taxed invoice, closed period, different
 amount paid), the charge stays paid with settlement `manual` for a person to
 record. Nothing ever leaves the account.
+
+## Screens
+
+A module app brings its own screens in its own script: see [MODULE_SCREENS.md](MODULE_SCREENS.md).
