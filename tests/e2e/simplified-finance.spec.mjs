@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, openMovementAction } from './helpers.mjs'
+import { login, makeSpace, goToView, openMovementAction, openRowAction } from './helpers.mjs'
 
 test('simple movement flow: planned and posted in the same activity, no double posting', async ({page}) => {
   await login(page)
@@ -197,7 +197,7 @@ test('confirmed sale becomes one planned line and partial payment has only the r
   await invoice.getByRole('button',{name:'Salvar rascunho'}).click()
   const invoiceRow=page.getByRole('row',{name:new RegExp(number,'i')})
   await expect(invoiceRow).toBeVisible()
-  await invoiceRow.getByRole('button',{name:'Detalhes'}).click()
+  await openRowAction(invoiceRow, 'Ver detalhes')
   const detail=page.getByRole('dialog',{name:'Detalhes da fatura'})
   await detail.getByRole('button',{name:'Confirmar venda'}).click()
   await expect(detail.getByRole('button',{name:'Ver conta vinculada'})).toBeVisible()
@@ -335,7 +335,7 @@ test('all sales and purchases share one invoice list with a server-side type fil
     .getByRole('button',{name:'Todas'}).click()
   await expect(salesRow).toBeVisible()
   await expect(purchaseRow).toBeVisible()
-  await salesRow.getByRole('button',{name:'Detalhes'}).click()
+  await openRowAction(salesRow, 'Ver detalhes')
   const details=page.getByRole('dialog',{name:'Detalhes da fatura'})
   await details.getByRole('button',{name:'Confirmar venda'}).click()
   await expect(details.getByRole('button',{name:'Ver conta vinculada'})).toBeVisible()
@@ -420,7 +420,7 @@ test('all sales and purchases share one invoice list with a server-side type fil
     const url=new URL(r.url())
     return r.request().method()==='GET' && /\/invoices\/\d+$/.test(url.pathname)
   })
-  await purchaseRow.getByRole('button',{name:'Detalhes'}).click()
+  await openRowAction(purchaseRow, 'Ver detalhes')
   const purchaseResponse=await purchaseDetails
   expect(purchaseResponse.status()).toBe(200)
   expect((await purchaseResponse.json()).invoice.number).toBe(bill)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, labIdentity, makeSpace, goToView, selectFinanceSpace, openFinanceAction } from './helpers.mjs'
+import { login, labIdentity, makeSpace, goToView, selectFinanceSpace, openFinanceAction, openRowAction } from './helpers.mjs'
 
 test('Nextcloud official navigation and dashboard load without iframe', async ({ page }) => {
   await login(page)
@@ -1318,7 +1318,7 @@ test('native invoice details show an imported receivable balance as evidence, no
   })
   await page.reload()
   await goToView(page, 'Faturas')
-  await page.getByRole('row', { name: /HIST-SALE-1/ }).getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(page.getByRole('row', { name: /HIST-SALE-1/ }), 'Ver detalhes')
   const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(dialog.locator('.lf-kpi').filter({ hasText: 'Em aberto' })).toContainText('160,00')
   await expect(dialog.locator('[data-historical-evidence]')).toContainText('40,00')

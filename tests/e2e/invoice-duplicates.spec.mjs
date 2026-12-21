@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openRowAction } from './helpers.mjs'
 
 test('native duplicate review distinguishes evidence, discards stale results and preserves records', async ({ page }) => {
   test.setTimeout(240_000)
@@ -194,8 +194,7 @@ test('native duplicate review distinguishes evidence, discards stale results and
     await expect(panel.locator('[data-origin-not-found]')).toBeVisible()
   } finally { staleRelease() }
   await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click()
-  await page.getByRole('row').filter({ hasText: payload.number })
-    .getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(page.getByRole('row').filter({ hasText: payload.number }), 'Ver detalhes')
   const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   const review = detail.getByRole('region', { name: 'Possíveis documentos duplicados' })
   await review.getByRole('button', { name: 'Verificar possíveis duplicidades' }).click()

@@ -12,7 +12,9 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiFileDocumentOutline } from '@mdi/js'
+import NcActions from '@nextcloud/vue/components/NcActions'
+import NcActionButton from '@nextcloud/vue/components/NcActionButton'
+import { mdiPlus, mdiFileDocumentOutline, mdiInformationOutline, mdiPencil, mdiContentCopy, mdiDelete } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -27,6 +29,7 @@ import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
+import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
@@ -120,6 +123,12 @@ const localSort=useLoadedSort('')
 const orderedInvoices=computed(()=>localSort.order(invoices.value,{category:row=>categoryLabel(row.category_id)}))
 // Document classification: only leaf categories (without subcategories) of the document's nature.
 const categoryRecords=w.categoryRecords
+function lineTaxLabel(line){
+  const snapshot=line.tax_snapshot
+  if(snapshot?.label)return snapshot.label
+  const rules=Array.isArray(snapshot?.rules)?snapshot.rules.map(rule=>rule.label||rule.code).filter(Boolean):[]
+  return rules.length?rules.join(', '):'—'
+}
 function categoryLabel(id){
   if(id===null||id===undefined)return ''
   const category=categoryRecords.value.find(c=>c.id===Number(id))
@@ -428,13 +437,14 @@ async function create() {
   }
   const successResult=await perform(async()=>{
     const lines=form.value.lines.map(line=>buildInvoiceLinePayload(line,linePayloadOptions))
-    await financeApi(current,activeId.value,'/invoices','POST',{
+    const created=await financeApi(current,activeId.value,'/invoices','POST',{
       number:form.value.number.trim(),kind:creationKind.value,
       contactId:Number(form.value.contactId),issueOn:form.value.issueOn,
       dueOn:form.value.dueOn,country:form.value.country.trim(),
       region:form.value.region.trim()||null,lines,
       customFields:form.value.customFields,
     })
+    await copyDuplicateCategory(created)
   },isPurchase.value?t('librefinance', 'Purchase invoice saved as draft, without bank movements.')
     :t('librefinance', 'Sales invoice saved as draft, without fiscal issuance.'))
   if(successResult){
@@ -444,6 +454,19 @@ async function create() {
     form.value={number:'',kind:creationKind.value,contactId:0,country:'',region:'',
       issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   }
+}
+// The category of a duplicated document is set on the new draft after it is saved.
+// A category that is no longer accepted (parent or inactive) is left for the user to choose.
+async function copyDuplicateCategory(created){
+  const categoryId=duplicateCategoryId.value
+  duplicateCategoryId.value=null
+  const id=Number(created?.id??created?.invoice?.id)
+  if(!categoryId||!Number.isSafeInteger(id)||id<1)return
+  try{
+    const detail=await financeApi(current,activeId.value,'/invoices/'+id)
+    await financeApi(current,activeId.value,'/invoices/'+id+'/category','PUT',
+      {categoryId:Number(categoryId),expectedVersion:Number(detail.invoice.version)})
+  }catch{ /* the draft stays without category */ }
 }
 async function createRule() {
   const done=await perform(async()=>financeApi(current,activeId.value,'/tax-rules','POST',{
@@ -606,6 +629,53 @@ function beginEdit() {
   editIssueValid.value=true;editDueValid.value=true
   editError.value='';editStale.value=false
   closeDetails(false)
+}
+// Row shortcuts load the latest server state first, then reuse the detail actions and their checks.
+async function editFromRow(invoice) {
+  await showInvoice(invoice.id)
+  if (chosen.value?.id === invoice.id && chosenEditable.value) beginEdit()
+}
+async function removeFromRow(invoice) {
+  await showInvoice(invoice.id)
+  if (chosen.value?.id === invoice.id) beginRemove()
+}
+// Duplicate = a new draft prefilled with the original contact, place, lines, taxes,
+// category and custom fields. It gets today's issue date (keeping the original payment
+// term), and never the number, payments, charges or fiscal (NFS-e) data.
+const duplicateCategoryId=ref(null)
+const duplicateSource=ref('')
+watch(newInvoice,open=>{if(!open){duplicateCategoryId.value=null;duplicateSource.value=''}})
+const shiftDate=(date,days)=>{
+  const value=new Date(date+'T00:00:00Z')
+  value.setUTCDate(value.getUTCDate()+days)
+  return value.toISOString().slice(0,10)
+}
+async function duplicateInvoice(invoice) {
+  if(busy.value||!writable.value)return
+  const spaceId=Number(activeId.value)
+  error.value=''
+  try{
+    const response=await financeApi(current,spaceId,'/invoices/'+invoice.id)
+    if(spaceId!==Number(activeId.value))return
+    const source=response.invoice
+    const lines=(response.lines||[]).filter(line=>!['librefinance.historical-withholding.v1',
+      'librefinance.historical-adjustment.v1'].includes(line.tax_snapshot?.contractVersion))
+    const term=Math.max(0,Math.round((Date.parse(source.due_on)-Date.parse(source.issue_on))/86400000))||0
+    closeDetails(false)
+    creationKind.value=source.kind
+    form.value={number:'',kind:source.kind,contactId:Number(source.contact_id)||0,
+      country:source.country||'',region:source.region||'',
+      issueOn:today,dueOn:shiftDate(today,term),
+      lines:lines.length?lines.map(line=>normalizeInvoiceLine(line,{
+        amountInput:minor=>w.amountInput(minor,source),
+        discountInput:minor=>formatMinorUnits(minor,discountPrecision()),
+      })):[newLine()],
+      customFields:{...(source.custom_fields||{})}}
+    duplicateCategoryId.value=source.category_id??null
+    duplicateSource.value=source.number
+    creationStep.value='details'
+    newInvoice.value=true
+  }catch(e){if(spaceId===Number(activeId.value))error.value=financeError(e)}
 }
 function closeEdit() {
   editSession++
@@ -853,6 +923,8 @@ watch([activeId,invoiceFilter,invoiceStatus,appliedIssueFrom,appliedIssueThrough
 function selectCreationKind(value) {
   if (!['invoice','bill'].includes(value)) return
   creationKind.value=value
+  duplicateCategoryId.value=null
+  duplicateSource.value=''
   form.value={number:'',kind:value,contactId:0,country:'',region:'',
      issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   creationStep.value='details'
@@ -943,9 +1015,29 @@ function openLinkedObligation() {
             <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}</td>
             <td class="lf-numeric">{{money(invoice.paid_minor, invoice)}}</td>
             <td>{{categoryLabel(invoice.category_id)||'—'}}</td>
-            <td><NcButton size="small" variant="tertiary" @click="showInvoice(invoice.id)">
-              {{ t('librefinance', 'Details') }}
-            </NcButton></td>
+            <td class="lf-row-actions">
+              <NcActions force-menu data-testid="invoice-actions"
+                :aria-label="t('librefinance', 'Actions for {document}', { document: invoice.number }, { escape: false, sanitize: false })">
+                <NcActionButton close-after-click data-testid="invoice-details-open" @click="showInvoice(invoice.id)">
+                  <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
+                  {{ t('librefinance', 'View details') }}
+                </NcActionButton>
+                <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click data-testid="invoice-edit-open"
+                  @click="editFromRow(invoice)">
+                  <template #icon><NcIconSvgWrapper :path="mdiPencil" :size="20" /></template>
+                  {{ t('librefinance', 'Edit') }}
+                </NcActionButton>
+                <NcActionButton v-if="writable&&['invoice','bill'].includes(invoice.kind)" close-after-click
+                  data-testid="invoice-duplicate" @click="duplicateInvoice(invoice)">
+                  <template #icon><NcIconSvgWrapper :path="mdiContentCopy" :size="20" /></template>
+                  {{ t('librefinance', 'Duplicate document') }}
+                </NcActionButton>
+                <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click @click="removeFromRow(invoice)">
+                  <template #icon><NcIconSvgWrapper :path="mdiDelete" :size="20" /></template>
+                  {{ t('librefinance', 'Remove draft') }}
+                </NcActionButton>
+              </NcActions>
+            </td>
           </tr></tbody>
         </table>
       </div>
@@ -1013,7 +1105,10 @@ function openLinkedObligation() {
         </div>
       </div>
       <form v-else class="lf-dialog-form" @submit.prevent="create">
-        <NcButton variant="tertiary" @click="creationStep='choose'">
+        <NcNoteCard v-if="duplicateSource" type="info" data-testid="invoice-duplicate-note">
+          {{ t('librefinance', 'Copy of {number}. Review the number and the dates before saving. Payments, charges and fiscal data are not copied.', { number: duplicateSource }, { escape: false, sanitize: false }) }}
+        </NcNoteCard>
+        <NcButton v-else variant="tertiary" @click="creationStep='choose'">
           {{ isPurchase ? t('librefinance', 'Purchase · Change type') : t('librefinance', 'Sale · Change type') }}
         </NcButton>
         <div class="lf-form-grid">
@@ -1156,12 +1251,15 @@ function openLinkedObligation() {
       :record="cashTarget" :kind="cashTarget?.kind==='bill'?'payable':'receivable'"
       @update:open="cashTarget=$event?cashTarget:null"
       @paid="onCashPaid" />
-    <NcDialog v-if="chosen" :key="chosen.id" size="normal" content-classes="lf-finance-dialog-content" :open="true" :name="t('librefinance', 'Invoice details')"
+    <NcDialog v-if="chosen" :key="chosen.id" size="large" content-classes="lf-finance-dialog-content" :open="true" :name="t('librefinance', 'Invoice details')"
       @update:open="closeDetails($event)">
       <div v-if="chosen" class="lf-dialog-form">
         <NcNoteCard v-if="detailConflict" type="warning" role="alert">{{detailConflict}}</NcNoteCard>
-        <h3>{{chosen.number}}</h3>
-        <p>{{ t('librefinance', 'Status: {status}', { status: commercialStatus(chosen.status) }, { escape: false, sanitize: false }) }}</p>
+        <div class="lf-invoice-detail-title">
+          <h3>{{chosen.number}}</h3>
+          <span class="lf-state">{{ commercialStatus(chosen.status, chosen.kind) }}</span>
+          <span class="lf-muted">{{ chosen.kind==='bill' ? t('librefinance', 'Purchase') : t('librefinance', 'Sale') }}</span>
+        </div>
         <p v-if="chosen.status==='draft'" class="lf-muted">
           {{ isPurchase ? t('librefinance', 'Confirming this document creates a planned outflow in Financial movements. It does not record a payment or issue a fiscal invoice.') : t('librefinance', 'Confirming this document creates a planned inflow in Financial movements. It does not record a receipt or issue a fiscal invoice.') }}
         </p>
@@ -1183,15 +1281,14 @@ function openLinkedObligation() {
             {{ t('librefinance', 'Reason: {reason}', { reason: chosenCancellation.reason }, { escape: false, sanitize: false }) }}
           </template>
         </NcNoteCard>
-        <dl class="lf-muted" data-testid="invoice-detail-draft">
-          <dt>{{ t('librefinance', 'Contact') }}</dt>
-          <dd>{{chosenContactLabel}}</dd>
-          <dt>{{ t('librefinance', 'Issue date') }}</dt>
-          <dd>{{chosen.issue_on}}</dd>
-          <dt>{{ t('librefinance', 'Due date') }}</dt>
-          <dd>{{chosen.due_on}}</dd>
-          <dt>{{ t('librefinance', 'Category') }}</dt>
-          <dd data-testid="invoice-category">{{categoryLabel(chosen.category_id)||t('librefinance', 'No category')}}</dd>
+        <dl class="lf-invoice-view-grid" data-testid="invoice-detail-draft">
+          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd>{{chosenContactLabel}}</dd></div>
+          <div><dt>{{ t('librefinance', 'Country') }}</dt><dd>{{chosen.country||'—'}}</dd></div>
+          <div><dt>{{ t('librefinance', 'Region') }}</dt><dd>{{chosen.region||'—'}}</dd></div>
+          <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>
+          <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd><time :datetime="chosen.due_on">{{ formatLedgerDate(chosen.due_on) }}</time></dd></div>
+          <div><dt>{{ t('librefinance', 'Category') }}</dt>
+            <dd data-testid="invoice-category">{{categoryLabel(chosen.category_id)||t('librefinance', 'No category')}}</dd></div>
         </dl>
         <form v-if="writable&&!['removed','archived'].includes(chosen.status)" class="lf-category-form" data-testid="invoice-category-form"
           @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
@@ -1218,20 +1315,41 @@ function openLinkedObligation() {
             <dd>{{chosenSourceEvidence.reference||'—'}}</dd>
           </dl>
         </section>
-        <ul v-if="chosenLines.length" class="lf-muted">
-          <li v-for="(line,index) in chosenLines" :key="line.id||index">
-            {{line.description}} — {{ t('librefinance', 'Quantity') }}: {{line.quantity}}
-            <InvoiceTaxComponents v-if="chosenComponentLines[index]?.persisted" readonly
-              :model-value="chosenComponentLines[index]" :index="index"
-              :format-amount="minor=>money(minor, chosen)" />
-          </li>
-        </ul>
+        <section v-if="chosenLines.length" data-testid="invoice-detail-lines">
+          <h4>{{ isPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items') }}</h4>
+          <div class="lf-table-scroll"><table class="lf-data-table lf-invoice-view-lines">
+            <thead><tr>
+              <th>{{ t('librefinance', 'Description') }}</th>
+              <th class="lf-numeric">{{ t('librefinance', 'Quantity') }}</th>
+              <th class="lf-numeric">{{ t('librefinance', 'Unit price') }}</th>
+              <th>{{ t('librefinance', 'Tax') }}</th>
+              <th class="lf-numeric">{{ t('librefinance', 'Total') }}</th>
+            </tr></thead>
+            <tbody><tr v-for="(line,index) in chosenLines" :key="line.id||index">
+              <td>{{line.description}}
+                <InvoiceTaxComponents v-if="chosenComponentLines[index]?.persisted" readonly
+                  :model-value="chosenComponentLines[index]" :index="index"
+                  :format-amount="minor=>money(minor, chosen)" />
+              </td>
+              <td class="lf-numeric">{{line.quantity}}</td>
+              <td class="lf-numeric">{{money(line.unit_price_minor, chosen)}}</td>
+              <td>{{lineTaxLabel(line)}}</td>
+              <td class="lf-numeric">{{money(line.total_minor, chosen)}}</td>
+            </tr></tbody>
+          </table></div>
+        </section>
         <div class="lf-kpis">
+          <div v-if="Number(chosen.tax_minor)" class="lf-kpi"><span>{{ t('librefinance', 'Taxes') }}</span>
+            <strong>{{money(chosen.tax_minor, chosen)}}</strong></div>
+          <div v-if="Number(chosen.withheld_minor)" class="lf-kpi"><span>{{ t('librefinance', 'Withheld') }}</span>
+            <strong>{{money(chosen.withheld_minor, chosen)}}</strong></div>
           <div class="lf-kpi"><span>{{ t('librefinance', 'Total') }}</span>
             <strong>{{money(chosen.total_minor, chosen)}}</strong></div>
           <div class="lf-kpi"><span>{{ t('librefinance', 'Outstanding') }}</span>
             <strong>{{money(chosen.remaining_minor??(chosen.total_minor-chosen.paid_minor), chosen)}}</strong></div>
         </div>
+        <LfCustomFieldValues :key="activeId+':'+chosen.kind+':'+chosen.id" :entity-kind="chosen.kind"
+          :values="chosen.custom_fields" />
         <InvoicePaymentReversals :record="chosen" :allocations="chosenAllocations" :reversals="chosenReversals"
           :can-reverse="Boolean(manager)&&['partially_paid','paid'].includes(chosen.status)"
           :money="money" @reversed="onPaymentReversed" />
@@ -1251,31 +1369,36 @@ function openLinkedObligation() {
         <InvoicePartySnapshot :invoice-id="Number(chosen.id)" :status="String(chosen.status)"
           :key="'party-' + activeId + ':' + chosen.id + ':' + chosen.status" />
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
-        <NcButton v-if="manager&&chosen.status==='draft'" variant="primary"
-          :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
-        <template v-if="writable&&chosen.status==='draft'">
-          <NcButton v-if="chosenEditable" variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
-            {{ t('librefinance', 'Edit draft') }}
-          </NcButton>
-          <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">
-            {{ t('librefinance', 'Remove draft') }}
-          </NcButton>
-        </template>
+        <div v-if="chosen.status==='draft'&&(manager||writable)" class="lf-invoice-detail-actions">
+          <template v-if="writable">
+            <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">
+              {{ t('librefinance', 'Remove draft') }}
+            </NcButton>
+            <NcButton v-if="chosenEditable" variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
+              {{ t('librefinance', 'Edit draft') }}
+            </NcButton>
+          </template>
+          <NcButton v-if="manager" variant="primary"
+            :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
+        </div>
         <template v-if="writable&&chosenObligationId&&['issued','partially_paid'].includes(chosen.status)">
           <NcNoteCard v-if="Number(chosen.tax_minor)||Number(chosen.withheld_minor)"
             type="warning">
             {{ t('librefinance', 'This document contains taxes or withholdings. It is not safe to post the gross total as income or expense. Record the correct tax entries in Accounting journals and use Link previously recorded movement.') }}
           </NcNoteCard>
-          <NcButton v-else variant="primary" :disabled="busy || detailLoading" @click="beginCashPayment">
-            {{isPurchase?t('librefinance', 'Record payment'):t('librefinance', 'Record receipt')}}
-          </NcButton>
-          <NcButton v-if="!isPurchase" variant="secondary" :disabled="busy || detailLoading" @click="beginCharge">
-            {{ t('librefinance', 'Charge by Pix or boleto') }}
-          </NcButton>
-          <NcButton v-if="!allocated" variant="secondary" :disabled="busy || detailLoading" @click="allocated=true">
-            {{ t('librefinance', 'Link previously recorded movement') }}
-          </NcButton>
-          <form v-else class="lf-dialog-form" @submit.prevent="allocate">
+          <div class="lf-invoice-detail-actions">
+            <NcButton v-if="!allocated" variant="secondary" :disabled="busy || detailLoading" @click="allocated=true">
+              {{ t('librefinance', 'Link previously recorded movement') }}
+            </NcButton>
+            <NcButton v-if="!isPurchase" variant="secondary" :disabled="busy || detailLoading" @click="beginCharge">
+              {{ t('librefinance', 'Charge by Pix or boleto') }}
+            </NcButton>
+            <NcButton v-if="!(Number(chosen.tax_minor)||Number(chosen.withheld_minor))" variant="primary"
+              :disabled="busy || detailLoading" @click="beginCashPayment">
+              {{isPurchase?t('librefinance', 'Record payment'):t('librefinance', 'Record receipt')}}
+            </NcButton>
+          </div>
+          <form v-if="allocated" class="lf-dialog-form" @submit.prevent="allocate">
             <NcNoteCard type="info">
               {{ t('librefinance', 'Select a posted movement with the same amount and financial account. The association does not move money again.') }}
             </NcNoteCard>
@@ -1311,9 +1434,6 @@ function openLinkedObligation() {
         <NcButton v-if="manager&&chosenObligationId&&chosen.status==='issued'" variant="error"
           data-testid="invoice-cancel-open" :disabled="busy || detailLoading" @click="beginCancel">
           {{ isPurchase ? t('librefinance', 'Cancel purchase') : t('librefinance', 'Cancel sale') }}
-        </NcButton>
-        <NcButton variant="tertiary" @click="closeDetails(false)">
-          {{ t('librefinance', 'Close details') }}
         </NcButton>
       </div>
     </NcDialog>

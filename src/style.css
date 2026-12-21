@@ -1144,3 +1144,30 @@
 #librefinance-app .lf-activity-description { color: inherit; text-decoration: none; }
 #librefinance-app .lf-activity-description:hover strong,
 #librefinance-app .lf-activity-description:focus-visible strong { text-decoration: underline; }
+.lf-finance-dialog-content .lf-invoice-detail-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lf-finance-dialog-content .lf-invoice-detail-title h3 { margin: 0; }
+.lf-finance-dialog-content .lf-invoice-view-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.lf-finance-dialog-content .lf-invoice-view-grid dt {
+  color: var(--color-text-maxcontrast);
+  font-size: 0.9em;
+}
+.lf-finance-dialog-content .lf-invoice-view-grid dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+.lf-finance-dialog-content .lf-invoice-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

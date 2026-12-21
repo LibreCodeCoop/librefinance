@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openRowAction, closeDialog, movementActionNames } from './helpers.mjs'
 
 test('native draft correction, stale recovery, confirmed removal and issued denial', async ({ page }) => {
   test.setTimeout(120_000)
@@ -37,7 +37,7 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   await page.reload()
   await goToView(page, 'Faturas')
   const row = number => page.getByRole('row').filter({ hasText: number })
-  await row('EDIT-A').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('EDIT-A'), 'Ver detalhes')
   const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await detail.getByRole('button', { name: 'Editar rascunho' }).click()
   const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
@@ -63,16 +63,15 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   }
 
   // Confirmed removal leaves an audited tombstone with a stable identity.
-  await page.getByRole('dialog', { name: 'Detalhes da fatura' })
-    .getByRole('button', { name: 'Fechar detalhes' }).click()
-  await row('EDIT-REMOVE').getByRole('button', { name: 'Detalhes' }).click()
+  await closeDialog(page.getByRole('dialog', { name: 'Detalhes da fatura' }))
+  await openRowAction(row('EDIT-REMOVE'), 'Ver detalhes')
   await page.getByRole('dialog', { name: 'Detalhes da fatura' })
     .getByRole('button', { name: 'Remover rascunho' }).click()
   const confirm = page.getByRole('dialog', { name: 'Remover rascunho' })
   await expect(confirm).toContainText('EDIT-REMOVE')
   await confirm.getByRole('button', { name: 'Manter rascunho' }).click()
   await expect(row('EDIT-REMOVE')).toHaveCount(1)
-  await row('EDIT-REMOVE').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('EDIT-REMOVE'), 'Ver detalhes')
   await page.getByRole('dialog', { name: 'Detalhes da fatura' })
     .getByRole('button', { name: 'Remover rascunho' }).click()
   await page.getByRole('dialog', { name: 'Remover rascunho' })
@@ -86,7 +85,7 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   await request('PUT', '/invoices/' + removable.id, 409, body(tombstone.invoice.version))
 
   // An issued document offers no edit or removal.
-  await row('EDIT-ISSUED').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('EDIT-ISSUED'), 'Ver detalhes')
   const issuedDetail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(issuedDetail).toContainText('EDIT-ISSUED')
   await expect(issuedDetail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
@@ -102,10 +101,10 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   expect(snapshot.status).toBe('verified')
   expect(snapshot.snapshot.contactId).toBe(contact.id)
   expect(snapshot.snapshot.name).toBe('Synthetic customer')
-  await issuedDetail.getByRole('button', { name: 'Fechar detalhes' }).click()
+  await closeDialog(issuedDetail)
   await page.reload()
   await goToView(page, 'Faturas')
-  await row('EDIT-ISSUED').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('EDIT-ISSUED'), 'Ver detalhes')
   const reopened = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(reopened.locator('[data-snapshot-name]')).toHaveText('Synthetic customer')
   await expect(reopened.locator('[data-party-snapshot]')).not.toContainText('Renamed customer')
@@ -146,10 +145,10 @@ test('draft editor round-trips line discounts and several tax components with se
   const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
   const toggle = { name: 'Usar desconto e vários componentes de imposto' }
-  const closeDetail = () => detail.getByRole('button', { name: 'Fechar detalhes' }).click()
+  const closeDetail = () => closeDialog(detail)
 
   // A legacy single-rule draft keeps the single-rule control and its payload.
-  await row('CMP-LEGACY').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CMP-LEGACY'), 'Ver detalhes')
   await detail.getByRole('button', { name: 'Editar rascunho' }).click()
   await expect(edit.getByRole('checkbox', toggle)).not.toBeChecked()
   await expect(edit.getByRole('textbox', { name: 'Desconto da linha 1' })).toHaveCount(0)
@@ -162,7 +161,7 @@ test('draft editor round-trips line discounts and several tax components with se
   await closeDetail()
 
   // A component draft shows the persisted server amounts without client arithmetic.
-  await row('CMP-MULTI').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CMP-MULTI'), 'Ver detalhes')
   await expect(detail.getByTestId('component-gross')).toContainText('100,00')
   await expect(detail.getByTestId('component-discount')).toContainText('10,00')
   await expect(detail.getByTestId('component-base')).toContainText('90,00')
@@ -225,7 +224,7 @@ test('draft editor round-trips line discounts and several tax components with se
   // Reloading the page keeps the persisted amounts.
   await page.reload()
   await goToView(page, 'Faturas')
-  await row('CMP-MULTI').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CMP-MULTI'), 'Ver detalhes')
   await expect(detail.getByTestId('component-base')).toContainText('80,00')
   await expect(detail.getByTestId('component-row')).toHaveCount(2)
 
@@ -240,7 +239,7 @@ test('draft editor round-trips line discounts and several tax components with se
   })
   await page.reload()
   await goToView(page, 'Faturas')
-  await row('CMP-MULTI').getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(row('CMP-MULTI'), 'Ver detalhes')
   await expect(detail.getByTestId('component-base')).toContainText('80,00')
   await expect(detail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
   await expect(detail.getByRole('button', { name: 'Remover rascunho' })).toHaveCount(0)
@@ -269,7 +268,7 @@ test('draft editor saves a component draft with a zero-priced line unchanged', a
 
   await page.reload()
   await goToView(page, 'Faturas')
-  await page.getByRole('row').filter({ hasText: 'CMP-ZERO' }).getByRole('button', { name: 'Detalhes' }).click()
+  await openRowAction(page.getByRole('row').filter({ hasText: 'CMP-ZERO' }), 'Ver detalhes')
   const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await detail.getByRole('button', { name: 'Editar rascunho' }).click()
   const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
@@ -281,4 +280,55 @@ test('draft editor saves a component draft with a zero-priced line unchanged', a
   const saved = await request('GET', '/invoices/' + created.id, 200)
   expect(saved.lines.map(item => item.unit_price_minor)).toEqual([0, 10000])
   expect(saved.invoice.total_minor).toBe(10000)
+})
+
+test('invoice row menu edits a draft and duplicates a document into a new draft', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const contact = await request('POST', '/contacts', 201, { name: 'Synthetic menu customer', kind: 'both' })
+  const payload = { number: 'ROW-DRAFT', kind: 'invoice', contactId: contact.id,
+    issueOn: '2026-11-01', dueOn: '2026-11-11', country: 'BR',
+    lines: [{ description: 'Synthetic monthly service', quantity: 3, unitPriceMinor: 2500 }] }
+  await request('POST', '/invoices', 201, payload)
+  const issued = await request('POST', '/invoices', 201, { ...payload, number: 'ROW-ISSUED' })
+  await request('POST', '/invoices/' + issued.id + '/issue', 200, {})
+
+  await page.reload()
+  await goToView(page, 'Faturas')
+  const row = number => page.getByRole('row').filter({ hasText: number })
+  expect(await movementActionNames(row('ROW-DRAFT'))).toEqual(['Ver detalhes', 'Editar', 'Duplicar', 'Remover rascunho'])
+  expect(await movementActionNames(row('ROW-ISSUED'))).toEqual(['Ver detalhes', 'Duplicar'])
+
+  // Edit opens the draft form directly, without a detour through the details.
+  await openRowAction(row('ROW-DRAFT'), 'Editar')
+  const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
+  await expect(edit.getByRole('textbox', { name: 'Descrição da linha 1' })).toHaveValue('Synthetic monthly service')
+  await edit.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  await expect(edit).toHaveCount(0)
+
+  // Duplicate prefills a new draft from the issued document, without its number.
+  await openRowAction(row('ROW-ISSUED'), 'Duplicar')
+  const copy = page.getByRole('dialog', { name: 'Nova fatura' })
+  await expect(copy.getByTestId('invoice-duplicate-note')).toContainText('ROW-ISSUED')
+  await expect(copy.getByRole('textbox', { name: 'Número' })).toHaveValue('')
+  await expect(copy.getByRole('textbox', { name: 'Descrição da linha 1' })).toHaveValue('Synthetic monthly service')
+  await expect(copy.getByRole('textbox', { name: 'Quantidade' })).toHaveValue('3')
+  await copy.getByRole('textbox', { name: 'Número' }).fill('ROW-COPY')
+  await copy.getByRole('button', { name: 'Salvar rascunho' }).click()
+  await expect(copy).toHaveCount(0)
+  const list = await request('GET', '/invoices?kind=invoice', 200)
+  const created = (list.invoices || []).find(item => item.number === 'ROW-COPY')
+  expect(created).toMatchObject({ status: 'draft', contact_id: contact.id, total_minor: 7500, paid_minor: 0 })
+  // New dates, same payment term as the original (10 days).
+  expect(Date.parse(created.due_on) - Date.parse(created.issue_on)).toBe(10 * 86400000)
 })
