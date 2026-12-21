@@ -81,7 +81,8 @@ $t->check('movement detail reads the posted journal with both postings', $a, 'GE
     static fn(array $v): bool => ($v['id'] ?? null) === $map['journal']['sourceId']
         && ($v['memo'] ?? null) === 'Actual electricity expense '.$nonce
         && ($v['effective_on'] ?? null) === '2026-11-20'
-        && is_int($v['created_at'] ?? null) && ($v['reversed_journal_id'] ?? 0) === null
+        && is_int($v['created_at'] ?? null)
+        && array_key_exists('reversed_journal_id', $v) && $v['reversed_journal_id'] === null
         && array_key_exists('notes_md', $v) && array_key_exists('custom_fields', $v)
         && count($v['postings'] ?? []) === 2
         && in_array(['accountId' => $bank, 'amountMinor' => -2340], $v['postings'], true)
