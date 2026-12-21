@@ -41,13 +41,10 @@ foreach ($tables as $table) {
         ++$rowCount;
         if ($table === 'lf_spaces') {
             // Additive nullable time zone: historical spaces keep NULL (the
-            // owner's/instance zone applies) and no zone is ever invented.
+            // owner's/instance zone applies) and no zone is ever invented. The
+            // column is absent at intermediate versions of a chained upgrade.
             if (array_key_exists('timezone', $row) && $row['timezone'] !== null) {
                 throw new RuntimeException('Invented historical space time zone');
-            }
-            if (getenv('LF_UPGRADE_PHASE') === 'after' && getenv('LF_UPGRADE_POST_SAAS') !== 'yes'
-                && !array_key_exists('timezone', $row)) {
-                throw new RuntimeException('Missing space time zone column after upgrade');
             }
             unset($row['timezone']);
         }
