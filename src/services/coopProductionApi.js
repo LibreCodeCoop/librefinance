@@ -122,6 +122,9 @@ export function coopProductionApi(spaceId, routing = () => coopRouting(null)) {
     },
     members: (month = null) => call('/members' + query(month)),
     member: memberId => call('/members/' + id(memberId)),
+    // Optional link to the cooperado's Nextcloud account; empty removes it.
+    linkMemberUser: (memberId, userId) => call('/members/' + id(memberId) + '/user', 'PUT',
+      { userId: typeof userId === 'string' && userId.trim() !== '' ? userId.trim() : null }),
     createMember: body => call('/members', 'POST', body),
     addMemberVersion: (memberId, body) => call('/members/' + id(memberId) + '/versions', 'POST', body),
     hours: month => call('/hours/' + competence(month)),
@@ -249,6 +252,8 @@ const messages = {
   category_not_found: () => t('librefinance', 'Category not found.'),
   production_model_unavailable: () => t('librefinance', 'The production model configured for this workspace is not installed or not enabled.'),
   kimai_managed_by_connector: () => t('librefinance', 'The Kimai connector app manages these Kimai settings. Refresh the page.'),
+  user_not_found: () => t('librefinance', 'Nextcloud account not found.'),
+  member_user_conflict: () => t('librefinance', 'This Nextcloud account is already linked to another member.'),
   librecode_managed_by_app: () => t('librefinance', 'The LibreCode production app manages these settings. Refresh the page.'),
 }
 
