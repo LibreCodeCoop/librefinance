@@ -17,7 +17,8 @@ use Throwable;
  * a write without one is "<capability>_..._unconfirmed", never "not sent".
  *
  *  read   429 rate_limited, 401/403 access_rejected, 404 not_found, else provider_unavailable
- *  write  429 rate_limited, 401/403 access_rejected, 400/404/406/409/422 rejected, else unconfirmed
+ *  write  429 rate_limited, 401/403 access_rejected, 400/404/406/422 rejected, else unconfirmed
+ *         (409 too: with an idempotency key or our own id it means the object already exists)
  *  cancel 429 rate_limited, 401/403 access_rejected, 404 not_found, 400/406/409/422 rejected, else unconfirmed
  *
  * A DomainException already carrying one of the capability's codes passes through.
@@ -45,7 +46,7 @@ final class FailureCodes {
         return self::known($capability, $e) ?? match (true) {
             $status === 429 => $capability . '_rate_limited',
             in_array($status, [401, 403], true) => $capability . '_access_rejected',
-            in_array($status, [400, 404, 406, 409, 422], true) => $capability . '_rejected',
+            in_array($status, [400, 404, 406, 422], true) => $capability . '_rejected',
             default => $unconfirmed,
         };
     }

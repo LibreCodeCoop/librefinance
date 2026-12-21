@@ -101,6 +101,8 @@ final class HttpKitTest extends TestCase {
         $this->assertSame('charge_payer_invalid', FailureCodes::write('charge', new DomainException('charge_payer_invalid'), 'charge_unconfirmed'));
         $this->assertSame('charge_not_found', FailureCodes::cancel('charge', new HttpFailure(404), 'charge_unconfirmed'));
         $this->assertSame('charge_rejected', FailureCodes::cancel('charge', new HttpFailure(409), 'charge_unconfirmed'));
+        // A create that conflicts may already exist: never "nothing created".
+        $this->assertSame('charge_unconfirmed', FailureCodes::write('charge', new HttpFailure(409), 'charge_unconfirmed'));
         $this->assertSame('pix_provider_unavailable', FailureCodes::read('pix', new DomainException('charge_not_found')));
     }
 

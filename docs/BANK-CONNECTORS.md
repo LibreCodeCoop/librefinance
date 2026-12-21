@@ -87,4 +87,4 @@ the record) and verify the bank's signature or mutual TLS where it has one.
 
 `librefinance-sicoob` (statement API, BACEN Pix, Cobrança Bancária boleto,
 Pix Pagamentos batches) and `librefinance-pagbank` (EDI statements, BACEN Pix,
-Orders API boleto with signed webhooks, Transfers API payouts).
+Orders API boleto, one webhook URL for every event, Transfers API payouts).

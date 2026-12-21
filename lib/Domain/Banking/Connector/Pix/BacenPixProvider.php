@@ -87,7 +87,7 @@ final class BacenPixProvider implements PixProviderInterface {
                 $e->status === 429 => 'pix_rate_limited',
                 in_array($e->status, [401, 403], true) => 'pix_access_rejected',
                 $e->status === 404 => 'pix_not_found',
-                in_array($e->status, [400, 409, 422], true) => 'pix_refund_rejected',
+                in_array($e->status, [400, 422], true) => 'pix_refund_rejected',
                 default => 'pix_refund_unconfirmed',
             };
         }
