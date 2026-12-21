@@ -18,10 +18,12 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiFilterVariant, mdiRefresh, mdiBankOutline, mdiFileUploadOutline, mdiFileDelimitedOutline, mdiFileCodeOutline,
-  mdiInformationOutline, mdiCashCheck, mdiCheckDecagramOutline, mdiFileDocumentOutline, mdiPaperclip, mdiRepeat } from '@mdi/js'
+import { mdiPlus, mdiRefresh, mdiBankOutline, mdiFileUploadOutline, mdiFileDelimitedOutline, mdiFileCodeOutline,
+  mdiInformationOutline, mdiCashCheck, mdiCheckDecagramOutline, mdiFileDocumentOutline, mdiPaperclip, mdiRepeat,
+  mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiShapeOutline, mdiAccountOutline, mdiCashMultiple } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
+import LfFilterBar from '../components/LfFilterBar.vue'
 import LfSelect from '../components/LfSelect.vue'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
@@ -36,6 +38,7 @@ import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } f
 import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
+import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -43,7 +46,6 @@ const navigate = inject('lfNavigate', () => {})
 const focusedInvoice = inject('lfFocusedInvoice', ref(null))
 const directionHint = inject('lfFinanceDirectionHint', ref('all'))
 const bankContext = inject('lfBankContext', ref(0))
-const accountFilterOpen = ref(false)
 const moreActionsOpen = ref(false)
 const rows = ref([])
 const nextCursor = ref(null)
@@ -59,17 +61,19 @@ const restored = w.activityFilters?.value?.spaceId === Number(w.activeId.value)
   ? w.activityFilters.value : null
 const directionFilter = ref(restored?.direction ?? 'all')
 const statusFilter = ref(restored?.state ?? 'all')
-const searchDraft = ref(restored?.search ?? '')
 const search = ref(restored?.search ?? '')
-const draftFrom = ref(restored?.from ?? '')
-const draftThrough = ref(restored?.through ?? '')
 const period = ref({ from: restored?.from ?? '', through: restored?.through ?? '' })
-watch([directionFilter, statusFilter, search, period], () => {
+const categoryFilter = ref(restored?.categoryId ?? 0)
+const contactFilter = ref(restored?.contactId ?? 0)
+const amountRange = ref({ min: restored?.amountMin ?? 0, max: restored?.amountMax ?? 0 })
+watch([directionFilter, statusFilter, search, period, categoryFilter, contactFilter, amountRange], () => {
   if (!w.activityFilters || !w.activeId.value) return
   w.activityFilters.value = {
     spaceId: Number(w.activeId.value), direction: directionFilter.value,
     state: statusFilter.value, search: search.value,
     from: period.value.from, through: period.value.through,
+    categoryId: categoryFilter.value, contactId: contactFilter.value,
+    amountMin: amountRange.value.min, amountMax: amountRange.value.max,
   }
 })
 // Applied filters also live in the URL: a reload keeps them and a copied
@@ -81,27 +85,33 @@ useUrlFilters({
   search: { default: '', parse: text },
   from: { default: '', parse: isoDate },
   through: { default: '', parse: isoDate },
+  categoryId: { default: 0, parse: positiveId },
+  contactId: { default: 0, parse: positiveId },
+  amountMin: { default: 0, parse: positiveId },
+  amountMax: { default: 0, parse: positiveId },
 }, {
   direction: directionFilter,
   state: statusFilter,
   accountId: { get: () => Number(accountFilter.value) || 0,
     set: id => { accountFilter.value = id; bankContext.value = id } },
-  search: { get: () => search.value, set: value => { search.value = value; searchDraft.value = value } },
+  search: { get: () => search.value, set: value => { search.value = value } },
   from: { get: () => period.value.from,
-    set: value => { period.value = { ...period.value, from: value }; draftFrom.value = value } },
+    set: value => { period.value = { ...period.value, from: value } } },
   through: { get: () => period.value.through,
-    set: value => { period.value = { ...period.value, through: value }; draftThrough.value = value } },
-}, { ranges: [['from', 'through']] })
+    set: value => { period.value = { ...period.value, through: value } } },
+  categoryId: categoryFilter,
+  contactId: contactFilter,
+  amountMin: { get: () => amountRange.value.min, set: value => { amountRange.value = { ...amountRange.value, min: value } } },
+  amountMax: { get: () => amountRange.value.max, set: value => { amountRange.value = { ...amountRange.value, max: value } } },
+}, { ranges: [['from', 'through'], ['amountMin', 'amountMax']] })
 const hasPeriod = computed(() => Boolean(period.value.from || period.value.through))
-const invalidPeriod = computed(() => Boolean(draftFrom.value && draftThrough.value
-  && draftFrom.value > draftThrough.value))
-const searchTimer = ref(null)
 let requestVersion = 0
 const selectedBank = computed(() => w.banks.value.find(a => Number(a.id) === Number(accountFilter.value)))
 const banks = computed(() => w.banks.value)
 const showFilters = computed(() => everHadRows.value || rows.value.length > 0
   || !!search.value || directionFilter.value !== 'all'
-  || statusFilter.value !== 'all' || !!accountFilter.value || hasPeriod.value)
+  || statusFilter.value !== 'all' || !!accountFilter.value || hasPeriod.value
+  || !!categoryFilter.value || !!contactFilter.value || !!amountRange.value.min || !!amountRange.value.max)
 const filterOptions = [
   { value:'all', label:t('librefinance', 'All') }, {value:'in',label:t('librefinance', 'Inflows')},
   {value:'out',label:t('librefinance', 'Outflows')},
@@ -129,6 +139,10 @@ function query(cursor = '') {
   })
   if (period.value.from) query.set('from', period.value.from)
   if (period.value.through) query.set('through', period.value.through)
+  if (categoryFilter.value) query.set('categoryId', String(categoryFilter.value))
+  if (contactFilter.value) query.set('contactId', String(contactFilter.value))
+  if (amountRange.value.min) query.set('amountMin', String(amountRange.value.min))
+  if (amountRange.value.max) query.set('amountMax', String(amountRange.value.max))
   if (cursor) query.set('cursor', cursor)
   return '/activity?' + query.toString()
 }
@@ -178,16 +192,10 @@ async function more() {
     if (token === requestVersion) loading.value = false
   }
 }
-function setSearch() { search.value = searchDraft.value.trim() }
-function debounceSearch() {
-  if (searchTimer.value) clearTimeout(searchTimer.value)
-  searchTimer.value = setTimeout(setSearch, 260)
-}
 function setAccount(id) {
   const chosen = Number(id)
   accountFilter.value = chosen
   bankContext.value = chosen
-  accountFilterOpen.value = false
 }
 // A bank statement is evidence inside the same activity feed. The bank
 // extension is used only for scoped import/match operations, never as a
@@ -881,21 +889,50 @@ async function saveTransfer() {
     if (current === Number(w.activeId.value)) transferError.value=financeError(cause)
   } finally { transferSaving.value=false }
 }
-function applyPeriod() {
-  if (loading.value || invalidPeriod.value) return
-  if (period.value.from === draftFrom.value && period.value.through === draftThrough.value) return
-  period.value = { from: draftFrom.value, through: draftThrough.value }
-}
 function clearFilters() {
   setAccount(0)
   directionFilter.value = 'all'
   statusFilter.value = 'all'
-  if (searchTimer.value) clearTimeout(searchTimer.value)
-  searchDraft.value = ''
   search.value = ''
-  draftFrom.value = ''
-  draftThrough.value = ''
   if (hasPeriod.value) period.value = { from: '', through: '' }
+  categoryFilter.value = 0
+  contactFilter.value = 0
+  if (amountRange.value.min || amountRange.value.max) amountRange.value = { min: 0, max: 0 }
+}
+// Filter bar: one search field that opens these filters, applied filters shown as chips.
+const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
+const contactOptions = computed(() => contactFilterOptions(w.contacts?.value))
+const parseAmount = amountParser(text => w.parseMoney(text))
+const filterDescriptors = computed(() => [
+  { id: 'direction', label: t('librefinance', 'Type'), icon: mdiSwapVertical, type: 'choice',
+    options: filterOptions, value: directionFilter.value, defaultValue: 'all' },
+  { id: 'status', label: t('librefinance', 'Status'), icon: mdiCheckCircleOutline, type: 'choice',
+    options: stateOptions, value: statusFilter.value, defaultValue: 'all' },
+  ...(banks.value.length ? [{ id: 'bank', label: t('librefinance', 'Account'), icon: mdiBankOutline, type: 'choice',
+    options: [{ value: 0, label: t('librefinance', 'All accounts') },
+      ...banks.value.map(bank => ({ value: Number(bank.id), label: bank.name }))],
+    value: Number(accountFilter.value) || 0, defaultValue: 0 }] : []),
+  { id: 'period', label: t('librefinance', 'Period'), icon: mdiCalendarRange, type: 'period',
+    value: { from: period.value.from, through: period.value.through }, defaultValue: { from: '', through: '' } },
+  { id: 'category', label: t('librefinance', 'Category'), icon: mdiShapeOutline, type: 'choice',
+    searchable: true, searchLabel: t('librefinance', 'Search categories'),
+    options: categoryOptions.value, value: Number(categoryFilter.value) || 0, defaultValue: 0 },
+  { id: 'contact', label: t('librefinance', 'Contact'), icon: mdiAccountOutline, type: 'choice',
+    searchable: true, searchLabel: t('librefinance', 'Search contacts'),
+    options: contactOptions.value, value: Number(contactFilter.value) || 0, defaultValue: 0 },
+  { id: 'amount', label: t('librefinance', 'Amount'), icon: mdiCashMultiple, type: 'amount',
+    value: { min: amountRange.value.min, max: amountRange.value.max }, defaultValue: { min: 0, max: 0 },
+    parse: parseAmount, format: minor => w.amountInput(minor) },
+])
+function updateFilter(id, value) {
+  if (id === 'direction') directionFilter.value = value
+  else if (id === 'status') statusFilter.value = value
+  else if (id === 'bank') setAccount(value)
+  else if (id === 'period') {
+    if (period.value.from !== value.from || period.value.through !== value.through) period.value = { ...value }
+  } else if (id === 'category') categoryFilter.value = Number(value) || 0
+  else if (id === 'contact') contactFilter.value = Number(value) || 0
+  else if (id === 'amount') amountRange.value = { min: value.min || 0, max: value.max || 0 }
 }
 watch([w.activeId,w.modulesLoadedFor], () => {
   bankActionVersion++
@@ -928,14 +965,14 @@ watch([banks, w.modulesLoadedFor, w.activeId], ([list]) => {
 }, { immediate: true })
 watch(() => [Number(w.activeId.value), w.space.value?.saasManaged],
   loadAllowedBankFormats, { immediate: true })
-watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,search,period], load,
+watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,search,period,
+  categoryFilter,contactFilter,amountRange], load,
   {immediate:true})
 onBeforeUnmount(() => {
   closeRecurrence()
   requestVersion++
   bankActionVersion++
   ++bankFormatSequence
-  if (searchTimer.value) clearTimeout(searchTimer.value)
 })
 const stateLabel = row => ({
   planned:t('librefinance', 'Planned movement'),posted:row.reversal?t('librefinance', 'Reversal'):t('librefinance', 'Posted movement'),
@@ -998,72 +1035,12 @@ const currency = row => w.money(row.amountMinor, row)
       </NcButton>
     </div>
 
-    <div v-if="showFilters" class="lf-section-heading lf-activity-toolbar">
-      <NcTextField v-model="searchDraft" type="search" class="lf-native-finance-search"
-        :label="t('librefinance', 'Search movements')" :placeholder="t('librefinance', 'Search by description')"
-        maxlength="120" @update:model-value="debounceSearch" @keyup.enter="setSearch" />
-      <div class="lf-native-agenda-filters">
-        <NcPopover v-if="banks.length" v-model:shown="accountFilterOpen" popup-role="dialog">
-          <template #trigger>
-            <NcButton variant="tertiary" id="lf-activity-bank"
-              :aria-pressed="accountFilter!==0">
-              <template #icon><NcIconSvgWrapper :path="mdiBankOutline" :size="18" /></template>
-              {{selectedBank?.name || t('librefinance', 'All accounts')}}
-            </NcButton>
-          </template>
-          <div class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Filter by account')">
-            <NcButton variant="tertiary" :aria-pressed="accountFilter===0"
-              @click="setAccount(0)">{{ t('librefinance', 'All accounts') }}</NcButton>
-            <NcButton v-for="bank in banks" :key="bank.id" variant="tertiary"
-              :aria-pressed="Number(accountFilter)===Number(bank.id)"
-              @click="setAccount(bank.id)">{{bank.name}}</NcButton>
-            <NcButton variant="tertiary" @click="accountFilterOpen=false;navigate('bankAccounts')">
-              {{ t('librefinance', 'Manage accounts') }}
-            </NcButton>
-          </div>
-        </NcPopover>
-        <NcPopover popup-role="dialog">
-          <template #trigger>
-            <NcButton variant="tertiary" id="lf-activity-direction"
-              :pressed="directionFilter!=='all'">
-              <template #icon><NcIconSvgWrapper :path="mdiFilterVariant" :size="18" /></template>
-              {{filterOptions.find(o=>o.value===directionFilter)?.label}}
-            </NcButton>
-          </template>
-          <div class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Filter inflows and outflows')">
-            <NcButton v-for="option in filterOptions" :key="option.value" variant="tertiary"
-              :aria-pressed="directionFilter===option.value"
-              @click="directionFilter=option.value">{{option.label}}</NcButton>
-          </div>
-        </NcPopover>
-        <NcPopover popup-role="dialog">
-          <template #trigger>
-            <NcButton variant="tertiary" id="lf-activity-status"
-              :pressed="statusFilter!=='all'">
-              <template #icon><NcIconSvgWrapper :path="mdiFilterVariant" :size="18" /></template>
-              {{stateOptions.find(o=>o.value===statusFilter)?.label}}
-            </NcButton>
-          </template>
-          <div class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Filter financial status')">
-            <NcButton v-for="option in stateOptions" :key="option.value" variant="tertiary"
-              :aria-pressed="statusFilter===option.value"
-              @click="statusFilter=option.value">{{option.label}}</NcButton>
-          </div>
-        </NcPopover>
-        <NcButton v-if="accountFilter||statusFilter!=='all'||directionFilter!=='all'||search||hasPeriod||draftFrom||draftThrough"
-          variant="tertiary" @click="clearFilters">{{ t('librefinance', 'Clear filters') }}</NcButton>
-      </div>
-    </div>
-    <form v-if="showFilters" class="lf-filter-row" @submit.prevent="applyPeriod">
-      <LfDateField id="lf-activity-from" v-model="draftFrom" :label="t('librefinance', 'From')" />
-      <LfDateField id="lf-activity-through" v-model="draftThrough" :label="t('librefinance', 'Through')" />
-      <NcButton variant="secondary" type="submit" :disabled="loading || invalidPeriod">{{ t('librefinance', 'Apply period') }}</NcButton>
-    </form>
-    <p v-if="hasPeriod" class="lf-muted">
-      <span v-if="period.from">{{ t('librefinance', 'From') }}: <time :datetime="period.from">{{ formatLedgerDate(period.from) }}</time></span>
-      <span v-if="period.from && period.through"> · </span>
-      <span v-if="period.through">{{ t('librefinance', 'Through') }}: <time :datetime="period.through">{{ formatLedgerDate(period.through) }}</time></span>
-    </p>
+    <LfFilterBar v-if="showFilters" id="lf-activity" :search="search"
+      :search-label="t('librefinance', 'Search movements')"
+      :placeholder="t('librefinance', 'Search by description')"
+      :filters="filterDescriptors" :disabled="loading && !rows.length"
+      @update:search="value => { search = value }"
+      @update="updateFilter" @clear="clearFilters" />
     <p v-if="showFilters && selectedBank && !error" class="lf-muted lf-activity-balance">
       {{ t('librefinance', 'Recorded balance in {account}:', { account: selectedBank.name }, { escape: false, sanitize: false }) }}
       <strong>{{w.money(selectedBank.balance_minor, selectedBank)}}</strong>

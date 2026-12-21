@@ -38,7 +38,8 @@ class BankingService {
 
     /** @return array<string,mixed> */
     public function list(int $spaceId, int $bankAccountId = 0, string $status = 'all',
-        int $afterId = 0, string $from = '', string $through = ''): array {
+        int $afterId = 0, string $from = '', string $through = '', string $search = '',
+        string $direction = 'all', int $amountMin = 0, int $amountMax = 0): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
         if ($afterId < 0) {
             throw new DomainException('invalid_cursor');
@@ -58,6 +59,11 @@ class BankingService {
         if ($from !== '' && $through !== '' && $from > $through) {
             throw new DomainException('invalid_period');
         }
+        $term = trim($search);
+        if (mb_strlen($term) > 120 || !in_array($direction, ['all', 'in', 'out'], true)
+            || $amountMin < 0 || $amountMax < 0 || ($amountMin > 0 && $amountMax > 0 && $amountMin > $amountMax)) {
+            throw new DomainException('invalid_transaction_filter');
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'bank_account_id', 'external_id', 'booking_date', 'amount_minor',
             'description', 'status', 'matched_journal_id', 'source_id')
@@ -76,6 +82,26 @@ class BankingService {
         }
         if ($through !== '') {
             $q->andWhere($q->expr()->lte('booking_date', $q->createNamedParameter($through)));
+        }
+        if ($term !== '') {
+            $q->andWhere($q->expr()->iLike('description',
+                $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')));
+        }
+        if ($direction !== 'all') {
+            $q->andWhere($direction === 'in'
+                ? $q->expr()->gt('amount_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))
+                : $q->expr()->lt('amount_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
+        }
+        // Amount bounds compare magnitudes, so they apply to credits and debits alike.
+        if ($amountMin > 0) {
+            $q->andWhere($q->expr()->orX(
+                $q->expr()->gte('amount_minor', $q->createNamedParameter($amountMin, IQueryBuilder::PARAM_INT)),
+                $q->expr()->lte('amount_minor', $q->createNamedParameter(-$amountMin, IQueryBuilder::PARAM_INT)),
+            ));
+        }
+        if ($amountMax > 0) {
+            $q->andWhere($q->expr()->gte('amount_minor', $q->createNamedParameter(-$amountMax, IQueryBuilder::PARAM_INT)));
+            $q->andWhere($q->expr()->lte('amount_minor', $q->createNamedParameter($amountMax, IQueryBuilder::PARAM_INT)));
         }
         $rows = $q->executeQuery()->fetchAllAssociative();
         $more = count($rows) > 50;

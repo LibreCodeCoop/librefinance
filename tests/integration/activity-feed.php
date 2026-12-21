@@ -110,6 +110,51 @@ $t->check('income filter does not include expense', $a,'GET',
     $base.'/activity?direction=in&search='.$nonce,null,200,
     static fn(array $v):bool=>count($v['items']??[])===1
         && ($v['items'][0]['source']??null)==='obligation');
+// Category (with subcategories), contact and amount filters. Their records use
+// their own tag and late-November dates so the nonce and period checks below keep their counts.
+$tag = bin2hex(random_bytes(5));
+$parentCategory = $t->check('create parent expense category', $a, 'POST', $base.'/categories',
+    ['code'=>'ACTP_'.$tag,'name'=>'Utilities','kind'=>'expense','accountId'=>$expense], 201);
+$childCategory = $t->check('create child expense category', $a, 'POST', $base.'/categories',
+    ['code'=>'ACTC_'.$tag,'name'=>'Power','kind'=>'expense','parentId'=>(int)$parentCategory['id']], 201);
+$t->check('create categorized expense', $a, 'POST', $base.'/journals',
+    ['debitId'=>$expense, 'creditId'=>$bank, 'amountMinor'=>9900,
+     'date'=>'2026-11-26','memo'=>'Categorized power bill '.$tag,
+     'externalKey'=>'activity:category:'.$tag,'categoryId'=>(int)$childCategory['id']],201);
+$t->check('parent category filter includes subcategory movements', $a, 'GET',
+    $base.'/activity?search='.$tag.'&categoryId='.(int)$parentCategory['id'], null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'description') === ['Categorized power bill '.$tag]);
+$t->check('category filter leaves out uncategorized statement lines', $a, 'GET',
+    $base.'/activity?search='.$tag.'&categoryId='.(int)$childCategory['id'], null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'source') === ['journal']);
+$t->check('unknown category matches nothing', $a, 'GET',
+    $base.'/activity?search='.$tag.'&categoryId=999999999', null, 200,
+    static fn(array $v): bool => $v['items'] === []);
+$supplier = $t->check('create activity supplier', $a, 'POST', $base.'/contacts',
+    ['name'=>'Synthetic landlord '.$tag,'kind'=>'vendor'], 201);
+$t->check('create planned payment to supplier', $a, 'POST', $base.'/obligations',
+    ['kind'=>'payable','description'=>'Rent to landlord '.$tag,
+     'reference'=>'RENT-'.$tag,'amountMinor'=>50000,
+     'issuedOn'=>'2026-11-15','dueOn'=>'2026-11-27','contactId'=>(int)$supplier['id']],201);
+$t->check('contact filter returns only that contact', $a, 'GET',
+    $base.'/activity?search='.$tag.'&contactId='.(int)$supplier['id'], null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'description') === ['Rent to landlord '.$tag]);
+$t->check('amount range compares magnitudes of every source', $a, 'GET',
+    $base.'/activity?search='.$nonce.'&amountMin=2000&amountMax=2500', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'source') === ['statement', 'journal']
+        && array_unique(array_column($v['items'], 'amountMinor')) === [-2340]);
+$t->check('minimum amount alone', $a, 'GET',
+    $base.'/activity?search='.$nonce.'&amountMin=15000', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'amountMinor') === [15000]);
+$t->check('maximum amount alone', $a, 'GET',
+    $base.'/activity?search='.$tag.'&amountMax=10000', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'amountMinor') === [-9900]);
+foreach (['categoryId=-1', 'contactId=-1', 'amountMin=-1', 'amountMin=500&amountMax=100'] as $invalid) {
+    $t->check('invalid extra filter rejected '.$invalid, $a, 'GET',
+        $base.'/activity?'.$invalid, null, 422);
+}
+$t->check('extra filters cannot grant workspace access', $b, 'GET',
+    $base.'/activity?contactId='.(int)$supplier['id'], null, 404);
 $t->check('other spaces cannot leak through bank id', $b, 'GET',
     $base.'/activity?accountId='.$bank, null, 404);
 for($i=0;$i<55;$i++){

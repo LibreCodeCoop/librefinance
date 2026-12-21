@@ -51,19 +51,29 @@ final class InvoiceController extends Controller {
      * @param string $status Optional status filter: draft, issued, partially_paid, paid, cancelled, attention or archived (history of documents deleted in the source system, listed only when requested); empty for all live documents
      * @param string $issueFrom Optional inclusive first issue date (YYYY-MM-DD)
      * @param string $issueThrough Optional inclusive last issue date (YYYY-MM-DD)
+     * @param string $search Optional text found in the document number or the contact name (at most 120 characters)
+     * @param int $contactId Optional contact filter; 0 for all contacts
+     * @param int $categoryId Optional category filter, subcategories included; 0 for all categories
+     * @param string $dueFrom Optional inclusive first due date (YYYY-MM-DD)
+     * @param string $dueThrough Optional inclusive last due date (YYYY-MM-DD)
+     * @param int $amountMin Optional minimum total in minor units; 0 for no minimum
+     * @param int $amountMax Optional maximum total in minor units; 0 for no maximum
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of invoices
      * 401: Authentication required
      * 403: Capability invoice.read denied or module disabled
      * 404: Workspace or module not found
-     * 422: Invalid cursor, kind, status or period
+     * 422: Invalid cursor, kind, status, period or filter
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/invoices')]
-    public function index(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough=''):JSONResponse {
-        return $this->respond(fn()=>$this->service->list($spaceId,$afterId,$kind,$status,$issueFrom,$issueThrough));
+    public function index(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
+        string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
+        int $amountMin=0,int $amountMax=0):JSONResponse {
+        return $this->respond(fn()=>$this->service->list($spaceId,$afterId,$kind,$status,$issueFrom,$issueThrough,
+            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax));
     }
     /**
      * Read-only advisory duplicate candidates and exact origin match

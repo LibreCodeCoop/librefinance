@@ -21873,6 +21873,46 @@
                         }
                     },
                     {
+                        "name": "categoryId",
+                        "in": "query",
+                        "description": "Category filter including its subcategories, 0 for all",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Contact filter (planned items and invoice payments), 0 for all",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMin",
+                        "in": "query",
+                        "description": "Minimum amount magnitude in minor units, 0 for none",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMax",
+                        "in": "query",
+                        "description": "Maximum amount magnitude in minor units, 0 for none",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -23029,6 +23069,44 @@
                         }
                     },
                     {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Optional text found in the description (at most 120 characters)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "direction",
+                        "in": "query",
+                        "description": "Direction filter: all, in (credits) or out (debits)",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "amountMin",
+                        "in": "query",
+                        "description": "Optional minimum amount magnitude in minor units; 0 for no minimum",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMax",
+                        "in": "query",
+                        "description": "Optional maximum amount magnitude in minor units; 0 for no maximum",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -23096,7 +23174,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid cursor, status, date or period",
+                        "description": "Invalid cursor, status, date, period or filter",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -39848,6 +39926,73 @@
                         }
                     },
                     {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Optional text found in the document number or the contact name (at most 120 characters)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Optional contact filter; 0 for all contacts",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "categoryId",
+                        "in": "query",
+                        "description": "Optional category filter, subcategories included; 0 for all categories",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "dueFrom",
+                        "in": "query",
+                        "description": "Optional inclusive first due date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "dueThrough",
+                        "in": "query",
+                        "description": "Optional inclusive last due date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "amountMin",
+                        "in": "query",
+                        "description": "Optional minimum total in minor units; 0 for no minimum",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMax",
+                        "in": "query",
+                        "description": "Optional maximum total in minor units; 0 for no maximum",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -39915,7 +40060,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid cursor, kind, status or period",
+                        "description": "Invalid cursor, kind, status, period or filter",
                         "content": {
                             "application/json": {
                                 "schema": {

@@ -85,20 +85,26 @@ final class BankingController extends Controller {
      * @param int $afterId Cursor: only transactions with a greater identifier
      * @param string $from Optional inclusive booking date (YYYY-MM-DD), empty for no bound
      * @param string $through Optional inclusive booking date (YYYY-MM-DD), empty for no bound
+     * @param string $search Optional text found in the description (at most 120 characters)
+     * @param string $direction Direction filter: all, in (credits) or out (debits)
+     * @param int $amountMin Optional minimum amount magnitude in minor units; 0 for no minimum
+     * @param int $amountMax Optional maximum amount magnitude in minor units; 0 for no maximum
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankTransactionList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of transactions
      * 401: Authentication required
      * 403: Capability bank.read denied or module disabled
      * 404: Workspace or module not found
-     * 422: Invalid cursor, status, date or period
+     * 422: Invalid cursor, status, date, period or filter
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/transactions')]
     public function index(int $spaceId, int $bankAccountId = 0, string $status = 'all',
-        int $afterId = 0, string $from = '', string $through = ''): JSONResponse {
-        return $this->respond(fn() => $this->service->list($spaceId, $bankAccountId, $status, $afterId, $from, $through));
+        int $afterId = 0, string $from = '', string $through = '', string $search = '',
+        string $direction = 'all', int $amountMin = 0, int $amountMax = 0): JSONResponse {
+        return $this->respond(fn() => $this->service->list($spaceId, $bankAccountId, $status, $afterId, $from, $through,
+            $search, $direction, $amountMin, $amountMax));
     }
 
     /**

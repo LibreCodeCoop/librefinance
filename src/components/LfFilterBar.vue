@@ -1,0 +1,273 @@
+<!--
+SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<script setup>
+// One search field for a list. Focusing it (or the filter button) opens the
+// list's filters, as in the Nextcloud unified search; every applied filter is
+// shown as a removable chip, as in the Files app. The parent owns the values
+// (and keeps them in the URL); this component only edits and displays them.
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { t } from '@nextcloud/l10n'
+import NcButton from '@nextcloud/vue/components/NcButton'
+import NcChip from '@nextcloud/vue/components/NcChip'
+import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
+import NcPopover from '@nextcloud/vue/components/NcPopover'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
+import { mdiFilterVariant } from '@mdi/js'
+import LfDateField from './LfDateField.vue'
+import { businessToday, formatLedgerDate } from '../date.js'
+import { matchingPreset, periodPresets } from '../filterPresets.js'
+
+const props = defineProps({
+  id: { type: String, required: true },
+  search: { type: String, default: '' },
+  searchLabel: { type: String, required: true },
+  placeholder: { type: String, default: '' },
+  // [{ id, label, icon, type: 'choice'|'period'|'amount', value, defaultValue,
+  //    options?: [{ value, label }], searchable?, searchLabel?,
+  //    parse?(text) -> minor|null, format?(minor) -> text }]
+  filters: { type: Array, default: () => [] },
+  disabled: { type: Boolean, default: false },
+})
+const emit = defineEmits(['update:search', 'update', 'clear'])
+
+const root = ref(null)
+const open = ref(false)
+const shown = reactive({})
+const draftSearch = ref(props.search)
+watch(() => props.search, value => { if (value !== draftSearch.value.trim()) draftSearch.value = value })
+let searchTimer = null
+function onSearchInput(value) {
+  draftSearch.value = value
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => emit('update:search', draftSearch.value.trim()), 260)
+}
+function clearSearch() {
+  if (searchTimer) clearTimeout(searchTimer)
+  draftSearch.value = ''
+  emit('update:search', '')
+}
+
+const presets = computed(() => periodPresets(businessToday()))
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+const isActive = filter => !same(filter.value, filter.defaultValue)
+const activeCount = computed(() => props.filters.filter(isActive).length)
+
+function periodText(value) {
+  const preset = matchingPreset(presets.value, value?.from, value?.through)
+  if (preset) return preset.label
+  if (value?.from && value?.through) return formatLedgerDate(value.from) + ' – ' + formatLedgerDate(value.through)
+  if (value?.from) return t('librefinance', 'From {date}', { date: formatLedgerDate(value.from) })
+  return t('librefinance', 'Until {date}', { date: formatLedgerDate(value?.through) })
+}
+function amountText(filter) {
+  const { min, max } = filter.value || {}
+  if (min && max) return filter.format(min) + ' – ' + filter.format(max)
+  if (min) return t('librefinance', 'From {amount}', { amount: filter.format(min) }, { escape: false, sanitize: false })
+  return t('librefinance', 'Up to {amount}', { amount: filter.format(max) }, { escape: false, sanitize: false })
+}
+function valueText(filter) {
+  if (filter.type === 'period') return periodText(filter.value)
+  if (filter.type === 'amount') return amountText(filter)
+  return filter.options?.find(option => same(option.value, filter.value))?.label ?? String(filter.value)
+}
+const chips = computed(() => props.filters.filter(isActive).map(filter => ({
+  id: filter.id, icon: filter.icon, text: valueText(filter),
+  title: filter.label + ': ' + valueText(filter),
+})))
+
+function choose(filter, value) {
+  emit('update', filter.id, value)
+  shown[filter.id] = false
+}
+function reset(filter) {
+  emit('update', filter.id, filter.defaultValue)
+}
+
+// Choice filters with many entries (categories, contacts) get their own search box.
+const optionSearch = reactive({})
+function visibleOptions(filter) {
+  const needle = (optionSearch[filter.id] || '').trim().toLocaleLowerCase()
+  const options = filter.options || []
+  return needle ? options.filter(option => option.label.toLocaleLowerCase().includes(needle)) : options
+}
+
+// Period and amount edit a draft and apply it as a whole (a reversed range is never sent).
+const drafts = reactive({})
+const valid = reactive({})
+function openDraft(filter) {
+  if (filter.type === 'period') {
+    drafts[filter.id] = { from: filter.value?.from || '', through: filter.value?.through || '' }
+    valid[filter.id] = { from: true, through: true }
+  } else if (filter.type === 'amount') {
+    drafts[filter.id] = {
+      min: filter.value?.min ? filter.format(filter.value.min) : '',
+      max: filter.value?.max ? filter.format(filter.value.max) : '',
+    }
+  }
+}
+function periodInvalid(filter) {
+  const draft = drafts[filter.id]
+  return !draft || !valid[filter.id]?.from || !valid[filter.id]?.through
+    || Boolean(draft.from && draft.through && draft.from > draft.through)
+}
+function applyPeriod(filter) {
+  if (periodInvalid(filter)) return
+  choose(filter, { from: drafts[filter.id].from, through: drafts[filter.id].through })
+}
+function amountValues(filter) {
+  const draft = drafts[filter.id] || {}
+  const min = draft.min?.trim() ? filter.parse(draft.min) : 0
+  const max = draft.max?.trim() ? filter.parse(draft.max) : 0
+  return { min, max }
+}
+function amountInvalid(filter) {
+  const { min, max } = amountValues(filter)
+  return min === null || max === null || min < 0 || max < 0 || Boolean(min && max && min > max)
+}
+function applyAmount(filter) {
+  if (amountInvalid(filter)) return
+  choose(filter, amountValues(filter))
+}
+function onShown(filter, value) {
+  shown[filter.id] = value
+  if (value) openDraft(filter)
+}
+
+// The panel closes on Escape or a click outside it; a click inside an open
+// filter popover (rendered elsewhere in the page) keeps it open.
+function onDocumentPointer(event) {
+  if (!open.value || root.value?.contains(event.target)) return
+  if (Object.values(shown).some(Boolean)) return
+  open.value = false
+}
+onMounted(() => document.addEventListener('mousedown', onDocumentPointer))
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocumentPointer)
+  if (searchTimer) clearTimeout(searchTimer)
+})
+</script>
+
+<template>
+  <div ref="root" class="lf-filter-bar" @keydown.esc="open = false">
+    <div class="lf-filter-bar__field" role="search">
+      <NcTextField :id="id + '-search'" :model-value="draftSearch" :label="searchLabel"
+        :placeholder="placeholder" type="search" :disabled="disabled"
+        :show-trailing-button="!!draftSearch" trailing-button-icon="close"
+        :trailing-button-label="t('librefinance', 'Clear search')"
+        @update:model-value="onSearchInput" @trailing-button-click="clearSearch"
+        @focus="open = true" />
+      <span v-if="filters.length" class="lf-filter-bar__toggle">
+        <NcButton :id="id + '-toggle'" variant="tertiary"
+          :pressed="open" :aria-expanded="open ? 'true' : 'false'" :aria-controls="id + '-panel'"
+          :aria-label="t('librefinance', 'Filters')" @click="open = !open">
+          <template #icon><NcIconSvgWrapper :path="mdiFilterVariant" :size="20" /></template>
+        </NcButton>
+        <span v-if="activeCount" class="lf-filter-bar__count" aria-hidden="true">{{ activeCount }}</span>
+      </span>
+    </div>
+    <div class="lf-filter-bar__anchor">
+      <ul v-if="chips.length" :id="id + '-chips'" class="lf-filter-bar__chips" :aria-label="t('librefinance', 'Active filters')">
+        <li v-for="chip in chips" :key="chip.id" :title="chip.title">
+          <NcChip :text="chip.text" :icon-path="chip.icon"
+            :aria-label-close="t('librefinance', 'Remove filter') + ': ' + chip.title"
+            @close="reset(filters.find(filter => filter.id === chip.id))" />
+        </li>
+        <li v-if="chips.length > 1 || (chips.length && search)">
+          <NcButton variant="tertiary" @click="emit('clear')">{{ t('librefinance', 'Clear filters') }}</NcButton>
+        </li>
+      </ul>
+      <div v-if="open && filters.length" :id="id + '-panel'" class="lf-filter-bar__panel"
+        role="group" :aria-label="t('librefinance', 'Filters')">
+        <NcPopover v-for="filter in filters" :key="filter.id" :shown="!!shown[filter.id]"
+          popup-role="dialog" @update:shown="value => onShown(filter, value)">
+          <template #trigger>
+            <NcButton :id="id + '-' + filter.id" :variant="isActive(filter) ? 'primary' : 'secondary'"
+              :disabled="disabled" class="lf-filter-bar__trigger">
+              <template #icon><NcIconSvgWrapper :path="filter.icon" :size="20" /></template>
+              {{ filter.label }}
+            </NcButton>
+          </template>
+          <div class="lf-filter-bar__popover" role="group" :aria-label="filter.label">
+            <template v-if="filter.type === 'choice'">
+              <NcTextField v-if="filter.searchable" v-model="optionSearch[filter.id]"
+                :label="filter.searchLabel || filter.label" type="search" class="lf-filter-bar__option-search" />
+              <div class="lf-filter-bar__options">
+                <NcButton v-for="option in visibleOptions(filter)" :key="String(option.value)"
+                  variant="tertiary" alignment="start" wide
+                  :pressed="same(option.value, filter.value)" @click="choose(filter, option.value)">
+                  {{ option.label }}
+                </NcButton>
+                <p v-if="!visibleOptions(filter).length" class="lf-muted">{{ t('librefinance', 'No results') }}</p>
+              </div>
+            </template>
+            <template v-else-if="filter.type === 'period' && drafts[filter.id]">
+              <NcButton v-for="preset in presets" :key="preset.id" variant="tertiary" alignment="start" wide
+                :pressed="filter.value?.from === preset.from && filter.value?.through === preset.through"
+                @click="choose(filter, { from: preset.from, through: preset.through })">
+                {{ preset.label }}
+              </NcButton>
+              <form class="lf-filter-bar__range" @submit.prevent="applyPeriod(filter)">
+                <LfDateField :id="id + '-' + filter.id + '-from'" v-model="drafts[filter.id].from"
+                  :label="t('librefinance', 'From')" @validity-change="value => valid[filter.id].from = value" />
+                <LfDateField :id="id + '-' + filter.id + '-through'" v-model="drafts[filter.id].through"
+                  :label="t('librefinance', 'Through')" @validity-change="value => valid[filter.id].through = value" />
+                <p v-if="periodInvalid(filter) && (drafts[filter.id].from || drafts[filter.id].through
+                  || !valid[filter.id].from || !valid[filter.id].through)" class="lf-error" role="alert">
+                  {{ t('librefinance', 'Enter a valid date.') }}
+                </p>
+                <NcButton type="submit" variant="secondary" :disabled="periodInvalid(filter)">
+                  {{ t('librefinance', 'Apply period') }}
+                </NcButton>
+              </form>
+            </template>
+            <form v-else-if="filter.type === 'amount' && drafts[filter.id]" class="lf-filter-bar__range"
+              @submit.prevent="applyAmount(filter)">
+              <NcTextField :id="id + '-' + filter.id + '-min'" v-model="drafts[filter.id].min"
+                :label="t('librefinance', 'Minimum')" inputmode="decimal" />
+              <NcTextField :id="id + '-' + filter.id + '-max'" v-model="drafts[filter.id].max"
+                :label="t('librefinance', 'Maximum')" inputmode="decimal" />
+              <NcButton type="submit" variant="secondary" :disabled="amountInvalid(filter)">
+                {{ t('librefinance', 'Apply') }}
+              </NcButton>
+            </form>
+            <NcButton v-if="isActive(filter)" variant="tertiary" wide @click="reset(filter); shown[filter.id] = false">
+              {{ t('librefinance', 'Remove filter') }}
+            </NcButton>
+          </div>
+        </NcPopover>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.lf-filter-bar { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin-bottom: 12px; }
+.lf-filter-bar__field { display: flex; align-items: flex-end; gap: var(--default-grid-baseline); max-width: 720px; }
+.lf-filter-bar__field > :first-child { flex: 1 1 auto; }
+.lf-filter-bar__panel {
+  /* Floats over the list, so opening or closing it never moves what is under the pointer. */
+  position: absolute; top: calc(100% + var(--default-grid-baseline)); inset-inline-start: 0; z-index: 20;
+  width: min(720px, 100%); box-sizing: border-box;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: calc(var(--default-grid-baseline) * 2);
+  padding: calc(var(--default-grid-baseline) * 2); border-radius: var(--border-radius-large);
+  background: var(--color-main-background); box-shadow: 0 0 10px var(--color-box-shadow);
+}
+.lf-filter-bar__anchor { position: relative; }
+.lf-filter-bar__trigger { width: 100%; }
+.lf-filter-bar__toggle { position: relative; display: inline-flex; }
+.lf-filter-bar__count {
+  position: absolute; top: -4px; inset-inline-end: -4px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--color-primary-element); color: var(--color-primary-element-text);
+  font-size: 11px; line-height: 16px; text-align: center; pointer-events: none;
+}
+.lf-filter-bar__popover {
+  display: flex; flex-direction: column; gap: var(--default-grid-baseline);
+  padding: calc(var(--default-grid-baseline) * 2); min-width: 260px; max-width: 360px;
+}
+.lf-filter-bar__options { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; }
+.lf-filter-bar__range { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin-top: var(--default-grid-baseline); }
+.lf-filter-bar__chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--default-grid-baseline); margin: 0; padding: 0; list-style: none; }
+</style>

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, userApiContext } from './helpers.mjs'
+import { login, makeSpace, userApiContext, openListFilter, removeListFilter } from './helpers.mjs'
 
 test('contextual bank statement localizes import and preserves exact evidence across languages', async ({ page }) => {
   await login(page)
@@ -78,9 +78,10 @@ test('statement period filters imported evidence without changing the ledger', a
   const second = page.getByRole('row').filter({ hasText: secondDescription })
   await expect(first).toHaveCount(1)
   await expect(second).toHaveCount(1)
-  const from = page.getByLabel('From', { exact: true })
-  const through = page.getByLabel('Through', { exact: true })
-  const apply = page.getByRole('button', { name: 'Apply period', exact: true })
+  const period = await openListFilter(page, 'lf-bank', 'period', 'Period')
+  const from = period.getByLabel('From', { exact: true })
+  const through = period.getByLabel('Through', { exact: true })
+  const apply = period.getByRole('button', { name: 'Apply period', exact: true })
   await from.fill('2026-11-21')
   await through.fill('2026-11-20')
   await expect(apply).toBeDisabled()
@@ -91,10 +92,13 @@ test('statement period filters imported evidence without changing the ledger', a
   await expect(first).toHaveCount(0)
   await expect(second).toHaveCount(1)
   await expect(second).toContainText('Pending')
+  // An edited period is only a draft until it is applied.
+  await openListFilter(page, 'lf-bank', 'period', 'Period')
   await from.fill('2026-11-20')
   await expect(first).toHaveCount(0)
   await expect(second).toHaveCount(1)
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await removeListFilter(page, 'lf-bank', 'Period')
   await expect(first).toHaveCount(1)
   await expect(second).toHaveCount(1)
 })
