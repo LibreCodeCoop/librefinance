@@ -32,9 +32,14 @@ final class LedgerService {
         private PaymentMethodService $paymentMethods,
         private AccountReferenceGuard $accountGuard,
         private FiscalPeriodService $periods,
-        private BusinessClock $clock,
         // Autowired; optional so existing manual constructions without allocations stay valid.
-        private ?DimensionService $dimensions = null) {}
+        private ?DimensionService $dimensions = null,
+        private ?BusinessClock $clock = null) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function clock(): BusinessClock {
+        return $this->clock ??= \OCP\Server::get(BusinessClock::class);
+    }
 
     /**
      * Bank identifiers are structured for future connectors, not login secrets.
@@ -2566,7 +2571,7 @@ final class LedgerService {
             // posting and InvoiceService::allocate(). The original closed entry
             // is never mutated.
             // Today in the space's calendar (docs/DATES.md), never the server's UTC day.
-            $reversalDate = $this->clock->today($spaceId);
+            $reversalDate = $this->clock()->today($spaceId);
             $reversalPeriodClosed = $this->periods->lockPeriodClosed($spaceId, $reversalDate);
             // Postings are immutable, so the account ids can be read without a
             // lock; they are rechecked under the journal lock below.
@@ -2628,7 +2633,7 @@ final class LedgerService {
             // The day may have rolled over while waiting for locks: the stored
             // date must be the one whose period was locked and checked. Retry
             // from a fresh transaction (retryable busy, no database cause).
-            if ($this->clock->today($spaceId) !== $reversalDate) {
+            if ($this->clock()->today($spaceId) !== $reversalDate) {
                 throw new DomainException('account_reference_busy');
             }
 
