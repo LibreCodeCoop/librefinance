@@ -666,6 +666,29 @@ namespace OCA\LibreFinance;
  *     period: string,
  * }
  *
+ * @psalm-type LibreFinanceCalendarFeed = array{
+ *     spaceId: int,
+ *     name: string,
+ *     mode: 'off'|'calendar'|'copy',
+ *     calendarUri: string,
+ *     davUrl: string,
+ *     calendarId: ?int,
+ *     lastSyncAt: ?int,
+ *     lastError: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceCalendarTarget = array{
+ *     id: int,
+ *     name: string,
+ *     color: string,
+ * }
+ *
+ * @psalm-type LibreFinanceCalendarFeeds = array{
+ *     feeds: list<LibreFinanceCalendarFeed>,
+ *     copyAvailable: bool,
+ *     calendars: list<LibreFinanceCalendarTarget>,
+ * }
+ *
  * @psalm-type LibreFinanceProjectedCashFlow = array{
  *     asOf: string,
  *     through: string,

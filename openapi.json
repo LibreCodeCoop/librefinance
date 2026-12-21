@@ -2741,6 +2741,101 @@
                     }
                 }
             },
+            "CalendarFeed": {
+                "type": "object",
+                "required": [
+                    "spaceId",
+                    "name",
+                    "mode",
+                    "calendarUri",
+                    "davUrl",
+                    "calendarId",
+                    "lastSyncAt",
+                    "lastError"
+                ],
+                "properties": {
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "off",
+                            "calendar",
+                            "copy"
+                        ]
+                    },
+                    "calendarUri": {
+                        "type": "string"
+                    },
+                    "davUrl": {
+                        "type": "string"
+                    },
+                    "calendarId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "lastSyncAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "lastError": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "CalendarFeeds": {
+                "type": "object",
+                "required": [
+                    "feeds",
+                    "copyAvailable",
+                    "calendars"
+                ],
+                "properties": {
+                    "feeds": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CalendarFeed"
+                        }
+                    },
+                    "copyAvailable": {
+                        "type": "boolean"
+                    },
+                    "calendars": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CalendarTarget"
+                        }
+                    }
+                }
+            },
+            "CalendarTarget": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "color"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "color": {
+                        "type": "string"
+                    }
+                }
+            },
             "Category": {
                 "type": "object",
                 "required": [
@@ -25721,6 +25816,195 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/calendar-feeds": {
+            "get": {
+                "operationId": "calendar-index",
+                "summary": "List how each workspace's financial dates appear in the current person's calendars",
+                "description": "A workspace is either off, shown as its own read-only calendar in the person's CalDAV calendar home (for any CalDAV client), or copied into one of the person's own calendars.",
+                "tags": [
+                    "calendar"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Workspaces with their calendar mode, and the person's calendars that can receive a copy",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CalendarFeeds"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/calendar-feed": {
+            "put": {
+                "operationId": "calendar-update",
+                "summary": "Choose how one workspace's financial dates appear in the current person's calendars",
+                "tags": [
+                    "calendar"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "mode"
+                                ],
+                                "properties": {
+                                    "mode": {
+                                        "type": "string",
+                                        "enum": [
+                                            "off",
+                                            "calendar",
+                                            "copy"
+                                        ],
+                                        "description": "off; calendar: own read-only calendar; copy: events copied into calendarId"
+                                    },
+                                    "calendarId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "With mode copy: one of the person's calendars, or 0 to create one for this workspace"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Calendar mode saved (a copy is synced right away)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CalendarFeed"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability obligations.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or calendar not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid mode, or copying into calendars is unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
                                 }
                             }
                         }
