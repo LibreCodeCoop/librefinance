@@ -12,6 +12,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <licence>AGPL-3.0-or-later</licence>
   <author mail="dev@librecodecoop.org.br">LibreCode Coop</author>
   <namespace>LibreFinance</namespace>
+  <types>
+    <dav/>
+  </types>
   <category>office</category>
   <category>organization</category>
   <website>https://github.com/LibreCodeCoop/librefinance</website>
