@@ -46,9 +46,15 @@ final class InvoiceService {
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
-        int $amountMin=0,int $amountMax=0):array {
+        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue=''):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         if($afterId<0){throw new DomainException('invalid_cursor');}
+        if(!in_array($order,['id','recent'],true)){throw new DomainException('invalid_invoice_filter');}
+        $recent=$order==='recent';
+        // Most recent first pages on (due date, id): a later page needs both parts of the cursor.
+        if($recent && $afterId>0 && !preg_match('/^\d{4}-\d{2}-\d{2}$/D',$afterDue)){
+            throw new DomainException('invalid_cursor');
+        }
         if($kind!=='' && !in_array($kind,['invoice','bill'],true)){
             throw new DomainException('invalid_invoice_kind');
         }
@@ -92,8 +98,18 @@ final class InvoiceService {
             'total_minor','paid_minor','version','category_id'];
         $q->select(...array_map(static fn(string $field):string=>'i.'.$field,$fields))
             ->from('lfi_invoices','i')
-            ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
+            ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)));
+        if(!$recent){
+            $q->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
+        }elseif($afterId>0){
+            $q->andWhere($q->expr()->orX(
+                $q->expr()->lt('i.due_on',$q->createNamedParameter($afterDue)),
+                $q->expr()->andX(
+                    $q->expr()->eq('i.due_on',$q->createNamedParameter($afterDue)),
+                    $q->expr()->lt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)),
+                ),
+            ));
+        }
         // Removed draft tombstones are never part of the active worklist; archived source history is
         // listed only when explicitly requested (status=archived), never with live documents.
         $q->andWhere($q->expr()->neq('i.status',$q->createNamedParameter(self::REMOVED)));
@@ -157,8 +173,12 @@ final class InvoiceService {
         }elseif($status!==''){
             $q->andWhere($q->expr()->eq('i.status',$q->createNamedParameter($status)));
         }
-        $q->orderBy('i.id','ASC')->setMaxResults(51);
-        $rows=$q->executeQuery()->fetchAllAssociative();
+        if($recent){
+            $q->orderBy('i.due_on','DESC')->addOrderBy('i.id','DESC');
+        }else{
+            $q->orderBy('i.id','ASC');
+        }
+        $rows=$q->setMaxResults(51)->executeQuery()->fetchAllAssociative();
         $more=count($rows)>50;
         $rows=array_slice($rows,0,50);
         foreach($rows as &$row){$row=self::cast($row);}
@@ -179,7 +199,8 @@ final class InvoiceService {
         $origins=$this->origins->originFor($spaceId,array_map(static fn(array $row):int=>(int)$row['id'],$rows));
         foreach($rows as &$row){$row['origin']=$origins[(int)$row['id']];}
         unset($row);
-        return ['invoices'=>$rows,'nextAfterId'=>$more?(int)end($rows)['id']:null];
+        return ['invoices'=>$rows,'nextAfterId'=>$more?(int)end($rows)['id']:null,
+            'nextAfterDue'=>$more&&$recent?(string)end($rows)['due_on']:null];
     }
 
     /**

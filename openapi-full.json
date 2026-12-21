@@ -9018,7 +9018,8 @@
                 "type": "object",
                 "required": [
                     "invoices",
-                    "nextAfterId"
+                    "nextAfterId",
+                    "nextAfterDue"
                 ],
                 "properties": {
                     "invoices": {
@@ -9030,6 +9031,10 @@
                     "nextAfterId": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "nextAfterDue": {
+                        "type": "string",
                         "nullable": true
                     }
                 }
@@ -40139,6 +40144,24 @@
                             "type": "integer",
                             "format": "int64",
                             "default": 0
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Page order: id (oldest identifier first, the default) or recent (latest due date first)",
+                        "schema": {
+                            "type": "string",
+                            "default": "id"
+                        }
+                    },
+                    {
+                        "name": "afterDue",
+                        "in": "query",
+                        "description": "Cursor for order=recent: due date of the last document of the previous page, sent with afterId",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
                         }
                     },
                     {

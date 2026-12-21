@@ -3508,6 +3508,7 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceInvoiceList = array{
  *     invoices: list<LibreFinanceInvoiceSummary>,
  *     nextAfterId: ?int,
+ *     nextAfterDue: ?string,
  * }
  *
  * @psalm-type LibreFinanceRecurrenceRule = array{

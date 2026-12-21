@@ -22,6 +22,12 @@ test('contact choices are sorted by name and tolerate a missing list', () => {
   assert.deepEqual(contactFilterOptions(undefined).map(o => o.value), [0])
 })
 
+test('archived contacts are left out unless they are the applied filter', () => {
+  const contacts = [{ id: 4, name: 'Vitor', active: false }, { id: 26, name: 'Vitor', active: true }]
+  assert.deepEqual(contactFilterOptions(contacts).map(o => o.value), [0, 26])
+  assert.deepEqual(contactFilterOptions(contacts, 4).map(o => o.value), [0, 4, 26])
+})
+
 test('amount bounds are magnitudes; unreadable text is null', () => {
   const parse = amountParser(text => {
     if (text === 'x') throw new Error('bad')
