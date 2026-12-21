@@ -217,6 +217,13 @@ const ruleText = computed(() => {
 })
 
 watch(filter, () => load())
+// Opened from a cooperative production run: show the draft batch it created.
+const focusRequest = inject('lfPaymentBatchFocus', ref(0))
+if (Number(focusRequest.value) > 0) {
+  const batchId = Number(focusRequest.value)
+  focusRequest.value = 0
+  open(batchId)
+}
 // Opened from "Pay in batch": start a new batch with the payable picker open.
 if (startRequest.value) {
   startRequest.value = false
