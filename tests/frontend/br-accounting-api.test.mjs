@@ -21,7 +21,7 @@ register('data:text/javascript,' + encodeURIComponent(`
 `))
 const { bindFinanceSelection } = await import('../../src/services/api.js')
 const {
-  brAccountingApi, brAccountingError, brazilianCompanies, monthWindow, setupSteps,
+  brAccountingApi, brAccountingError, brazilianCompanies, cbsKindState, monthWindow, setupSteps,
 } = await import('../../src/services/brAccountingApi.js')
 
 const context = 'ad0d4e8b-78f9-49e5-bf58-d34b0cbb4d33'
@@ -95,4 +95,36 @@ test('helpers: companies, month window, setup steps and errors', () => {
   assert.deepEqual(setupSteps(null, null, []).map(s => s.done), [false, false, false, false, false])
   assert.equal(brAccountingError({ response: { status: 422, data: { error: 'client_secret_required' } } }),
     'Enter the client secret: it is required for a new client ID.')
+})
+
+test('CBS assisted assessment calls and request state', async (t) => {
+  const requests = capture(t)
+  const api = brAccountingApi(7)
+  await api.cbsSummary(company)
+  await api.cbsRequests(company)
+  await api.cbsRequest(company, 'creditos')
+  await api.cbsRefresh(company, 12)
+  await api.cbsItems(company, 'debitos', '2027-01')
+  const base = '/index.php/apps/librefinance_br_accounting/api/spaces/7'
+  assert.deepEqual(requests.map(r => [r.method, r.url.slice(base.length), r.data]), [
+    ['GET', '/companies/3/cbs/summary', undefined],
+    ['GET', '/companies/3/cbs/requests', undefined],
+    ['POST', '/companies/3/cbs/requests', { cnpj: '11222333000181', kind: 'creditos' }],
+    ['POST', '/companies/3/cbs/requests/12/refresh', { cnpj: '11222333000181' }],
+    ['GET', '/companies/3/cbs/items?kind=debitos&period=2027-01', undefined],
+  ])
+  assert.throws(() => api.cbsRequest(company, 'darf'))
+  assert.throws(() => api.cbsRefresh(company, 0))
+  assert.throws(() => api.cbsItems(company, 'debitos', '2027-1'))
+  assert.equal(requests.length, 5)
+
+  const state = cbsKindState([
+    { id: 3, kind: 'debitos', status: 'processing' },
+    { id: 2, kind: 'debitos', status: 'completed' },
+    { id: 1, kind: 'creditos', status: 'error' },
+  ])
+  assert.deepEqual(state.map(s => [s.kind, s.last?.id ?? null, s.open]),
+    [['debitos', 3, true], ['creditos', 1, false], ['pagamentos', null, false], ['recolhimentos', null, false]])
+  assert.equal(brAccountingError({ response: { status: 429, data: { error: 'cbs_daily_limit' } } }),
+    'The Receita accepts 4 requests a day of each kind. Try again tomorrow.')
 })

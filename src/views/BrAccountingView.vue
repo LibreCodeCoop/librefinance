@@ -15,9 +15,10 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
 import { formatLedgerDate } from '../date.js'
+import { formatLedgerMoney } from '../money.js'
 import {
-  brAccountingApi, brAccountingError, brazilianCompanies, credentialLabel, environmentLabel, monthWindow,
-  setupSteps, taxRegimeLabel, TAX_REGIMES,
+  brAccountingApi, brAccountingError, brazilianCompanies, cbsKindLabel, cbsKindState, cbsStatusLabel, credentialLabel,
+  environmentLabel, monthWindow, setupSteps, taxRegimeLabel, TAX_REGIMES,
 } from '../services/brAccountingApi.js'
 
 const w = inject('lfWorkspace')
@@ -33,6 +34,9 @@ const profiles = ref([])
 const productionAvailable = ref(false)
 const credentials = ref([])
 const obligations = ref([])
+const cbsPeriods = ref([])
+const cbsRequests = ref([])
+const canConfigure = ref(false)
 const step = ref('company')
 const busy = ref(false)
 const error = ref('')
@@ -59,6 +63,11 @@ const environmentOptions = computed(() => [
     ? [{ value: 'production', label: environmentLabel('production') }] : [],
 ])
 const environment = computed(() => profile.value?.environment || 'restricted')
+const cbsKinds = computed(() => cbsKindState(cbsRequests.value))
+const rfbReady = computed(() => Boolean(credentialOf('rfb_integra')?.secretSet))
+const money = minor => formatLedgerMoney(minor, 'BRL')
+// Instants in the browser's zone (the request time, not a business date).
+const when = seconds => new Date(seconds * 1000).toLocaleString()
 const credentialOf = kind => credentials.value.find(c => c.kind === kind && c.environment === environment.value) || null
 const help = {
   rfb_integra: t('librefinance', 'The legal representative or an attorney of the company signs in to the Receita Federal portal with gov.br, registers an application for the CBS assisted assessment (Receita Integra) and copies its client ID and client secret here.'),
@@ -78,6 +87,9 @@ async function load() {
   error.value = ''
   credentials.value = []
   obligations.value = []
+  cbsPeriods.value = []
+  cbsRequests.value = []
+  canConfigure.value = false
   if (!company.value) return
   busy.value = true
   try {
@@ -96,17 +108,22 @@ async function load() {
       return
     }
     const window = monthWindow(today(), 3)
-    const [creds, calendar] = await Promise.all([
-      // Credentials need workspace.configure: other roles see the profile and the deadlines only.
+    const [creds, calendar, summary, requests] = await Promise.all([
+      // Credentials need workspace.configure: other roles see the profile, the deadlines and the balances only.
       api.credentials(company.value).catch(cause => {
-        if (Number(cause?.response?.status) === 403) return { credentials: [] }
+        if (Number(cause?.response?.status) === 403) return null
         throw cause
       }),
       api.obligations(company.value, window.from, window.to),
+      api.cbsSummary(company.value),
+      api.cbsRequests(company.value),
     ])
     if (!alive || current !== generation) return
-    credentials.value = creds.credentials
+    canConfigure.value = creds !== null
+    credentials.value = creds?.credentials || []
     obligations.value = calendar.obligations
+    cbsPeriods.value = summary.periods
+    cbsRequests.value = requests.requests
     for (const kind of ['rfb_integra', 'cgibs']) {
       secretForms.value[kind] = { clientId: credentialOf(kind)?.clientId || '', clientSecret: '' }
     }
@@ -146,6 +163,12 @@ function saveCredential(kind) {
     step.value = kind === 'rfb_integra' ? 'cgibs' : 'review'
   }, t('librefinance', 'Credential saved. The secret is stored encrypted and is never shown again.'))
 }
+function askCbs(kind) {
+  act(() => api.cbsRequest(company.value, kind), t('librefinance', 'Request sent to the Receita Federal. The answer is read automatically when it is ready.'))
+}
+function refreshCbs(request) {
+  act(() => api.cbsRefresh(company.value, request.id), t('librefinance', 'Request checked.'))
+}
 function removeCredential(kind) {
   act(() => api.deleteCredential(company.value, kind, environment.value), t('librefinance', 'Credential removed.'))
 }
@@ -155,7 +178,7 @@ function removeCredential(kind) {
     <LfPageHeader :title="t('librefinance', 'Brazilian accounting')"
       :eyebrow="t('librefinance', 'TAX REFORM')"
       :description="t('librefinance', 'Fiscal profile, government credentials and the legal deadlines of the federal obligations of each company.')" />
-    <NcNoteCard type="info">{{ t('librefinance', 'Development preview: nothing is sent to the government yet.') }}</NcNoteCard>
+    <NcNoteCard type="info">{{ t('librefinance', 'Nothing is sent to the government until someone with workspace configuration permission asks for it here.') }}</NcNoteCard>
     <NcNoteCard v-if="!companies.length" type="warning">
       {{ t('librefinance', 'Register an active Brazilian company with its CNPJ first.') }}
       <NcButton variant="tertiary" @click="navigate('companies')">{{ t('librefinance', 'Organization details') }}</NcButton>
@@ -180,6 +203,45 @@ function removeCredential(kind) {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section v-if="profile" class="lf-surface" data-testid="br-cbs">
+        <h2>{{ t('librefinance', 'CBS assisted assessment') }}</h2>
+        <p class="lf-muted">{{ t('librefinance', 'Balances per period from the files of the Receita Federal ({environment}).', { environment: environmentLabel(environment) }, { escape: false }) }}</p>
+        <p v-if="!cbsPeriods.length" class="lf-muted">{{ t('librefinance', 'No file of the Receita received yet.') }}</p>
+        <table v-else class="lf-table" data-testid="br-cbs-periods">
+          <thead><tr>
+            <th>{{ t('librefinance', 'Period') }}</th><th>{{ t('librefinance', 'Assessed debits') }}</th>
+            <th>{{ t('librefinance', 'Outstanding debits') }}</th><th>{{ t('librefinance', 'Credit balance') }}</th>
+            <th>{{ t('librefinance', 'Paid') }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="item in cbsPeriods" :key="item.period">
+              <td>{{ item.period }}</td><td>{{ money(item.debitAssessed) }}</td><td>{{ money(item.debitBalance) }}</td>
+              <td>{{ money(item.creditBalance) }}</td><td>{{ money(item.paidTotal + item.acquirerTotal) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <template v-if="canConfigure">
+          <NcNoteCard v-if="!rfbReady" type="info">{{ t('librefinance', 'Save the Receita Federal credential of the company first.') }}</NcNoteCard>
+          <table class="lf-table" data-testid="br-cbs-requests">
+            <thead><tr>
+              <th>{{ t('librefinance', 'Data') }}</th><th>{{ t('librefinance', 'Last request') }}</th><th></th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="item in cbsKinds" :key="item.kind">
+                <td>{{ cbsKindLabel(item.kind) }}</td>
+                <td>{{ item.last ? cbsStatusLabel(item.last.status) + ' · ' + when(item.last.requestedAt) : t('librefinance', 'Never requested') }}</td>
+                <td>
+                  <NcButton v-if="item.open" variant="tertiary" :disabled="busy" @click="refreshCbs(item.last)">{{ t('librefinance', 'Check now') }}</NcButton>
+                  <NcButton v-else variant="secondary" :disabled="busy || !rfbReady" :data-testid="'br-cbs-ask-' + item.kind" @click="askCbs(item.kind)">
+                    {{ t('librefinance', 'Ask the Receita') }}
+                  </NcButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
       </section>
 
       <nav class="lf-br-steps" :aria-label="t('librefinance', 'Setup steps')">
