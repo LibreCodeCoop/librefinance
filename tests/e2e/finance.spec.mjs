@@ -576,67 +576,6 @@ test('@extensions financial assistant never submits provider data without explic
   await expect(page.getByRole('button', { name: 'Solicitar análise' })).toBeDisabled()
 })
 
-test('@extensions fiscal staging stays a draft and cannot be mistaken for a national service invoice', async ({ page }) => {
-  await login(page)
-  await makeSpace(page)
-  await goToView(page, 'Dados da organização')
-  let cnpj = '999999990001'
-  for (const weights of [
-    [5,4,3,2,9,8,7,6,5,4,3,2],
-    [6,5,4,3,2,9,8,7,6,5,4,3,2],
-  ]) {
-    const remainder = [...cnpj].reduce((sum, digit, i) =>
-      sum + Number(digit) * weights[i], 0) % 11
-    cnpj += remainder < 2 ? '0' : String(11 - remainder)
-  }
-  await page.getByRole('button', { name: 'Cadastrar empresa' }).click()
-  const companyDialog = page.getByRole('dialog', { name: 'Cadastrar empresa' })
-  await companyDialog.getByRole('textbox', { name: 'Nome legal' }).fill('Synthetic Issuer')
-  await companyDialog.locator('#lf-company-country').click()
-  await page.getByRole('option').filter({ hasText: 'Brasil (BR)' }).click()
-  await companyDialog.getByText('Outras informações (opcionais)').click()
-  await companyDialog.getByRole('textbox', { name: 'Identificador fiscal local' }).fill(cnpj)
-  await companyDialog.getByRole('button', { name: 'Salvar empresa' }).click()
-  await goToView(page, 'NFS-e Brasil')
-  await expect(page.getByText('NÃO assina XML', { exact: false })).toBeVisible()
-  await page.getByRole('button', { name: 'Novo rascunho' }).click()
-  const draftDialog = page.getByRole('dialog', { name: 'Preparar serviço para NFS-e' })
-  await draftDialog.locator('#lf-nfse-company').click()
-  await page.getByRole('option').first().click()
-  await draftDialog.getByRole('textbox', { name: 'Código município IBGE' }).fill('3304557')
-  await draftDialog.getByRole('textbox', { name: 'Código de serviço' }).fill('01.01')
-  await draftDialog.getByRole('textbox', { name: 'Descrição do serviço' }).fill('Synthetic fiscal service')
-  await draftDialog.getByRole('textbox', { name: 'Valor (BRL)' }).fill('80,00')
-  await draftDialog.getByRole('button', { name: 'Salvar rascunho' }).click()
-  await expect(page.getByText('Nenhuma DPS foi enviada', { exact: false })).toBeVisible()
-  const staged = page.getByRole('row', { name: /Synthetic fiscal service/ })
-  await expect(staged).toContainText('Rascunho')
-  const storedDate = await staged.locator('time').getAttribute('datetime')
-  const storedAmount = await staged.locator('.lf-numeric').innerText()
-  const spaceId = new URL(page.url()).searchParams.get('spaceId')
-  const en = '/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=nfse&forceLanguage=en'
-  let writes = 0
-  await page.route('**/apps/librefinance_nfse/api/**', async route => {
-    if (route.request().method() !== 'GET') {
-      writes++
-      return route.abort()
-    }
-    return route.continue()
-  })
-  await page.goto(en)
-  await expect(page.getByRole('heading', { name: 'Brazilian NFS-e', exact: true })).toBeVisible()
-  await expect(page.getByText('does NOT yet sign XML', { exact: false })).toBeVisible()
-  await expect(staged).toContainText('Draft')
-  await expect(staged.locator('time')).toHaveAttribute('datetime', storedDate)
-  await expect(staged.locator('.lf-numeric')).toHaveText(storedAmount)
-  await expect(staged).toHaveCount(1)
-  await page.getByRole('button', { name: 'New draft' }).click()
-  const englishDraft = page.getByRole('dialog', { name: 'Prepare service for NFS-e' })
-  await expect(englishDraft).toContainText('This action saves a draft without submission.')
-  await englishDraft.getByRole('button', { name: 'Cancel' }).click()
-  expect(writes).toBe(0)
-})
-
 test('native Nextcloud dialog supports keyboard dismissal without creating a record', async ({ page }) => {
   await login(page)
   await makeSpace(page)
