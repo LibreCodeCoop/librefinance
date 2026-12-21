@@ -750,6 +750,7 @@ class PaymentBatchService {
      * @param list<array<string,mixed>> $items
      */
     private function requireConfirmedDestinations(int $spaceId, string $source, array $items): void {
+        $checked = [];
         foreach ($items as $item) {
             if ($item['destination_ref'] === null) {
                 continue;
@@ -758,15 +759,28 @@ class PaymentBatchService {
             if ($contactId === null && str_starts_with($source, 'module:')) {
                 continue;
             }
+            $checked[] = [(int)$item['destination_ref'], $contactId];
+        }
+        if ($checked === []) {
+            return;
+        }
+        // One query per 500 references, so a batch of thousands of items stays cheap to submit.
+        $rows = [];
+        foreach (array_chunk(array_values(array_unique(array_column($checked, 0))), 500) as $chunk) {
             $q = $this->db->getQueryBuilder();
-            $q->select('source', 'confirmed_at', 'rejected_by')->from('lf_payee_destinations')
+            $q->select('id', 'contact_id', 'source', 'confirmed_at', 'rejected_by')->from('lf_payee_destinations')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('id', $q->createNamedParameter((int)$item['destination_ref'], IQueryBuilder::PARAM_INT)));
-            if ($contactId !== null) {
-                $q->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+                ->andWhere($q->expr()->in('id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $rows[(int)$row['id']] = $row;
             }
-            $row = $q->executeQuery()->fetchAssociative();
-            if ($row !== false && PayeeDestinations::status($row) !== PayeeDestinations::STATUS_CONFIRMED) {
+        }
+        foreach ($checked as [$ref, $contactId]) {
+            $row = $rows[$ref] ?? null;
+            if ($row === null || ($contactId !== null && (int)$row['contact_id'] !== $contactId)) {
+                continue;
+            }
+            if (PayeeDestinations::status($row) !== PayeeDestinations::STATUS_CONFIRMED) {
                 throw new DomainException('payee_destination_unconfirmed');
             }
         }
