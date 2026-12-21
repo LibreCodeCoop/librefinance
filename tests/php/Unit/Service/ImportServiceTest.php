@@ -693,6 +693,30 @@ final class ImportServiceTest extends TestCase {
         }
     }
 
+    public function testContactBillingAddressStaysOutOfTheReplayHash(): void {
+        $address = ['billingAddress' => ['line1' => 'Rua Sintética, 100', 'city' => 'Cidade Exemplo',
+            'region' => 'SP', 'postalCode' => '00000-000', 'country' => 'BR']];
+        $legacy = $this->parseContacts([self::contactRow()])['contacts'][0];
+        $withAddress = $this->parseContacts([self::contactRow($address)])['contacts'][0];
+        self::assertSame($address, $withAddress['profile'], 'new imports still carry the address');
+        // A contact imported without an address replays unchanged once its source sends one.
+        self::assertSame($this->call('rowHash', $legacy), $this->call('rowHash', $withAddress));
+        self::assertTrue($this->call('sameRow', $this->call('rowHash', $legacy), $withAddress));
+        // Other profile data stays in the hash, with or without the address.
+        $person = $this->parseContacts([self::contactRow(['phone' => '+55 11 0000-0000'])])['contacts'][0];
+        $personAddress = $this->parseContacts([self::contactRow(['phone' => '+55 11 0000-0000'] + $address)])['contacts'][0];
+        self::assertSame($this->call('rowHash', $person), $this->call('rowHash', $personAddress));
+        self::assertNotSame($this->call('rowHash', $legacy), $this->call('rowHash', $person));
+        $shipping = $this->parseContacts([self::contactRow(['shippingAddress' => ['city' => 'Outra']])])['contacts'][0];
+        self::assertNotSame($this->call('rowHash', $legacy), $this->call('rowHash', $shipping));
+        // A contact stored with its address under the former hash stays unchanged.
+        self::assertTrue($this->call('sameRow', $this->call('storedRowHash', $withAddress), $withAddress));
+        // Identity changes are still a changed source record.
+        $renamed = $this->parseContacts([self::contactRow(['name' => 'Other name'] + $address)])['contacts'][0];
+        self::assertFalse($this->call('sameRow', $this->call('rowHash', $legacy), $renamed));
+        self::assertFalse($this->call('sameRow', $this->call('storedRowHash', $withAddress), $renamed));
+    }
+
     public function testBindingIsAnOptionalTrailingHookOfPlanAndApplyOnly(): void {
         // Existing callers (no binding) keep their exact plan hash and behavior.
         foreach (['mappingPlan', 'apply'] as $name) {

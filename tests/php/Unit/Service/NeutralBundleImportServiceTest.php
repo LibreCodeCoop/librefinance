@@ -1182,6 +1182,32 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('contacts/bad-country/shipping_country', $fields);
     }
 
+    public function testFullBillingAddressOnlyAddsTheAddressToTheContactRow(): void {
+        $layout = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
+            'money' => [], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.contact.v1', 'name' => 'Customer sintético',
+                'contact_kind' => 'customer', 'tax_id' => '00.000.000/0001-91'] + $fields];
+        $address = ['billing_line1' => 'Rua Sintética, 100, Sala 2', 'billing_line2' => 'Bloco B',
+            'billing_city' => 'Cidade Exemplo', 'billing_region' => 'SP',
+            'billing_postal_code' => '00000-000', 'billing_country' => 'BR'];
+        $rows = [];
+        foreach (['without' => [], 'with' => $address] as $case => $fields) {
+            [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [$layout('c1', $fields)]]]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            $rows[$case] = json_decode($mapped['batches'][0]['json'], true)['contacts'][0];
+        }
+        self::assertSame(['line1' => 'Rua Sintética, 100, Sala 2', 'line2' => 'Bloco B',
+            'city' => 'Cidade Exemplo', 'region' => 'SP', 'postalCode' => '00000-000', 'country' => 'BR'],
+            $rows['with']['billingAddress']);
+        // Identity fields are the same: only the address (and its empty profile siblings) is added.
+        foreach (['sourceId', 'name', 'kind', 'email', 'taxId'] as $key) {
+            self::assertSame($rows['without'][$key], $rows['with'][$key], $key);
+        }
+        self::assertArrayNotHasKey('billingAddress', $rows['without']);
+        self::assertNull($rows['with']['shippingAddress']);
+    }
+
     public function testDiscardedObservedFieldsOfLayoutRecordsStayVisibleByNameOnly(): void {
         $layout = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1',
             'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,

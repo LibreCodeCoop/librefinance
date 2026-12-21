@@ -3873,6 +3873,67 @@ $snApply('different notes later never overwrite the stored notes', $snRow + ['no
 $t->checkModule('the stored notes are unchanged', $a, 'librefinance_invoicing', 'GET',
     $swBase . '/invoices/' . $snId, null, 200,
     static fn(array $v): bool => ($v['sourceEvidence']['notes'] ?? null) === $snNotes);
+
+// A billing address sent only after the first contact import: the replay is unchanged (not a conflict)
+// and fills the address of a contact that has none; a stored address is never overwritten and no
+// other contact field changes.
+$caApply = static function (string $label, array $contacts, callable $check) use ($t, $a, $app, $swBase, $swFixture): void {
+    $json = json_encode($swFixture(['contacts' => $contacts]), JSON_THROW_ON_ERROR);
+    $plan = $t->checkModule($label . ': plan', $a, $app, 'POST', $swBase . '/mapping-plan', ['exportJson' => $json], 200,
+        static fn(array $v): bool => ($v['ready'] ?? null) === true);
+    $preview = $t->checkModule($label . ': preview', $a, $app, 'POST', $swBase . '/preview', ['exportJson' => $json], 200,
+        static fn(array $v): bool => !in_array('source_record_changed', array_column($v['issues'] ?? [], 'reason'), true));
+    $t->checkModule($label, $a, $app, 'POST', $swBase . '/import', ['exportJson' => $json,
+        'previewHash' => $preview['previewHash'], 'planHash' => $plan['planHash'], 'confirmed' => true], 200, $check);
+};
+$caLate = ['sourceId' => 'addr-late', 'name' => 'Synthetic late-address customer', 'kind' => 'customer',
+    'email' => 'late-address@example.invalid', 'taxId' => null];
+$caKept = ['sourceId' => 'addr-kept', 'name' => 'Synthetic kept-address customer', 'kind' => 'customer',
+    'email' => null, 'taxId' => null];
+$caStored = ['line1' => 'Rua Sintética, 10', 'city' => 'Cidade Exemplo', 'region' => 'SP',
+    'postalCode' => '00000-000', 'country' => 'BR'];
+$caSent = ['line1' => 'Avenida Exemplo, 200, Sala 3', 'line2' => 'Bloco B', 'city' => 'Outra Cidade',
+    'region' => 'RJ', 'postalCode' => '11111-111', 'country' => 'BR'];
+$caApply('contacts imported, one without and one with a billing address',
+    [$caLate, $caKept + ['billingAddress' => $caStored]],
+    static fn(array $v): bool => $v['created'] === 2);
+$caApply('the same contacts with an address replay unchanged and fill only the missing address',
+    [$caLate + ['billingAddress' => $caSent], $caKept + ['billingAddress' => $caSent]],
+    static function (array $v): bool {
+        $items = array_column($v['items'], null, 'sourceId');
+        return $v['created'] === 0 && $v['replayed'] === 2
+            && ($items['addr-late']['result'] ?? null) === 'replayed'
+            && ($items['addr-late']['addressFilled'] ?? false) === true
+            && ($items['addr-kept']['result'] ?? null) === 'replayed'
+            && !array_key_exists('addressFilled', $items['addr-kept']);
+    });
+$caEmpty = ['line1' => null, 'line2' => null, 'city' => null, 'region' => null, 'postalCode' => null,
+    'country' => null];
+$t->check('the late address is filled exactly and the stored address is kept', $a, 'GET', $swBase . '/contacts',
+    null, 200, static function (array $v) use ($caSent, $caStored, $caEmpty): bool {
+        $byName = array_column($v['contacts'], null, 'name');
+        $late = $byName['Synthetic late-address customer'] ?? null;
+        $kept = $byName['Synthetic kept-address customer'] ?? null;
+        return $late !== null && $kept !== null
+            && $late['profile']['billingAddress'] === $caSent
+            && $late['profile']['shippingAddress'] === $caEmpty
+            && $late['profile']['phone'] === null
+            && $late['email'] === 'late-address@example.invalid' && $late['kind'] === 'customer'
+            && $kept['profile']['billingAddress'] === array_replace($caEmpty, $caStored);
+    });
+$caApply('a later different address never overwrites the filled address',
+    [$caLate + ['billingAddress' => $caStored]],
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 1
+        && !array_key_exists('addressFilled', $v['items'][0]));
+$t->check('the filled address is unchanged', $a, 'GET', $swBase . '/contacts', null, 200,
+    static fn(array $v): bool => (array_column($v['contacts'], null, 'name')['Synthetic late-address customer']
+        ['profile']['billingAddress'] ?? null) === $caSent);
+$t->checkModule('a renamed contact with an address is still a changed source record', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture(['contacts' => [
+        ['name' => 'Synthetic renamed customer'] + $caLate + ['billingAddress' => $caSent]]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('source_record_changed', $v['records'][0]['reasons'], true));
 $t->checkModule('a user without invoice access cannot read the source evidence', $b,
     'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $seId, null, 404,
     static fn(array $v): bool => !array_key_exists('sourceEvidence', $v));
