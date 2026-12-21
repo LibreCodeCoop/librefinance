@@ -221,6 +221,36 @@
       "route": "librefinance.account.delete"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-schemes",
+      "request": "GET",
+      "route": "librefinance.accountmapping.schemes"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
+      "request": "GET",
+      "route": "librefinance.accountmapping.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
+      "request": "POST",
+      "route": "librefinance.accountmapping.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings/{mappingId}",
+      "request": "DELETE",
+      "route": "librefinance.accountmapping.destroy"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings/completeness",
+      "request": "GET",
+      "route": "librefinance.accountmapping.completeness"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/nature",
+      "request": "PUT",
+      "route": "librefinance.accountmapping.nature"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/categories",
       "request": "GET",
       "route": "librefinance.category.index"

@@ -11,6 +11,7 @@ namespace OCA\LibreFinance\Service;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Accounting\AccountHierarchy;
+use OCA\LibreFinance\Domain\Accounting\AccountNature;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Domain\Currency\JournalPostingValidation;
 use OCA\LibreFinance\Domain\Currency\RateQuote;
@@ -92,7 +93,7 @@ final class LedgerService {
         $spaceParam = $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT);
         $qb->select('a.id', 'a.code', 'a.name', 'a.class', 'a.currency', 'a.is_bank', 'a.active', 'a.institution_name',
             'a.institution_code', 'a.branch_number', 'a.account_number', 'a.account_type', 'a.iban', 'a.swift_bic',
-            'a.logo_version', 'a.kind', 'a.parent_id')
+            'a.logo_version', 'a.kind', 'a.parent_id', 'a.nature')
             ->from('lf_accounts', 'a')
             ->where($qb->expr()->eq('a.space_id', $spaceParam))
             ->orderBy('a.code', 'ASC');
@@ -160,6 +161,10 @@ final class LedgerService {
             $account['kind'] = (string)($account['kind'] ?? '') === AccountHierarchy::KIND_GROUP
                 ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF;
             $account['parent_id'] = $account['parent_id'] === null ? null : (int)$account['parent_id'];
+            // Effective reporting nature; the stored override (if any) is exposed separately.
+            $override = $account['nature'] ?? null;
+            $account['nature_override'] = ($override === null || $override === '') ? null : (string)$override;
+            $account['nature'] = AccountNature::effective((string)$account['class'], $account['nature_override']);
             // A leaf balance outside the PHP integer range (PostgreSQL SUM returns an
             // exact numeric) stays exact in split parts for the rollups. The legacy
             // integer field then carries PHP_INT_MAX/PHP_INT_MIN explicitly, and the

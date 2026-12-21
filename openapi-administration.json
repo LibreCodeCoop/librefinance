@@ -1494,6 +1494,10 @@
     },
     "tags": [
         {
+            "name": "account_mapping",
+            "description": "Account reporting nature and mappings of accounts to external code schemes (for example a national referential chart). Reads need accounts.read, changes need accounts.manage. Postings and balances are never changed."
+        },
+        {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
         },
