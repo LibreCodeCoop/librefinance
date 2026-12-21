@@ -12,6 +12,7 @@ namespace OCA\LibreFinance\Service;
 use DomainException;
 use OCA\LibreFinance\Domain\Accounting\AccountHierarchy;
 use OCA\LibreFinance\Domain\Accounting\AccountNature;
+use OCA\LibreFinance\Domain\Accounting\BuiltinAccountTemplates;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Domain\Currency\JournalPostingValidation;
 use OCA\LibreFinance\Domain\Currency\RateQuote;
@@ -35,6 +36,9 @@ final class LedgerService {
         private FiscalPeriodService $periods,
         // Autowired; optional so existing manual constructions without allocations stay valid.
         private ?DimensionService $dimensions = null,
+        // Autowired; optional so manual constructions keep only the built-in templates.
+        private ?AccountTemplateRegistry $templates = null,
+        private ?AccountSchemeRegistry $schemes = null,
         private ?BusinessClock $clock = null) {}
 
     /** Autowired; resolved lazily so older manual constructions stay valid. */
@@ -1080,50 +1084,17 @@ final class LedgerService {
     }
 
     /**
-     * Built-in, synthetic starting charts. They carry no statutory meaning and
-     * use prefixed codes so a replay or a pre-existing flat chart never collides
-     * silently: a code that already exists is reused only when identical in
-     * class, kind and bank semantics, otherwise the whole template is rejected.
+     * Built-in starters plus templates registered by enabled apps.
      *
      * @return list<array<string,mixed>>
      */
-    private static function accountTemplateCatalog(): array {
-        $g = static fn (string $code, string $name, string $class): array =>
-            ['code' => $code, 'name' => $name, 'class' => $class, 'kind' => 'group', 'parent' => null];
-        $l = static fn (string $code, string $name, string $class, string $parent): array =>
-            ['code' => $code, 'name' => $name, 'class' => $class, 'kind' => 'leaf', 'parent' => $parent];
-        return [
-            ['id' => 'starter-business', 'version' => 1, 'accounts' => [
-                $g('TPL-ASSETS', 'Assets', 'asset'),
-                $l('TPL-CASH', 'Cash on hand', 'asset', 'TPL-ASSETS'),
-                $l('TPL-RECEIVABLES', 'Receivables', 'asset', 'TPL-ASSETS'),
-                $g('TPL-LIABILITIES', 'Liabilities', 'liability'),
-                $l('TPL-PAYABLES', 'Payables', 'liability', 'TPL-LIABILITIES'),
-                $g('TPL-EQUITY', 'Equity', 'equity'),
-                $l('TPL-CAPITAL', 'Owner capital', 'equity', 'TPL-EQUITY'),
-                $g('TPL-REVENUE', 'Revenue', 'revenue'),
-                $l('TPL-SALES', 'Sales', 'revenue', 'TPL-REVENUE'),
-                $l('TPL-SERVICES', 'Services', 'revenue', 'TPL-REVENUE'),
-                $g('TPL-EXPENSES', 'Expenses', 'expense'),
-                $l('TPL-RENT', 'Rent', 'expense', 'TPL-EXPENSES'),
-                $l('TPL-UTILITIES', 'Utilities', 'expense', 'TPL-EXPENSES'),
-                $l('TPL-SUPPLIES', 'Supplies', 'expense', 'TPL-EXPENSES'),
-            ]],
-            ['id' => 'starter-household', 'version' => 1, 'accounts' => [
-                $g('HH-ASSETS', 'Household assets', 'asset'),
-                $l('HH-WALLET', 'Wallet', 'asset', 'HH-ASSETS'),
-                $g('HH-INCOME', 'Household income', 'revenue'),
-                $l('HH-SALARY', 'Salary', 'revenue', 'HH-INCOME'),
-                $g('HH-EXPENSES', 'Household expenses', 'expense'),
-                $l('HH-FOOD', 'Food', 'expense', 'HH-EXPENSES'),
-                $l('HH-HOUSING', 'Housing', 'expense', 'HH-EXPENSES'),
-            ]],
-        ];
+    private function accountTemplateCatalog(): array {
+        return array_values($this->templates?->all() ?? BuiltinAccountTemplates::all());
     }
 
     /** @return array<string,mixed> */
-    private static function accountTemplate(string $templateId): array {
-        foreach (self::accountTemplateCatalog() as $template) {
+    private function accountTemplate(string $templateId): array {
+        foreach ($this->accountTemplateCatalog() as $template) {
             if ($template['id'] === $templateId) {
                 return $template;
             }
@@ -1131,13 +1102,16 @@ final class LedgerService {
         throw new DomainException('template_not_found');
     }
 
-    /** @return list<array{id:string,version:int,accountCount:int,groupCount:int}> */
+    /** @return list<array{id:string,version:int,appId:string,label:?string,accountCount:int,groupCount:int}> */
     public function accountTemplates(int $spaceId): array {
         $this->access->requireFinancialCapability($spaceId, 'accounts.read');
         $result = [];
-        foreach (self::accountTemplateCatalog() as $template) {
-            $groups = count(array_filter($template['accounts'], static fn (array $a): bool => $a['kind'] === 'group'));
+        foreach ($this->accountTemplateCatalog() as $template) {
+            $groups = count(array_filter($template['accounts'],
+                static fn (array $a): bool => ($a['kind'] ?? AccountHierarchy::KIND_LEAF) === AccountHierarchy::KIND_GROUP));
             $result[] = ['id' => $template['id'], 'version' => $template['version'],
+                'appId' => (string)($template['appId'] ?? BuiltinAccountTemplates::APP_ID),
+                'label' => $template['label'] ?? null,
                 'accountCount' => count($template['accounts']), 'groupCount' => $groups];
         }
         return $result;
@@ -1152,7 +1126,7 @@ final class LedgerService {
      */
     public function previewAccountTemplate(int $spaceId, string $templateId): array {
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
-        $template = self::accountTemplate($templateId);
+        $template = $this->accountTemplate($templateId);
         $computed = $this->computeTemplatePreview($spaceId, $template, false);
         if ($computed['inactiveParent']) {
             throw new DomainException('invalid_parent');
@@ -1176,7 +1150,7 @@ final class LedgerService {
         if (!preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
             throw new DomainException('invalid_preview_hash');
         }
-        $template = self::accountTemplate($templateId);
+        $template = $this->accountTemplate($templateId);
         $currency = $this->spaceCurrency($spaceId);
         $this->db->beginTransaction();
         try {
@@ -1213,13 +1187,14 @@ final class LedgerService {
                 $this->lockParentGroup($spaceId, $parentId, $class);
             }
             $created = [];
+            $mapped = 0;
             foreach ($preview['create'] as $account) {
                 $parentId = $account['parent'] === null ? null : $ids[$account['parent']];
                 try {
                     $this->writer->insert('lf_accounts', [
                         'space_id' => $spaceId, 'code' => $account['code'], 'name' => $account['name'],
                         'class' => $account['class'], 'currency' => $currency, 'is_bank' => 0, 'active' => 1,
-                        'kind' => $account['kind'], 'parent_id' => $parentId,
+                        'kind' => $account['kind'], 'parent_id' => $parentId, 'nature' => $account['nature'],
                     ]);
                 } catch (DatabaseException $e) {
                     $reason = $e->getReason();
@@ -1239,10 +1214,21 @@ final class LedgerService {
                 $ids[$account['code']] = $id;
                 $this->audit($spaceId, 'account.created', 'account', $id);
                 $created[] = $account['code'];
+                foreach ($account['mappings'] as $mapping) {
+                    // A brand-new account has no mapping yet, so no validity range can overlap.
+                    $this->writer->insert('lf_account_mappings', [
+                        'space_id' => $spaceId, 'account_id' => $id, 'scheme' => $mapping['scheme'],
+                        'code' => $mapping['code'], 'valid_from' => $template['mappingsValidFrom'],
+                        'valid_through' => null, 'created_by' => $this->access->uid(), 'created_at' => time(),
+                    ]);
+                    $this->audit($spaceId, 'account.mapping.created', 'account_mapping',
+                        (int)$this->db->lastInsertId('*PREFIX*lf_account_mappings'));
+                    $mapped++;
+                }
             }
             $this->db->commit();
             return ['templateId' => $preview['template_id'], 'version' => $preview['version'],
-                'created' => $created, 'unchanged' => $preview['unchanged']];
+                'created' => $created, 'unchanged' => $preview['unchanged'], 'mapped' => $mapped];
         } catch (\Throwable $e) {
             // Cleanup must never replace the original error. A failed COMMIT (e.g.
             // SQLITE_BUSY) can leave DBAL at nesting level zero while the driver
@@ -1340,6 +1326,7 @@ final class LedgerService {
                 (bool)$row['is_bank'], (bool)$row['active']];
         }
         $preview = AccountHierarchy::previewTemplate($template, $existing);
+        $preview['create'] = $this->templateExtras($template, $preview['create']);
         // An inactive existing group must not receive new children.
         // Reported, not thrown: apply must compare the digest first so a parent
         // deactivated after the preview yields preview_stale.
@@ -1350,9 +1337,50 @@ final class LedgerService {
                 $inactiveParent = true;
             }
         }
+        $extras = array_map(static fn (array $a): array => [$a['code'], $a['nature'], $a['mappings']], $preview['create']);
         $preview['digest'] = hash('sha256', $spaceId . '|' . $preview['digest'] . '|'
-            . json_encode($digestRows, JSON_THROW_ON_ERROR));
+            . json_encode($digestRows, JSON_THROW_ON_ERROR) . '|'
+            . json_encode([$template['mappingsValidFrom'] ?? null, $extras], JSON_THROW_ON_ERROR));
         return ['preview' => $preview, 'ids' => $ids, 'classes' => $classes, 'inactiveParent' => $inactiveParent];
+    }
+
+    /**
+     * Attach the template's nature override and scheme mappings to each account
+     * to create. A mapping whose scheme is not installed, or whose code the
+     * scheme rejects, makes the whole template unusable for now.
+     *
+     * @param array<string,mixed> $template
+     * @param list<array<string,mixed>> $create
+     * @return list<array<string,mixed>>
+     */
+    private function templateExtras(array $template, array $create): array {
+        $byCode = [];
+        foreach ($template['accounts'] as $raw) {
+            $byCode[strtoupper(trim((string)($raw['code'] ?? '')))] = $raw;
+        }
+        foreach ($create as $i => $account) {
+            $raw = $byCode[$account['code']] ?? [];
+            $nature = $raw['nature'] ?? null;
+            $create[$i]['nature'] = $nature === null ? null : AccountNature::assertValid((string)$nature);
+            $mappings = [];
+            foreach ($raw['mappings'] ?? [] as $scheme => $code) {
+                $code = trim((string)$code);
+                $descriptor = $this->schemes?->get((string)$scheme);
+                if ($descriptor === null) {
+                    throw new DomainException('template_scheme_unavailable');
+                }
+                if (!$descriptor->isValidCode($code)) {
+                    throw new DomainException('invalid_account_scheme_code');
+                }
+                $mappings[] = ['scheme' => (string)$scheme, 'code' => $code];
+            }
+            usort($mappings, static fn (array $a, array $b): int => strcmp($a['scheme'], $b['scheme']));
+            if ($mappings !== [] && !isset($template['mappingsValidFrom'])) {
+                throw new DomainException('invalid_template');
+            }
+            $create[$i]['mappings'] = $mappings;
+        }
+        return $create;
     }
 
     /** @return array{id:int,class:string,kind:string,parent_id:?int,active:bool,is_bank:bool}|null */

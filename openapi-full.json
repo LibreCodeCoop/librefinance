@@ -507,7 +507,9 @@
                     "kind",
                     "parent",
                     "is_bank",
-                    "space_id"
+                    "space_id",
+                    "nature",
+                    "mappings"
                 ],
                 "properties": {
                     "code": {
@@ -533,6 +535,16 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "nature": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "mappings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AccountTemplateMapping"
+                        }
                     }
                 }
             },
@@ -542,7 +554,8 @@
                     "templateId",
                     "version",
                     "created",
-                    "unchanged"
+                    "unchanged",
+                    "mapped"
                 ],
                 "properties": {
                     "templateId": {
@@ -563,6 +576,10 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    "mapped": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -577,6 +594,21 @@
                         "items": {
                             "$ref": "#/components/schemas/AccountTemplateSummary"
                         }
+                    }
+                }
+            },
+            "AccountTemplateMapping": {
+                "type": "object",
+                "required": [
+                    "scheme",
+                    "code"
+                ],
+                "properties": {
+                    "scheme": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
                     }
                 }
             },
@@ -623,6 +655,8 @@
                 "required": [
                     "id",
                     "version",
+                    "appId",
+                    "label",
                     "accountCount",
                     "groupCount"
                 ],
@@ -633,6 +667,13 @@
                     "version": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "appId": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "accountCount": {
                         "type": "integer",
@@ -19713,7 +19754,7 @@
         "/index.php/apps/librefinance/api/spaces/{spaceId}/account-templates": {
             "get": {
                 "operationId": "account-templates",
-                "summary": "List the built-in synthetic account templates",
+                "summary": "List the account templates: built-in starters and those of enabled apps",
                 "tags": [
                     "account"
                 ],
@@ -19909,7 +19950,7 @@
                         }
                     },
                     "422": {
-                        "description": "Unknown template, code conflict or invalid parent",
+                        "description": "Unknown template, code conflict, invalid parent, or a mapping whose scheme is not installed or rejects the code",
                         "content": {
                             "application/json": {
                                 "schema": {

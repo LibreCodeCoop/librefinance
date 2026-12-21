@@ -25,6 +25,7 @@ export const PAGE_NAMES = Object.freeze({
   exchangeRates: t('librefinance', 'Exchange rates'),
   nfse: t('librefinance', 'Brazilian NFS-e'),
   cooperativeProduction: t('librefinance', 'Cooperative production'),
+  brAccounting: t('librefinance', 'Brazilian accounting'),
   contacts: t('librefinance', 'Customers and suppliers'),
   items: t('librefinance', 'Products and services'),
   categories: t('librefinance', 'Categories'),
@@ -95,6 +96,9 @@ export const MENU_STRUCTURE = Object.freeze([
         keywords: t('librefinance', 'taxes jurisdiction rates withholding') },
       { id: 'nfse', icon: 'fiscal', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'), module: 'librefinance_nfse',
         keywords: t('librefinance', 'service invoice draft national') },
+      // Optional external module (librefinance_br_accounting): fiscal profile, credentials, obligations.
+      { id: 'brAccounting', icon: 'fiscal', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'), module: 'librefinance_br_accounting',
+        keywords: t('librefinance', 'Brazilian accounting tax reform CBS IBS SPED Reinf DCTFWeb obligations deadlines') },
 
       { id: 'access', icon: 'contacts', group: 'team', groupLabel: t('librefinance', 'Team and customization'), managerOnly: true,
         keywords: t('librefinance', 'access team permissions members users groups sharing') },
