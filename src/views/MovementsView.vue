@@ -901,7 +901,7 @@ function clearFilters() {
 }
 // Filter bar: one search field that opens these filters, applied filters shown as chips.
 const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
-const contactOptions = computed(() => contactFilterOptions(w.contacts?.value))
+const contactOptions = computed(() => contactFilterOptions(w.contacts?.value, contactFilter.value))
 const parseAmount = amountParser(text => w.parseMoney(text))
 const filterDescriptors = computed(() => [
   { id: 'direction', label: t('librefinance', 'Type'), icon: mdiSwapVertical, type: 'choice',

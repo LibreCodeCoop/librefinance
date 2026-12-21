@@ -26,9 +26,11 @@ export function categoryFilterOptions(records, kind = '') {
       .sort((a, b) => a.label.localeCompare(b.label))]
 }
 
-export function contactFilterOptions(contacts) {
+/** Active contacts only; an archived one stays listed while it is the applied filter. */
+export function contactFilterOptions(contacts, selected = 0) {
   return [{ value: 0, label: t('librefinance', 'All contacts') },
-    ...(contacts || []).map(c => ({ value: Number(c.id), label: c.name }))
+    ...(contacts || []).filter(c => c.active !== false || Number(c.id) === Number(selected))
+      .map(c => ({ value: Number(c.id), label: c.name }))
       .sort((a, b) => a.label.localeCompare(b.label))]
 }
 

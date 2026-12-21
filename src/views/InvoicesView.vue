@@ -175,6 +175,8 @@ async function saveCategory(){
 }
 const taxes=ref([])
 const invoiceNext=ref(null)
+// Latest due date first: the next page needs the last due date as well as its id.
+const invoiceNextDue=ref(null)
 const taxNext=ref(null)
 const busy=ref(false)
 // Every overlapping operation holds one slot; `busy` clears only when none remain.
@@ -365,7 +367,11 @@ function invoiceQuery(afterId = 0) {
   if (categoryFilter.value) params.set('categoryId', String(categoryFilter.value))
   if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
-  if (afterId) params.set('afterId', String(afterId))
+  params.set('order', 'recent')
+  if (afterId) {
+    params.set('afterId', String(afterId))
+    params.set('afterDue', String(invoiceNextDue.value || ''))
+  }
   const query = params.toString()
   return '/invoices' + (query ? '?' + query : '')
 }
@@ -377,7 +383,7 @@ async function load() {
       financeApi(current,activeId.value,'/tax-rules'),
     ])
     if(token!==generation)return
-    invoices.value=docs.invoices;invoiceNext.value=docs.nextAfterId
+    invoices.value=docs.invoices;invoiceNext.value=docs.nextAfterId;invoiceNextDue.value=docs.nextAfterDue??null
     if (docs.invoices.length) {
       hasListedInvoices.value=true
       filterAvailable.value=true
@@ -407,6 +413,7 @@ async function more(kind) {
     if(kind==='invoice'){
       invoices.value=[...invoices.value,...response.invoices]
       invoiceNext.value=response.nextAfterId
+      invoiceNextDue.value=response.nextAfterDue??null
     }else{
       taxes.value=[...taxes.value,...response.rules]
       taxNext.value=response.nextAfterId
@@ -939,7 +946,7 @@ const filterDescriptors=computed(()=>[
     value:{...duePeriod.value},defaultValue:{...noRange}},
   {id:'contact',label:t('librefinance', 'Contact'),icon:mdiAccountOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search contacts'),
-    options:contactFilterOptions(contacts.value),value:Number(contactFilter.value)||0,defaultValue:0},
+    options:contactFilterOptions(contacts.value,contactFilter.value),value:Number(contactFilter.value)||0,defaultValue:0},
   {id:'category',label:t('librefinance', 'Category'),icon:mdiShapeOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search categories'),
     options:categoryFilterOptions(categoryRecords.value),value:Number(categoryFilter.value)||0,defaultValue:0},
@@ -959,6 +966,7 @@ function updateFilter(id,value){
 watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange],async()=>{
   invoices.value=[]
   invoiceNext.value=null
+  invoiceNextDue.value=null
   closeDetails(false)
   newInvoice.value=false
   await load()
