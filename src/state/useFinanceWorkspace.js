@@ -9,6 +9,7 @@ import { generateUrl } from '@nextcloud/router'
 import { formatContextInput, formatContextMoney, parseContextMoney } from '../money.js'
 import { authorizedInitialWorkspace, contextKey } from '../financialContexts.js'
 import { bindFinanceSelection, financeError, requestFinancialWorkspace } from '../services/api.js'
+import { withoutScreenFilters } from '../urlFilters.js'
 
 export function useFinanceWorkspace() {
 
@@ -180,6 +181,12 @@ async function refreshSpaces() {
         && spaces.value.some((s) => Number(s.id) === desired)) {
       activeId.value = desired
       return
+    }
+    // A link to a workspace that is not available here must not apply its
+    // list filters to whichever workspace is selected instead.
+    if (new URLSearchParams(window.location.search).has('spaceId')) {
+      const url = withoutScreenFilters(new URL(window.location.href))
+      window.history.replaceState(window.history.state, '', url.pathname + url.search)
     }
   }
   if (!spaces.value.some((s) => Number(s.id) === Number(activeId.value))) {

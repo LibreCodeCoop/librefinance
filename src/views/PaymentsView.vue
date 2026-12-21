@@ -21,6 +21,8 @@ import PaymentBatchEditor from '../components/PaymentBatchEditor.vue'
 import PaymentApprovalRules from '../components/PaymentApprovalRules.vue'
 import { listBankConnections } from '../services/api.js'
 import { formatLedgerMoney } from '../money.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { oneOf } from '../urlFilters.js'
 import {
   approvePaymentBatch, batchStatusLabel, changePaymentBatch, itemCounts, itemStatusLabel,
   listPaymentBatches, methodLabel, paymentCodeMessage, paymentError, refreshPaymentBatch, showPaymentBatch,
@@ -43,6 +45,9 @@ const filters = [
   { id: 'cancelled', label: batchStatusLabel('cancelled') },
 ]
 const filter = ref('')
+// The batch status filter stays in the URL (reload and shared links keep it).
+useUrlFilters({ status: { default: '', parse: oneOf(filters.map(item => item.id).filter(Boolean)) } },
+  { status: filter })
 const batches = ref([])
 const nextAfterId = ref(null)
 const loading = ref(false)

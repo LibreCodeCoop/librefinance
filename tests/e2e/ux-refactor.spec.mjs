@@ -1097,6 +1097,58 @@ test('applied movement filters and the workspace persist across navigation and r
   expect([last.get('from') || '', last.get('through') || '']).toEqual(['', ''])
 })
 
+test('applied movement filters live in the URL: reload and a shared link keep them', async ({ page, browser }) => {
+  const requests = []
+  await login(page)
+  await makeSpace(page, 'personal')
+  const fulfill = route => {
+    requests.push(new URL(route.request().url()).searchParams)
+    return route.fulfill({ json: { items: [syntheticRow()], nextCursor: null } })
+  }
+  await page.route(activityRoute, fulfill)
+  await goToView(page, 'Movimentações')
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await page.locator('#lf-activity-status').click()
+  await page.getByRole('button', { name: 'Realizadas', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('searchbox', { name: 'Pesquisar movimentações' }).fill('alfa')
+  await page.locator('#lf-activity-from').fill('2026-01-01')
+  await page.getByRole('button', { name: 'Aplicar período' }).click()
+  await expect(page).toHaveURL(/[?&]state=posted(&|$)/)
+  await expect(page).toHaveURL(/[?&]search=alfa(&|$)/)
+  await expect(page).toHaveURL(/[?&]from=2026-01-01(&|$)/)
+  await expect(page).not.toHaveURL(/[?&]direction=/)
+  const shared = page.url()
+
+  const expectFiltered = async target => {
+    await expect(target.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('alfa')
+    await expect(target.locator('#lf-activity-status')).toContainText('Realizadas')
+    await expect(target.locator('#lf-activity-from')).toHaveValue('2026-01-01')
+  }
+  const beforeReload = requests.length
+  await page.reload()
+  await expectFiltered(page)
+  await expect.poll(() => requests.length).toBeGreaterThan(beforeReload)
+  await expect.poll(() => {
+    const last = requests.at(-1)
+    return [last.get('state'), last.get('search'), last.get('from')].join('|')
+  }).toBe('posted|alfa|2026-01-01')
+
+  // The same address opened by another session of the same user shows the same list.
+  const other = await browser.newPage({ storageState: await page.context().storageState() })
+  try {
+    await other.route(activityRoute, fulfill)
+    await other.goto(shared)
+    await expectFiltered(other)
+  } finally {
+    await other.close()
+  }
+
+  // Another screen starts without the previous screen's filters.
+  await goToView(page, 'Plano de contas')
+  await expect(page).not.toHaveURL(/[?&](state|search|from)=/)
+})
+
 test('an applied account filter is cleared when no active bank remains and no longer excludes the list', async ({ page }) => {
   const requests = []
   let stripBanks = false

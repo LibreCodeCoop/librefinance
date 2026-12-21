@@ -430,6 +430,13 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   tax-rule revision of the space with `id`, `code`, `label`, `kind`, `rateBps`,
   `inclusive`, `validFrom` and `validThrough` (`null` when open-ended), by id
   (200 per page).
+- `fiscalDocuments(spaceId, moduleId, sourceId, from, to, afterKey = '')`
+  (`reports.read`): the documents of one registered fiscal document source
+  (`RegisterFiscalDocumentSourcesEvent`) with competence in `[from, to]`
+  (at most 366 days), as the REST listing returns them (`key`, `model`,
+  `direction`, `status`, `number`, `competence`, tax ids, `totalMinor`,
+  `invoiceId`, `taxes`), 200 per page by key; pass `nextAfterKey` back as
+  `afterKey`. A misbehaving source fails closed.
 - `contactsByIds(spaceId, moduleId, ids)` (`contacts.read`): up to 500 contacts
   as a list ordered by `id` (foreign or unknown ids are absent), each with `id`,
   `name`, `kind`, `taxId` and `active`.

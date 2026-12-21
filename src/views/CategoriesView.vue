@@ -16,6 +16,8 @@ import LfSelect from '../components/LfSelect.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { oneOf } from '../urlFilters.js'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcColorPicker from '@nextcloud/vue/components/NcColorPicker'
@@ -62,6 +64,9 @@ const categoryFilters = [
   {value:'income',label:t('librefinance', 'Income')},
   {value:'expense',label:t('librefinance', 'Expenses')},
 ]
+// The kind filter stays in the URL (reload and shared links keep it).
+useUrlFilters({ kind: { default: 'all', parse: oneOf(categoryFilters.map(option => option.value)) } },
+  { kind: filter })
 const categories = computed(() => localSort.order(
   filter.value === 'all' ? categoryRecords.value
     : categoryRecords.value.filter(c => c.kind === filter.value),

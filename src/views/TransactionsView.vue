@@ -20,6 +20,8 @@ import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfMarkdownEditor from '../components/LfMarkdownEditor.vue'
 import { formatLedgerDate } from '../date.js'
 import { journalDebitTotal } from '../money.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { text } from '../urlFilters.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const w = inject('lfWorkspace')
@@ -30,6 +32,8 @@ const { writable, activeId, journals, accounts, categoryRecords,
   date, busy, banks, categories, nextBeforeId, createEntry, loadMore,
   money, accountNameById, space } = w
 const search = ref('')
+// The search over loaded entries stays in the URL (reload and shared links keep it).
+useUrlFilters({ search: { default: '', parse: text } }, { search })
 const amountPlaceholder = computed(() => w.amountInput(0))
 const filtered = computed(() => journals.value.filter(row => (
   (row.memo || '').toLowerCase().includes(search.value.trim().toLowerCase())

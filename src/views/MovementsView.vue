@@ -34,6 +34,8 @@ import { approveRecurrence, changeRecurrence, financeApi, financeError, recurren
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
 import { businessToday, formatLedgerDate } from '../date.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -70,6 +72,26 @@ watch([directionFilter, statusFilter, search, period], () => {
     from: period.value.from, through: period.value.through,
   }
 })
+// Applied filters also live in the URL: a reload keeps them and a copied
+// link opens the same filtered list (the server still authorizes each read).
+useUrlFilters({
+  direction: { default: 'all', parse: oneOf(['all', 'in', 'out']) },
+  state: { default: 'all', parse: oneOf(['all', 'posted', 'planned', 'pending']) },
+  accountId: { default: 0, parse: positiveId },
+  search: { default: '', parse: text },
+  from: { default: '', parse: isoDate },
+  through: { default: '', parse: isoDate },
+}, {
+  direction: directionFilter,
+  state: statusFilter,
+  accountId: { get: () => Number(accountFilter.value) || 0,
+    set: id => { accountFilter.value = id; bankContext.value = id } },
+  search: { get: () => search.value, set: value => { search.value = value; searchDraft.value = value } },
+  from: { get: () => period.value.from,
+    set: value => { period.value = { ...period.value, from: value }; draftFrom.value = value } },
+  through: { get: () => period.value.through,
+    set: value => { period.value = { ...period.value, through: value }; draftThrough.value = value } },
+}, { ranges: [['from', 'through']] })
 const hasPeriod = computed(() => Boolean(period.value.from || period.value.through))
 const invalidPeriod = computed(() => Boolean(draftFrom.value && draftThrough.value
   && draftFrom.value > draftThrough.value))

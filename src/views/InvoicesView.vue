@@ -47,6 +47,8 @@ const linePayloadOptions = {
   },
 }
 import { businessToday, formatLedgerDate } from '../date.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { isoDate, oneOf } from '../urlFilters.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
 const props = defineProps({
@@ -826,6 +828,18 @@ watch(activeId, () => {
   appliedIssueFrom.value=''
   appliedIssueThrough.value=''
 })
+// On the Invoices page the applied status and issue period live in the URL
+// (reload and shared links keep them); embedded copies elsewhere do not sync.
+const urlFiltersOwner=inject('lfInvoiceUrlFilters',false)
+useUrlFilters({
+  status:{default:'',parse:oneOf(invoiceStatuses.map(option=>option.value).filter(Boolean))},
+  issueFrom:{default:'',parse:isoDate},
+  issueThrough:{default:'',parse:isoDate},
+},{
+  status:invoiceStatus,
+  issueFrom:{get:()=>appliedIssueFrom.value,set:value=>{appliedIssueFrom.value=value;issueFromDraft.value=value}},
+  issueThrough:{get:()=>appliedIssueThrough.value,set:value=>{appliedIssueThrough.value=value;issueThroughDraft.value=value}},
+},{enabled:()=>urlFiltersOwner&&tab.value==='invoices',ranges:[['issueFrom','issueThrough']]})
 watch([activeId,invoiceFilter,invoiceStatus,appliedIssueFrom,appliedIssueThrough],async()=>{
   invoices.value=[]
   invoiceNext.value=null
