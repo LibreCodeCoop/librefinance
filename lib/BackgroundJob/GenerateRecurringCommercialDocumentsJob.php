@@ -35,7 +35,8 @@ final class GenerateRecurringCommercialDocumentsJob extends TimedJob {
     }
 
     protected function run($argument): void {
-        $today = gmdate('Y-m-d');
+        // Empty date: every workspace runs on its own business date (BusinessClock).
+        $today = '';
         for ($batch = 0; $batch < self::MAX_BATCHES; $batch++) {
             $result = $this->templates->generateDue($today, self::BATCH);
             if ($result['processed'] > 0) {
