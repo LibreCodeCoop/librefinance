@@ -26,14 +26,16 @@ test('a screen needs a safe id, a module app, a label and a mount function', () 
 })
 
 test('a module may take only its own static entry, never a core screen', () => {
-  assert.equal(staticScreenOwner('nfse'), 'librefinance_nfse')
+  assert.equal(staticScreenOwner('reports'), 'librefinance_reports')
+  assert.equal(staticScreenOwner('nfse'), undefined, 'the NFS-e app brings its own screen')
   assert.equal(staticScreenOwner('brAccounting'), undefined, 'the accounting app brings its own screen')
   assert.equal(staticScreenOwner('accounts'), null)
   assert.equal(staticScreenOwner('settings'), null)
   assert.equal(staticScreenOwner('somethingNew'), undefined)
   assert.ok(moduleScreen(screen(), staticScreenOwner))
+  assert.ok(moduleScreen(screen({ id: 'reports', module: 'librefinance_reports' }), staticScreenOwner))
+  assert.equal(moduleScreen(screen({ id: 'reports', module: 'librefinance_other' }), staticScreenOwner), null)
   assert.ok(moduleScreen(screen({ id: 'nfse', module: 'librefinance_nfse' }), staticScreenOwner))
-  assert.equal(moduleScreen(screen({ id: 'nfse', module: 'librefinance_other' }), staticScreenOwner), null)
   assert.equal(moduleScreen(screen({ id: 'accounts' }), staticScreenOwner), null)
   assert.ok(moduleScreen(screen({ id: 'somethingNew' }), staticScreenOwner))
 })
@@ -58,18 +60,24 @@ test('module screens appear only where their module is enabled', () => {
     moduleScreen(screen({ id: 'coopReports', module: 'librefinance_coop_production', label: 'Coop', group: 'top', managerOnly: true })),
     moduleScreen(screen({ id: 'taxExtra', module: 'librefinance_br_accounting', label: 'Extra' })),
     moduleScreen(screen({ id: 'nfse', module: 'librefinance_nfse', label: 'NFS-e app' })),
+    moduleScreen(screen({ id: 'reports', module: 'librefinance_reports', label: 'Reports app', group: 'top' })),
   ]
   const sections = (ids, manager = true) => availableSections({
     modules: ids.map(id => ({ id, enabled: true })), modulesLoaded: true, manager, moduleScreens: screens,
   })
-  const entries = menuEntries(sections(['librefinance_br_accounting', 'librefinance_coop_production', 'librefinance_nfse']))
+  const entries = menuEntries(sections(['librefinance_br_accounting', 'librefinance_coop_production', 'librefinance_nfse',
+    'librefinance_reports']))
   const br = entries.find(item => item.id === 'brAccounting')
   assert.equal(br.title, 'Contabilidade')
   assert.equal(br.moduleScreen, true)
   assert.equal(br.group, 'financeTax')
   assert.equal(entries.filter(item => item.id === 'brAccounting').length, 1)
   const nfse = entries.filter(item => item.id === 'nfse')
-  assert.equal(nfse.length, 1, 'takes the place of the static entry')
+  assert.equal(nfse.length, 1, 'only from the app')
+  assert.equal(nfse[0].group, 'financeTax')
+  const reports = entries.filter(item => item.id === 'reports')
+  assert.equal(reports.length, 1, 'takes the place of the static entry')
+  assert.equal(reports[0].title, 'Reports app')
   assert.equal(nfse[0].title, 'NFS-e app')
   assert.equal(nfse[0].moduleScreen, true)
   assert.equal(entries.find(item => item.id === 'taxExtra').group, 'financeTax')
