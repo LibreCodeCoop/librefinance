@@ -149,6 +149,19 @@ $t->record('documents() marks each bill with its module and reference', count($d
     && $doc[$m1['id']]['withheldMinor'] === 16000 && count($doc[$m1['id']]['lines']) === 3
     && $doc[$m1['id']]['lines'][0]['withheldMinor'] === 16000 && $doc[$m1['id']]['lines'][2]['totalMinor'] === -3000
     && $doc[$m1['id']]['historical'] === false, 'marker', $doc[$m1['id']] ?? []);
+$m1Lines = $doc[$m1['id']]['lines'] ?? [];
+$recordedComponents = $m1Lines[0]['taxComponents'] ?? null;
+$t->record('documents() exposes recorded withholdings as evidence components without a core rule',
+    is_array($recordedComponents) && count($recordedComponents) === 2
+    && array_column($recordedComponents, 'sourceTaxId') === ['INSS', 'IRPF']
+    && array_column($recordedComponents, 'withheldMinor') === [11000, 5000]
+    && array_column($recordedComponents, 'taxMinor') === [0, 0]
+    && array_column($recordedComponents, 'recorded') === [true, true]
+    && array_column($recordedComponents, 'taxRuleId') === [null, null]
+    && $recordedComponents[0]['kind'] === 'withholding' && $recordedComponents[0]['rateBps'] === 1100
+    && $recordedComponents[0]['baseMinor'] === 100000 && $m1Lines[0]['taxRuleId'] === null
+    && ($m1Lines[1]['taxComponents'] ?? null) === [] && ($m1Lines[2]['taxComponents'] ?? null) === [],
+    'recorded components', ['lines' => $m1Lines]);
 $native = $t->checkModule('a module bill is a normal native bill in the core API', $a, $inv, 'GET',
     $base . '/invoices/' . $m1['id'], null, 200, static fn(array $r): bool => ($r['invoice']['status'] ?? null) === 'issued'
         && (int)$r['invoice']['category_id'] === $pdcCat && (int)$r['invoice']['total_minor'] === 83000
