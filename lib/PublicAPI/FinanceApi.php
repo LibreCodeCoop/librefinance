@@ -2301,7 +2301,7 @@ class FinanceApi {
             $rows = array_slice($rows, 0, self::DOCUMENTS_PAGE);
         }
         $docIds = array_map(static fn(array $r): int => (int)$r['id'], $rows);
-        $lines = $origins = $history = $markers = [];
+        $lines = $origins = $history = $markers = $moduleNotes = [];
         if ($docIds !== []) {
             $l = $this->db->getQueryBuilder();
             $l->select('invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
@@ -2320,7 +2320,7 @@ class FinanceApi {
                     + self::lineTaxComponents($line);
             }
             $o = $this->db->getQueryBuilder();
-            $o->select('invoice_id', 'source_status', 'source_paid_minor')->from('lfi_bill_origins')
+            $o->select('invoice_id', 'source_status', 'source_paid_minor', 'source_notes')->from('lfi_bill_origins')
                 ->where($o->expr()->eq('space_id', $o->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($o->expr()->in('invoice_id', $o->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)));
             foreach ($o->executeQuery()->fetchAllAssociative() as $origin) {
@@ -2337,12 +2337,13 @@ class FinanceApi {
                 $history[(int)$sum['invoice_id']][(string)$sum['direction']] = (int)$sum['total_minor'];
             }
             $m = $this->db->getQueryBuilder();
-            $m->select('invoice_id', 'module_id', 'reference')->from('lfi_module_docs')
+            $m->select('invoice_id', 'module_id', 'reference', 'notes')->from('lfi_module_docs')
                 ->where($m->expr()->eq('space_id', $m->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($m->expr()->in('invoice_id', $m->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)));
             foreach ($m->executeQuery()->fetchAllAssociative() as $marker) {
                 $markers[(int)$marker['invoice_id']] = ['moduleId' => (string)$marker['module_id'],
                     'reference' => $marker['reference'] === null ? null : (string)$marker['reference']];
+                $moduleNotes[(int)$marker['invoice_id']] = $marker['notes'] === null ? null : (string)$marker['notes'];
             }
         }
         $documents = [];
@@ -2365,6 +2366,9 @@ class FinanceApi {
                 'evidencePaidMinor' => $origin === null ? 0 : (int)$origin['source_paid_minor'],
                 'historicalPaymentsMinor' => $history[$id][$direction] ?? 0,
                 'createdByModule' => $markers[$id] ?? null,
+                // Free-text notes: the imported source document's, else those of the module that created it.
+                'notes' => $origin !== null && $origin['source_notes'] !== null
+                    ? (string)$origin['source_notes'] : ($moduleNotes[$id] ?? null),
                 'lines' => $lines[$id] ?? []];
         }
         return ['currency' => $currency, 'currencyPrecision' => $meta['currencyPrecision'],

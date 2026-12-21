@@ -1217,10 +1217,12 @@ final class InvoiceService {
         }
         // Exact canonical text: no trimming or case-folding; the native number is untouched.
         $evidence=[];
-        foreach(['number'=>80,'notes'=>1000,'orderReference'=>80] as $key=>$limit){
+        foreach(['number'=>80,'notes'=>10000,'orderReference'=>80] as $key=>$limit){
             $value=$sourceEvidence[$key]??null;
+            // Notes may span lines (tab and line feed); no other control character anywhere.
+            $control=$key==='notes'?'/[\x00-\x08\x0B-\x1F\x7F]/':'/[\x00-\x1F\x7F]/';
             if($value!==null && (!is_string($value)||$value===''||mb_strlen($value)>$limit
-                ||preg_match('/[\x00-\x1F\x7F]/',$value)===1||preg_match('//u',$value)!==1)){
+                ||preg_match($control,$value)===1||preg_match('//u',$value)!==1)){
                 throw new DomainException('invalid_source_evidence');
             }
             $evidence[$key]=$value;

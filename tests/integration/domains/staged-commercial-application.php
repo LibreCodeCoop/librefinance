@@ -99,7 +99,7 @@ $docFields = ['issue_on' => '2026-03-01', 'due_on' => '2026-03-31', 'status' => 
 $docMoney = [$money('total', '990'), $money('subtotal', '900'), $money('tax', '90'), $money('paid', '0')];
 // Original document evidence (#435): exact text (case, inner spacing, markup) kept verbatim and
 // never rewritten into the native number; the order reference counts only when source-verified.
-$markup = '<script>alert("x")</script> & <b>nota</b>';
+$markup = "<script>alert(\"x\")</script> & <b>nota</b>\nCooperado: Teste, CPF: 00000000191, Valor: R$ 1,00";
 $evidenceBill = ['source_number' => 'Orig-Nº 00042/a', 'notes' => $markup,
     'order_reference' => 'po-9001', 'order_reference_verified' => true];
 $evidenceInvoice = ['source_number' => 'Orig-Inv 7/b', 'notes' => $markup . ' venda',

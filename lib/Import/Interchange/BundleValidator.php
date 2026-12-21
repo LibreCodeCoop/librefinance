@@ -476,7 +476,8 @@ final class BundleValidator {
         $this->field($r->fields, 0);
     }
 
-    private function field(mixed $value, int $depth): void {
+    /** A top-level `notes` text may hold up to 10000 characters (40000 bytes); any other string 4096 bytes. */
+    private function field(mixed $value, int $depth, ?string $key = null): void {
         if ($depth > 6) $this->fail('invalid_interchange_fields');
         if ($value instanceof stdClass) {
             $fields = get_object_vars($value);
@@ -485,12 +486,12 @@ final class BundleValidator {
                 if (!$this->resource($key) || preg_match('/password|passphrase|secret|credential|token|private[._-]?key|api[._-]?key|authorization[._-]?header/', $key)) {
                     $this->fail('invalid_interchange_fields');
                 }
-                $this->field($v, $depth+1);
+                $this->field($v, $depth+1, $depth === 0 ? $key : null);
             }
         } elseif (is_array($value)) {
             foreach ($this->list($value, 64) as $v) $this->field($v, $depth+1);
         } elseif (is_string($value)) {
-            if (strlen($value) > 4096) $this->fail('invalid_interchange_fields');
+            if (strlen($value) > ($key === 'notes' && $depth === 1 ? 40000 : 4096)) $this->fail('invalid_interchange_fields');
         } elseif (!is_bool($value) && $value !== null
             && !$this->boundedInt($value, -9007199254740991, 9007199254740991)) {
             $this->fail('invalid_interchange_fields');

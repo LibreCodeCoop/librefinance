@@ -133,7 +133,7 @@ $setStatus = static function (int $doc, string $status) use ($db, $qInt): void {
     $q->update('lfi_invoices')->set('status', $q->createNamedParameter($status))
         ->where($q->expr()->eq('id', $q->createNamedParameter($doc, $qInt)))->executeStatement();
 };
-$origin = static function (int $doc, string $sourceStatus, int $total, int $paid) use ($db, $qInt, $space, $tag): void {
+$origin = static function (int $doc, string $sourceStatus, int $total, int $paid, ?string $notes = null) use ($db, $qInt, $space, $tag): void {
     $o = $db->getQueryBuilder();
     $o->insert('lfi_bill_origins')->values([
         'space_id' => $o->createNamedParameter($space, $qInt), 'invoice_id' => $o->createNamedParameter($doc, $qInt),
@@ -143,6 +143,7 @@ $origin = static function (int $doc, string $sourceStatus, int $total, int $paid
         'source_paid_minor' => $o->createNamedParameter($paid, $qInt),
         'outstanding_minor' => $o->createNamedParameter($total - $paid, $qInt),
         'created_by' => $o->createNamedParameter('lfmaintestA'), 'created_at' => $o->createNamedParameter(time(), $qInt),
+        'source_notes' => $o->createNamedParameter($notes),
     ])->executeStatement();
 };
 $system = 'synthetic';
@@ -181,7 +182,7 @@ $t->checkModule('allocate native bill', $a, $inv, 'POST', $base . '/invoices/' .
 // with its cash-basis journal and one whose journal was never posted (e.g. unmapped category).
 $imported = $document('imported-paid', 'invoice', $customer, '2026-11-20', 9000);
 $setStatus($imported, 'paid');
-$origin($imported, 'paid', 9000, 9000);
+$origin($imported, 'paid', 9000, 9000, "Cooperado: Teste, CPF: 00000000191, Valor: R$ 90,00\n\tsegunda linha");
 $hist1 = $history($imported, 'tx-1-' . $tag, '2026-11-21', 'in', 5000, $space);
 $hist2 = $history($imported, 'tx-2-' . $tag, '2026-12-02', 'in', 4000, $space);
 $histJournal = $journal('imported-payment-1', '2026-11-21', $chart['1000'], $chart['4000'], 5000, $hctx('tx-1-' . $tag));
@@ -361,6 +362,9 @@ $t->record('imported paid sale keeps paidMinor 0 and exposes its evidence', ($d[
     && $d[$imported]['paidMinor'] === 0 && $d[$imported]['evidencePaidMinor'] === 9000
     && $d[$imported]['historicalPaymentsMinor'] === 9000 && $d[$imported]['historical'] === true
     && $d[$imported]['sourceStatus'] === 'paid', 'paid_minor = 0 trap');
+$t->record('documents expose the imported source notes exactly, and null without notes',
+    ($d[$imported]['notes'] ?? null) === "Cooperado: Teste, CPF: 00000000191, Valor: R$ 90,00\n\tsegunda linha"
+    && array_key_exists('notes', $d[$native]) && $d[$native]['notes'] === null, 'notes');
 $t->record('archived document is returned and flagged', ($d[$archived]['archived'] ?? null) === true
     && $d[$archived]['status'] === 'archived' && $d[$archived]['historical'] === true
     && ($d[$cancelled]['status'] ?? null) === 'cancelled' && $d[$cancelled]['archived'] === false

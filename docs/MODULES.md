@@ -408,7 +408,10 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   (`source_paid_minor`) and `historicalPaymentsMinor` (dated source payments
   in the document's direction). An imported fully paid document is `paid` with
   `paidMinor = 0`; use the evidence fields. `createdByModule` (`{moduleId, reference}` or `null`) marks
-  a bill created through `createModuleBills()`. `archived` (deleted in the source
+  a bill created through `createModuleBills()`. `notes` is the free text of the
+  document (several lines, up to 10000 characters): the source document's notes
+  of an imported document, else the notes a module wrote with `createModuleBills()`,
+  else `null`. `archived` (deleted in the source
   system) is returned with `archived: true`; `removed` draft tombstones never.
   Each line has `taxRuleId` (single-rule lines) and `taxComponents`: empty for
   single-rule and untaxed lines; for a multi-component line (`taxRuleIds`,
