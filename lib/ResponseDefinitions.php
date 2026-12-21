@@ -1981,8 +1981,61 @@ namespace OCA\LibreFinance;
  *     currencyMetadataVersion: int,
  *     kind: string,
  *     parent_id: ?int,
+ *     nature: string,
+ *     nature_override: ?string,
  *     rollup_minor: ?int,
  *     rollup_minor_exact: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountScheme = array{
+ *     id: string,
+ *     label: string,
+ *     appId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountSchemeList = array{
+ *     schemes: list<LibreFinanceAccountScheme>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMapping = array{
+ *     id: int,
+ *     accountId: int,
+ *     scheme: string,
+ *     schemeInstalled: bool,
+ *     code: string,
+ *     codeLabel: ?string,
+ *     validFrom: string,
+ *     validThrough: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingList = array{
+ *     mappings: list<LibreFinanceAccountMapping>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingDeleted = array{
+ *     deleted: bool,
+ *     id: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingGap = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingCompleteness = array{
+ *     scheme: string,
+ *     date: string,
+ *     leafAccounts: int,
+ *     mapped: int,
+ *     unmapped: list<LibreFinanceAccountMappingGap>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountNature = array{
+ *     id: int,
+ *     nature: string,
+ *     natureOverride: ?string,
  * }
  *
  * @psalm-type LibreFinanceAccountList = array{
