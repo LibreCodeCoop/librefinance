@@ -307,7 +307,7 @@ final class AccountController extends ApiController {
     }
 
     /**
-     * List the built-in synthetic account templates
+     * List the account templates: built-in starters and those of enabled apps
      *
      * @param int $spaceId Workspace identifier
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountTemplateList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
@@ -335,7 +335,7 @@ final class AccountController extends ApiController {
      * 401: Authentication required
      * 403: Capability accounts.manage denied
      * 404: Workspace not found or not visible
-     * 422: Unknown template, code conflict or invalid parent
+     * 422: Unknown template, code conflict, invalid parent, or a mapping whose scheme is not installed or rejects the code
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]

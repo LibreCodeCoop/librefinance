@@ -2218,12 +2218,19 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceAccountTemplateSummary = array{
  *     id: string,
  *     version: int,
+ *     appId: string,
+ *     label: ?string,
  *     accountCount: int,
  *     groupCount: int,
  * }
  *
  * @psalm-type LibreFinanceAccountTemplateList = array{
  *     templates: list<LibreFinanceAccountTemplateSummary>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountTemplateMapping = array{
+ *     scheme: string,
+ *     code: string,
  * }
  *
  * @psalm-type LibreFinanceAccountTemplateAccount = array{
@@ -2234,6 +2241,8 @@ namespace OCA\LibreFinance;
  *     parent: ?string,
  *     is_bank: bool,
  *     space_id: ?int,
+ *     nature: ?string,
+ *     mappings: list<LibreFinanceAccountTemplateMapping>,
  * }
  *
  * @psalm-type LibreFinanceAccountTemplatePreview = array{
@@ -2250,6 +2259,7 @@ namespace OCA\LibreFinance;
  *     version: int,
  *     created: list<string>,
  *     unchanged: list<string>,
+ *     mapped: int,
  * }
  *
  * @psalm-type LibreFinanceOpeningBalanceLine = array{
