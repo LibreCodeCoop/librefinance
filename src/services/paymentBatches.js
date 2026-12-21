@@ -4,6 +4,7 @@
 // The server validates and authorizes everything; these helpers only shape
 // what the person typed and translate the server's closed error codes.
 
+import { zonedDateTimeParts, zonedDateTimeToSeconds } from '../date.js'
 import { t } from '@nextcloud/l10n'
 import { financeApi, financeError } from './api.js'
 
@@ -11,7 +12,6 @@ const bank = 'librefinance_banking'
 const batchPath = id => '/payment-batches/' + Number(id)
 
 export const MAX_BATCH_ITEMS = 1000
-export const BANK_TIMEZONE = 'America/Sao_Paulo'
 export const PIX_KEY_TYPES = Object.freeze(['cpf', 'cnpj', 'email', 'phone', 'evp'])
 export const ACCOUNT_TYPES = Object.freeze(['checking', 'savings', 'payment', 'salary'])
 const FINAL_ITEM = new Set(['paid', 'failed', 'cancelled'])
@@ -115,20 +115,13 @@ export function destinationForm(destination = {}) {
   }
 }
 
-/** Unix seconds of a local date and time typed in the bank's timezone (Brasília, UTC-3, no DST since 2019). */
-export function scheduleSeconds(date, time) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !/^\d{2}:\d{2}$/.test(time || '')) return 0
-  const ms = Date.parse(date + 'T' + time + ':00-03:00')
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
+/** Unix seconds of a local date and time typed in the workspace calendar (docs/DATES.md). */
+export function scheduleSeconds(date, time, zone) {
+  return zonedDateTimeToSeconds(date, time, zone)
 }
-/** Date (YYYY-MM-DD) and time (HH:MM) in Brasília of Unix seconds. */
-export function scheduleParts(seconds) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: BANK_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date(Number(seconds) * 1000))
-  const part = type => parts.find(p => p.type === type)?.value || ''
-  return { date: part('year') + '-' + part('month') + '-' + part('day'), time: part('hour') + ':' + part('minute') }
+/** Date (YYYY-MM-DD) and time (HH:MM) of Unix seconds in the workspace calendar. */
+export function scheduleParts(seconds, zone) {
+  return zonedDateTimeParts(seconds, zone)
 }
 
 export function isFinalItem(status) {

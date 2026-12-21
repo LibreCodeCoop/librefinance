@@ -7,12 +7,12 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\Domain\Banking;
 
-use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPayment;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPaymentException;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPaymentResult;
+use OCA\LibreFinance\Service\BusinessClock;
 
 /**
  * Pure rules of payment batches (lotes de pagamento): the batch and item state
@@ -53,8 +53,6 @@ final class PaymentBatchPolicy {
     public const ITEM_FINAL = [OutboundPaymentResult::PAID, OutboundPaymentResult::FAILED, OutboundPaymentResult::CANCELLED];
 
     public const MAX_ITEMS = 1000;
-    /** Settlement dates and bank scheduling dates are calendar days here. */
-    public const BANK_TIMEZONE = 'America/Sao_Paulo';
     /** A send that never reached the bank is retried with the same key at most this many times. */
     public const MAX_ATTEMPTS = 10;
 
@@ -233,19 +231,19 @@ final class PaymentBatchPolicy {
      * @param list<string> $capabilities
      * @return 'now'|'bank'|'wait'
      */
-    public static function sendMode(int $scheduledAt, int $now, bool $bankScheduling, array $capabilities): string {
+    public static function sendMode(int $scheduledAt, int $now, bool $bankScheduling, array $capabilities, DateTimeZone $bankZone): string {
         if ($scheduledAt <= $now) {
             return 'now';
         }
         if (!$bankScheduling || !in_array(OutboundPayment::CAPABILITY_BANK_SCHEDULING, $capabilities, true)) {
             return 'wait';
         }
-        return self::bankDate($scheduledAt) > self::bankDate($now) ? 'bank' : 'wait';
+        return self::bankDate($scheduledAt, $bankZone) > self::bankDate($now, $bankZone) ? 'bank' : 'wait';
     }
 
-    /** Calendar date (Y-m-d) of a moment in the bank's timezone. */
-    public static function bankDate(int $timestamp): string {
-        return (new DateTimeImmutable('@' . $timestamp))->setTimezone(new DateTimeZone(self::BANK_TIMEZONE))->format('Y-m-d');
+    /** Calendar date (Y-m-d) of a moment in the bank's calendar (BankCalendar). */
+    public static function bankDate(int $timestamp, DateTimeZone $bankZone): string {
+        return BusinessClock::dateIn($timestamp, $bankZone);
     }
 
     /**

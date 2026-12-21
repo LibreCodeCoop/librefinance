@@ -3,8 +3,9 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { formatInstant } from '../date.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { getLocale, t } from '@nextcloud/l10n'
+import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -48,7 +49,7 @@ function stateName(item) {
     || t('librefinance', 'Unavailable')
 }
 function deadline(value) {
-  return new Date(Number(value) * 1000).toLocaleString(getLocale()?.replaceAll('_', '-'))
+  return formatInstant(value, { dateStyle: 'medium', timeStyle: 'medium' })
 }
 async function load(more = false) {
   const url = endpoint.value

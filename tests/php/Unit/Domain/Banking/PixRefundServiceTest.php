@@ -19,8 +19,19 @@ final class PixRefundServiceTest extends TestCase {
     /** 2026-12-19 12:00 UTC = 09:00 in Brasília. */
     private const NOW = 1797681600;
 
+    private static function bank(): \DateTimeZone {
+        return new \DateTimeZone('America/Sao_Paulo');
+    }
+
+    public function testWindowFollowsTheBankCalendar(): void {
+        // The same dates in another bank's calendar are other instants.
+        [$start, $end] = PixRefundService::window('2026-12-18', '2026-12-19', self::NOW, new \DateTimeZone('Europe/Lisbon'));
+        $this->assertSame('2026-12-18T00:00:00+00:00', $start->format('c'));
+        $this->assertSame('2026-12-20T00:00:00+00:00', $end->format('c'));
+    }
+
     public function testWindowIsBrasiliaCalendarDaysEndExclusive(): void {
-        [$start, $end] = PixRefundService::window('2026-12-18', '2026-12-19', self::NOW);
+        [$start, $end] = PixRefundService::window('2026-12-18', '2026-12-19', self::NOW, self::bank());
         $this->assertSame('2026-12-18T00:00:00-03:00', $start->format('c'));
         $this->assertSame('2026-12-20T00:00:00-03:00', $end->format('c'));
     }
@@ -36,11 +47,11 @@ final class PixRefundServiceTest extends TestCase {
     public function testWindowRejectsFutureReversedLongOrMalformed(string $from, string $to): void {
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('pix_window_invalid');
-        PixRefundService::window($from, $to, self::NOW);
+        PixRefundService::window($from, $to, self::NOW, self::bank());
     }
 
     public function testSevenDaysIsTheLongestWindow(): void {
-        [$start, $end] = PixRefundService::window('2026-12-13', '2026-12-19', self::NOW);
+        [$start, $end] = PixRefundService::window('2026-12-13', '2026-12-19', self::NOW, self::bank());
         $this->assertSame(7, (int)$start->diff($end)->format('%a'));
     }
 

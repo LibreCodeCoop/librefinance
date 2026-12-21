@@ -31,7 +31,7 @@ import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, listLivePix, loadBankBalance, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatInstant, formatLedgerDate } from '../date.js'
 import { formatLedgerMoney, parseContextMoney } from '../money.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
@@ -941,8 +941,7 @@ function newTransferKey() {
   return 'xfer:' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 function todayIso() {
-  const d = new Date()
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+  return businessToday()
 }
 // An attempt whose outcome is unknown outlives the dialog: reopening restores its draft so the
 // retry replays under the same key, until the operator explicitly starts a distinct transfer.
@@ -1174,7 +1173,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
             :disabled="liveBalanceBusy || reviewing" @click="useBankBalance">{{ t('librefinance', 'Compare with the bank balance now') }}</NcButton>
         </form>
         <p v-if="liveBalance && Number(liveBalance.bankAccountId)===Number(chosenAccount)" class="lf-muted" data-test="bank-balance-note">
-          {{ t('librefinance', 'Bank balance read at {when}: {amount}.', { when: new Date(liveBalance.asOf*1000).toLocaleString(), amount: bankMoney(liveBalance.balanceMinor, liveBalance.currency) }) }}
+          {{ t('librefinance', 'Bank balance read at {when}: {amount}.', { when: formatInstant(liveBalance.asOf), amount: bankMoney(liveBalance.balanceMinor, liveBalance.currency) }) }}
           <template v-if="liveBalance.pixNotInStatementMinor">
             {{ t('librefinance', 'It already includes {amount} in Pix that are not in the statement yet.', { amount: bankMoney(liveBalance.pixNotInStatementMinor, liveBalance.currency) }) }}
           </template>

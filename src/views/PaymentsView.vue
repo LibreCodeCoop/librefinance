@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // Payment batches: prepare, approve and follow payments made through the
 // bank connection. The server decides who may do what; the buttons only
 // follow the role so nobody is offered an action that would be refused.
+import { businessTimeZone, formatInstant } from '../date.js'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { PasswordConfirmationCancelledError, confirmPassword } from '@nextcloud/password-confirmation'
@@ -21,7 +22,7 @@ import PaymentApprovalRules from '../components/PaymentApprovalRules.vue'
 import { listBankConnections } from '../services/api.js'
 import { formatLedgerMoney } from '../money.js'
 import {
-  BANK_TIMEZONE, approvePaymentBatch, batchStatusLabel, changePaymentBatch, itemCounts, itemStatusLabel,
+  approvePaymentBatch, batchStatusLabel, changePaymentBatch, itemCounts, itemStatusLabel,
   listPaymentBatches, methodLabel, paymentCodeMessage, paymentError, refreshPaymentBatch, showPaymentBatch,
 } from '../services/paymentBatches.js'
 
@@ -67,8 +68,7 @@ function money(cents) {
 }
 function when(seconds) {
   if (!seconds) return '—'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone: BANK_TIMEZONE })
-    .format(new Date(seconds * 1000))
+  return formatInstant(seconds, { dateStyle: 'short', timeStyle: 'short', timeZone: businessTimeZone() })
 }
 function connectionName(id) {
   const c = connections.value.find(item => Number(item.id) === Number(id))

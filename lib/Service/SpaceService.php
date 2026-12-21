@@ -24,12 +24,16 @@ final class SpaceService {
         private IUserManager $users,
         private IGroupManager $groups,
         private GovernanceService $governance,
+        private BusinessClock $clock,
     ) {}
 
     /** @return array<int, array<string, mixed>> */
     public function list(): array {
-        return array_map(static fn(array $space): array => [
+        return array_map(fn(array $space): array => [
             ...$space, ...CurrencyMetadata::readMetadata((string)$space['currency']),
+            'timezone' => $this->clock->timeZone((int)$space['id'])->getName(),
+            'timezoneSource' => $this->clock->timeZoneSource((int)$space['id']),
+            'timezoneSetting' => BusinessClock::zone((string)($space['timezone'] ?? ''))?->getName(),
         ], $this->access->accessibleSpaces());
     }
 
@@ -188,6 +192,43 @@ final class SpaceService {
             $this->db->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Set the IANA time zone of the space's business dates; null or '' returns
+     * to the default (owner's Nextcloud time zone, then the instance's).
+     *
+     * @return array{id:int,timezone:string,timezoneSource:string,timezoneSetting:?string}
+     */
+    public function setTimeZone(int $spaceId, ?string $timezone): array {
+        $timezone = trim((string)$timezone);
+        $zone = BusinessClock::zone($timezone);
+        if ($timezone !== '' && $zone === null) {
+            throw new DomainException('invalid_timezone');
+        }
+        $this->db->beginTransaction();
+        try {
+            $record = $this->owned($spaceId);
+            if ((bool)$record['archived']) {
+                throw new DomainException('space_archived');
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->update('lf_spaces')
+                ->set('timezone', $zone === null
+                    ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $q->createNamedParameter($zone->getName()))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $q->executeStatement();
+            $this->audit($spaceId, 'space.timezone_changed', 'space', $spaceId);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->clock->forget($spaceId);
+        return ['id' => $spaceId, 'timezone' => $this->clock->timeZone($spaceId)->getName(),
+            'timezoneSource' => $this->clock->timeZoneSource($spaceId),
+            'timezoneSetting' => $zone?->getName()];
     }
 
     /** @return array<string,mixed> */
@@ -559,7 +600,7 @@ final class SpaceService {
         $this->writer->insert('lf_audit', [
             'space_id' => $spaceId, 'actor_uid' => $this->access->uid(),
             'action' => $action, 'entity' => $entity, 'entity_id' => $entityId,
-            'occurred_at' => time(),
+            'occurred_at' => $this->clock->timestamp(),
         ]);
     }
 }

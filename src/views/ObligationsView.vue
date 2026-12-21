@@ -22,7 +22,7 @@ import LfSelect from '../components/LfSelect.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 const props=defineProps({
   kind: { type: String, default: 'all' },
   embedded: { type: Boolean, default: false },
@@ -35,7 +35,7 @@ const focusedObligation=inject('lfFocusedObligation',ref(null))
 const { activeId, money, writable, manager, contacts, contactNextAfterId, loadMoreCatalog }=w
 const canReadInvoices=computed(()=>w.modulesLoadedFor.value===Number(activeId.value)
   &&w.modules.value.some(item=>item.id==='librefinance_invoicing'&&item.enabled))
-const today=new Date().toLocaleDateString('sv-SE')
+const today=businessToday()
 const list=ref([])
 const hasListedRecords=ref(false)
 // Explicitly close native popovers on selection. NcPopover normally toggles
@@ -171,14 +171,14 @@ const contactChoices=computed(()=>[
   ...contacts.value.map(c=>({value:c.id,label:c.name})),
 ])
 const outstanding=row=>Number(row.amount_minor)-Number(row.paid_minor)
-const overdue=row=>['open','partial'].includes(row.status)&&row.due_on<new Date().toLocaleDateString('sv-SE')
+const overdue=row=>['open','partial'].includes(row.status)&&row.due_on<businessToday()
 // Keep the calendar anchor stable for keyset continuation, even if the user
 // crosses midnight while paging through the currently filtered records.
-const referenceDate=ref(new Date().toLocaleDateString('sv-SE'))
+const referenceDate=ref(businessToday())
 let generation=0
 async function load() {
   const token=++generation
-  referenceDate.value=new Date().toLocaleDateString('sv-SE')
+  referenceDate.value=businessToday()
   loading.value=true;error.value=''
   try{
     const data=await financeApi('librefinance_obligations',activeId.value,

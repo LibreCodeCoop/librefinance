@@ -30,7 +30,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -708,7 +708,7 @@ const formSaving = ref(false)
 const formError = ref('')
 const kind = ref('out')
 const timing = ref('planned')
-const today = () => new Date().toLocaleDateString('sv-SE')
+const today = () => businessToday()
 const form = ref({ description:'', amount:'', date:today(), dueOn:today(),
   accountId:0, categoryId:0, customFields:{} })
 const bankOptions = computed(() => banks.value.map(a => ({value:a.id,label:a.name})))

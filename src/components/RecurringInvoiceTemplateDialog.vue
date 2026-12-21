@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { businessToday } from '../date.js'
 import { computed, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -24,7 +25,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'approved'])
 
 const blank = () => ({
-  kind: 'invoice', contactId: 0, country: '', region: '', startOn: new Date().toLocaleDateString('sv-SE'),
+  kind: 'invoice', contactId: 0, country: '', region: '', startOn: businessToday(),
   count: 3, stepMonths: 1, endOfMonth: 'clamp', dueDays: 30, numberPrefix: 'REC',
   lines: [{ description: '', quantity: 1, price: '', taxRuleId: 0 }],
 })

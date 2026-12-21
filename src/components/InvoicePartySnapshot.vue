@@ -8,7 +8,7 @@ import { t } from '@nextcloud/l10n'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import { financeError, invoicePartySnapshot } from '../services/api.js'
-import { formatLedgerDate } from '../date.js'
+import { formatInstantDate } from '../date.js'
 
 const props = defineProps({
   invoiceId: { type: Number, required: true },
@@ -76,7 +76,7 @@ onBeforeUnmount(() => { alive = false })
         <dt>{{ t('librefinance', 'Billing address') }}</dt>
         <dd>{{ addressLine(result.snapshot.profile?.billingAddress) || '—' }}</dd>
         <dt>{{ t('librefinance', 'Captured') }}</dt>
-        <dd>{{ formatLedgerDate(new Date(result.snapshot.capturedAt * 1000).toISOString().slice(0, 10)) }}
+        <dd>{{ formatInstantDate(result.snapshot.capturedAt) }}
           · {{ result.snapshot.capturedBy }}</dd>
       </dl>
     </div>

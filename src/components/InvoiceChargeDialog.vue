@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { businessToday, formatInstant } from '../date.js'
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -35,7 +36,7 @@ let requestKey = ''
 let generation = 0
 
 function brasiliaToday() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  return businessToday()
 }
 const methodOptions = [
   { value: 'pix', label: t('librefinance', 'Pix (QR code / copy and paste)') },
@@ -55,8 +56,7 @@ function money(cents) {
   return formatLedgerMoney(Number(cents), 'BRL')
 }
 function when(seconds) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' })
-    .format(new Date(seconds * 1000))
+  return formatInstant(seconds)
 }
 function statusLabel(c) {
   switch (c.status) {

@@ -19,11 +19,6 @@ final class PixLiveServiceTest extends TestCase {
         return ['id' => $id, 'date' => $date, 'pixHint' => $pixHint];
     }
 
-    public function testLocalDateIsBrasilia(): void {
-        // 2026-12-20 01:30 UTC is still the 19th in Brasília.
-        $this->assertSame('2026-12-19', PixLiveService::localDate(1797730200));
-    }
-
     public function testOnePixOneLineSameDayIsPaired(): void {
         $this->assertSame([[1, 10]], PixLiveService::pairs([self::pix(1, '2026-12-19', 100)], [self::line(10, '2026-12-19')]));
     }

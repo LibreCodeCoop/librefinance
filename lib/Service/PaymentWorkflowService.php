@@ -33,7 +33,13 @@ final class PaymentWorkflowService {
         private IDBConnection $db,
         private FiscalPeriodService $periods,
         private ReceiptNumberService $receipts,
+        private ?BusinessClock $clock = null,
     ) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function clock(): BusinessClock {
+        return $this->clock ??= \OCP\Server::get(BusinessClock::class);
+    }
 
     /** @return array<string,int|string|bool> */
     public function forInvoice(int $spaceId, int $invoiceId,
@@ -179,7 +185,7 @@ final class PaymentWorkflowService {
         if ($paidOn === false) {
             throw new DomainException('journal_not_found');
         }
-        $dates = array_values(array_unique([(string)$paidOn, date('Y-m-d')]));
+        $dates = array_values(array_unique([(string)$paidOn, $this->clock()->today($spaceId)]));
         sort($dates, SORT_STRING);
         try {
             $w = $this->db->getQueryBuilder();

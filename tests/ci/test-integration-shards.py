@@ -133,10 +133,11 @@ lf_run_integration_shards all
         direct.update(re.findall(r'/(?:librefinance)/tests/integration/([\w-]+)\.php', smoke))
         discovered = {p.stem for p in (ROOT / "tests/integration").glob("*.php")}
         # These fragments run within basic.php (or are its test harness).
-        fragments = {"TestHarness", "journal-reversal", "activity-feed"}
+        fragments = {"TestHarness", "journal-reversal", "activity-feed", "business-dates"}
         self.assertEqual(direct | fragments, discovered)
         self.assertIn("require __DIR__ . '/journal-reversal.php';", (ROOT / "tests/integration/basic.php").read_text())
         self.assertIn("require __DIR__ . '/activity-feed.php';", (ROOT / "tests/integration/journal-reversal.php").read_text())
+        self.assertIn("require __DIR__ . '/business-dates.php';", (ROOT / "tests/integration/journal-reversal.php").read_text())
 
     def test_named_suite_evidence_requires_one_positive_count(self):
         smoke = (ROOT / "tests/ci/smoke.sh").read_text()

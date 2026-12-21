@@ -34,7 +34,6 @@ use OCP\Security\ISecureRandom;
 class PixRefundService {
     private const MODULE = 'librefinance_banking';
     public const MAX_DAYS = 7;
-    public const TIMEZONE = 'America/Sao_Paulo';
     public const REQUESTED = 'requested';
     private const KEY_PATTERN = '/^[A-Za-z0-9_-]{8,64}$/D';
 
@@ -46,13 +45,19 @@ class PixRefundService {
         private IUserSession $session,
         private ITimeFactory $time,
         private ISecureRandom $random,
+        private ?BankCalendar $calendar = null,
     ) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function calendar(): BankCalendar {
+        return $this->calendar ??= \OCP\Server::get(BankCalendar::class);
+    }
 
     /** @return array{items:list<array<string,mixed>>,from:string,to:string} */
     public function received(int $spaceId, int $connectionId, string $from, string $to): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
-        [$start, $end] = self::window($from, $to, $this->time->getTime());
         [$context, $provider] = $this->pixContext($spaceId, $connectionId);
+        [$start, $end] = self::window($from, $to, $this->time->getTime(), $this->calendar()->zone($spaceId, $context->providerId));
         $items = self::read(fn () => $provider->receivedPix($context, $start, $end));
         $local = $this->rowsByPix($spaceId, $connectionId);
         $out = [];
@@ -194,11 +199,11 @@ class PixRefundService {
     }
 
     /**
-     * Calendar dates (Brasília) $from..$to inclusive, at most MAX_DAYS days, not in the future.
+     * Calendar dates of the bank ($zone) $from..$to inclusive, at most MAX_DAYS days, not in the future.
      * @return array{0:DateTimeImmutable,1:DateTimeImmutable} [start, end) instants
      */
-    public static function window(string $from, string $to, int $now): array {
-        $tz = new DateTimeZone(self::TIMEZONE);
+    public static function window(string $from, string $to, int $now, DateTimeZone $zone): array {
+        $tz = $zone;
         $start = DateTimeImmutable::createFromFormat('!Y-m-d', $from, $tz);
         $last = DateTimeImmutable::createFromFormat('!Y-m-d', $to, $tz);
         if ($start === false || $last === false || $start->format('Y-m-d') !== $from || $last->format('Y-m-d') !== $to) {

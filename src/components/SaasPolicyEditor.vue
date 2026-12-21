@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { formatInstant } from '../date.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getLocale, t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
@@ -154,7 +155,7 @@ async function fetchHistory(more = false) {
   }
 }
 function auditTime(seconds) {
-  return new Date(Number(seconds) * 1000).toLocaleString(getLocale()?.replaceAll('_', '-'))
+  return formatInstant(seconds, { dateStyle: 'medium', timeStyle: 'medium' })
 }
 async function toggleHistory() {
   if (historyOpen.value) { closeHistory(); return }

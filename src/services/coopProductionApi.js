@@ -6,6 +6,7 @@
 // with the Nextcloud request token (@nextcloud/axios) and the selected
 // financial context. The PHP module gate stays authoritative.
 
+import { businessDateOf, businessToday } from '../date.js'
 import { t } from '@nextcloud/l10n'
 import { financeApi, financeError } from './api.js'
 import { neutralizeCsvText } from '../reportCsv.js'
@@ -37,10 +38,11 @@ export function isCompetence(value) {
   return typeof value === 'string' && competencePattern.test(value)
 }
 
-/** The month before today's month, the usual competence being closed. */
-export function previousCompetence(today = new Date()) {
-  const year = today.getFullYear()
-  const month = today.getMonth() // 0-based: the previous month, 1-based
+/** The month before today's month (workspace calendar), the usual competence being closed. */
+export function previousCompetence(today = businessToday()) {
+  const day = typeof today === 'string' ? today : businessDateOf(Math.floor(today.getTime() / 1000))
+  const year = Number(day.slice(0, 4))
+  const month = Number(day.slice(5, 7)) - 1 // 0-based: the previous month, 1-based
   return month === 0 ? (year - 1) + '-12' : year + '-' + String(month).padStart(2, '0')
 }
 

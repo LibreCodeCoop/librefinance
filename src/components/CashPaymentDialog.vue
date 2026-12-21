@@ -12,7 +12,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -85,7 +85,7 @@ watch(() => props.open, opened => {
     ? Number(counterOptions.value[0].value) : 0
   journalId.value=0
   amount.value = w.amountInput(Math.max(0, outstanding.value), props.record)
-  date.value = new Date().toLocaleDateString('sv-SE')
+  date.value = businessToday()
   generateKey()
 }, { immediate: true })
 // A refresh can turn the selected leaf into a group or deactivate it: never keep a

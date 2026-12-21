@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { businessToday, formatInstant } from '../date.js'
 import { computed, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -25,10 +26,9 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'live'])
 
-/** Brasília calendar date (YYYY-MM-DD) offset by whole days from today. */
+/** Bank calendar date (YYYY-MM-DD; the workspace calendar) offset by whole days from today. */
 function brasiliaDate(offsetDays = 0) {
-  const now = new Date(Date.now() + offsetDays * 86400000)
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+  return businessToday(offsetDays)
 }
 
 const from = ref(brasiliaDate(-1))
@@ -66,8 +66,7 @@ function money(cents) {
   return formatLedgerMoney(cents, 'BRL')
 }
 function when(seconds) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' })
-    .format(new Date(seconds * 1000))
+  return formatInstant(seconds)
 }
 function statusLabel(status) {
   if (status === 'refunded') return t('librefinance', 'Refunded')

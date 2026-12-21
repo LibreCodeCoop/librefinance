@@ -67,7 +67,7 @@ Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); 
 
 | Tabela lógica | Chaves / propriedades importantes | Invariante |
 | --- | --- | --- |
-| lf_spaces | id, kind, currency, owner_uid, archived | Unidade de isolamento financeiro |
+| lf_spaces | id, kind, currency, owner_uid, archived, timezone | Unidade de isolamento financeiro; `timezone` (IANA, opcional) é o calendário das datas do espaço (docs/DATES.md) |
 | lf_members | space_id, uid, role | Único por espaço/usuário; somente papéis financeiros explícitos no SaaS |
 | lf_group_grants | space_id, group_gid, role | Único por espaço/grupo, grupo real do Nextcloud |
 | lf_environment_spaces | environment_id, space_id, review_state, grants_revision | Vínculo SaaS com ID único por livro; revisão monótona para CAS de concessões internas, default 0 |

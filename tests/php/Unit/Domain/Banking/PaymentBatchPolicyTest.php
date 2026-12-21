@@ -154,18 +154,28 @@ final class PaymentBatchPolicyTest extends TestCase {
         }
     }
 
+    private static function bank(): \DateTimeZone {
+        return new \DateTimeZone('America/Sao_Paulo');
+    }
+
+    public function testBankDateFollowsTheBankCalendar(): void {
+        // 23:30 UTC is the next day for a bank east of UTC.
+        $this->assertSame('2026-12-20', Policy::bankDate(self::NOW + 41400, new \DateTimeZone('Europe/Berlin')));
+        $this->assertSame('2026-12-19', Policy::bankDate(self::NOW + 41400, new \DateTimeZone('UTC')));
+    }
+
     public function testSendModeKeepsTimeOfDayUnlessTheBankMayScheduleALaterDay(): void {
         $all = ['pix_key', 'bank_scheduling'];
-        $this->assertSame('now', Policy::sendMode(self::NOW, self::NOW, false, []));
-        $this->assertSame('now', Policy::sendMode(self::NOW - 1, self::NOW, true, $all));
-        $this->assertSame('wait', Policy::sendMode(self::NOW + 86400, self::NOW, false, $all));
-        $this->assertSame('wait', Policy::sendMode(self::NOW + 86400, self::NOW, true, ['pix_key']));
-        $this->assertSame('bank', Policy::sendMode(self::NOW + 86400, self::NOW, true, $all));
+        $this->assertSame('now', Policy::sendMode(self::NOW, self::NOW, false, [], self::bank()));
+        $this->assertSame('now', Policy::sendMode(self::NOW - 1, self::NOW, true, $all, self::bank()));
+        $this->assertSame('wait', Policy::sendMode(self::NOW + 86400, self::NOW, false, $all, self::bank()));
+        $this->assertSame('wait', Policy::sendMode(self::NOW + 86400, self::NOW, true, ['pix_key'], self::bank()));
+        $this->assertSame('bank', Policy::sendMode(self::NOW + 86400, self::NOW, true, $all, self::bank()));
         // Later the same day in Brasília: only LibreFinance can keep the time.
-        $this->assertSame('wait', Policy::sendMode(self::NOW + 3600 * 10, self::NOW, true, $all));
+        $this->assertSame('wait', Policy::sendMode(self::NOW + 3600 * 10, self::NOW, true, $all, self::bank()));
         // 23:30 UTC is still 20:30 the same day in Brasília.
-        $this->assertSame('2026-12-19', Policy::bankDate(self::NOW + 41400));
-        $this->assertSame('2026-12-20', Policy::bankDate(self::NOW + 54000));
+        $this->assertSame('2026-12-19', Policy::bankDate(self::NOW + 41400, self::bank()));
+        $this->assertSame('2026-12-20', Policy::bankDate(self::NOW + 54000, self::bank()));
     }
 
     /** @return iterable<string,array{0:string,1:string}> */

@@ -20,7 +20,7 @@ import {
 import LfPageHeader from '../components/LfPageHeader.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { journalDebitTotal, ledgerLocale } from '../money.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 import { memberWidgetLabels } from '../portalWidgets.js'
 
 const store = inject('lfWorkspace')
@@ -57,12 +57,11 @@ async function loadUserPresentationPolicy() {
   }
 }
 watch(() => [activeId.value, store.space.value?.saasManaged], loadUserPresentationPolicy)
-const today = new Date()
-const year = today.getFullYear()
+const today = businessToday()
+const year = Number(today.slice(0, 4))
 const startYear = year + '-01-01'
-const startMonth = year + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-01'
-const dateUntil = year + '-' + String(today.getMonth() + 1).padStart(2, '0')
-  + '-' + String(today.getDate()).padStart(2, '0')
+const startMonth = today.slice(0, 7) + '-01'
+const dateUntil = today
 const period = ref('year')
 const from = computed(() => period.value === 'month' ? startMonth : startYear)
 const formatPeriodDate = (value) => new Intl.DateTimeFormat(ledgerLocale(), {
@@ -131,7 +130,7 @@ const kpis = computed(() => [
 ])
 const months = computed(() => {
   const known = new Map((cash.value?.months ?? []).map(row => [row.month, Number(row.netMinor)]))
-  const end = today.getMonth() + 1
+  const end = Number(today.slice(5, 7))
   const start = period.value === 'month' ? end : Math.max(1, end - 5)
   return Array.from({ length: end - start + 1 }, (_, i) => {
     const month = start + i

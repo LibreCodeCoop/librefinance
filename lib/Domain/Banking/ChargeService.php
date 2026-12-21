@@ -8,7 +8,6 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Domain\Banking;
 
 use DateTimeImmutable;
-use DateTimeZone;
 use DomainException;
 use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
@@ -45,7 +44,6 @@ use Psr\Log\LoggerInterface;
 class ChargeService {
     private const BANK_MODULE = 'librefinance_banking';
     private const INVOICE_MODULE = 'librefinance_invoicing';
-    public const TIMEZONE = 'America/Sao_Paulo';
     public const REQUESTED = 'requested';
     public const FAILED = 'failed';
     public const SETTLEMENT_NONE = 'none';
@@ -77,7 +75,13 @@ class ChargeService {
         private ITimeFactory $time,
         private ISecureRandom $random,
         private LoggerInterface $logger,
+        private ?BankCalendar $calendar = null,
     ) {}
+
+    /** Autowired; resolved lazily so older manual constructions stay valid. */
+    private function calendar(): BankCalendar {
+        return $this->calendar ??= \OCP\Server::get(BankCalendar::class);
+    }
 
     /**
      * Issue a charge for what is still open on a sales invoice.
@@ -94,7 +98,7 @@ class ChargeService {
             throw new DomainException('charge_request_key_invalid');
         }
         $dueOn = $dueOn === '' ? null : $dueOn;
-        $today = $this->today();
+        $today = $this->calendar()->today($spaceId, $this->connections->executionContext($spaceId, $connectionId)?->providerId);
         if ($dueOn !== null && (!self::isDate($dueOn) || $dueOn < $today)) {
             throw new DomainException('charge_due_date_invalid');
         }
@@ -375,7 +379,7 @@ class ChargeService {
             $this->settlement($id, self::SETTLEMENT_MANUAL, 'sync_connection_inactive', null);
             return;
         }
-        $paidOn = (new DateTimeImmutable('@' . (int)$row['paid_at']))->setTimezone(new DateTimeZone(self::TIMEZONE))->format('Y-m-d');
+        $paidOn = $this->calendar()->dateOf((int)$row['paid_at'], (int)$row['space_id'], $context->providerId);
         $previous = $this->session->getUser();
         $impersonate = $previous === null || !$interactive;
         $issuer = $impersonate ? $this->users->get((string)$row['requested_by']) : $previous;
@@ -651,10 +655,6 @@ class ChargeService {
             ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('status', $q->createNamedParameter($from, IQueryBuilder::PARAM_STR_ARRAY)));
         $q->executeStatement();
-    }
-
-    private function today(): string {
-        return (new DateTimeImmutable('@' . $this->time->getTime()))->setTimezone(new DateTimeZone(self::TIMEZONE))->format('Y-m-d');
     }
 
     private static function isDate(string $value): bool {

@@ -39,6 +39,15 @@ foreach ($tables as $table) {
     $rowCount = 0;
     while (($row = $result->fetchAssociative()) !== false) {
         ++$rowCount;
+        if ($table === 'lf_spaces') {
+            // Additive nullable time zone: historical spaces keep NULL (the
+            // owner's/instance zone applies) and no zone is ever invented. The
+            // column is absent at intermediate versions of a chained upgrade.
+            if (array_key_exists('timezone', $row) && $row['timezone'] !== null) {
+                throw new RuntimeException('Invented historical space time zone');
+            }
+            unset($row['timezone']);
+        }
         if ($table === 'lf_contacts') {
             // These nullable columns are additive. Historical contacts must
             // retain every old value and must not acquire invented addresses.

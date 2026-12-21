@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Finance workspace state and authorized API actions. No view markup.
+import { businessToday, setBusinessTimeZone } from '../date.js'
 import { ref, shallowRef, computed, onMounted, onScopeDispose, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
@@ -57,8 +58,8 @@ const aiTask = ref(null)
 const aiConsent = ref(false)
 const aiBusy = ref(false)
 const aiError = ref('')
-const aiThrough = ref(new Date().toLocaleDateString('sv-SE'))
-const aiFrom = ref(new Date().getFullYear() + '-01-01')
+const aiThrough = ref(businessToday())
+const aiFrom = ref(businessToday().slice(0, 4) + '-01-01')
 const contactNextAfterId = ref(null)
 const itemNextAfterId = ref(null)
 const activeTab = ref('dashboard')
@@ -94,12 +95,20 @@ const categoryId = ref(0)
 const transactionCategoryId = ref(0)
 const amount = ref('')
 const memo = ref('')
-const date = ref(new Date().toLocaleDateString('sv-SE'))
+const date = ref(businessToday())
 let loadSequence = 0
 let spacesLoadSequence = 0
 let actionSequence = 0
 let preferredSpaceHandled = false
 const space = computed(() => spaces.value.find((s) => Number(s.id) === Number(activeId.value)))
+// Business dates follow the active workspace's calendar (docs/DATES.md). A default
+// date the user has not changed moves with it.
+watch(() => space.value?.timezone, (zone) => {
+  const before = businessToday()
+  setBusinessTimeZone(zone)
+  if (date.value === before) date.value = businessToday()
+  if (aiThrough.value === before) aiThrough.value = businessToday()
+}, { immediate: true, flush: 'sync' })
 const selectedContext = computed(() => contextKey(space.value))
 const requestSelection = shallowRef()
 watch([activeId, selectedContext], ([id, key]) => {

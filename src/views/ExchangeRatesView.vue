@@ -15,7 +15,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { canonicalCalendarDate, formatLedgerDate } from '../date.js'
+import { businessToday, canonicalCalendarDate, formatLedgerDate } from '../date.js'
 import { formatLedgerMoney } from '../money.js'
 import { previewMinorUnits } from '../exchangeRateSelection.js'
 
@@ -38,7 +38,7 @@ const current = () => alive && target === Number(w.activeId.value)
 const canRecord = computed(() => current() && w.manager.value && ready.value)
 const blank = () => ({
   sourceCurrency: '', targetCurrency: '', rate: '',
-  effectiveOn: new Date().toLocaleDateString('sv-SE'),
+  effectiveOn: businessToday(),
   sourceType: 'manual', sourceRef: '',
 })
 const form = ref(blank())
@@ -51,7 +51,7 @@ const sourceTypes = [
 ]
 const typeLabel = type => sourceTypes.find(s => s.value === type)?.label || type
 const filterBlank = () => ({
-  sourceCurrency: '', targetCurrency: '', asOf: new Date().toLocaleDateString('sv-SE'),
+  sourceCurrency: '', targetCurrency: '', asOf: businessToday(),
   sourceType: 'all',
 })
 const filter = ref(filterBlank())
