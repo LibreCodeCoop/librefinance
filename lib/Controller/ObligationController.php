@@ -10,6 +10,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
+use OCA\LibreFinance\Domain\Obligations\RecurrenceRule;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -97,6 +98,11 @@ final class ObligationController extends Controller {
      * @param int $count Number of occurrences
      * @param int $stepMonths Months between occurrences
      * @param string $endOfMonth End-of-month policy accepted by the recurrence schedule
+     * @param string $frequency Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form
+     * @param int $interval Every N units of the frequency (0 = stepMonths for monthly, else 1)
+     * @param string $limitBy End of the rule: count, until or never; empty means count
+     * @param string $untilOn Last possible date (YYYY-MM-DD) when limitBy is until
+     * @param int $leadDays Create each entry this many days before its date, 0 to 365
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceObligationRecurrencePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Computed occurrences
@@ -108,8 +114,24 @@ final class ObligationController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/obligations/{obligationId}/recurrence-preview')]
-    public function recurrencePreview(int $spaceId, int $obligationId, int $count, int $stepMonths, string $endOfMonth): JSONResponse {
-        return $this->respond(fn() => $this->service->recurrencePreview($spaceId, $obligationId, $count, $stepMonths, $endOfMonth));
+    public function recurrencePreview(int $spaceId, int $obligationId, int $count = 0, int $stepMonths = 1,
+        string $endOfMonth = 'clamp',
+        string $frequency = '', int $interval = 0, string $limitBy = '', string $untilOn = '', int $leadDays = 0): JSONResponse {
+        return $this->respond(fn() => $this->service->recurrencePreview($spaceId, $obligationId, $count, $stepMonths,
+            $endOfMonth, self::rule($count, $stepMonths, $endOfMonth, $frequency, $interval, $limitBy, $untilOn, $leadDays)));
+    }
+
+    /**
+     * The repetition rule of a request, or null for the legacy monthly count form.
+     */
+    private static function rule(int $count, int $stepMonths, string $endOfMonth, string $frequency, int $interval,
+        string $limitBy, string $untilOn, int $leadDays): ?RecurrenceRule {
+        if ($frequency === '' && $limitBy === '' && $interval === 0 && $untilOn === '' && $leadDays === 0) {
+            return null;
+        }
+        return RecurrenceRule::fromInput(['frequency' => $frequency, 'interval' => $interval, 'limitBy' => $limitBy,
+            'count' => $count, 'untilOn' => $untilOn, 'endOfMonth' => $endOfMonth, 'leadDays' => $leadDays,
+            'stepMonths' => $stepMonths]);
     }
 
     /**
@@ -243,6 +265,11 @@ final class ObligationController extends Controller {
      * @param string $endOfMonth End-of-month policy: clamp or reject
      * @param list<string> $approvedIssuedOn The previewed issue dates, in order
      * @param int $approvedAmountMinor The previewed amount in minor units
+     * @param string $frequency Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form
+     * @param int $interval Every N units of the frequency (0 = stepMonths for monthly, else 1)
+     * @param string $limitBy End of the rule: count, until or never; empty means count
+     * @param string $untilOn Last possible date (YYYY-MM-DD) when limitBy is until
+     * @param int $leadDays Create each entry this many days before its date, 0 to 365
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Template approved with pending occurrences
@@ -255,10 +282,12 @@ final class ObligationController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/obligations/{obligationId}/recurrence-templates')]
-    public function approveRecurrence(int $spaceId, int $obligationId, int $count, int $stepMonths,
-        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): JSONResponse {
+    public function approveRecurrence(int $spaceId, int $obligationId, array $approvedIssuedOn,
+        int $approvedAmountMinor, int $count = 0, int $stepMonths = 1, string $endOfMonth = 'clamp',
+        string $frequency = '', int $interval = 0, string $limitBy = '', string $untilOn = '', int $leadDays = 0): JSONResponse {
         return $this->respond(fn() => $this->service->approveRecurrence($spaceId, $obligationId,
-            $count, $stepMonths, $endOfMonth, $approvedIssuedOn, $approvedAmountMinor), 201);
+            $count, $stepMonths, $endOfMonth, $approvedIssuedOn, $approvedAmountMinor,
+            self::rule($count, $stepMonths, $endOfMonth, $frequency, $interval, $limitBy, $untilOn, $leadDays)), 201);
     }
 
     /**
@@ -271,6 +300,11 @@ final class ObligationController extends Controller {
      * @param string $endOfMonth End-of-month policy: clamp or reject
      * @param list<string> $approvedIssuedOn The previewed issue dates, in order
      * @param int $approvedAmountMinor The previewed amount in minor units
+     * @param string $frequency Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form
+     * @param int $interval Every N units of the frequency (0 = stepMonths for monthly, else 1)
+     * @param string $limitBy End of the rule: count, until or never; empty means count
+     * @param string $untilOn Last possible date (YYYY-MM-DD) when limitBy is until
+     * @param int $leadDays Create each entry this many days before its date, 0 to 365
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: New template version
@@ -283,10 +317,12 @@ final class ObligationController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/recurrence-templates/{templateId}/revisions')]
-    public function reviseRecurrence(int $spaceId, int $templateId, int $count, int $stepMonths,
-        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): JSONResponse {
+    public function reviseRecurrence(int $spaceId, int $templateId, array $approvedIssuedOn,
+        int $approvedAmountMinor, int $count = 0, int $stepMonths = 1, string $endOfMonth = 'clamp',
+        string $frequency = '', int $interval = 0, string $limitBy = '', string $untilOn = '', int $leadDays = 0): JSONResponse {
         return $this->respond(fn() => $this->service->reviseRecurrence($spaceId, $templateId,
-            $count, $stepMonths, $endOfMonth, $approvedIssuedOn, $approvedAmountMinor));
+            $count, $stepMonths, $endOfMonth, $approvedIssuedOn, $approvedAmountMinor,
+            self::rule($count, $stepMonths, $endOfMonth, $frequency, $interval, $limitBy, $untilOn, $leadDays)));
     }
 
     /**
