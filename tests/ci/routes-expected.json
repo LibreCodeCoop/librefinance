@@ -246,6 +246,16 @@
       "route": "librefinance.yearendclosing.confirm"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/balance-sheet",
+      "request": "GET",
+      "route": "librefinance.financialstatement.balancesheet"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/income-statement",
+      "request": "GET",
+      "route": "librefinance.financialstatement.incomestatement"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
       "request": "GET",
       "route": "librefinance.accountmapping.index"
