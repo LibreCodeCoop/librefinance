@@ -55,7 +55,7 @@ final class Notifier implements INotifier {
                 throw new UnknownNotificationException();
         }
         $notification->setParsedMessage($l->t('Reason: %s. Fix it and resume the recurrence to try again.', [$reason]));
-        $notification->setIcon($this->urls->getAbsoluteURL($this->urls->imagePath(Application::APP_ID, 'app.svg')));
+        $notification->setIcon($this->urls->getAbsoluteURL($this->urls->imagePath(Application::APP_ID, 'app-dark.svg')));
         $notification->setLink($this->urls->linkToRouteAbsolute('librefinance.page.index'));
         return $notification;
     }

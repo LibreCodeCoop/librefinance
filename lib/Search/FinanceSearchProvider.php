@@ -115,7 +115,7 @@ final class FinanceSearchProvider implements IInAppSearch {
                         'search' => $term,
                     ], '', '&', PHP_QUERY_RFC3986);
                 $results[] = new SearchResultEntry(
-                    $this->urls->imagePath('librefinance', 'app.svg'),
+                    $this->urls->imagePath('librefinance', 'logo.svg'),
                     (string)$row[$column], $label . ' · ' . (string)$space['name'],
                     $url, '');
             }
