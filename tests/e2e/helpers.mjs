@@ -288,3 +288,28 @@ export async function userApiContext(playwright, page, uid) {
     extraHTTPHeaders: { 'OCS-APIRequest': 'true', Accept: 'application/json' },
   })
 }
+
+// Row actions in Financial movements live in a per-row NcActions menu.
+export function movementActionsToggle(row) {
+  return row.locator('.lf-row-actions').getByRole('button', { name: /^Ações para / })
+}
+
+export function movementAction(row, name) {
+  return row.page().getByRole('menuitem', { name, exact: true })
+}
+
+export async function openMovementAction(row, name) {
+  await movementActionsToggle(row).click()
+  await movementAction(row, name).click()
+}
+
+// Lists the action names of a row without leaving its menu open.
+export async function movementActionNames(row) {
+  await movementActionsToggle(row).click()
+  const menu = row.page().getByRole('menu')
+  await expect(menu).toBeVisible()
+  const names = (await menu.getByRole('menuitem').allInnerTexts()).map(text => text.trim())
+  await row.page().keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  return names
+}

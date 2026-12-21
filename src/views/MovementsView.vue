@@ -18,7 +18,8 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiFilterVariant, mdiRefresh, mdiBankOutline, mdiFileUploadOutline, mdiFileDelimitedOutline, mdiFileCodeOutline } from '@mdi/js'
+import { mdiPlus, mdiFilterVariant, mdiRefresh, mdiBankOutline, mdiFileUploadOutline, mdiFileDelimitedOutline, mdiFileCodeOutline,
+  mdiInformationOutline, mdiCashCheck, mdiCheckDecagramOutline, mdiFileDocumentOutline, mdiPaperclip, mdiRepeat } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
@@ -28,6 +29,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
+import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
 import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
@@ -402,6 +404,9 @@ function canOpenEvidence(row) {
   return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.source))
     && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.sourceId))
 }
+// Details are read-only: they never change the row or its source record.
+const detailsRow = ref(null)
+function openDetails(row) { detailsRow.value = row }
 function openEvidence(row) {
   if (canOpenEvidence(row)) evidenceRow.value = row
 }
@@ -461,10 +466,17 @@ function closeRecurrence(restoreFocus = false) {
     })
   }
 }
+function rowActionsToggle(row) {
+  const key = String(row.source) + ':' + String(row.sourceId)
+  return [...document.querySelectorAll('td[data-actions-for]')]
+    .find(cell => cell.dataset.actionsFor === key)?.querySelector('button') || null
+}
 function openRecurrence(row, event) {
   if (!canPreviewRecurrence(row) && !canManageRecurrence(row)) return
   closeRecurrence()
-  recurrenceTrigger = event.target instanceof Element ? event.target.closest('button') : null
+  const clicked = event?.target instanceof Element ? event.target.closest('button') : null
+  // A row action lives in a menu that closes on click: return focus to that row's menu toggle.
+  recurrenceTrigger = clicked?.getAttribute('role') === 'menuitem' ? rowActionsToggle(row) : clicked
   recurrenceCount.value = 2
   recurrenceStepMonths.value = 1
   recurrencePolicy.value = 'clamp'
@@ -1079,7 +1091,8 @@ const currency = row => w.money(row.amountMinor, row)
         <tbody>
           <tr v-for="row in rows" :key="row.source+':'+row.sourceId">
             <td><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
-            <td><strong>{{row.description}}</strong>
+            <td><a href="#" class="lf-activity-description" data-testid="movement-description"
+              @click.prevent="openDetails(row)"><strong>{{row.description}}</strong></a>
               <span v-if="row.source==='statement'" class="lf-muted lf-activity-sub">
                 {{ t('librefinance', 'Statement not yet reviewed; does not change the balance.') }}
               </span>
@@ -1096,25 +1109,42 @@ const currency = row => w.money(row.amountMinor, row)
               :class="row.kind==='in'?'lf-amount-in':row.kind==='out'?'lf-amount-out':''">
               {{currency(row)}}
             </strong></td>
-            <td class="lf-row-actions">
-              <NcButton v-if="row.state==='planned' && w.writable.value"
-                variant="tertiary" size="small" @click="pay(row)">
-                {{row.kind==='in'?t('librefinance', 'Receive'):t('librefinance', 'Pay')}}
-              </NcButton>
-              <NcButton v-if="canPreviewRecurrence(row)" variant="tertiary" size="small"
-                @click="openRecurrence(row, $event)">{{ t('librefinance', 'Preview recurrence') }}</NcButton>
-              <NcButton v-else-if="canManageRecurrence(row)" variant="tertiary" size="small"
-                data-testid="recurrence-manage" @click="openRecurrence(row, $event)">{{ t('librefinance', 'Manage recurrence') }}</NcButton>
-              <NcButton v-if="row.invoiceId && canInvoice" variant="tertiary"
-                size="small" @click="viewInvoice(row)">{{ t('librefinance', 'Invoice') }}</NcButton>
-              <NcButton v-if="row.state==='pending' && canReviewBank && w.writable.value"
-                variant="tertiary" size="small"
-                @click="reviewStatement(row)">{{ t('librefinance', 'Review') }}</NcButton>
-              <NcButton v-if="canOpenEvidence(row)" variant="tertiary" size="small"
-                data-testid="evidence-open" @click="openEvidence(row)">
-                {{ t('librefinance', 'Evidence files') }}
-              </NcButton>
-              <span v-if="row.state==='posted'" class="lf-muted">{{ t('librefinance', 'Recorded movement') }}</span>
+            <td class="lf-row-actions" :data-actions-for="row.source+':'+row.sourceId">
+              <NcActions force-menu :aria-label="t('librefinance', 'Actions for {movement}', { movement: row.description }, { escape: false, sanitize: false })"
+                data-testid="movement-actions">
+                <NcActionButton close-after-click data-testid="movement-details-open" @click="openDetails(row)">
+                  <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
+                  {{ t('librefinance', 'View details') }}
+                </NcActionButton>
+                <NcActionButton v-if="row.state==='planned' && w.writable.value" close-after-click @click="pay(row)">
+                  <template #icon><NcIconSvgWrapper :path="mdiCashCheck" :size="20" /></template>
+                  {{row.kind==='in'?t('librefinance', 'Receive'):t('librefinance', 'Pay')}}
+                </NcActionButton>
+                <NcActionButton v-if="row.state==='pending' && canReviewBank && w.writable.value" close-after-click
+                  @click="reviewStatement(row)">
+                  <template #icon><NcIconSvgWrapper :path="mdiCheckDecagramOutline" :size="20" /></template>
+                  {{ t('librefinance', 'Review') }}
+                </NcActionButton>
+                <NcActionButton v-if="row.invoiceId && canInvoice" close-after-click @click="viewInvoice(row)">
+                  <template #icon><NcIconSvgWrapper :path="mdiFileDocumentOutline" :size="20" /></template>
+                  {{ t('librefinance', 'Open invoice') }}
+                </NcActionButton>
+                <NcActionButton v-if="canOpenEvidence(row)" close-after-click data-testid="evidence-open"
+                  @click="openEvidence(row)">
+                  <template #icon><NcIconSvgWrapper :path="mdiPaperclip" :size="20" /></template>
+                  {{ t('librefinance', 'Evidence files') }}
+                </NcActionButton>
+                <NcActionButton v-if="canPreviewRecurrence(row)" close-after-click
+                  @click="openRecurrence(row, $event)">
+                  <template #icon><NcIconSvgWrapper :path="mdiRepeat" :size="20" /></template>
+                  {{ t('librefinance', 'Preview recurrence') }}
+                </NcActionButton>
+                <NcActionButton v-else-if="canManageRecurrence(row)" close-after-click
+                  data-testid="recurrence-manage" @click="openRecurrence(row, $event)">
+                  <template #icon><NcIconSvgWrapper :path="mdiRepeat" :size="20" /></template>
+                  {{ t('librefinance', 'Manage recurrence') }}
+                </NcActionButton>
+              </NcActions>
             </td>
           </tr>
         </tbody>
@@ -1229,6 +1259,9 @@ const currency = row => w.money(row.amountMinor, row)
         </div>
       </form>
     </NcDialog>
+
+    <MovementDetailsDialog :row="detailsRow" :type-label="detailsRow ? directionLabel(detailsRow) : ''"
+      :state-label="detailsRow ? stateLabel(detailsRow) : ''" @close="detailsRow = null" />
 
     <NcDialog :open="Boolean(evidenceRow)" size="large" content-classes="lf-finance-dialog-content"
       :name="t('librefinance', 'Evidence files')" :close-on-click-outside="!evidenceBusy"

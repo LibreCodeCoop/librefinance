@@ -75,8 +75,26 @@ $t->record('activity item scalar types match the documented contract',
         && $map['statement']['accountId'] === $bank && $map['statement']['obligationId'] === null
         && !array_key_exists('reference', $map['statement']),
     'journal, obligation and statement items', $map);
+// Movement details: one journal by id, same shape as the journal list item.
+$t->check('movement detail reads the posted journal with both postings', $a, 'GET',
+    $base.'/journals/'.$map['journal']['sourceId'], null, 200,
+    static fn(array $v): bool => ($v['id'] ?? null) === $map['journal']['sourceId']
+        && ($v['memo'] ?? null) === 'Actual electricity expense '.$nonce
+        && ($v['effective_on'] ?? null) === '2026-11-20'
+        && is_int($v['created_at'] ?? null)
+        && array_key_exists('reversed_journal_id', $v) && $v['reversed_journal_id'] === null
+        && array_key_exists('notes_md', $v) && array_key_exists('custom_fields', $v)
+        && count($v['postings'] ?? []) === 2
+        && in_array(['accountId' => $bank, 'amountMinor' => -2340], $v['postings'], true)
+        && in_array(['accountId' => $expense, 'amountMinor' => 2340], $v['postings'], true));
+$t->check('movement detail of an unknown journal is not found', $a, 'GET',
+    $base.'/journals/999999999', null, 404);
+$t->check('movement detail is not visible to another user', $b, 'GET',
+    $base.'/journals/'.$map['journal']['sourceId'], null, 404);
 $other = $t->check('create second activity workspace', $a, 'POST', '/spaces',
     ['name' => 'Synthetic activity isolation ' . $nonce, 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$t->check('journal of another workspace is not found through this one', $a, 'GET',
+    '/spaces/' . (int)$other['id'] . '/journals/' . $map['journal']['sourceId'], null, 404);
 $t->check('account of another workspace never leaks activity', $a, 'GET',
     '/spaces/' . (int)$other['id'] . '/activity?accountId=' . $bank, null, 200,
     static fn(array $v): bool => ($v['items'] ?? null) === [] && array_key_exists('nextCursor', $v) && $v['nextCursor'] === null);

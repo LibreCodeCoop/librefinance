@@ -2782,19 +2782,48 @@ final class LedgerService {
     /** @return array<string, mixed> */
     public function journals(int $spaceId, int $beforeId = 0): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.read');
-        $q = $this->db->getQueryBuilder();
-        $q->select('id', 'effective_on', 'memo', 'notes_md', 'payment_method_id', 'created_by', 'created_at', 'reversed_journal_id', 'category_id')
-            ->from('lf_journals')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'DESC')->setMaxResults(51);
+        $q = $this->journalQuery($spaceId)->orderBy('id', 'DESC')->setMaxResults(51);
         if ($beforeId > 0) {
             $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
         }
         $rows = $q->executeQuery()->fetchAllAssociative();
         $hasMore = count($rows) > 50;
-        $rows = array_slice($rows, 0, 50);
+        $rows = $this->hydrateJournals($spaceId, array_slice($rows, 0, 50));
+        return ['journals' => $rows, 'nextBeforeId' => $hasMore && $rows !== [] ? (int)end($rows)['id'] : null];
+    }
+
+    /**
+     * One journal with the same shape as an item of journals(): notes,
+     * category, payment method, custom fields and every posting.
+     *
+     * @return array<string,mixed>
+     */
+    public function journal(int $spaceId, int $journalId): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.read');
+        $q = $this->journalQuery($spaceId);
+        $q->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $rows = $this->hydrateJournals($spaceId, $q->executeQuery()->fetchAllAssociative());
         if ($rows === []) {
-            return ['journals' => [], 'nextBeforeId' => null];
+            throw new DomainException('journal_not_found');
+        }
+        return $rows[0];
+    }
+
+    private function journalQuery(int $spaceId): IQueryBuilder {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'effective_on', 'memo', 'notes_md', 'payment_method_id', 'created_by', 'created_at', 'reversed_journal_id', 'category_id')
+            ->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        return $q;
+    }
+
+    /**
+     * @param list<array<string,mixed>> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function hydrateJournals(int $spaceId, array $rows): array {
+        if ($rows === []) {
+            return [];
         }
         $ids = array_map(static fn(array $r): int => (int)$r['id'], $rows);
         $q = $this->db->getQueryBuilder();
@@ -2837,7 +2866,7 @@ final class LedgerService {
             $row['postings'] = $postsById[$row['id']] ?? [];
         }
         unset($row);
-        return ['journals' => $rows, 'nextBeforeId' => $hasMore ? (int)end($rows)['id'] : null];
+        return $rows;
     }
 
     private function spaceCurrency(int $spaceId): string {

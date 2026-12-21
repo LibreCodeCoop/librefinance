@@ -1215,7 +1215,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 30)
+  assert.equal(routes.length, 31)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -1355,6 +1355,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['accountId', true]], null],
     'librefinance.journal.index': ['200', error, ['journals', 'nextBeforeId'],
       [['spaceId', true], ['beforeId', false]], null],
+    'librefinance.journal.show': ['200', error,
+      ['id', 'effective_on', 'memo', 'notes_md', 'payment_method_id', 'created_by', 'created_at',
+        'reversed_journal_id', 'category_id', 'custom_fields', 'postings'],
+      [['spaceId', true], ['journalId', true]], null],
     'librefinance.journal.create': ['201', ['401', '403', '404', '409', '422'], ['id', 'replayed'],
       [['spaceId', true]], [['debitId', true], ['creditId', true], ['amountMinor', true], ['date', true],
         ['memo', true], ['externalKey', true], ['categoryId', false], ['customFields', false],
@@ -1613,7 +1617,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   for (const name of ['POST ' + base + 'movement-import', 'POST ' + base + 'transfer-import']) {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
-  console.log('Strict native OpenAPI ledger group: 28 account, journal, activity, movement, transfer and payment-method operations verified ('
+  console.log('Strict native OpenAPI ledger group: 29 account, journal, activity, movement, transfer and payment-method operations verified ('
     + excluded.length + ' HTML route excluded)')
 }
 

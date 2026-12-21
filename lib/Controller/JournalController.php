@@ -20,6 +20,7 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceJournal from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalList from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalPosted from ResponseDefinitions
  * @psalm-import-type LibreFinancePostingAllocationInput from ResponseDefinitions
@@ -75,6 +76,31 @@ final class JournalController extends ApiController {
                 return $journal;
             }, $page['journals']);
             return $page;
+        });
+    }
+
+    /**
+     * Get one journal with notes, category, payment method, custom fields and postings
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $journalId Journal identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceJournal, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
+     *
+     * 200: Journal; reversed_journal_id is null for a journal that is not a reversal
+     * 401: Authentication required
+     * 403: Capability ledger.read denied
+     * 404: Workspace or journal not found or not visible
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/journals/{journalId}')]
+    public function show(int $spaceId, int $journalId): JSONResponse {
+        return $this->respond(function () use ($spaceId, $journalId): array {
+            $journal = $this->ledger->journal($spaceId, $journalId);
+            $journal['created_at'] = (int)$journal['created_at'];
+            $journal['reversed_journal_id'] = $journal['reversed_journal_id'] === null
+                ? null : (int)$journal['reversed_journal_id'];
+            return $journal;
         });
     }
 

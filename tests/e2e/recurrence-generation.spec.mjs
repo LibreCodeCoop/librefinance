@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, movementActionNames, openMovementAction } from './helpers.mjs'
 
 test('recurrence preview, enable, pause, resume and stop never create payments or delete obligations', async ({ page }) => {
   test.setTimeout(120_000)
@@ -43,7 +43,7 @@ test('recurrence preview, enable, pause, resume and stop never create payments o
   // Preview first: nothing is stored and the enabling action is offered only after the dates are shown.
   const previewed = page.waitForResponse(response => response.request().method() === 'GET'
     && new URL(response.url()).pathname.endsWith('/obligations/' + source.id + '/recurrence-preview'))
-  await row.getByRole('button', { name: 'Pré-visualizar recorrência', exact: true }).click()
+  await openMovementAction(row, 'Pré-visualizar recorrência')
   expect((await previewed).status()).toBe(200)
   await expect.poll(() => dialog.locator('table').first().locator('tbody tr').evaluateAll(rows =>
     rows.map(item => Array.from(item.querySelectorAll('time'), time => time.dateTime))))
@@ -130,8 +130,8 @@ test('a live template is managed from the active recurrences list, independent o
   await expect(list).toContainText('Synthetic managed recurrence')
   // Control: an obligation without a template has no management entry.
   await expect(list).not.toContainText('Synthetic plain obligation')
-  await expect(page.getByRole('row').filter({ hasText: 'Synthetic plain obligation' })
-    .getByTestId('recurrence-manage')).toHaveCount(0)
+  expect(await movementActionNames(page.getByRole('row').filter({ hasText: 'Synthetic plain obligation' })))
+    .not.toContain('Gerenciar recorrência')
 
   await list.getByTestId('recurrence-live-manage').click()
   const dialog = page.getByRole('dialog', { name: 'Prévia de recorrência', exact: true })

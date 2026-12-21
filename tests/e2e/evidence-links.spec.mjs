@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
 import {
-  deleteSyntheticFile, goToView, login, makeSpace, makeSyntheticFolder, putSyntheticFile,
+  deleteSyntheticFile, goToView, login, openMovementAction, makeSpace, makeSyntheticFolder, putSyntheticFile,
   shareSyntheticFile, unshareSyntheticFile, userApiContext,
 } from './helpers.mjs'
 
@@ -59,7 +59,7 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
 
     await goToView(page, 'Movimentações')
     const row = page.getByRole('row').filter({ hasText: 'Synthetic evidence record one ' + tag })
-    await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+    await openMovementAction(row, 'Arquivos de evidência')
     const dialog = page.getByRole('dialog', { name: 'Arquivos de evidência' })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText('Registro selecionado')).toBeVisible()
@@ -161,7 +161,7 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     // Closing and reopening the same record loads the saved reference from the server.
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
-    await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+    await openMovementAction(row, 'Arquivos de evidência')
     await expect(dialog).toBeVisible()
     await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(1)
     await expect(dialog.getByTestId('evidence-linked-row')).toContainText(sha256(contentA))
@@ -350,7 +350,7 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     async function reopen() {
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
-      await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+      await openMovementAction(row, 'Arquivos de evidência')
       await expect(dialog).toBeVisible()
       await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(2)
     }
@@ -424,7 +424,7 @@ test('evidence links: a lost confirm answer followed by a failing reload keeps t
 
     await goToView(page, 'Movimentações')
     const row = page.getByRole('row').filter({ hasText: 'Synthetic lost answer ' + tag })
-    await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+    await openMovementAction(row, 'Arquivos de evidência')
     const dialog = page.getByRole('dialog', { name: 'Arquivos de evidência' })
     await expect(dialog).toBeVisible()
 
