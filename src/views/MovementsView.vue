@@ -89,7 +89,7 @@ useUrlFilters({
     set: value => { period.value = { ...period.value, from: value }; draftFrom.value = value } },
   through: { get: () => period.value.through,
     set: value => { period.value = { ...period.value, through: value }; draftThrough.value = value } },
-})
+}, { ranges: [['from', 'through']] })
 const hasPeriod = computed(() => Boolean(period.value.from || period.value.through))
 const invalidPeriod = computed(() => Boolean(draftFrom.value && draftThrough.value
   && draftFrom.value > draftThrough.value))

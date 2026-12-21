@@ -1067,7 +1067,7 @@ async function submit() {
           v-model="search" :label="t('librefinance', 'Search loaded accounts')" type="search"
           :placeholder="t('librefinance', 'Code or name')" class="lf-search-field" />
       </div>
-      <div v-if="!props.bankOnly && listed.length" class="lf-filter-row lf-account-filter">
+      <div v-if="!props.bankOnly && (listed.length || filter !== 'all')" class="lf-filter-row lf-account-filter">
         <span class="lf-muted">{{ t('librefinance', '{shown} of {total} accounts', { shown: rows.length, total: accounts.length }, { escape: false, sanitize: false }) }}</span>
         <NcPopover popup-role="dialog">
           <template #trigger>

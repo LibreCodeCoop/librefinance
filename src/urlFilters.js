@@ -7,7 +7,9 @@
 /** Parameters owned by the app shell; a screen never uses them as filters. */
 export const SHELL_URL_PARAMS = Object.freeze(['spaceId', 'view', 'section', 'entity'])
 
-const MAX_TEXT = 120
+// Search fields accept long text; the same cap applies on read and write so a
+// reload never turns a search into a different, truncated one.
+export const MAX_URL_TEXT = 500
 
 /** A value from a closed list (status, direction, kind...). */
 export function oneOf(values) {
@@ -33,8 +35,8 @@ export function positiveId(raw) {
 
 /** Free search text, trimmed and capped like the search fields. */
 export function text(raw) {
-  const value = String(raw).trim().slice(0, MAX_TEXT)
-  return value || undefined
+  const value = String(raw).trim()
+  return value && value.length <= MAX_URL_TEXT ? value : undefined
 }
 
 function assertSchema(schema) {
@@ -44,11 +46,18 @@ function assertSchema(schema) {
   }
 }
 
+/** True when the query string carries at least one of the screen's filters. */
+export function hasUrlFilters(search, schema) {
+  const params = new URLSearchParams(search)
+  return Object.keys(schema).some(key => params.has(key))
+}
+
 /**
  * Filters present and valid in a query string. Missing or invalid parameters
- * are left out, so the screen keeps its own default for them.
+ * are left out. A reversed date range (`ranges`: [fromKey, throughKey] pairs)
+ * is dropped as a whole, because the server rejects it; one-sided ranges stay.
  */
-export function readUrlFilters(search, schema) {
+export function readUrlFilters(search, schema, { ranges = [] } = {}) {
   assertSchema(schema)
   const params = new URLSearchParams(search)
   const values = {}
@@ -56,6 +65,12 @@ export function readUrlFilters(search, schema) {
     if (!params.has(key)) continue
     const value = field.parse(params.get(key))
     if (value !== undefined) values[key] = value
+  }
+  for (const [from, through] of ranges) {
+    if (values[from] && values[through] && values[from] > values[through]) {
+      delete values[from]
+      delete values[through]
+    }
   }
   return values
 }
@@ -69,8 +84,10 @@ export function writeUrlFilters(url, schema, values) {
   for (const [key, field] of Object.entries(schema)) {
     const value = values[key]
     const empty = value === undefined || value === null || String(value).trim() === ''
-    if (empty || String(value) === String(field.default ?? '')) url.searchParams.delete(key)
-    else url.searchParams.set(key, String(value).trim().slice(0, MAX_TEXT))
+    const serialized = empty ? '' : String(value).trim()
+    if (!serialized || serialized === String(field.default ?? '') || serialized.length > MAX_URL_TEXT) {
+      url.searchParams.delete(key)
+    } else url.searchParams.set(key, serialized)
   }
   return url
 }

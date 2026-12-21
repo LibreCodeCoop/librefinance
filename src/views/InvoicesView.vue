@@ -839,7 +839,7 @@ useUrlFilters({
   status:invoiceStatus,
   issueFrom:{get:()=>appliedIssueFrom.value,set:value=>{appliedIssueFrom.value=value;issueFromDraft.value=value}},
   issueThrough:{get:()=>appliedIssueThrough.value,set:value=>{appliedIssueThrough.value=value;issueThroughDraft.value=value}},
-},{enabled:()=>urlFiltersOwner&&tab.value==='invoices'})
+},{enabled:()=>urlFiltersOwner&&tab.value==='invoices',ranges:[['issueFrom','issueThrough']]})
 watch([activeId,invoiceFilter,invoiceStatus,appliedIssueFrom,appliedIssueThrough],async()=>{
   invoices.value=[]
   invoiceNext.value=null

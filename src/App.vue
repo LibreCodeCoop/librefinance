@@ -58,6 +58,7 @@ import PaymentsView from './views/PaymentsView.vue'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { withoutScreenFilters } from './urlFilters.js'
+import { urlRevision } from './composables/useUrlFilters.js'
 
 /**
  * ONE application shell. Back-end modules expose authorized REST capabilities,
@@ -232,6 +233,8 @@ function searchKeydown(event) {
 // A native Nextcloud link remains a valid URL for new tabs, copy-link and
 // browser history. The core only accepts known, currently authorized views.
 function viewHref(view) {
+  // Read the revision so links follow filter changes written with replaceState.
+  void urlRevision.value
   const url = new URL(window.location.href)
   // Another screen starts unfiltered; the current one keeps its filters.
   if (view !== readyView.value) withoutScreenFilters(url)

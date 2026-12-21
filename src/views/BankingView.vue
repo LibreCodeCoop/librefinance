@@ -266,7 +266,7 @@ useUrlFilters({
   status:filter,
   from:{get:()=>period.value.from,set:value=>{period.value={...period.value,from:value};draftFrom.value=value}},
   through:{get:()=>period.value.through,set:value=>{period.value={...period.value,through:value};draftThrough.value=value}},
-})
+},{ranges:[['from','through']]})
 function bankName(id) {
   return banks.value.find(a=>a.id===Number(id))?.name
     || t('librefinance', 'Account #{id}', { id: String(id) }, { escape: false, sanitize: false })
