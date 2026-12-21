@@ -66,7 +66,7 @@ $pvStub = new class('lfsynthpayee', $bcStubApp) implements
 $pvConnections = $bcMake([$bcStubApp]);
 $pv = new PayeeDestinationService($fxDb, \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
     \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class), $pvConnections,
-    $bcRegistry->withEnabledApps([$bcStubApp]));
+    $bcRegistry->withEnabledApps([$bcStubApp]), \OC::$server->get(\OCA\LibreFinance\Service\PortalService::class));
 $bcActAs($a);
 $pvTag = bin2hex(random_bytes(4));
 $pvContact = (int)$t->check('payee verify: synthetic member', $a, 'POST', '/spaces/' . $bcId . '/contacts',

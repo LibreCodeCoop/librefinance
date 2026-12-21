@@ -104,7 +104,7 @@ final class DashboardLayoutController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param string $profile viewer, auditor, operator, manager, owner or portal
-     * @param list<LibreFinanceDashboardWidget> $widgets Every widget of the profile's registry once (members: summary, cashflow, bankAccounts, recentActivity, quickActions; portal: portalSummary, portalOpen, portalHistory), width 1 or 2, at least one visible
+     * @param list<LibreFinanceDashboardWidget> $widgets Every widget of the profile's registry once (members: summary, cashflow, bankAccounts, recentActivity, quickActions; portal: portalSummary, portalOpen, portalHistory, portalPayment), width 1 or 2, at least one visible
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceDashboardProfiles, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Saved; every profile is returned

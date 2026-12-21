@@ -168,4 +168,85 @@ final class PayeeDestinationsTest extends TestCase {
         $this->assertNull(PayeeDestinations::maskTaxId('123'));
         $this->assertNull(PayeeDestinations::maskTaxId(null));
     }
+    public function testOnlyAPortalDestinationNeedsConfirmation(): void {
+        $key = PaymentDestination::pixKey('cpf', '52998224725');
+        $this->assertSame('confirmed', PayeeDestinations::status(self::row($key)));
+        $this->assertSame('confirmed', PayeeDestinations::status(self::row($key, ['source' => 'history'])));
+        $this->assertSame('pending', PayeeDestinations::status(self::row($key, ['source' => 'portal'])));
+        $this->assertSame('confirmed', PayeeDestinations::status(self::row($key, ['source' => 'portal',
+            'confirmed_at' => '1766200000', 'confirmed_by' => 'finance'])));
+        $this->assertSame('rejected', PayeeDestinations::status(self::row($key, ['source' => 'portal',
+            'archived_at' => '1766200000', 'rejected_by' => 'finance', 'rejection_reason' => 'Conta de terceiro'])));
+        $this->assertNotContains(PayeeDestinations::SOURCE_PORTAL, PayeeDestinations::SOURCES,
+            'the finance team never creates a portal destination directly');
+    }
+
+    public function testOnlyAnActiveConfirmedDestinationPays(): void {
+        $key = PaymentDestination::pixKey('cpf', '52998224725');
+        $this->assertTrue(PayeeDestinations::isUsable(self::row($key)));
+        $this->assertFalse(PayeeDestinations::isUsable(self::row($key, ['archived_at' => '1766200000'])));
+        $this->assertFalse(PayeeDestinations::isUsable(self::row($key, ['source' => 'portal'])));
+        $this->assertTrue(PayeeDestinations::isUsable(self::row($key, ['source' => 'portal', 'confirmed_at' => '1766200000'])));
+        $this->assertFalse(PayeeDestinations::isUsable(self::row($key, ['source' => 'portal', 'confirmed_at' => '1766200000',
+            'archived_at' => '1766300000'])));
+    }
+
+    public static function belongingProvider(): array {
+        $other = '11144477735';
+        return [
+            'account of the contact' => [self::account(), '529.982.247-25', true],
+            'account of someone else' => [self::account(['holderTaxId' => $other]), '52998224725', false],
+            'account of a contact without tax id' => [self::account(), null, false],
+            'account of a contact with an invalid tax id' => [self::account(['holderTaxId' => '52998224725']), '52998224724', false],
+            'cpf key of the contact' => [['method' => 'pix_key', 'keyType' => 'cpf', 'pixKey' => '52998224725'], '529.982.247-25', true],
+            'cpf key of someone else' => [['method' => 'pix_key', 'keyType' => 'cpf', 'pixKey' => $other], '52998224725', false],
+            'cnpj key of a person' => [['method' => 'pix_key', 'keyType' => 'cnpj', 'pixKey' => '11222333000181'], '52998224725', false],
+            'cpf key of a contact without tax id' => [['method' => 'pix_key', 'keyType' => 'cpf', 'pixKey' => '52998224725'], null, false],
+            'e-mail key names no tax id' => [['method' => 'pix_key', 'keyType' => 'email', 'pixKey' => 'ana@example.org'], '52998224725', true],
+            'random key of a contact without tax id' => [['method' => 'pix_key', 'keyType' => 'evp', 'pixKey' => self::EVP], null, true],
+        ];
+    }
+
+    /** @param array<string,mixed> $input */
+    #[DataProvider('belongingProvider')]
+    public function testAMemberSendsOnlyTheirOwnDestination(array $input, ?string $contactTaxId, bool $belongs): void {
+        $this->assertSame($belongs, PayeeDestinations::belongsTo(PayeeDestinations::fromInput($input), $contactTaxId));
+    }
+
+    public function testThePortalSeesMaskedValuesOnly(): void {
+        $account = PayeeDestinations::fromInput(self::account());
+        $view = PayeeDestinations::presentForPortal(self::row($account, ['source' => 'portal', 'is_preferred' => '0',
+            'preference_requested_at' => '1766200000']));
+        $this->assertSame('pending', $view['status']);
+        $this->assertTrue($view['sentByMember']);
+        $this->assertTrue($view['preferenceRequested']);
+        $this->assertFalse($view['preferred']);
+        $this->assertSame('756 ag 0001 cc ****5678-9', $view['masked']);
+        $this->assertSame('***.982.247-**', $view['holderTaxIdMasked']);
+        $this->assertArrayNotHasKey('account', $view);
+        $this->assertArrayNotHasKey('pixKey', $view);
+        $this->assertArrayNotHasKey('holderTaxId', $view);
+        $this->assertArrayNotHasKey('rejectionReason', $view);
+        $this->assertArrayNotHasKey('createdBy', $view);
+        $json = json_encode($view);
+        $this->assertStringNotContainsString('12345678', (string)$json);
+        $this->assertStringNotContainsString('52998224725', (string)$json);
+
+        $key = PaymentDestination::pixKey('email', 'ana.souza@example.org');
+        $view = PayeeDestinations::presentForPortal(self::row($key));
+        $this->assertSame('confirmed', $view['status']);
+        $this->assertFalse($view['sentByMember']);
+        $this->assertStringNotContainsString('ana.souza@', (string)json_encode($view));
+    }
+
+    public function testTheFinanceViewCarriesTheConfirmation(): void {
+        $key = PaymentDestination::pixKey('cpf', '52998224725');
+        $view = PayeeDestinations::present(self::row($key, ['source' => 'portal', 'confirmed_at' => '1766200000',
+            'confirmed_by' => 'finance', 'preference_requested_at' => null]), true);
+        $this->assertSame(['confirmed', 1766200000, 'finance', null, null, false], [$view['status'], $view['confirmedAt'],
+            $view['confirmedBy'], $view['rejectedBy'], $view['rejectionReason'], $view['preferenceRequested']]);
+        $view = PayeeDestinations::present(self::row($key, ['source' => 'portal', 'archived_at' => '1766200000',
+            'rejected_by' => 'finance', 'rejection_reason' => 'Conta de terceiro']), false);
+        $this->assertSame(['rejected', 'finance', 'Conta de terceiro'], [$view['status'], $view['rejectedBy'], $view['rejectionReason']]);
+    }
 }

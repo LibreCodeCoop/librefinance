@@ -165,6 +165,7 @@ class PaymentBatchService {
                 throw new DomainException('payment_amount_exceeds_payable');
             }
         }
+        $this->requireConfirmedDestinations($spaceId, (string)$batch['source'], $items);
         $hash = PaymentBatchPolicy::contentHash((int)$batch['connection_id'], (int)$batch['bank_account_id'],
             (int)$batch['scheduled_at'], (bool)$batch['bank_scheduling'], $items);
         $this->transition($batch, $expectedVersion, PaymentBatchPolicy::PENDING_APPROVAL, [
@@ -738,6 +739,51 @@ class PaymentBatchService {
             }
         }
         return $row;
+    }
+
+    /**
+     * An item whose destinationRef names a payee destination of the workspace (of the item's contact, when it
+     * has one) that a member sent through the portal and the finance team has not confirmed (or rejected) is
+     * refused: payee_destination_unconfirmed. In a module's batch without a contact the reference is the
+     * module's own id and is not looked up. The destination data an item carries is what is paid; data typed
+     * into an item is the preparer's, whatever a portal destination holds.
+     * @param list<array<string,mixed>> $items
+     */
+    private function requireConfirmedDestinations(int $spaceId, string $source, array $items): void {
+        $checked = [];
+        foreach ($items as $item) {
+            if ($item['destination_ref'] === null) {
+                continue;
+            }
+            $contactId = $item['contact_id'] === null ? null : (int)$item['contact_id'];
+            if ($contactId === null && str_starts_with($source, 'module:')) {
+                continue;
+            }
+            $checked[] = [(int)$item['destination_ref'], $contactId];
+        }
+        if ($checked === []) {
+            return;
+        }
+        // One query per 500 references, so a batch of thousands of items stays cheap to submit.
+        $rows = [];
+        foreach (array_chunk(array_values(array_unique(array_column($checked, 0))), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'contact_id', 'source', 'confirmed_at', 'rejected_by')->from('lf_payee_destinations')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $rows[(int)$row['id']] = $row;
+            }
+        }
+        foreach ($checked as [$ref, $contactId]) {
+            $row = $rows[$ref] ?? null;
+            if ($row === null || ($contactId !== null && (int)$row['contact_id'] !== $contactId)) {
+                continue;
+            }
+            if (PayeeDestinations::status($row) !== PayeeDestinations::STATUS_CONFIRMED) {
+                throw new DomainException('payee_destination_unconfirmed');
+            }
+        }
     }
 
     /** @param mixed $input */

@@ -399,3 +399,72 @@ $t->check('demote B to viewer', $a, 'POST', $pbBase . '/members', ['uid' => $b, 
 $t->checkModule('a viewer cannot read payment batches over HTTP', $b, $app, 'GET', $pbBase . '/payment-batches', null, 403);
 $t->checkModule('a viewer cannot create a batch over HTTP', $b, $app, 'POST', $pbBase . '/payment-batches',
     ['connectionId' => $pbConn, 'description' => 'x', 'scheduledAt' => $pbPast, 'items' => [['destination' => $pbKey, 'amountCents' => 1]]], 403);
+
+// --- payment details a member sent through the portal (source portal) pay nothing before confirmation ---
+$bcActAs($a);
+$pbMember = (int)$t->check('a cooperative member with a CPF', $a, 'POST', $pbBase . '/contacts',
+    ['name' => 'Cooperada portal ' . $pbTag, 'kind' => 'vendor', 'taxId' => '111.444.777-35'], 201)['id'];
+$pbPortalRow = static function (string $key) use ($fxDb, $pbId, $pbMember, $b): int {
+    $now = time();
+    $q = $fxDb->getQueryBuilder();
+    // As the portal stores it: the member's uid, unconfirmed and not preferred.
+    $q->insert('lf_payee_destinations')->values([
+        'space_id' => $q->createNamedParameter($pbId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'contact_id' => $q->createNamedParameter($pbMember, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'method' => $q->createNamedParameter('pix_key'), 'key_type' => $q->createNamedParameter('email'),
+        'pix_key' => $q->createNamedParameter($key),
+        'is_preferred' => $q->createNamedParameter(false, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL),
+        'source' => $q->createNamedParameter('portal'), 'created_by' => $q->createNamedParameter($b),
+        'created_at' => $q->createNamedParameter($now, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'updated_at' => $q->createNamedParameter($now, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+    ])->executeStatement();
+    return $q->getLastInsertId();
+};
+$pbPortalKey = 'cooperada.' . $pbTag . '@example.org';
+$pbPortalId = $pbPortalRow($pbPortalKey);
+$pbPortalItem = static fn(int $ref): array => [['destination' => ['method' => 'pix_key', 'keyType' => 'email', 'key' => $pbPortalKey],
+    'amountCents' => 1000, 'description' => 'Producao', 'contactId' => $pbMember, 'destinationRef' => $ref]];
+$pbP = $pbSvc->create($pbId, $pbConn, 'Producao portal', $pbPast, false, $pbPortalItem($pbPortalId));
+$bcExpect('a batch paying unconfirmed portal details cannot be submitted', static fn() => $pbSvc->submit($pbId, $pbP['id'],
+    $pbP['version']), 'payee_destination_unconfirmed');
+$t->record('the refused batch stays a draft', $pbSvc->show($pbId, $pbP['id'])['status'] === 'draft', 'draft');
+// The stub bank provider exists only in this process, so the endpoint is called through its controller here
+// (over HTTP the connection would be refused before the items are looked at).
+$pbController = new \OCA\LibreFinance\Controller\PaymentBatchController('librefinance',
+    \OC::$server->get(\OCP\IRequest::class), $pbSvc, $pbRun);
+$pbRefusal = $pbController->submit($pbId, $pbP['id'], $pbP['version']);
+$t->record('the submit endpoint answers 422 payee_destination_unconfirmed',
+    $pbRefusal->getStatus() === 422 && ($pbRefusal->getData()['error'] ?? null) === 'payee_destination_unconfirmed',
+    $pbRefusal->getStatus() . ' ' . json_encode($pbRefusal->getData()));
+$pbDestinations = \OC::$server->get(\OCA\LibreFinance\Service\PayeeDestinationService::class);
+$bcExpect('the finance team cannot prefer unconfirmed portal details', static fn() => $pbDestinations->setPreferred($pbId,
+    $pbMember, $pbPortalId), 'payee_destination_unconfirmed');
+$t->record('no preferred destination is offered for an unconfirmed portal one',
+    $pbDestinations->preferredDestination($pbId, $pbMember) === null, 'preferred');
+$pbConfirmed = $pbDestinations->confirm($pbId, $pbMember, $pbPortalId);
+$t->record('confirmed portal details become the only and preferred destination', $pbConfirmed['status'] === 'confirmed'
+    && $pbConfirmed['confirmedBy'] === $a && $pbConfirmed['preferred'] === true
+    && ($pbDestinations->preferredDestination($pbId, $pbMember)['id'] ?? null) === $pbPortalId, 'confirmed', $pbConfirmed);
+$pbP = $pbSvc->submit($pbId, $pbP['id'], $pbP['version']);
+$t->record('after the confirmation the same batch is submitted', $pbP['status'] === 'pending_approval', 'submitted', $pbP);
+$pbSvc->cancel($pbId, $pbP['id'], $pbP['version']);
+$pbRejectedId = $pbPortalRow('outra.' . $pbTag . '@example.org');
+$pbDestinations->reject($pbId, $pbMember, $pbRejectedId, 'Chave de outra pessoa');
+$pbR = $pbSvc->create($pbId, $pbConn, 'Producao rejeitada', $pbPast, false, $pbPortalItem($pbRejectedId));
+$bcExpect('a batch paying rejected portal details cannot be submitted', static fn() => $pbSvc->submit($pbId, $pbR['id'],
+    $pbR['version']), 'payee_destination_unconfirmed');
+$pbPendingId = $pbPortalRow('pendente.' . $pbTag . '@example.org');
+$pbD = $pbSvc->create($pbId, $pbConn, 'Producao digitada', $pbPast, false, [['destination' => ['method' => 'pix_key',
+    'keyType' => 'email', 'key' => 'pendente.' . $pbTag . '@example.org'], 'amountCents' => 1000, 'contactId' => $pbMember]]);
+$pbD = $pbSvc->submit($pbId, $pbD['id'], $pbD['version']);
+$t->record('details typed into an item without a reference are the preparer\'s and are submitted', $pbD['status'] === 'pending_approval',
+    'typed', $pbD);
+$bcExpect('an item without a contact cannot reference unconfirmed portal details either', static function ()
+    use ($pbSvc, $pbId, $pbConn, $pbPast, $pbPendingId, $pbPortalKey): void {
+    $batch = $pbSvc->create($pbId, $pbConn, 'Outro contato', $pbPast, false, [['destination' => ['method' => 'pix_key',
+        'keyType' => 'email', 'key' => $pbPortalKey], 'amountCents' => 1000, 'destinationRef' => $pbPendingId]]);
+    $pbSvc->submit($pbId, $batch['id'], $batch['version']);
+}, 'payee_destination_unconfirmed');
+foreach ([$pbR, $pbD] as $pbLeft) {
+    $pbSvc->cancel($pbId, $pbLeft['id'], $pbSvc->show($pbId, $pbLeft['id'])['version']);
+}

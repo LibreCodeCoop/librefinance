@@ -10,10 +10,10 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiPencilOutline, mdiStarOutline, mdiShieldCheckOutline, mdiArchiveOutline } from '@mdi/js'
+import { mdiPlus, mdiPencilOutline, mdiStarOutline, mdiShieldCheckOutline, mdiArchiveOutline, mdiCheck, mdiClose } from '@mdi/js'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { KNOWN_BANKS, destinationDraft, destinationPayload, emptyDestinationDraft } from '../payeeDestinations.js'
+import { KNOWN_BANKS, REJECTION_REASON_MAX, destinationDraft, destinationPayload, emptyDestinationDraft, rejectionReason } from '../payeeDestinations.js'
 
 const props = defineProps({
   contactId: { type: Number, required: true },
@@ -53,6 +53,8 @@ const problem = ref('')
 const notice = ref('')
 const draft = ref(null)
 const archiveTarget = ref(null)
+const rejectTarget = ref(null)
+const reason = ref('')
 let sequence = 0
 
 function message(error) {
@@ -66,6 +68,12 @@ function message(error) {
     return t('librefinance', 'This contact already has these payment details.')
   case 'payee_destination_archived':
     return t('librefinance', 'These payment details were archived. Refresh the list.')
+  case 'payee_destination_unconfirmed':
+    return t('librefinance', 'Confirm the payment details the member sent before using them.')
+  case 'payee_destination_not_pending':
+    return t('librefinance', 'These payment details are not waiting for confirmation. Refresh the list.')
+  case 'payee_rejection_reason_invalid':
+    return t('librefinance', 'Say why the payment details are rejected (up to 255 characters).')
   case 'payment_capability_unsupported':
     return t('librefinance', 'No connected bank can check Pix keys. Confirm the key with the payee.')
   case 'pix_key_not_found':
@@ -103,6 +111,7 @@ function begin(destination = null) {
   problem.value = ''
   notice.value = ''
   archiveTarget.value = null
+  rejectTarget.value = null
   draft.value = destination ? destinationDraft(destination) : emptyDestinationDraft(props.contactName, props.contactTaxId)
 }
 
@@ -151,6 +160,32 @@ function verify(destination) {
     t('librefinance', 'Pix key checked with the bank.'))
 }
 
+function confirm(destination) {
+  run(() => financeApi('librefinance', spaceId.value, base.value + '/' + Number(destination.id) + '/confirm', 'POST'),
+    t('librefinance', 'Payment details confirmed. They can now be used for payments.'))
+}
+
+function beginReject(destination) {
+  draft.value = null
+  archiveTarget.value = null
+  reason.value = ''
+  rejectTarget.value = destination
+}
+
+function reject() {
+  const target = rejectTarget.value
+  const text = rejectionReason(reason.value)
+  if (!target) return
+  if (!text) {
+    problem.value = t('librefinance', 'Say why the payment details are rejected (up to 255 characters).')
+    return
+  }
+  run(async () => {
+    await financeApi('librefinance', spaceId.value, base.value + '/' + Number(target.id) + '/reject', 'POST', { reason: text })
+    rejectTarget.value = null
+  }, t('librefinance', 'Payment details rejected.'))
+}
+
 function archive() {
   const target = archiveTarget.value
   if (!target) return
@@ -194,17 +229,28 @@ function archive() {
           <td>{{ d.verification?.holderName || d.holderName || '—' }}</td>
           <td class="lf-payee-status">
             <strong v-if="d.preferred">{{ t('librefinance', 'Preferred') }}</strong>
+            <span v-if="d.status === 'pending'" class="lf-payee-warning">{{ t('librefinance', 'Sent by the member, waiting for confirmation') }}</span>
+            <span v-if="d.status === 'pending' && d.preferenceRequested" class="lf-muted">{{ t('librefinance', 'Member asked to be paid with it') }}</span>
+            <span v-if="d.status === 'confirmed' && d.source === 'portal'" class="lf-muted">{{ t('librefinance', 'Sent by the member, confirmed') }}</span>
             <span v-if="d.verification && d.verification.taxIdMatch !== false">{{ t('librefinance', 'Checked with the bank') }}</span>
             <span v-else-if="d.verification" class="lf-payee-warning">{{ t('librefinance', 'Holder CPF/CNPJ differs from the contact') }}</span>
             <span v-else-if="d.method === 'pix_key'" class="lf-muted">{{ t('librefinance', 'Not checked') }}</span>
           </td>
           <td v-if="canManage">
             <NcActions :aria-label="t('librefinance', 'Actions for payment details {destination}', { destination: d.masked }, { escape: false, sanitize: false })" :force-menu="true">
+              <NcActionButton v-if="d.status === 'pending'" close-after-click @click="confirm(d)">
+                <template #icon><NcIconSvgWrapper :path="mdiCheck" :size="20" /></template>
+                {{ t('librefinance', 'Confirm') }}
+              </NcActionButton>
+              <NcActionButton v-if="d.status === 'pending'" close-after-click @click="beginReject(d)">
+                <template #icon><NcIconSvgWrapper :path="mdiClose" :size="20" /></template>
+                {{ t('librefinance', 'Reject') }}
+              </NcActionButton>
               <NcActionButton close-after-click @click="begin(d)">
                 <template #icon><NcIconSvgWrapper :path="mdiPencilOutline" :size="20" /></template>
                 {{ t('librefinance', 'Edit') }}
               </NcActionButton>
-              <NcActionButton v-if="!d.preferred" close-after-click @click="prefer(d)">
+              <NcActionButton v-if="!d.preferred && d.status !== 'pending'" close-after-click @click="prefer(d)">
                 <template #icon><NcIconSvgWrapper :path="mdiStarOutline" :size="20" /></template>
                 {{ t('librefinance', 'Make preferred') }}
               </NcActionButton>
@@ -212,7 +258,7 @@ function archive() {
                 <template #icon><NcIconSvgWrapper :path="mdiShieldCheckOutline" :size="20" /></template>
                 {{ t('librefinance', 'Check Pix key with the bank') }}
               </NcActionButton>
-              <NcActionButton close-after-click @click="draft = null; archiveTarget = d">
+              <NcActionButton close-after-click @click="draft = null; rejectTarget = null; archiveTarget = d">
                 <template #icon><NcIconSvgWrapper :path="mdiArchiveOutline" :size="20" /></template>
                 {{ t('librefinance', 'Archive') }}
               </NcActionButton>
@@ -229,6 +275,17 @@ function archive() {
       <div class="lf-form-actions">
         <NcButton variant="tertiary" @click="archiveTarget = null">{{ t('librefinance', 'Cancel') }}</NcButton>
         <NcButton variant="error" :disabled="working" @click="archive">{{ t('librefinance', 'Archive') }}</NcButton>
+      </div>
+    </div>
+
+    <div v-if="rejectTarget" class="lf-dialog-form" role="group" :aria-label="t('librefinance', 'Reject payment details')">
+      <NcNoteCard type="warning">
+        {{ t('librefinance', 'Reject {destination}? It will be archived and never used for payments.', { destination: rejectTarget.masked }, { escape: false, sanitize: false }) }}
+      </NcNoteCard>
+      <NcTextField v-model="reason" :label="t('librefinance', 'Reason')" :maxlength="REJECTION_REASON_MAX" />
+      <div class="lf-form-actions">
+        <NcButton variant="tertiary" @click="rejectTarget = null">{{ t('librefinance', 'Cancel') }}</NcButton>
+        <NcButton variant="error" :disabled="working" @click="reject">{{ t('librefinance', 'Reject') }}</NcButton>
       </div>
     </div>
 
@@ -254,6 +311,9 @@ function archive() {
       </template>
       <NcNoteCard v-if="draft.id" type="info">
         {{ t('librefinance', 'Changing the key or account removes the bank check.') }}
+      </NcNoteCard>
+      <NcNoteCard v-if="draft.id && destinations.find(d => d.id === draft.id)?.status === 'pending'" type="info">
+        {{ t('librefinance', 'Saving your correction confirms these payment details.') }}
       </NcNoteCard>
       <NcCheckboxRadioSwitch v-if="!draft.id" v-model="draft.preferred" type="checkbox">
         {{ t('librefinance', 'Use for new payments (preferred)') }}

@@ -22,6 +22,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinancePayeeDestination from ResponseDefinitions
  * @psalm-import-type LibreFinancePayeeDestinationList from ResponseDefinitions
+ * @psalm-import-type LibreFinancePayeeDestinationPendingList from ResponseDefinitions
  */
 final class PayeeDestinationController extends ApiController {
     /** Codes of this domain the shared mapping does not know. */
@@ -30,6 +31,8 @@ final class PayeeDestinationController extends ApiController {
         'connection_not_found' => Http::STATUS_NOT_FOUND,
         'payee_destination_archived' => Http::STATUS_CONFLICT,
         'payee_destination_duplicate' => Http::STATUS_CONFLICT,
+        'payee_destination_unconfirmed' => Http::STATUS_CONFLICT,
+        'payee_destination_not_pending' => Http::STATUS_CONFLICT,
         'sync_connection_inactive' => Http::STATUS_CONFLICT,
         'payment_rate_limited' => Http::STATUS_TOO_MANY_REQUESTS,
         'payment_provider_unavailable' => Http::STATUS_SERVICE_UNAVAILABLE,
@@ -100,7 +103,7 @@ final class PayeeDestinationController extends ApiController {
     }
 
     /**
-     * Replace the Pix key or bank account of an active destination. A change clears its verification
+     * Replace the Pix key or bank account of an active destination. A change clears its verification; a destination sent through the portal that the finance team corrects is confirmed by whoever corrected it
      *
      * @param int $spaceId Workspace identifier
      * @param int $contactId Contact identifier
@@ -169,7 +172,7 @@ final class PayeeDestinationController extends ApiController {
      * 401: Authentication required
      * 403: Capability payees.manage denied
      * 404: Workspace, contact or destination not found
-     * 409: Destination archived
+     * 409: Destination archived, or sent through the portal and not confirmed yet (payee_destination_unconfirmed)
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -201,6 +204,68 @@ final class PayeeDestinationController extends ApiController {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/verify')]
     public function verify(int $spaceId, int $contactId, int $destinationId, ?int $connectionId = null): JSONResponse {
         return $this->answer(fn () => $this->destinations->verify($spaceId, $contactId, $destinationId, $connectionId));
+    }
+
+    /**
+     * List the payment details members sent through the portal that wait for the finance team's confirmation, oldest first (at most 200)
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePayeeDestinationPendingList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
+     *
+     * 200: Destinations waiting for confirmation, in full, with the contact name
+     * 401: Authentication required
+     * 403: Capability payees.read denied
+     * 404: Workspace not found
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/payment-destinations/pending')]
+    public function pending(int $spaceId): JSONResponse {
+        return $this->answer(fn () => $this->destinations->pending($spaceId));
+    }
+
+    /**
+     * Confirm payment details a member sent through the portal: they become usable for payments and, when the member asked for it, the contact's preferred destination. Confirming confirmed details changes nothing
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Contact identifier
+     * @param int $destinationId Destination identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePayeeDestination, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
+     *
+     * 200: Destination confirmed
+     * 401: Authentication required
+     * 403: Capability payees.manage denied
+     * 404: Workspace, contact or destination not found
+     * 409: Destination archived or rejected
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm')]
+    public function confirm(int $spaceId, int $contactId, int $destinationId): JSONResponse {
+        return $this->answer(fn () => $this->destinations->confirm($spaceId, $contactId, $destinationId));
+    }
+
+    /**
+     * Reject payment details a member sent through the portal that wait for confirmation: they are archived with the reason
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Contact identifier
+     * @param int $destinationId Destination identifier
+     * @param string $reason Why the details were rejected, 1 to 255 characters (kept for the finance team)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePayeeDestination, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Destination rejected and archived
+     * 401: Authentication required
+     * 403: Capability payees.manage denied
+     * 404: Workspace, contact or destination not found
+     * 409: Destination archived, or not waiting for confirmation (payee_destination_not_pending)
+     * 422: Missing or invalid reason (payee_rejection_reason_invalid)
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/reject')]
+    public function reject(int $spaceId, int $contactId, int $destinationId, string $reason = ''): JSONResponse {
+        return $this->answer(fn () => $this->destinations->reject($spaceId, $contactId, $destinationId, $reason));
     }
 
     private function answer(callable $callback, int $successStatus = Http::STATUS_OK): JSONResponse {

@@ -59,3 +59,27 @@ export function destinationPayload(draft) {
     accountType: draft.accountType, holderName: text(draft.holderName), holderTaxId: text(draft.holderTaxId),
   }
 }
+
+/** Longest reason the finance team may give when it rejects payment details sent through the portal. */
+export const REJECTION_REASON_MAX = 255
+
+/** A rejection reason as the server stores it (blanks collapsed); null when empty or too long. */
+export function rejectionReason(value) {
+  const reason = String(value ?? '').replace(/\s+/gu, ' ').trim()
+  return reason === '' || reason.length > REJECTION_REASON_MAX ? null : reason
+}
+
+/**
+ * What the portal widget shows about a member's payment details: the preferred one, the ones waiting for
+ * the finance team's confirmation, and whether more may be sent (the server refuses beyond maxPending).
+ */
+export function portalPaymentSummary(destinations, maxPending) {
+  const list = Array.isArray(destinations) ? destinations : []
+  const waiting = list.filter(d => d.status === 'pending')
+  return {
+    preferred: list.find(d => d.preferred) || null,
+    requested: list.find(d => d.preferenceRequested) || null,
+    waiting: waiting.length,
+    canSend: waiting.length < Number(maxPending || 0),
+  }
+}

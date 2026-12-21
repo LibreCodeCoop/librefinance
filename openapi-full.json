@@ -12576,6 +12576,12 @@
                     "preferred",
                     "verification",
                     "source",
+                    "status",
+                    "confirmedAt",
+                    "confirmedBy",
+                    "rejectedBy",
+                    "rejectionReason",
+                    "preferenceRequested",
                     "createdBy",
                     "createdAt",
                     "updatedAt",
@@ -12654,6 +12660,29 @@
                     "source": {
                         "type": "string"
                     },
+                    "status": {
+                        "type": "string"
+                    },
+                    "confirmedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "confirmedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "rejectedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "rejectionReason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "preferenceRequested": {
+                        "type": "boolean"
+                    },
                     "createdBy": {
                         "type": "string"
                     },
@@ -12688,6 +12717,39 @@
                     },
                     "full": {
                         "type": "boolean"
+                    },
+                    "canManage": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "PayeeDestinationPending": {
+                "type": "object",
+                "required": [
+                    "contactName",
+                    "destination"
+                ],
+                "properties": {
+                    "contactName": {
+                        "type": "string"
+                    },
+                    "destination": {
+                        "$ref": "#/components/schemas/PayeeDestination"
+                    }
+                }
+            },
+            "PayeeDestinationPendingList": {
+                "type": "object",
+                "required": [
+                    "destinations",
+                    "canManage"
+                ],
+                "properties": {
+                    "destinations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PayeeDestinationPending"
+                        }
                     },
                     "canManage": {
                         "type": "boolean"
@@ -13942,6 +14004,101 @@
                         "items": {
                             "$ref": "#/components/schemas/PortalGrant"
                         }
+                    }
+                }
+            },
+            "PortalPayeeDestination": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "method",
+                    "keyType",
+                    "bankCode",
+                    "ispb",
+                    "branch",
+                    "accountType",
+                    "holderName",
+                    "holderTaxIdMasked",
+                    "masked",
+                    "preferred",
+                    "preferenceRequested",
+                    "status",
+                    "sentByMember",
+                    "createdAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "method": {
+                        "type": "string"
+                    },
+                    "keyType": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bankCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ispb": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "branch": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "accountType": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "holderName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "holderTaxIdMasked": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "masked": {
+                        "type": "string"
+                    },
+                    "preferred": {
+                        "type": "boolean"
+                    },
+                    "preferenceRequested": {
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "sentByMember": {
+                        "type": "boolean"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PortalPayeeDestinationList": {
+                "type": "object",
+                "required": [
+                    "destinations",
+                    "maxPending"
+                ],
+                "properties": {
+                    "destinations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PortalPayeeDestination"
+                        }
+                    },
+                    "maxPending": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -27960,7 +28117,7 @@
                                 "properties": {
                                     "widgets": {
                                         "type": "array",
-                                        "description": "Every widget of the profile's registry once (members: summary, cashflow, bankAccounts, recentActivity, quickActions; portal: portalSummary, portalOpen, portalHistory), width 1 or 2, at least one visible",
+                                        "description": "Every widget of the profile's registry once (members: summary, cashflow, bankAccounts, recentActivity, quickActions; portal: portalSummary, portalOpen, portalHistory, portalPayment), width 1 or 2, at least one visible",
                                         "items": {
                                             "$ref": "#/components/schemas/DashboardWidget"
                                         }
@@ -44785,7 +44942,7 @@
         "/index.php/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}": {
             "put": {
                 "operationId": "payee_destination-update",
-                "summary": "Replace the Pix key or bank account of an active destination. A change clears its verification",
+                "summary": "Replace the Pix key or bank account of an active destination. A change clears its verification; a destination sent through the portal that the finance team corrects is confirmed by whoever corrected it",
                 "tags": [
                     "payee_destination"
                 ],
@@ -45225,7 +45382,7 @@
                         }
                     },
                     "409": {
-                        "description": "Destination archived",
+                        "description": "Destination archived, or sent through the portal and not confirmed yet (payee_destination_unconfirmed)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -45401,6 +45558,381 @@
                     },
                     "503": {
                         "description": "Bank temporarily unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-destinations/pending": {
+            "get": {
+                "operationId": "payee_destination-pending",
+                "summary": "List the payment details members sent through the portal that wait for the finance team's confirmation, oldest first (at most 200)",
+                "tags": [
+                    "payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Destinations waiting for confirmation, in full, with the contact name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeeDestinationPendingList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payees.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm": {
+            "post": {
+                "operationId": "payee_destination-confirm",
+                "summary": "Confirm payment details a member sent through the portal: they become usable for payments and, when the member asked for it, the contact's preferred destination. Confirming confirmed details changes nothing",
+                "tags": [
+                    "payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Contact identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "destinationId",
+                        "in": "path",
+                        "description": "Destination identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Destination confirmed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeeDestination"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payees.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, contact or destination not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Destination archived or rejected",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/reject": {
+            "post": {
+                "operationId": "payee_destination-reject",
+                "summary": "Reject payment details a member sent through the portal that wait for confirmation: they are archived with the reason",
+                "tags": [
+                    "payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "reason": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Why the details were rejected, 1 to 255 characters (kept for the finance team)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Contact identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "destinationId",
+                        "in": "path",
+                        "description": "Destination identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Destination rejected and archived",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeeDestination"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payees.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, contact or destination not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Destination archived, or not waiting for confirmation (payee_destination_not_pending)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing or invalid reason (payee_rejection_reason_invalid)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -46218,7 +46750,7 @@
                         }
                     },
                     "422": {
-                        "description": "Payable no longer open or amount above it",
+                        "description": "Payable no longer open or amount above it, or an item whose destinationRef names payment details a member sent through the portal that the finance team has not confirmed (payee_destination_unconfirmed)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -51041,6 +51573,535 @@
                     },
                     "422": {
                         "description": "Invalid decision",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations": {
+            "get": {
+                "operationId": "portal_payee_destination-index",
+                "summary": "List the payment details of a contact the caller was granted in the portal, masked, preferred first",
+                "tags": [
+                    "portal_payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Granted contact",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Active destinations with their confirmation status (confirmed or pending)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PortalPayeeDestinationList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No grant of the caller for this contact",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "portal_payee_destination-create",
+                "summary": "Send payment details for a contact the caller was granted in the portal",
+                "description": "A Pix key, or a bank account for Pix by bank data, TED or a transfer inside the same bank. A bank account's holder CPF/CNPJ, and a CPF or CNPJ Pix key, must be the contact's own. The details wait for the finance team's confirmation and pay nothing before it.\nMore than 20 requests an hour per account are refused by Nextcloud's rate limit (429).",
+                "tags": [
+                    "portal_payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "method"
+                                ],
+                                "properties": {
+                                    "method": {
+                                        "type": "string",
+                                        "description": "pix_key, pix_account, ted or internal"
+                                    },
+                                    "keyType": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Pix key type (pix_key): cpf, cnpj, email, phone or evp"
+                                    },
+                                    "pixKey": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Pix key (pix_key); punctuation of a CPF/CNPJ and a phone without +55 are accepted"
+                                    },
+                                    "ispb": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "ISPB of the bank, 8 digits (required for pix_account and ted)"
+                                    },
+                                    "bankCode": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "COMPE bank code, 3 digits (required for ted)"
+                                    },
+                                    "branch": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Branch, 1 to 4 digits, without check digit"
+                                    },
+                                    "account": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Account number, 1 to 20 digits, without check digit"
+                                    },
+                                    "accountDigit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Account check digit, 1 or 2 characters"
+                                    },
+                                    "accountType": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "checking, savings, payment or salary"
+                                    },
+                                    "holderName": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Account holder name, 1 to 140 characters"
+                                    },
+                                    "holderTaxId": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Account holder CPF or CNPJ: the contact's own"
+                                    },
+                                    "preferred": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Be paid with these details once the finance team confirms them"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Granted contact",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Sent; waiting for confirmation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PortalPayeeDestination"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No grant of the caller for this contact",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The contact already has these details, or too many details wait for confirmation (portal_destination_limit)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid Pix key (invalid_pix_key) or bank data (invalid_payment_destination), or a CPF/CNPJ that is not the contact's (payee_holder_tax_id_mismatch)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/preferred": {
+            "post": {
+                "operationId": "portal_payee_destination-prefer",
+                "summary": "Ask to be paid with one of the payment details of a contact the caller was granted",
+                "description": "Confirmed details become preferred at once; details waiting for confirmation become preferred when the finance team confirms them.",
+                "tags": [
+                    "portal_payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Granted contact",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "destinationId",
+                        "in": "path",
+                        "description": "Destination identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Preferred, or preference waiting for the confirmation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PortalPayeeDestination"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No grant of the caller for this contact, or no such destination of the contact",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Destination archived",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}": {
+            "delete": {
+                "operationId": "portal_payee_destination-archive",
+                "summary": "Archive payment details the caller sent through the portal for a contact they were granted",
+                "description": "Details the finance team entered are archived by the finance team.",
+                "tags": [
+                    "portal_payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Granted contact",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "destinationId",
+                        "in": "path",
+                        "description": "Destination identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Archived",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PortalPayeeDestination"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No grant of the caller for this contact, or no such destination of the contact",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Already archived, or entered by the finance team (portal_destination_read_only)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -63168,6 +64229,10 @@
         {
             "name": "portal",
             "description": "The portal: Nextcloud accounts (guest or regular) that see only the documents of the contact they were granted. A grant is not a workspace membership and opens no other endpoint."
+        },
+        {
+            "name": "portal_payee_destination",
+            "description": "\"Meus dados de pagamento\" in the portal: a Nextcloud account granted the portal view of a contact keeps the Pix keys and bank accounts the workspace pays that contact with. Only that contact, only masked values, and nothing sent here pays before the finance team confirms it. A grant is not a membership: every other endpoint still refuses the account."
         },
         {
             "name": "saas_policy",
