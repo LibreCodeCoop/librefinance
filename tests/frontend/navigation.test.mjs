@@ -165,11 +165,8 @@ test('cooperative production appears only when its module is listed enabled, for
   assert.equal(navigationSearch(getSections([...enabled, coop]), 'produção cooperativista')[0]?.id, 'cooperativeProduction')
 })
 
-test('Brazilian accounting appears only when its module is listed enabled', () => {
+test('Brazilian accounting has no core screen: its app brings it', () => {
   const br = { id: 'librefinance_br_accounting', enabled: true }
-  assert.equal(canOpenView(getSections([...enabled, br]), 'brAccounting'), true)
-  assert.equal(canOpenView(getSections(enabled), 'brAccounting'), false)
-  assert.equal(canOpenView(getSections([...enabled, { ...br, enabled: false }]), 'brAccounting'), false)
-  assert.equal(PAGE_NAMES.brAccounting, 'Contabilidade Brasil')
-  assert.equal(navigationSearch(getSections([...enabled, br]), 'reforma tributária')[0]?.id, 'brAccounting')
+  assert.equal(canOpenView(getSections([...enabled, br]), 'brAccounting'), false)
+  assert.equal(PAGE_NAMES.brAccounting, undefined)
 })
