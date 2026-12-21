@@ -358,6 +358,43 @@ Cada criação, alteração, preferência, verificação e arquivamento grava `l
 `payee_destination`, ações `payee_destination.created`, `.updated`, `.preferred`, `.verified` e `.archived`,
 com o usuário e o horário).
 
+Dados enviados pelo cooperado no portal (origem `portal`, guia em
+[PORTAL-PAYMENT-DETAILS.md](PORTAL-PAYMENT-DETAILS.md)): ficam `status: pending` e **não pagam nada** até alguém
+com `payees.manage` confirmar. Cada destino traz `status` (`confirmed`, `pending` ou `rejected`), `confirmedAt`,
+`confirmedBy`, `rejectedBy`, `rejectionReason` e `preferenceRequested` (o cooperado pediu para receber por ele).
+
+| Rota | Capacidade | Efeito |
+|---|---|---|
+| `GET /spaces/{spaceId}/payment-destinations/pending` | `payees.read` | Dados enviados pelo portal aguardando confirmação, do mais antigo para o mais novo (até 200): `{destinations: [{contactName, destination}], canManage}` |
+| `POST .../payment-destinations/{destinationId}/confirm` | `payees.manage` | Confirma: o destino passa a poder ser usado em pagamentos e, se o cooperado pediu (ou se o contato não tem preferencial), vira o preferencial. Confirmar de novo não muda nada |
+| `POST .../payment-destinations/{destinationId}/reject` | `payees.manage` | Recusa um destino aguardando confirmação, com `reason` (1 a 255 caracteres, guardado para o financeiro; o cooperado não vê): é arquivado. 409 `payee_destination_not_pending` para destinos do financeiro ou já confirmados; 422 `payee_rejection_reason_invalid` |
+
+Um destino aguardando confirmação nunca é preferencial: `POST .../preferred` responde 409
+`payee_destination_unconfirmed`. Corrigir (`PUT`) um destino enviado pelo portal confirma-o em nome de quem
+corrigiu (o dado passa a ser do financeiro). O cooperado não altera nem arquiva os dados cadastrados pelo
+financeiro.
+
+Rotas do portal (conta com acesso de portal ao contato; qualquer outro contato, espaço ou conta sem acesso
+responde 404 `portal_grant_not_found`, a mesma resposta de um contato que não existe):
+
+| Rota | Efeito |
+|---|---|
+| `GET /portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations` | Destinos ativos do contato, **só mascarados** (`masked`, `holderTaxIdMasked`, banco, agência e tipo; nunca a chave, a conta, o dígito ou o CPF/CNPJ completos), com `preferred`, `preferenceRequested`, `status` e `sentByMember`; e `maxPending` |
+| `POST …/payment-destinations` | Envia uma chave Pix ou conta (mesmos campos do cadastro do financeiro, `preferred=true` = usar quando confirmado). A conta deve ser do próprio contato: `holderTaxId` igual ao CPF/CNPJ do contato; uma chave CPF/CNPJ também (422 `payee_holder_tax_id_mismatch`). Até 5 aguardando confirmação por contato (409 `portal_destination_limit`) e 20 envios por hora por conta (429). 201 com o destino mascarado |
+| `POST …/payment-destinations/{destinationId}/preferred` | Pede para receber por ele: confirmado vira preferencial na hora; aguardando confirmação fica marcado e vira preferencial ao ser confirmado |
+| `DELETE …/payment-destinations/{destinationId}` | Arquiva um destino enviado pelo portal; os do financeiro respondem 409 `portal_destination_read_only` |
+
+Auditoria (`lf_audit`, entidade `payee_destination`): `payee_destination.portal_created`,
+`.preference_requested`, `.preferred` e `.portal_archived` no nome da conta do portal; `.confirmed` e
+`.rejected` no nome de quem decidiu.
+
+Lotes de pagamento: ao submeter (`POST /payment-batches/{batchId}/submit`), um item cujo `destinationRef`
+aponta para um destino do espaço (do contato do item, se houver) enviado pelo portal e não confirmado (ou
+recusado) é recusado com 422 `payee_destination_unconfirmed` e o lote continua rascunho. Em lotes de módulos,
+um item sem contato tem `destinationRef` do próprio módulo e não é consultado. Os dados de destino que o item
+carrega são o que se paga: dados digitados no item são responsabilidade de quem prepara o lote, mesmo que
+coincidam com um destino aguardando confirmação.
+
 Sugestões a partir do histórico: o núcleo não guarda a chave Pix nem os dados bancários da contraparte de
 lançamentos de extrato (`lfb_transactions` tem só data, valor e uma descrição livre de até 255 caracteres) nem
 de pagamentos importados, então ainda não há sugestão automática. Os destinos são cadastrados à mão.

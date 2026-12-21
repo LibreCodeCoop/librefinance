@@ -58,7 +58,10 @@ rascunho -> aguardando aprovação -> aprovado -> em execução -> concluído
 2. **Enviar para aprovação**: o conteúdo fica congelado e recebe um *hash*
    (SHA-256 da conexão, conta, data/hora, opção de agendamento no banco e de
    cada item com chave de requisição, destino completo, valor, descrição,
-   recebedor e conta a pagar).
+   recebedor e conta a pagar). Um item que aponta (`destinationRef`) para dados
+   de pagamento que o cooperado enviou pelo portal e o financeiro ainda não
+   confirmou é recusado (`payee_destination_unconfirmed`); veja
+   [Meus dados de pagamento](PORTAL-PAYMENT-DETAILS.md).
 3. **Aprovar** (`payments.approve`: gestor ou dono): quem aprova envia o hash
    do que viu; se o lote mudou no meio tempo a aprovação é recusada
    (`payment_batch_changed`). Quando a regra é cumprida o lote fica
