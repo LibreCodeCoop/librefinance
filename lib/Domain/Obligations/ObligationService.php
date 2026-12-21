@@ -7,6 +7,9 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\Domain\Obligations;
 
+use OCA\LibreFinance\Service\BusinessClock;
+use OCA\LibreFinance\Service\RecurrenceAlerts;
+
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\BackgroundJob\GenerateRecurringObligationsJob;
@@ -26,6 +29,8 @@ final class ObligationService {
         private IUserSession $session,
         private IUserManager $users,
         private IJobList $jobs,
+        private BusinessClock $clock,
+        private RecurrenceAlerts $alerts,
     ) {}
 
     /** @return array<string,mixed> */
@@ -116,11 +121,10 @@ final class ObligationService {
         if ($dueRange !== 'all') {
             $q->andWhere($q->expr()->in('status', $q->createNamedParameter(
                 ['open', 'partial'], IQueryBuilder::PARAM_STR_ARRAY)));
-            // Browser-local calendar dates can differ by one day from UTC
-            // around midnight. This bounded hint only controls read filters,
-            // never amounts, due dates or audit/posting timestamps.
-            $today = (new \DateTimeImmutable('today', new \DateTimeZone('UTC')))
-                ->format('Y-m-d');
+            // The workspace's business date (BusinessClock); a browser-local hint
+            // within one day of it only controls read filters, never amounts,
+            // due dates or audit/posting timestamps.
+            $today = $this->clock->today($spaceId);
             if ($referenceDate !== '') {
                 if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $referenceDate, $parts)
                     || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])) {
@@ -191,27 +195,21 @@ final class ObligationService {
     }
 
     /** @return array<string,mixed> */
-    public function recurrencePreview(int $spaceId, int $id, int $count, int $stepMonths, string $endOfMonth): array {
+    public function recurrencePreview(int $spaceId, int $id, int $count, int $stepMonths, string $endOfMonth,
+        ?RecurrenceRule $rule = null): array {
         $row = $this->show($spaceId, $id)['obligation'];
 
         if ($row['status'] !== 'open' || (int)$row['paid_minor'] !== 0 || $row['linkedInvoiceId'] !== null) {
             throw new DomainException('invalid_recurrence_template');
         }
-
-        $issuedDates = RecurrenceSchedule::dates($row['issued_on'], $count, $stepMonths, $endOfMonth);
-        $dueDates = RecurrenceSchedule::dates($row['due_on'], $count, $stepMonths, $endOfMonth);
-
+        $rule = self::ruleOrLegacy($rule, $count, $stepMonths, $endOfMonth);
+        // Only dates after the workspace's today are listed: earlier ones are never generated.
+        $today = $this->clock->today($spaceId);
+        $window = self::window($rule, (string)$row['issued_on'], (string)$row['due_on'], 1, $today,
+            RecurrenceRule::horizon(max($today, (string)$row['issued_on'])));
         $occurrences = [];
-        for ($i = 0; $i < $count; $i++) {
-            $issuedOn = $issuedDates[$i];
-            $dueOn = $dueDates[$i];
-            if ($dueOn < $issuedOn) {
-                throw new DomainException('due_before_issue');
-            }
-            $occurrences[] = [
-                'issuedOn' => $issuedOn,
-                'dueOn' => $dueOn,
-            ];
+        foreach ($window['occurrences'] as $index => $o) {
+            $occurrences[] = ['index' => $index] + $o;
         }
 
         $contactId = $row['contact_id'] !== null ? (int)$row['contact_id'] : null;
@@ -223,8 +221,69 @@ final class ObligationService {
             'amountMinor' => (int)$row['amount_minor'],
             'currency' => (string)$row['currency'],
             'contactId' => $contactId,
+            'rule' => $rule->describe(),
+            'complete' => $window['complete'],
             'occurrences' => $occurrences,
         ];
+    }
+
+    /** Legacy calls pass only count, stepMonths and endOfMonth (monthly, 1 to 24 occurrences). */
+    private static function ruleOrLegacy(?RecurrenceRule $rule, int $count, int $stepMonths, string $endOfMonth): RecurrenceRule {
+        if ($rule !== null) {
+            return $rule;
+        }
+        if ($count < 1 || $count > 24) {
+            throw new DomainException('invalid_recurrence');
+        }
+        return RecurrenceRule::monthly($count, $stepMonths, $endOfMonth);
+    }
+
+    /**
+     * Occurrences of a title rule from $fromIndex, after $after, up to $through.
+     *
+     * @return array{occurrences:array<int,array{issuedOn:string,dueOn:string,generateOn:string}>,complete:bool,nextIndex:int,through:string}
+     *         through is the last date covered, so a later extension starts after it
+     */
+    private static function window(RecurrenceRule $rule, string $baseIssued, string $baseDue, int $fromIndex,
+        ?string $after, string $through): array {
+        if ($fromIndex === 1) {
+            self::assertRuleDates($rule, $baseIssued, $baseDue);
+        }
+        $result = $rule->occurrences($baseIssued, $fromIndex, $after, $through);
+        $occurrences = [];
+        foreach ($result['dates'] as $index => $issuedOn) {
+            $dueOn = $rule->dateAt($baseDue, $index);
+            if ($dueOn < $issuedOn) {
+                throw new DomainException('due_before_issue');
+            }
+            $occurrences[$index] = ['issuedOn' => $issuedOn, 'dueOn' => $dueOn,
+                'generateOn' => RecurrenceRule::minusDays($issuedOn, $rule->leadDays)];
+        }
+        $covered = $through;
+        if (!$result['complete'] && count($result['dates']) >= RecurrenceRule::MAX_BATCH) {
+            $covered = (string)end($result['dates']);
+        }
+        return ['occurrences' => $occurrences, 'complete' => $result['complete'],
+            'nextIndex' => $result['nextIndex'], 'through' => $covered];
+    }
+
+    /**
+     * With endOfMonth=reject, a date that does not exist must be refused at approval, not
+     * discovered years later when the window reaches it: every counted date (or, for rules
+     * ending on a date or never, the first MAX_COUNT) is computed once; it is plain arithmetic.
+     */
+    private static function assertRuleDates(RecurrenceRule $rule, string $baseIssued, string $baseDue): void {
+        if ($rule->endOfMonth !== 'reject') {
+            return;
+        }
+        $last = $rule->limitBy === 'count' ? $rule->count : RecurrenceRule::MAX_COUNT;
+        for ($k = 1; $k <= $last; $k++) {
+            $issued = $rule->dateAt($baseIssued, $k);
+            if ($rule->limitBy === 'until' && $issued > (string)$rule->untilOn) {
+                return;
+            }
+            $rule->dateAt($baseDue, $k);
+        }
     }
 
     /**
@@ -784,19 +843,26 @@ final class ObligationService {
      * @return array<string,mixed>
      */
     public function approveRecurrence(int $spaceId, int $obligationId, int $count, int $stepMonths,
-        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): array {
+        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor, ?RecurrenceRule $rule = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
-        $preview = $this->recurrencePreview($spaceId, $obligationId, $count, $stepMonths, $endOfMonth);
+        $rule = self::ruleOrLegacy($rule, $count, $stepMonths, $endOfMonth);
+        $preview = $this->recurrencePreview($spaceId, $obligationId, $count, $stepMonths, $endOfMonth, $rule);
         $source = $this->find($spaceId, $obligationId);
         if ($source === null) {
             throw new DomainException('obligation_not_found');
         }
         $this->assertApproved($preview['occurrences'], (int)$preview['amountMinor'],
             $approvedIssuedOn, $approvedAmountMinor);
-        $future = $this->futureOccurrences($preview['occurrences'], gmdate('Y-m-d'));
+        $future = [];
+        foreach ($preview['occurrences'] as $o) {
+            $future[(int)$o['index']] = $o;
+        }
         if ($future === []) {
             throw new DomainException('recurrence_not_future');
         }
+        $today = $this->clock->today($spaceId);
+        $window = self::window($rule, (string)$source['issued_on'], (string)$source['due_on'], 1, $today,
+            RecurrenceRule::horizon(max($today, (string)$source['issued_on'])));
         $uid = $this->uid();
         $now = time();
         $this->db->beginTransaction();
@@ -804,8 +870,10 @@ final class ObligationService {
             $this->insert('lfob_rec_templates', [
                 'space_id' => $spaceId, 'source_obligation_id' => $obligationId,
                 'active_source_id' => $obligationId, 'version' => 1,
-                'occurrence_count' => $count, 'step_months' => $stepMonths,
-                'end_of_month' => $endOfMonth, 'effective_start' => reset($future)['issuedOn'],
+            ] + $rule->columns() + [
+                'next_index' => $window['complete'] ? 0 : $window['nextIndex'],
+                'materialized_through' => $window['complete'] ? null : $window['through'],
+                'effective_start' => reset($future)['issuedOn'],
                 'stop_on' => null, 'paused' => 0, 'status' => 'active',
                 'kind' => (string)$source['kind'], 'description' => (string)$source['description'],
                 'amount_minor' => (int)$source['amount_minor'], 'currency' => (string)$source['currency'],
@@ -839,18 +907,15 @@ final class ObligationService {
      * @return array<string,mixed>
      */
     public function reviseRecurrence(int $spaceId, int $templateId, int $count, int $stepMonths,
-        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): array {
+        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor, ?RecurrenceRule $rule = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
         $tpl = $this->requireLiveTemplate($spaceId, $templateId);
-        $issued = RecurrenceSchedule::dates((string)$tpl['base_issued_on'], $count, $stepMonths, $endOfMonth);
-        $due = RecurrenceSchedule::dates((string)$tpl['base_due_on'], $count, $stepMonths, $endOfMonth);
-        $occurrences = [];
-        foreach ($issued as $i => $issuedOn) {
-            if ($due[$i] < $issuedOn) {
-                throw new DomainException('due_before_issue');
-            }
-            $occurrences[] = ['issuedOn' => $issuedOn, 'dueOn' => $due[$i]];
-        }
+        $rule = self::ruleOrLegacy($rule, $count, $stepMonths, $endOfMonth);
+        $today = $this->clock->today($spaceId);
+        // The approver reviewed the same list the preview shows: dates after today, up to the horizon.
+        $window = self::window($rule, (string)$tpl['base_issued_on'], (string)$tpl['base_due_on'], 1, $today,
+            RecurrenceRule::horizon(max($today, (string)$tpl['base_issued_on'])));
+        $occurrences = array_values($window['occurrences']);
         $this->assertApproved($occurrences, (int)$tpl['amount_minor'], $approvedIssuedOn, $approvedAmountMinor);
         $oldVersion = (int)$tpl['version'];
         $now = time();
@@ -876,18 +941,23 @@ final class ObligationService {
                 ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('created')));
             $lastCreated = $q->executeQuery()->fetchOne();
-            $floor = max(gmdate('Y-m-d'), $lastCreated === false || $lastCreated === null ? '' : (string)$lastCreated);
-            $future = $this->futureOccurrences($occurrences, $floor);
+            $floor = max($today, $lastCreated === false || $lastCreated === null ? '' : (string)$lastCreated);
+            $future = array_filter($window['occurrences'], static fn(array $o): bool => $o['issuedOn'] > $floor);
             if ($future === []) {
                 throw new DomainException('recurrence_not_future');
             }
             $q = $this->db->getQueryBuilder();
-            $q->update('lfob_rec_templates')
-                ->set('occurrence_count', $q->createNamedParameter($count, IQueryBuilder::PARAM_INT))
-                ->set('step_months', $q->createNamedParameter($stepMonths, IQueryBuilder::PARAM_INT))
-                ->set('end_of_month', $q->createNamedParameter($endOfMonth))
-                ->set('effective_start', $q->createNamedParameter(reset($future)['issuedOn']))
-                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            $q->update('lfob_rec_templates');
+            foreach ($rule->columns() + [
+                'next_index' => $window['complete'] ? 0 : $window['nextIndex'],
+                'materialized_through' => $window['complete'] ? null : $window['through'],
+                'extend_error' => null,
+                'effective_start' => reset($future)['issuedOn'],
+            ] as $column => $value) {
+                $q->set($column, $value === null ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR));
+            }
+            $q->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
                 ->executeStatement();
             $this->cancelOpenOccurrences($templateId, $now);
             $this->insertOccurrences($spaceId, $templateId, $oldVersion + 1, $future, $now);
@@ -941,6 +1011,12 @@ final class ObligationService {
             // The guarded update takes the row lock and serializes against revise/stop;
             // the version used below is read only after that lock is held.
             $this->updateTemplate($spaceId, $templateId, ['paused' => 0]);
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_templates')
+                ->set('extend_error', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
             // Re-read after the update (some drivers report 0 rows for a no-op update).
             $tpl = $this->requireLiveTemplate($spaceId, $templateId);
             // Invalidate refusals computed by in-flight workers for the superseded state:
@@ -995,7 +1071,7 @@ final class ObligationService {
             $changed = $q->update('lfob_rec_templates')
                 ->set('status', $q->createNamedParameter('stopped'))
                 ->set('active_source_id', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
-                ->set('stop_on', $q->createNamedParameter(gmdate('Y-m-d')))
+                ->set('stop_on', $q->createNamedParameter($this->clock->today($spaceId)))
                 ->set('updated_by', $q->createNamedParameter($this->uid()))
                 ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
                 ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
@@ -1062,6 +1138,7 @@ final class ObligationService {
             'id' => (int)$r['id'], 'templateId' => (int)$r['template_id'],
             'templateVersion' => (int)$r['template_version'], 'index' => (int)$r['occurrence_index'],
             'issuedOn' => (string)$r['issued_on'], 'dueOn' => (string)$r['due_on'],
+            'generateOn' => (string)($r['generate_on'] ?? $r['issued_on']),
             'status' => (string)$r['status'],
             'obligationId' => $r['obligation_id'] === null ? null : (int)$r['obligation_id'],
             'blockedReason' => $r['blocked_reason'] === null ? null : (string)$r['blocked_reason'],
@@ -1082,22 +1159,126 @@ final class ObligationService {
      * @return array{processed:int,created:int,blocked:int,skipped:int,failed:int}
      */
     public function generateDue(string $today = '', int $limit = 50): array {
-        $today = $today === '' ? gmdate('Y-m-d') : $today;
-        self::date($today);
+        if ($today !== '') {
+            self::date($today);
+        }
         if ($limit < 1 || $limit > 100) {
             throw new DomainException('invalid_batch');
         }
+        $summary = ['processed' => 0, 'created' => 0, 'blocked' => 0, 'skipped' => 0, 'failed' => 0];
+        // Each workspace runs on its own business date; an explicit date (tests, catch-up) applies to all.
+        foreach ($today !== '' ? [null] : $this->spacesWithLiveTemplates() as $spaceId) {
+            $day = $today !== '' ? $today : $this->clock->today((int)$spaceId);
+            $this->extendWindows($day, $spaceId);
+            $left = $limit - $summary['processed'];
+            if ($left < 1) {
+                break;
+            }
+            foreach ($this->generateDueIn($day, $left, $spaceId) as $key => $value) {
+                $summary[$key] += $value;
+            }
+        }
+        return $summary;
+    }
+
+    /** @return list<int> */
+    private function spacesWithLiveTemplates(): array {
+        $q = $this->db->getQueryBuilder();
+        $q->selectDistinct('space_id')->from('lfob_rec_templates')
+            ->where($q->expr()->eq('status', $q->createNamedParameter('active')))
+            ->orderBy('space_id', 'ASC');
+        return array_map('intval', array_column($q->executeQuery()->fetchAllAssociative(), 'space_id'));
+    }
+
+    /**
+     * Store the next occurrences of open-ended or long rules, up to the horizon after $today.
+     * The guarded next_index update makes a concurrent run extend each template only once.
+     */
+    private function extendWindows(string $today, ?int $spaceId): void {
+        $horizon = RecurrenceRule::horizon($today);
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfob_rec_templates')
+            ->where($q->expr()->eq('status', $q->createNamedParameter('active')))
+            ->andWhere($q->expr()->eq('paused', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('next_index', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNull('extend_error'))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->isNull('materialized_through'),
+                $q->expr()->lt('materialized_through', $q->createNamedParameter($horizon)),
+            ))
+            ->orderBy('materialized_through', 'ASC')->addOrderBy('id', 'ASC')->setMaxResults(20);
+        if ($spaceId !== null) {
+            $q->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        }
+        foreach ($q->executeQuery()->fetchAllAssociative() as $tpl) {
+            try {
+                $this->extendTemplate($tpl, $horizon);
+            } catch (\Throwable $e) {
+                $reason = $e instanceof DomainException ? $e->getMessage() : 'generation_failed';
+                // Not retried on every run (no repeated notices, no starving of other templates):
+                // a resume or a revision clears the mark and tries again.
+                $u = $this->db->getQueryBuilder();
+                $u->update('lfob_rec_templates')
+                    ->set('extend_error', $u->createNamedParameter(substr($reason, 0, 64)))
+                    ->where($u->expr()->eq('id', $u->createNamedParameter((int)$tpl['id'], IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
+                $this->alerts->notify('recurrence_extend_failed', 'obligation', (int)$tpl['space_id'],
+                    (int)$tpl['id'], 0, '', $reason,
+                    (string)$tpl['description'], [(string)$tpl['updated_by'], (string)$tpl['created_by']]);
+            }
+        }
+    }
+
+    /** @param array<string,mixed> $tpl */
+    private function extendTemplate(array $tpl, string $horizon): void {
+        $rule = RecurrenceRule::fromRow($tpl);
+        $from = (int)$tpl['next_index'];
+        $window = self::window($rule, (string)$tpl['base_issued_on'], (string)$tpl['base_due_on'], $from, null, $horizon);
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $claimed = $q->update('lfob_rec_templates')
+                ->set('next_index', $q->createNamedParameter($window['complete'] ? 0 : $window['nextIndex'], IQueryBuilder::PARAM_INT))
+                ->set('materialized_through', $window['complete'] ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $q->createNamedParameter($window['through']))
+                ->where($q->expr()->eq('id', $q->createNamedParameter((int)$tpl['id'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('next_index', $q->createNamedParameter($from, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('version', $q->createNamedParameter((int)$tpl['version'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+                ->executeStatement();
+            if ($claimed === 1) {
+                $this->insertOccurrences((int)$tpl['space_id'], (int)$tpl['id'], (int)$tpl['version'],
+                    $window['occurrences'], $now);
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** @return array{processed:int,created:int,blocked:int,skipped:int,failed:int} */
+    private function generateDueIn(string $today, int $limit, ?int $spaceId): array {
         $q = $this->db->getQueryBuilder();
         $q->select('o.id', 'o.space_id', 'o.template_id', 'o.template_version',
                 'o.occurrence_index', 'o.issued_on', 'o.due_on')
             ->from('lfob_rec_occurrences', 'o')
             ->innerJoin('o', 'lfob_rec_templates', 't', 't.id = o.template_id AND t.version = o.template_version')
             ->where($q->expr()->eq('o.status', $q->createNamedParameter('pending')))
-            ->andWhere($q->expr()->lte('o.issued_on', $q->createNamedParameter($today)))
+            // generate_on is the issue date minus the template's lead days.
+            ->andWhere($q->expr()->orX(
+                $q->expr()->lte('o.generate_on', $q->createNamedParameter($today)),
+                $q->expr()->andX($q->expr()->isNull('o.generate_on'),
+                    $q->expr()->lte('o.issued_on', $q->createNamedParameter($today))),
+            ))
             ->andWhere($q->expr()->eq('t.status', $q->createNamedParameter('active')))
             ->andWhere($q->expr()->eq('t.paused', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
             ->orderBy('o.issued_on', 'ASC')->addOrderBy('o.id', 'ASC')
             ->setMaxResults($limit);
+        if ($spaceId !== null) {
+            $q->andWhere($q->expr()->eq('o.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        }
         $summary = ['processed' => 0, 'created' => 0, 'blocked' => 0, 'skipped' => 0, 'failed' => 0];
         $perTemplate = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
@@ -1113,6 +1294,8 @@ final class ObligationService {
             ++$summary[$outcome];
             if ($outcome === 'created') {
                 ++$perTemplate[$templateId];
+            } elseif ($outcome === 'blocked') {
+                $this->notifyBlocked((int)$row['id']);
             }
         }
         foreach ($perTemplate as $templateId => $created) {
@@ -1124,6 +1307,22 @@ final class ObligationService {
                 ->executeStatement();
         }
         return $summary;
+    }
+
+    private function notifyBlocked(int $occurrenceId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('o.space_id', 'o.template_id', 'o.issued_on', 'o.blocked_reason', 't.description',
+                't.updated_by', 't.created_by')
+            ->from('lfob_rec_occurrences', 'o')
+            ->innerJoin('o', 'lfob_rec_templates', 't', 't.id = o.template_id')
+            ->where($q->expr()->eq('o.id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)));
+        $r = $q->executeQuery()->fetchAssociative();
+        if ($r === false) {
+            return;
+        }
+        $this->alerts->notify('recurrence_blocked', 'obligation', (int)$r['space_id'], (int)$r['template_id'],
+            $occurrenceId, (string)$r['issued_on'], (string)$r['blocked_reason'], (string)$r['description'],
+            [(string)$r['updated_by'], (string)$r['created_by']]);
     }
 
     /**
@@ -1314,27 +1513,14 @@ final class ObligationService {
         }
     }
 
-    /**
-     * @param list<array{issuedOn:string,dueOn:string}> $occurrences
-     * @return array<int,array{issuedOn:string,dueOn:string}> keyed by 1-based index
-     */
-    private function futureOccurrences(array $occurrences, string $after): array {
-        $future = [];
-        foreach ($occurrences as $i => $occurrence) {
-            if ($occurrence['issuedOn'] > $after) {
-                $future[$i + 1] = $occurrence;
-            }
-        }
-        return $future;
-    }
-
-    /** @param array<int,array{issuedOn:string,dueOn:string}> $future */
+    /** @param array<int,array{issuedOn:string,dueOn:string,generateOn?:string}> $future */
     private function insertOccurrences(int $spaceId, int $templateId, int $version, array $future, int $now): void {
         foreach ($future as $index => $occurrence) {
             $this->insert('lfob_rec_occurrences', [
                 'space_id' => $spaceId, 'template_id' => $templateId, 'template_version' => $version,
                 'occurrence_index' => $index, 'issued_on' => $occurrence['issuedOn'],
-                'due_on' => $occurrence['dueOn'], 'status' => 'pending', 'attempts' => 0,
+                'due_on' => $occurrence['dueOn'], 'generate_on' => $occurrence['generateOn'] ?? $occurrence['issuedOn'],
+                'status' => 'pending', 'attempts' => 0,
                 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
@@ -1445,6 +1631,9 @@ final class ObligationService {
             'contactId' => $r['contact_id'] === null ? null : (int)$r['contact_id'],
             'lastRunAt' => $r['last_run_at'] === null ? null : (int)$r['last_run_at'],
             'lastRunCreated' => (int)$r['last_run_created'],
+            'rule' => RecurrenceRule::fromRow($r)->describe(),
+            'scheduledThrough' => $r['materialized_through'] === null ? null : (string)$r['materialized_through'],
+            'extendError' => ($r['extend_error'] ?? null) === null ? null : (string)$r['extend_error'],
             'createdBy' => (string)$r['created_by'], 'updatedBy' => (string)$r['updated_by'],
             'counts' => [
                 'pending' => $counts['pending'] ?? 0, 'created' => $counts['created'] ?? 0,

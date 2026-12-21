@@ -57,6 +57,17 @@ final class RecurringInvoiceTemplateServiceTest extends TestCase {
         self::assertSame(self::issueDates(self::spec()), self::issueDates(self::spec()));
     }
 
+    public function testANormalizedSpecificationNormalizesToTheSameRule(): void {
+        $spec = RecurringInvoiceTemplateService::normalize(self::spec(['count' => 0, 'frequency' => 'weekly',
+            'limitBy' => 'until', 'untilOn' => '2027-02-14', 'leadDays' => 2, 'autoIssue' => true]));
+        $again = RecurringInvoiceTemplateService::normalize($spec);
+        self::assertSame($spec['rule']->describe(), $again['rule']->describe());
+        self::assertTrue($again['autoIssue']);
+        self::assertSame(['2027-01-31', '2027-02-07', '2027-02-14'], array_column(
+            RecurringInvoiceTemplateService::schedule($again), 'issueOn'));
+        self::assertSame('2027-01-29', RecurringInvoiceTemplateService::schedule($again)[0]['generateOn']);
+    }
+
     #[DataProvider('invalid')]
     public function testInvalidInputIsRejectedWithAStableCode(array $override, string $code): void {
         $this->expectException(DomainException::class);

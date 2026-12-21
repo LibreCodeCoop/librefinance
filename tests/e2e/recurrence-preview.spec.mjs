@@ -120,8 +120,10 @@ test('recurrence preview uses live scoped dates without creating financial recor
   await expect(dialog.locator('tbody tr')).toHaveCount(0)
 
   await choose('lf-recurrence-policy', 'Usar o último dia do mês')
-  await choose('lf-recurrence-count', '3')
-  await choose('lf-recurrence-interval', '2')
+  // Occurrences and interval are number fields since rules may repeat beyond 24 times.
+  const fill = (id, value) => dialog.locator('#' + id).locator('xpath=descendant-or-self::input').first().fill(value)
+  await fill('lf-recurrence-count', '3')
+  await fill('lf-recurrence-interval', '2')
   const bimonthly = { count: '3', stepMonths: '2', endOfMonth: 'clamp' }
   const updated = responseFor(bimonthly)
   await preview.click()

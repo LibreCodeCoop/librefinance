@@ -30,6 +30,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
+import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 
 const w = inject('lfWorkspace')
@@ -393,8 +394,18 @@ const recurrenceResult = ref(null)
 const recurrenceCount = ref(2)
 const recurrenceStepMonths = ref(1)
 const recurrencePolicy = ref('clamp')
-const recurrenceCountOptions = Array.from({ length: 24 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))
-const recurrenceStepOptions = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))
+const recurrenceFrequency = ref('monthly')
+const recurrenceLimitBy = ref('count')
+const recurrenceUntil = ref('')
+const recurrenceLead = ref(0)
+const recurrenceFrequencyOptions = frequencyOptions()
+const recurrenceEndOptions = endOptions()
+// The rule form; recurrenceStepMonths holds "every N" for any frequency.
+const recurrenceRuleForm = () => ({
+  frequency: recurrenceFrequency.value, interval: Number(recurrenceStepMonths.value),
+  limitBy: recurrenceLimitBy.value, count: Number(recurrenceCount.value), untilOn: recurrenceUntil.value,
+  leadDays: Number(recurrenceLead.value), endOfMonth: recurrencePolicy.value,
+})
 const recurrencePolicyOptions = [
   { value: 'clamp', label: t('librefinance', 'Use last day of month') },
   { value: 'reject', label: t('librefinance', 'Reject unavailable day') },
@@ -435,6 +446,10 @@ function openRecurrence(row, event) {
   recurrenceCount.value = 2
   recurrenceStepMonths.value = 1
   recurrencePolicy.value = 'clamp'
+  recurrenceFrequency.value = 'monthly'
+  recurrenceLimitBy.value = 'count'
+  recurrenceUntil.value = ''
+  recurrenceLead.value = 0
   recurrenceRow.value = row
   if (canPreviewRecurrence(row)) loadRecurrence()
   loadRecurrenceTemplate()
@@ -456,13 +471,10 @@ async function loadRecurrence() {
   const row = recurrenceRow.value
   if (!row || !canPreviewRecurrence(row) || recurrenceLoading.value) return
   invalidateRecurrence()
-  const count = recurrenceCount.value
-  const stepMonths = recurrenceStepMonths.value
-  const endOfMonth = recurrencePolicy.value
-  if (!Number.isInteger(count) || count < 1 || count > 24
-    || !Number.isInteger(stepMonths) || stepMonths < 1 || stepMonths > 12
-    || !['clamp', 'reject'].includes(endOfMonth)) {
-    recurrenceError.value = t('librefinance', 'Invalid recurrence options or dates.')
+  const rule = recurrenceRuleForm()
+  const problem = ruleProblem(rule)
+  if (problem || !['clamp', 'reject'].includes(rule.endOfMonth)) {
+    recurrenceError.value = problem || t('librefinance', 'Invalid recurrence options or dates.')
     return
   }
   const spaceId = Number(w.activeId.value)
@@ -471,9 +483,8 @@ async function loadRecurrence() {
     && spaceId === Number(w.activeId.value) && recurrenceRow.value === row && canPlan.value
   recurrenceLoading.value = true
   try {
-    const query = new URLSearchParams({
-      count: String(count), stepMonths: String(stepMonths), endOfMonth,
-    })
+    const query = new URLSearchParams(Object.fromEntries(
+      Object.entries(ruleParams(rule)).map(([key, value]) => [key, String(value)])))
     const data = await financeApi('librefinance_obligations', spaceId,
       '/obligations/' + row.obligationId + '/recurrence-preview?' + query.toString())
     if (current()) recurrenceResult.value = data
@@ -619,7 +630,7 @@ async function enableRecurrence() {
   if (!row || !preview || recurrenceBusy.value || !canPlan.value) return
   const spaceId = Number(w.activeId.value)
   const payload = {
-    count: recurrenceCount.value, stepMonths: recurrenceStepMonths.value, endOfMonth: recurrencePolicy.value,
+    ...ruleParams(recurrenceRuleForm()),
     approvedIssuedOn: preview.occurrences.map(item => item.issuedOn),
     approvedAmountMinor: preview.amountMinor,
   }
@@ -674,7 +685,8 @@ async function changeRecurrenceState(action) {
     if (recurrenceRow.value === row) recurrenceBusy.value = false
   }
 }
-watch([recurrenceCount, recurrenceStepMonths, recurrencePolicy], invalidateRecurrence, { flush: 'sync' })
+watch([recurrenceCount, recurrenceStepMonths, recurrencePolicy, recurrenceFrequency, recurrenceLimitBy,
+  recurrenceUntil, recurrenceLead], invalidateRecurrence, { flush: 'sync' })
 watch(canPlan, available => { if (!available) closeRecurrence() })
 
 const payment = ref(null)
@@ -1221,15 +1233,28 @@ const currency = row => w.money(row.amountMinor, row)
         <p><strong>{{ t('librefinance', 'Template amount') }}:</strong>
           {{ w.money(recurrenceResult?.amountMinor ?? recurrenceRow.totalMinor, recurrenceResult ?? recurrenceRow) }}</p>
         <template v-if="recurrencePreviewable">
-          <LfSelect id="lf-recurrence-count" v-model="recurrenceCount"
-            :label="t('librefinance', 'Occurrences')" :options="recurrenceCountOptions" />
-          <LfSelect id="lf-recurrence-interval" v-model="recurrenceStepMonths"
-            :label="t('librefinance', 'Interval (months)')" :options="recurrenceStepOptions" />
-          <LfSelect id="lf-recurrence-policy" v-model="recurrencePolicy"
+          <LfSelect id="lf-recurrence-frequency" v-model="recurrenceFrequency"
+            :label="t('librefinance', 'Repeats')" :options="recurrenceFrequencyOptions" />
+          <NcTextField id="lf-recurrence-interval" v-model="recurrenceStepMonths" type="number" min="1"
+            :label="t('librefinance', 'Every how many (days, weeks, months or years)')" />
+          <LfSelect id="lf-recurrence-end" v-model="recurrenceLimitBy"
+            :label="t('librefinance', 'Ends')" :options="recurrenceEndOptions" />
+          <NcTextField v-if="recurrenceLimitBy === 'count'" id="lf-recurrence-count" v-model="recurrenceCount"
+            type="number" min="1" max="999" :label="t('librefinance', 'Occurrences')" />
+          <LfDateField v-if="recurrenceLimitBy === 'until'" id="lf-recurrence-until" v-model="recurrenceUntil"
+            :label="t('librefinance', 'Last possible date')" />
+          <LfSelect v-if="recurrenceFrequency === 'monthly' || recurrenceFrequency === 'yearly'"
+            id="lf-recurrence-policy" v-model="recurrencePolicy"
             :label="t('librefinance', 'End of month')" :options="recurrencePolicyOptions" />
+          <NcTextField id="lf-recurrence-lead" v-model="recurrenceLead" type="number" min="0" max="365"
+            :label="t('librefinance', 'Create how many days before the issue date')" />
         </template>
         <NcNoteCard v-if="recurrenceError" type="error" role="alert">{{ recurrenceError }}</NcNoteCard>
         <p v-if="recurrenceLoading" role="status">{{ t('librefinance', 'Loading preview…') }}</p>
+        <p v-if="recurrenceResult?.rule" data-testid="recurrence-rule">{{ describeRule(recurrenceResult.rule) }}</p>
+        <NcNoteCard v-if="recurrenceResult && recurrenceResult.complete === false" type="info">
+          {{ t('librefinance', 'The rule continues after the dates below; the next ones are scheduled automatically as time goes by.') }}
+        </NcNoteCard>
         <div v-if="recurrenceResult" class="lf-table-scroll">
           <table class="lf-data-table">
             <thead><tr>
@@ -1254,6 +1279,7 @@ const currency = row => w.money(row.amountMinor, row)
               ? t('librefinance', 'Stopped')
               : recurrenceTemplate.paused ? t('librefinance', 'Paused') : t('librefinance', 'Active') }}</strong>
             · {{ t('librefinance', 'Version {version}', { version: recurrenceTemplate.version }) }}
+            <template v-if="recurrenceTemplate.rule">· {{ describeRule(recurrenceTemplate.rule) }}</template>
             · {{ t('librefinance', 'Created: {created}, pending: {pending}, blocked: {blocked}', {
               created: recurrenceTemplate.counts.created, pending: recurrenceTemplate.counts.pending,
               blocked: recurrenceTemplate.counts.blocked }) }}

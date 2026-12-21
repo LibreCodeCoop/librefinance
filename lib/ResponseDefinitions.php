@@ -633,6 +633,8 @@ namespace OCA\LibreFinance;
  *     payableMinor: int,
  *     draftReceivableMinor: int,
  *     draftPayableMinor: int,
+ *     scheduledReceivableMinor: int,
+ *     scheduledPayableMinor: int,
  *     count: int,
  * }
  *
@@ -642,6 +644,8 @@ namespace OCA\LibreFinance;
  *     payableMinor: int,
  *     draftReceivableMinor: int,
  *     draftPayableMinor: int,
+ *     scheduledReceivableMinor: int,
+ *     scheduledPayableMinor: int,
  *     count: int,
  *     inflowMinor: int,
  *     outflowMinor: int,
@@ -650,7 +654,7 @@ namespace OCA\LibreFinance;
  * }
  *
  * @psalm-type LibreFinanceProjectedCashFlowItem = array{
- *     source: 'title'|'draft',
+ *     source: 'title'|'draft'|'scheduled',
  *     id: int,
  *     direction: 'receivable'|'payable',
  *     reference: string,
@@ -670,6 +674,8 @@ namespace OCA\LibreFinance;
  *     currencyMetadataVersion: int,
  *     includeDrafts: bool,
  *     draftsAvailable: bool,
+ *     includeScheduled: bool,
+ *     scheduledDocumentsAvailable: bool,
  *     openingMinor: int,
  *     overdue: LibreFinanceProjectedCashFlowBucket,
  *     months: list<LibreFinanceProjectedCashFlowMonth>,
@@ -3481,10 +3487,22 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceRecurrenceRule = array{
+ *     frequency: string,
+ *     interval: int,
+ *     limitBy: string,
+ *     count: ?int,
+ *     untilOn: ?string,
+ *     endOfMonth: string,
+ *     leadDays: int,
+ *     rrule: string,
+ * }
+ *
  * @psalm-type LibreFinanceRecurringInvoiceOccurrencePreview = array{
  *     index: int,
  *     issueOn: string,
  *     dueOn: string,
+ *     generateOn: string,
  *     baseMinor: int,
  *     taxMinor: int,
  *     withheldMinor: int,
@@ -3494,6 +3512,9 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceRecurringInvoicePreview = array{
  *     kind: string,
  *     currency: string,
+ *     rule: LibreFinanceRecurrenceRule,
+ *     autoIssue: bool,
+ *     complete: bool,
  *     occurrences: list<LibreFinanceRecurringInvoiceOccurrencePreview>,
  *     totalMinor: int,
  * }
@@ -3506,6 +3527,9 @@ namespace OCA\LibreFinance;
  *     invoiceId: ?int,
  *     blockedReason: ?string,
  *     expectedTotalMinor: int,
+ *     generateOn: string,
+ *     autoIssueState: ?string,
+ *     issueError: ?string,
  * }
  *
  * @psalm-type LibreFinanceRecurringInvoiceTemplate = array{
@@ -3522,6 +3546,10 @@ namespace OCA\LibreFinance;
  *     stepMonths: int,
  *     endOfMonth: string,
  *     dueDays: int,
+ *     rule: LibreFinanceRecurrenceRule,
+ *     autoIssue: bool,
+ *     scheduledThrough: ?string,
+ *     extendError: ?string,
  *     status: string,
  *     approvedBy: string,
  *     approvedAt: int,
@@ -3768,8 +3796,10 @@ namespace OCA\LibreFinance;
  * }
  *
  * @psalm-type LibreFinanceObligationOccurrence = array{
+ *     index: int,
  *     issuedOn: string,
  *     dueOn: string,
+ *     generateOn: string,
  * }
  *
  * @psalm-type LibreFinanceObligationRecurrencePreview = array{
@@ -3779,6 +3809,8 @@ namespace OCA\LibreFinance;
  *     amountMinor: int,
  *     currency: string,
  *     contactId: ?int,
+ *     rule: LibreFinanceRecurrenceRule,
+ *     complete: bool,
  *     occurrences: list<LibreFinanceObligationOccurrence>,
  * }
  *
@@ -3807,6 +3839,9 @@ namespace OCA\LibreFinance;
  *     contactId: ?int,
  *     lastRunAt: ?int,
  *     lastRunCreated: int,
+ *     rule: LibreFinanceRecurrenceRule,
+ *     scheduledThrough: ?string,
+ *     extendError: ?string,
  *     createdBy: string,
  *     updatedBy: string,
  *     counts: LibreFinanceRecurrenceCounts,
@@ -3828,6 +3863,7 @@ namespace OCA\LibreFinance;
  *     index: int,
  *     issuedOn: string,
  *     dueOn: string,
+ *     generateOn: string,
  *     status: string,
  *     obligationId: ?int,
  *     blockedReason: ?string,

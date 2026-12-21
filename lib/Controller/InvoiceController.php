@@ -448,11 +448,17 @@ final class InvoiceController extends Controller {
      * @param ?string $region Optional region code
      * @param list<LibreFinanceInvoiceLineInput> $lines One to 1000 lines; quantities and amounts are integers in minor units
      * @param string $startOn Issue date of the first occurrence (YYYY-MM-DD)
-     * @param int $count Number of occurrences, 1 to 24
+     * @param int $count Number of occurrences: 1 to 24 in the monthly count form, 1 to 999 with limitBy count
      * @param int $stepMonths Months between occurrences, 1 to 12
      * @param string $endOfMonth Month-end rule: clamp or reject
      * @param int $dueDays Days from each issue date to its due date, 0 to 365
      * @param string $numberPrefix Document number prefix (letters and digits)
+     * @param string $frequency Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form
+     * @param int $interval Every N units of the frequency (0 = stepMonths for monthly, else 1)
+     * @param string $limitBy End of the rule: count, until or never; empty means count
+     * @param string $untilOn Last possible issue date (YYYY-MM-DD) when limitBy is until
+     * @param int $leadDays Create each draft this many days before its issue date, 0 to 365
+     * @param bool $autoIssue Issue each draft automatically on its issue date (off by default)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurringInvoicePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Dates and exact amounts per occurrence
@@ -465,12 +471,15 @@ final class InvoiceController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates/preview')]
     public function recurringPreview(int $spaceId,string $kind,int $contactId,string $country,
-        array $lines,string $startOn,int $count,int $stepMonths=1,string $endOfMonth='clamp',
-        int $dueDays=0,string $numberPrefix='REC',?string $region=null):JSONResponse {
+        array $lines,string $startOn,int $count=0,int $stepMonths=1,string $endOfMonth='clamp',
+        int $dueDays=0,string $numberPrefix='REC',?string $region=null,string $frequency='',int $interval=0,
+        string $limitBy='',string $untilOn='',int $leadDays=0,bool $autoIssue=false):JSONResponse {
         // Built outside the closure: compact() inside an arrow function sees no captured variables.
         $spec=['kind'=>$kind,'contactId'=>$contactId,'country'=>$country,'region'=>$region,
             'lines'=>$lines,'startOn'=>$startOn,'count'=>$count,'stepMonths'=>$stepMonths,
-            'endOfMonth'=>$endOfMonth,'dueDays'=>$dueDays,'numberPrefix'=>$numberPrefix];
+            'endOfMonth'=>$endOfMonth,'dueDays'=>$dueDays,'numberPrefix'=>$numberPrefix,
+            'frequency'=>$frequency,'interval'=>$interval,'limitBy'=>$limitBy,'untilOn'=>$untilOn,
+            'leadDays'=>$leadDays,'autoIssue'=>$autoIssue];
         return $this->respond(fn()=>$this->recurring->preview($spaceId,$spec));
     }
     /**
@@ -483,7 +492,7 @@ final class InvoiceController extends Controller {
      * @param string $country ISO 3166-1 alpha-2 country
      * @param list<LibreFinanceInvoiceLineInput> $lines One to 1000 lines; quantities and amounts are integers in minor units
      * @param string $startOn Issue date of the first occurrence (YYYY-MM-DD)
-     * @param int $count Number of occurrences, 1 to 24
+     * @param int $count Number of occurrences: 1 to 24 in the monthly count form, 1 to 999 with limitBy count
      * @param list<string> $approvedIssueOn Issue dates the approver reviewed
      * @param list<int> $approvedTotalsMinor Exact totals the approver reviewed, per occurrence
      * @param int $stepMonths Months between occurrences, 1 to 12
@@ -491,6 +500,12 @@ final class InvoiceController extends Controller {
      * @param int $dueDays Days from each issue date to its due date, 0 to 365
      * @param string $numberPrefix Document number prefix (letters and digits)
      * @param ?string $region Optional region code
+     * @param string $frequency Repetition: daily, weekly, monthly or yearly; empty keeps the monthly count form
+     * @param int $interval Every N units of the frequency (0 = stepMonths for monthly, else 1)
+     * @param string $limitBy End of the rule: count, until or never; empty means count
+     * @param string $untilOn Last possible issue date (YYYY-MM-DD) when limitBy is until
+     * @param int $leadDays Create each draft this many days before its issue date, 0 to 365
+     * @param bool $autoIssue Issue each draft automatically on its issue date (off by default)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceRecurringInvoiceTemplate, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Template approved (or the stored template of a retried request)
@@ -504,13 +519,16 @@ final class InvoiceController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates')]
     public function recurringApprove(int $spaceId,string $requestKey,string $kind,int $contactId,
-        string $country,array $lines,string $startOn,int $count,array $approvedIssueOn,
-        array $approvedTotalsMinor,int $stepMonths=1,string $endOfMonth='clamp',int $dueDays=0,
-        string $numberPrefix='REC',?string $region=null):JSONResponse {
+        string $country,array $lines,string $startOn,array $approvedIssueOn,
+        array $approvedTotalsMinor,int $count=0,int $stepMonths=1,string $endOfMonth='clamp',int $dueDays=0,
+        string $numberPrefix='REC',?string $region=null,string $frequency='',int $interval=0,
+        string $limitBy='',string $untilOn='',int $leadDays=0,bool $autoIssue=false):JSONResponse {
         // Built outside the closure: compact() inside an arrow function sees no captured variables.
         $spec=['kind'=>$kind,'contactId'=>$contactId,'country'=>$country,'region'=>$region,
             'lines'=>$lines,'startOn'=>$startOn,'count'=>$count,'stepMonths'=>$stepMonths,
-            'endOfMonth'=>$endOfMonth,'dueDays'=>$dueDays,'numberPrefix'=>$numberPrefix];
+            'endOfMonth'=>$endOfMonth,'dueDays'=>$dueDays,'numberPrefix'=>$numberPrefix,
+            'frequency'=>$frequency,'interval'=>$interval,'limitBy'=>$limitBy,'untilOn'=>$untilOn,
+            'leadDays'=>$leadDays,'autoIssue'=>$autoIssue];
         return $this->respond(fn()=>$this->recurring->approve($spaceId,$requestKey,$spec,
             $approvedIssueOn,$approvedTotalsMinor),201);
     }

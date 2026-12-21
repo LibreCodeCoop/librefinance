@@ -903,6 +903,71 @@ $t->record('pausing a stopped template writes no pause audit row',
 $jobList = \OC::$server->get(\OCP\BackgroundJob\IJobList::class);
 $t->record('approving a template registers the generation job exactly once',
     $jobList->has(\OCA\LibreFinance\BackgroundJob\GenerateRecurringObligationsJob::class, null), 'local assertion', []);
+
+// Repetition rules: frequency, every N, end by date or never, lead days. Far-future dates again.
+$recTemplateRow = static function (int $templateId) use ($t, $a, $app, $recBase): array {
+    $page = $t->checkModule('list templates for ' . $templateId, $a, $app, 'GET', $recBase . '/recurrence-templates', null, 200);
+    return array_values(array_filter($page['templates'], static fn(array $r): bool => (int)$r['id'] === $templateId))[0] ?? [];
+};
+$weeklySource = $recSource('WEEKLY', '2097-06-10');
+$weeklyRule = ['frequency' => 'weekly', 'interval' => 2, 'limitBy' => 'never', 'leadDays' => 3, 'endOfMonth' => 'clamp'];
+$weeklyPreview = $t->checkModule('preview a fortnightly open-ended rule', $a, $app, 'GET',
+    $recBase . '/obligations/' . $weeklySource . '/recurrence-preview?' . http_build_query($weeklyRule), null, 200,
+    static fn(array $v): bool => ($v['rule']['rrule'] ?? null) === 'FREQ=WEEKLY;INTERVAL=2'
+        && ($v['complete'] ?? null) === false
+        && $v['occurrences'][0]['index'] === 1 && $v['occurrences'][0]['issuedOn'] === '2097-06-24'
+        && $v['occurrences'][0]['generateOn'] === '2097-06-21'
+        && $v['occurrences'][1]['issuedOn'] === '2097-07-08' && count($v['occurrences']) > 50);
+$weekly = $t->checkModule('approve the open-ended rule', $a, $app, 'POST',
+    $recBase . '/obligations/' . $weeklySource . '/recurrence-templates', $weeklyRule + [
+        'approvedIssuedOn' => array_column($weeklyPreview['occurrences'], 'issuedOn'),
+        'approvedAmountMinor' => 12345], 201,
+    static fn(array $v): bool => ($v['template']['rule']['limitBy'] ?? null) === 'never'
+        && $v['template']['rule']['frequency'] === 'weekly' && $v['template']['rule']['leadDays'] === 3
+        && $v['template']['scheduledThrough'] !== null
+        && $v['template']['counts']['pending'] === count($weeklyPreview['occurrences']));
+$weeklyId = (int)$weekly['template']['id'];
+$weeklyEarly = $obligations->generateDue('2097-06-20', 50);
+$t->record('lead days: nothing is created before the creation date', $recTitles($weeklyId) === [],
+    'local assertion', $weeklyEarly);
+$obligations->generateDue('2097-06-21', 50);
+$weeklyTitles = $recTitles($weeklyId);
+$t->record('lead days: the title is created three days before its issue date', count($weeklyTitles) === 1
+    && (string)$weeklyTitles[0]['issued_on'] === '2097-06-24', 'local assertion', $weeklyTitles);
+$weeklyBefore = (string)$recTemplateRow($weeklyId)['scheduledThrough'];
+$obligations->generateDue('2099-09-01', 1);
+$weeklyAfter = $recTemplateRow($weeklyId);
+$t->record('an open-ended rule stores the next dates as time goes by',
+    (string)$weeklyAfter['scheduledThrough'] > $weeklyBefore && $weeklyAfter['counts']['pending'] > 0,
+    'local assertion', ['before' => $weeklyBefore, 'after' => $weeklyAfter['scheduledThrough'] ?? null]);
+$weeklyOccurrences = $recOccurrences($weeklyId);
+$t->record('stored occurrences keep their index and fortnightly dates',
+    $weeklyOccurrences[0]['index'] === 1 && $weeklyOccurrences[1]['issuedOn'] === '2097-07-08'
+    && $weeklyOccurrences[1]['generateOn'] === '2097-07-05', 'local assertion', array_slice($weeklyOccurrences, 0, 2));
+$t->checkModule('stop the open-ended rule', $a, $app, 'POST', $recBase . '/recurrence-templates/' . $weeklyId . '/stop', [], 200,
+    static fn(array $v): bool => $v['template']['status'] === 'stopped' && $v['template']['counts']['pending'] === 0);
+$untilSource = $recSource('UNTIL', '2097-09-01');
+$t->checkModule('a daily rule until a date lists exactly its dates', $a, $app, 'GET',
+    $recBase . '/obligations/' . $untilSource . '/recurrence-preview?' . http_build_query(['frequency' => 'daily',
+        'limitBy' => 'until', 'untilOn' => '2097-09-04']), null, 200,
+    static fn(array $v): bool => array_column($v['occurrences'], 'issuedOn') === ['2097-09-02', '2097-09-03', '2097-09-04']
+        && $v['complete'] === true && $v['rule']['rrule'] === 'FREQ=DAILY;INTERVAL=1;UNTIL=20970904');
+$t->checkModule('a count above the legacy 24 is accepted with an explicit rule', $a, $app, 'GET',
+    $recBase . '/obligations/' . $untilSource . '/recurrence-preview?' . http_build_query(['frequency' => 'weekly',
+        'limitBy' => 'count', 'count' => 30]), null, 200,
+    static fn(array $v): bool => count($v['occurrences']) === 30 && $v['complete'] === true);
+$t->checkModule('a long count stops at the horizon and continues later', $a, $app, 'GET',
+    $recBase . '/obligations/' . $untilSource . '/recurrence-preview?' . http_build_query(['frequency' => 'monthly',
+        'limitBy' => 'count', 'count' => 60]), null, 200,
+    static fn(array $v): bool => count($v['occurrences']) < 60 && $v['complete'] === false);
+$t->checkModule('an unknown frequency is refused', $a, $app, 'GET',
+    $recBase . '/obligations/' . $untilSource . '/recurrence-preview?' . http_build_query(['frequency' => 'hourly',
+        'limitBy' => 'never']), null, 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_recurrence');
+$eomSource = $recSource('EOM', '2097-01-31');
+$t->checkModule('a day that does not exist beyond the window is refused at preview (legacy form)', $a, $app, 'GET',
+    $recBase . '/obligations/' . $eomSource . '/recurrence-preview?' . http_build_query(['count' => 24,
+        'stepMonths' => 7, 'endOfMonth' => 'reject']), null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_day_unavailable');
 $t->checkModule('generated obligation survives the stop', $a, $app, 'GET',
     $recBase . '/obligations/' . (int)$createdBeforeStop[0]['id'], null, 200,
     static fn(array $v): bool => $v['obligation']['status'] === 'open');

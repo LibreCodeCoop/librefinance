@@ -23,7 +23,11 @@ use OCP\IDBConnection;
  *    by their due date, for their outstanding amount (amount minus paid);
  *  - optionally, draft sales and purchase documents (not yet titles), by their
  *    due date, for their total. Drafts are reported apart from titles so the
- *    forecast never passes them off as confirmed amounts.
+ *    forecast never passes them off as confirmed amounts;
+ *  - optionally, scheduled occurrences of approved recurrences (titles and
+ *    documents) not generated yet, by their due date, for the approved
+ *    amount. They are reported apart as well. Once generated they become a
+ *    title or a draft and are counted there instead, never twice.
  *
  * Items already past due on the reference date are reported as "overdue" and
  * are NOT folded into the projected balance: whether and when they will be
@@ -45,7 +49,8 @@ final class ProjectedCashFlowService {
         private BusinessClock $clock) {}
 
     /** @return array<string,mixed> */
-    public function projection(int $spaceId, string $asOf = '', int $months = 6, bool $includeDrafts = true): array {
+    public function projection(int $spaceId, string $asOf = '', int $months = 6, bool $includeDrafts = true,
+        bool $includeScheduled = true): array {
         $this->finance->requireModuleCapability($spaceId, self::REPORTS_MODULE, 'reports.read');
         $this->finance->requireModuleCapability($spaceId, self::OBLIGATIONS_MODULE, 'obligations.read');
         $today = $this->clock->today($spaceId);
@@ -68,11 +73,11 @@ final class ProjectedCashFlowService {
         $through = $day->modify('first day of this month')->modify('+' . $months . ' months')
             ->modify('-1 day')->format('Y-m-d');
 
-        $draftsAvailable = false;
-        if ($includeDrafts) {
+        $documentsReadable = false;
+        if ($includeDrafts || $includeScheduled) {
             try {
                 $this->finance->requireModuleCapability($spaceId, self::INVOICING_MODULE, 'invoice.read');
-                $draftsAvailable = true;
+                $documentsReadable = true;
             } catch (DomainException $e) {
                 // Without the documents module (or the right to read it) the
                 // projection still stands on titles alone, and says so.
@@ -81,6 +86,7 @@ final class ProjectedCashFlowService {
                 }
             }
         }
+        $draftsAvailable = $includeDrafts && $documentsReadable;
 
         // Realized bank balance through the reference date: everything before the next day.
         $next = $day->modify('+1 day')->format('Y-m-d');
@@ -98,6 +104,12 @@ final class ProjectedCashFlowService {
             $overdueRows = array_merge($overdueRows, $this->drafts($spaceId, '', $asOf, self::MAX_OVERDUE_ITEMS));
             $overdueTotals = array_merge($overdueTotals, $this->overdueTotals($spaceId, $asOf, 'lfi_invoices',
                 'total_minor', 'draft', ['draft']));
+        }
+        if ($includeScheduled) {
+            $rows = array_merge($rows, $this->scheduledTitles($spaceId, $asOf, $through));
+            if ($documentsReadable) {
+                $rows = array_merge($rows, $this->scheduledDocuments($spaceId, $asOf, $through));
+            }
         }
         if (count($rows) > self::MAX_ITEMS) {
             throw new DomainException('projection_scope_too_large');
@@ -122,8 +134,10 @@ final class ProjectedCashFlowService {
             'currencyMetadataVersion' => $realized['currencyMetadataVersion'],
             'includeDrafts' => $includeDrafts,
             'draftsAvailable' => $draftsAvailable,
+            'includeScheduled' => $includeScheduled,
+            'scheduledDocumentsAvailable' => $includeScheduled && $documentsReadable,
         ] + $result + [
-            'basis' => 'open_titles_and_drafts_by_due_date',
+            'basis' => $includeScheduled ? 'open_titles_drafts_and_scheduled_by_due_date' : 'open_titles_and_drafts_by_due_date',
             'isForecast' => true,
         ];
     }
@@ -151,7 +165,8 @@ final class ProjectedCashFlowService {
     public static function aggregate(array $rows, string $asOf, array $monthKeys, int $openingMinor,
         string $currency, ?array $overdueTotals = null): array {
         $empty = static fn(): array => ['receivableMinor' => 0, 'payableMinor' => 0,
-            'draftReceivableMinor' => 0, 'draftPayableMinor' => 0, 'count' => 0];
+            'draftReceivableMinor' => 0, 'draftPayableMinor' => 0,
+            'scheduledReceivableMinor' => 0, 'scheduledPayableMinor' => 0, 'count' => 0];
         $buckets = [self::OVERDUE => $empty()];
         foreach ($monthKeys as $key) {
             $buckets[$key] = $empty();
@@ -170,9 +185,8 @@ final class ProjectedCashFlowService {
             if (!isset($buckets[$period])) {
                 continue;
             }
-            $field = ($row['source'] === 'draft' ? 'draft' : '')
-                . ($row['direction'] === 'receivable' ? 'Receivable' : 'Payable') . 'Minor';
-            $field = lcfirst($field);
+            $field = lcfirst(self::prefix($row['source'])
+                . ($row['direction'] === 'receivable' ? 'Receivable' : 'Payable') . 'Minor');
             if ($period !== self::OVERDUE || $overdueTotals === null) {
                 $buckets[$period][$field] = self::add($buckets[$period][$field], $row['openMinor']);
                 $buckets[$period]['count']++;
@@ -188,7 +202,7 @@ final class ProjectedCashFlowService {
             if ($total['currency'] !== $currency || $total['openMinor'] <= 0) {
                 continue;
             }
-            $field = lcfirst(($total['source'] === 'draft' ? 'draft' : '')
+            $field = lcfirst(self::prefix($total['source'])
                 . ($total['direction'] === 'receivable' ? 'Receivable' : 'Payable') . 'Minor');
             $buckets[self::OVERDUE][$field] = self::add($buckets[self::OVERDUE][$field], $total['openMinor']);
             $buckets[self::OVERDUE]['count'] += $total['count'];
@@ -202,8 +216,8 @@ final class ProjectedCashFlowService {
         $months = [];
         foreach ($monthKeys as $key) {
             $b = $buckets[$key];
-            $in = self::add($b['receivableMinor'], $b['draftReceivableMinor']);
-            $out = self::add($b['payableMinor'], $b['draftPayableMinor']);
+            $in = self::add(self::add($b['receivableMinor'], $b['draftReceivableMinor']), $b['scheduledReceivableMinor']);
+            $out = self::add(self::add($b['payableMinor'], $b['draftPayableMinor']), $b['scheduledPayableMinor']);
             $net = self::add($in, -$out);
             $balance = self::add($balance, $net);
             $inflow = self::add($inflow, $in);
@@ -222,6 +236,86 @@ final class ProjectedCashFlowService {
             'otherCurrencyCount' => $otherCurrencyCount,
             'items' => $items,
         ];
+    }
+
+    private static function prefix(string $source): string {
+        return match ($source) {
+            'draft' => 'draft',
+            'scheduled' => 'scheduled',
+            default => '',
+        };
+    }
+
+    /**
+     * Occurrences of live title recurrences not generated yet (pending, or blocked and
+     * waiting for a fix), current template version only, due inside the window.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function scheduledTitles(int $spaceId, string $from, string $through): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('o.id', 'o.template_id', 'o.template_version', 'o.occurrence_index', 'o.due_on',
+                't.kind', 't.description', 't.contact_id', 't.amount_minor', 't.currency')
+            ->from('lfob_rec_occurrences', 'o')
+            ->innerJoin('o', 'lfob_rec_templates', 't', 't.id = o.template_id AND t.version = o.template_version')
+            ->where($q->expr()->eq('o.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('o.status', $q->createNamedParameter(['pending', 'blocked'],
+                IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($q->expr()->eq('t.status', $q->createNamedParameter('active')))
+            ->andWhere($q->expr()->eq('t.paused', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gte('o.due_on', $q->createNamedParameter($from)))
+            ->andWhere($q->expr()->lte('o.due_on', $q->createNamedParameter($through)))
+            ->orderBy('o.id', 'ASC')->setMaxResults(self::MAX_ITEMS + 1);
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $out[] = [
+                'source' => 'scheduled', 'id' => (int)$r['id'],
+                'direction' => $r['kind'] === 'payable' ? 'payable' : 'receivable',
+                'reference' => sprintf('LF-REC-%d-V%d-%d', (int)$r['template_id'], (int)$r['template_version'],
+                    (int)$r['occurrence_index']),
+                'description' => (string)$r['description'],
+                'contactId' => $r['contact_id'] === null ? null : (int)$r['contact_id'],
+                'dueOn' => (string)$r['due_on'], 'openMinor' => (int)$r['amount_minor'],
+                'currency' => (string)$r['currency'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Occurrences of live document recurrences whose draft does not exist yet.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function scheduledDocuments(int $spaceId, string $from, string $through): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('o.id', 'o.template_id', 'o.occurrence_index', 'o.due_on', 'o.expected_total_minor',
+                't.kind', 't.number_prefix', 't.contact_id', 't.currency')
+            ->from('lfi_rec_occurrences', 'o')
+            ->innerJoin('o', 'lfi_rec_templates', 't', 't.id = o.template_id')
+            ->where($q->expr()->eq('o.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('o.status', $q->createNamedParameter(['pending', 'claimed', 'blocked'],
+                IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($q->expr()->eq('t.status', $q->createNamedParameter('active')))
+            // A draft written by an interrupted run already counts as a draft, never twice.
+            ->andWhere($q->expr()->isNull('o.invoice_id'))
+            ->andWhere($q->expr()->gte('o.due_on', $q->createNamedParameter($from)))
+            ->andWhere($q->expr()->lte('o.due_on', $q->createNamedParameter($through)))
+            ->orderBy('o.id', 'ASC')->setMaxResults(self::MAX_ITEMS + 1);
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $out[] = [
+                'source' => 'scheduled', 'id' => (int)$r['id'],
+                'direction' => $r['kind'] === 'bill' ? 'payable' : 'receivable',
+                'reference' => sprintf('%s-%d-%d', (string)$r['number_prefix'], (int)$r['template_id'],
+                    (int)$r['occurrence_index']),
+                'description' => '',
+                'contactId' => $r['contact_id'] === null ? null : (int)$r['contact_id'],
+                'dueOn' => (string)$r['due_on'], 'openMinor' => (int)$r['expected_total_minor'],
+                'currency' => (string)$r['currency'],
+            ];
+        }
+        return $out;
     }
 
     /** Exact integer addition; overflow is an error, never a float. */

@@ -2123,6 +2123,60 @@ $t->record('generation posted no journal and created no obligation', $rcJournals
     && $rcObligations() === $rcBefore['obligations'], 'local assertion', []);
 $t->record('every generated document is an unpaid draft', array_reduce($rcDocuments(''), static fn(bool $ok, array $i): bool =>
     $ok && $i['status'] === 'draft' && (int)$i['paid_minor'] === 0, true), 'local assertion', []);
+
+// Repetition rules for documents: weekly until a date, lead days and opt-in automatic issue.
+$rcRuleSpec = $rcSpec(['startOn' => '2032-03-01', 'count' => 0, 'frequency' => 'weekly', 'limitBy' => 'until',
+    'untilOn' => '2032-03-15', 'leadDays' => 2, 'autoIssue' => true, 'numberPrefix' => 'WK']);
+$rcRulePreview = $t->checkModule('preview a weekly rule until a date', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcRuleSpec, 200, static fn(array $v): bool =>
+        array_column($v['occurrences'], 'issueOn') === ['2032-03-01', '2032-03-08', '2032-03-15']
+        && $v['occurrences'][0]['generateOn'] === '2032-02-28' && $v['complete'] === true
+        && $v['autoIssue'] === true && $v['rule']['rrule'] === 'FREQ=WEEKLY;INTERVAL=1;UNTIL=20320315');
+$rcRule = $t->checkModule('approve the weekly rule with automatic issue', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcRuleSpec, $rcRulePreview, 'rc-rule-' . $tag), 201,
+    static fn(array $v): bool => $v['autoIssue'] === true && $v['rule']['limitBy'] === 'until');
+$rcRuleTid = (int)$rcRule['id'];
+$rcService->generateDue('2032-02-27', 50);
+$t->record('lead days: no draft before the creation date', $rcDocuments('WK-') === [], 'local assertion', []);
+$rcService->generateDue('2032-02-28', 50);
+$rcRuleDocs = $rcDocuments('WK-' . $rcRuleTid . '-');
+$t->record('lead days: the draft exists two days early and is not issued before its date',
+    count($rcRuleDocs) === 1 && $rcRuleDocs[0]['status'] === 'draft'
+    && $rcRows($rcRuleTid)[0]['auto_issue_state'] === 'pending', 'local assertion', $rcRuleDocs);
+$rcService->generateDue('2032-03-01', 50);
+$rcRuleDocs = $rcDocuments('WK-' . $rcRuleTid . '-1');
+$t->record('automatic issue: the draft is issued on its issue date',
+    count($rcRuleDocs) === 1 && $rcRuleDocs[0]['status'] === 'issued'
+    && $rcRows($rcRuleTid)[0]['auto_issue_state'] === 'issued', 'local assertion', $rcRuleDocs);
+$rcNever = $t->checkModule('a monthly rule without end lists the dates up to the horizon', $a, $app, 'POST',
+    $rcTemplates . '/preview', $rcSpec(['startOn' => '2033-01-10', 'count' => 0, 'limitBy' => 'never']), 200,
+    static fn(array $v): bool => $v['complete'] === false && count($v['occurrences']) >= 25
+        && $v['occurrences'][1]['issueOn'] === '2033-02-10');
+$t->checkModule('an until date before the start is refused', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2033-01-10', 'limitBy' => 'until', 'untilOn' => '2032-12-31']), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_recurrence');
+$t->checkModule('automatic issue is refused for a start in the past', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2020-01-06', 'count' => 2, 'autoIssue' => true]), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'auto_issue_past_start');
+$t->checkModule('a rule without end cannot start in the past', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2020-01-06', 'count' => 0, 'frequency' => 'weekly', 'limitBy' => 'never']), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_start_in_past');
+// A draft edited after generation is not issued automatically: a person reviews it.
+$rcChgSpec = $rcSpec(['startOn' => '2032-05-03', 'count' => 1, 'leadDays' => 1, 'autoIssue' => true, 'numberPrefix' => 'CHG']);
+$rcChgPreview = $t->checkModule('preview an automatic issue template', $a, $app, 'POST', $rcTemplates . '/preview', $rcChgSpec, 200);
+$rcChg = $t->checkModule('approve an automatic issue template', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcChgSpec, $rcChgPreview, 'rc-chg-' . $tag), 201);
+$rcChgId = (int)$rcChg['id'];
+$rcService->generateDue('2032-05-02', 50);
+$q = $rcDbConn->getQueryBuilder();
+$q->update('lfi_invoices')->set('version', $q->createFunction('version + 1'))
+    ->where($q->expr()->eq('space_id', $q->createNamedParameter($rcId, $rcInt)))
+    ->andWhere($q->expr()->like('number', $q->createNamedParameter('CHG-' . $rcChgId . '-%')))->executeStatement();
+$rcService->generateDue('2032-05-03', 50);
+$rcChgRow = $rcRows($rcChgId)[0];
+$t->record('automatic issue refuses a draft edited after generation', $rcChgRow['auto_issue_state'] === 'failed'
+    && $rcChgRow['issue_error'] === 'draft_changed' && $rcDocuments('CHG-' . $rcChgId . '-')[0]['status'] === 'draft',
+    'local assertion', $rcChgRow);
 // ---- Document category: only a leaf of the document's nature classifies it, bound to the version.
 $catIncomeRoot=$t->check('category: income group',$a,'POST',$base.'/categories',
     ['code'=>'DCI_'.$tag,'name'=>'Synthetic income group','kind'=>'income','accountId'=>$chart['4000']],201);
