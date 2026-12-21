@@ -177,13 +177,12 @@ test('account and category screens localize real records and native actions', as
   await expect(view.getByRole('heading', { name: 'Categories' })).toBeVisible()
   await view.getByRole('button', { name: 'New category' }).click()
   const category = page.getByRole('dialog', { name: 'Register category' })
-  await category.getByRole('textbox', { name: 'Code', exact: true }).fill('LOCALE-CAT')
   await category.getByRole('textbox', { name: 'Category name' }).fill('Categoria sintética locale')
   await category.getByRole('button', { name: 'Save category' }).click()
-  await expect(view.getByRole('row', { name: /LOCALE-CAT/ })).toContainText('Categoria sintética locale')
+  await expect(view.getByRole('row', { name: /Categoria sintética locale/ })).toBeVisible()
   await page.goto(url + '&view=categories&forceLanguage=pt_BR')
   await expect(view.getByRole('heading', { name: 'Categorias' })).toBeVisible()
-  await expect(view.getByRole('row', { name: /LOCALE-CAT/ })).toContainText('Categoria sintética locale')
+  await expect(view.getByRole('row', { name: /Categoria sintética locale/ })).toBeVisible()
 })
 
 

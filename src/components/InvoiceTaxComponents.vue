@@ -16,7 +16,6 @@ const props = defineProps({
   // Form line: { components, taxRuleId, taxRuleIds, discount, persisted }.
   modelValue: { type: Object, required: true },
   index: { type: Number, default: 0 },
-  idPrefix: { type: String, default: 'lf-line' },
   ruleOptions: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
   // Read-only presentation of the persisted server amounts only.
@@ -40,15 +39,6 @@ const kindLabel = kind => kinds()[kind] || kind
 function patch(change) {
   emit('update:modelValue', { ...props.modelValue, ...change })
 }
-function toggleComponents(on) {
-  if (on) {
-    const legacy = Number(line.value.taxRuleId) || 0
-    patch({ components: true, taxRuleIds: legacy > 0 ? [legacy] : [], taxRuleId: 0 })
-    return
-  }
-  const only = selected.value.length === 1 ? selected.value[0] : 0
-  patch({ components: false, taxRuleId: only, taxRuleIds: [], discount: '', persisted: null })
-}
 function toggleRule(id, checked) {
   const rest = selected.value.filter(value => value !== Number(id))
   patch({ taxRuleIds: checked ? [...rest, Number(id)] : rest })
@@ -58,10 +48,6 @@ function toggleRule(id, checked) {
 <template>
   <div class="lf-invoice-components">
     <template v-if="!readonly">
-      <NcCheckboxRadioSwitch type="checkbox" :model-value="Boolean(line.components)" :disabled="disabled"
-        @update:model-value="toggleComponents">
-        {{ t('librefinance', 'Use discount and several tax components') }}
-      </NcCheckboxRadioSwitch>
       <template v-if="line.components">
         <NcTextField :model-value="line.discount"
           :label="t('librefinance', 'Line {index} discount', { index: index + 1 }, { escape: false, sanitize: false })"
@@ -81,12 +67,12 @@ function toggleRule(id, checked) {
     <section v-if="persisted" class="lf-muted" data-testid="invoice-line-components">
       <h4>{{ persisted.recordedWithholdings ? t('librefinance', 'Withholding') : t('librefinance', 'Calculated by the server') }}</h4>
       <dl>
-        <dt>{{ t('librefinance', 'Gross') }}</dt>
-        <dd data-testid="component-gross">{{ formatAmount(persisted.grossMinor) }}</dd>
-        <dt>{{ t('librefinance', 'Discount') }}</dt>
-        <dd data-testid="component-discount">{{ formatAmount(persisted.discountMinor) }}</dd>
-        <dt>{{ t('librefinance', 'Base') }}</dt>
-        <dd data-testid="component-base">{{ formatAmount(persisted.baseMinor) }}</dd>
+        <div><dt>{{ t('librefinance', 'Gross') }}</dt>
+          <dd data-testid="component-gross">{{ formatAmount(persisted.grossMinor) }}</dd></div>
+        <div><dt>{{ t('librefinance', 'Discount') }}</dt>
+          <dd data-testid="component-discount">{{ formatAmount(persisted.discountMinor) }}</dd></div>
+        <div><dt>{{ t('librefinance', 'Base') }}</dt>
+          <dd data-testid="component-base">{{ formatAmount(persisted.baseMinor) }}</dd></div>
       </dl>
       <table v-if="readonly && persisted.recordedWithholdings?.length">
         <thead>

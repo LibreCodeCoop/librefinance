@@ -13,6 +13,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import LfSelect from './LfSelect.vue'
 import LfDateField from './LfDateField.vue'
+import InvoiceLinesEditor from './InvoiceLinesEditor.vue'
 import { approveRecurringInvoice, previewRecurringInvoice, recurringInvoiceError } from '../services/api.js'
 import { blankRule, describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
 
@@ -145,21 +146,9 @@ async function approve() {
         <NcCheckboxRadioSwitch v-model="form.autoIssue" type="switch">
           {{ t('librefinance', 'Issue each document automatically on its issue date') }}
         </NcCheckboxRadioSwitch>
-        <div v-for="(line, index) in form.lines" :key="index" class="lf-invoice-line">
-          <NcTextField v-model="line.description"
-            :label="t('librefinance', 'Line {index} description', { index: index + 1 }, { escape: false, sanitize: false })"
-            maxlength="255" required />
-          <NcTextField v-model="line.quantity" :label="t('librefinance', 'Quantity')" type="number" required />
-          <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal" required />
-          <LfSelect :id="'lf-rec-tax-' + index" v-model="line.taxRuleId" :label="t('librefinance', 'Tax')" :options="taxes" />
-          <NcButton variant="tertiary" :disabled="form.lines.length === 1" @click="form.lines.splice(index, 1)">
-            {{ t('librefinance', 'Remove line') }}
-          </NcButton>
-        </div>
-        <NcButton variant="secondary" :disabled="form.lines.length >= 1000"
-          @click="form.lines.push({ description: '', quantity: 1, price: '', taxRuleId: 0 })">
-          {{ t('librefinance', 'Add line') }}
-        </NcButton>
+        <InvoiceLinesEditor v-model="form.lines" id-prefix="lf-rec" :title="t('librefinance', 'Items')"
+          :tax-options="taxes" :parse-price="parseMoney" :format-amount="minor => formatMoney(minor)"
+          @add="form.lines.push({ description: '', quantity: 1, price: '', taxRuleId: 0 })" />
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="emit('close')">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton type="submit" variant="primary" :disabled="busy">{{ t('librefinance', 'Preview dates and amounts') }}</NcButton>
