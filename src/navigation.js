@@ -44,7 +44,9 @@ export const PAGE_NAMES = Object.freeze({
 })
 
 // Icon names are mapped to local @mdi/js paths in the shell. No extension is
-// allowed to supply remote JS, HTML, arbitrary URL or user-controlled markup.
+// allowed to supply remote JS, HTML, arbitrary URL or user-controlled markup;
+// a module app installed on the server may add screens of its own through its
+// script (moduleScreens.js), listed below only where the module is enabled.
 export const MENU_STRUCTURE = Object.freeze([
   { id: 'operations', label: 'LIBREFINANCE', items: [
     { id: 'dashboard', icon: 'home', keywords: t('librefinance', 'home overview summary dashboard') },
@@ -139,16 +141,64 @@ export function normalizeNavigationText(value) {
 
 /** Feature flags hide unavailable screens, but the always-available journal
  * and finance overview do not depend on optional modules. */
-export function availableSections({ manager = false, modules = [], modulesLoaded = false } = {}) {
+export function availableSections({ manager = false, modules = [], modulesLoaded = false, moduleScreens = [] } = {}) {
   const enabled = new Set(modulesLoaded ? modules.filter(m => m.enabled).map(m => m.id) : [])
   const allowed = item => (!item.managerOnly || manager)
     && (!item.module || enabled.has(item.module))
-  return MENU_STRUCTURE.map(section => ({
+  return withModuleScreens(moduleScreens).map(section => ({
     ...section,
     items: section.items.map(item => item.children
       ? { ...item, children: item.children.filter(allowed) }
       : item).filter(item => item.children ? item.children.length > 0 : allowed(item)),
   })).filter(section => section.items.length > 0)
+}
+
+/** Who owns a screen id of the shell: undefined (free), a module id (static entry kept for that module) or null (core). */
+export function staticScreenOwner(id) {
+  const entry = menuEntries(MENU_STRUCTURE).find(item => item.id === id)
+  if (entry) return entry.module || null
+  return Object.hasOwn(PAGE_NAMES, id) ? null : undefined
+}
+
+function screenItem(screen) {
+  return {
+    id: screen.id, icon: screen.icon, module: screen.module, managerOnly: screen.managerOnly,
+    keywords: screen.keywords, title: screen.label, moduleScreen: true,
+    ...screen.group === 'financeTax' ? { group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax') } : {},
+  }
+}
+
+/**
+ * The menu with the screens of module apps: a screen with the id of a static
+ * entry of its module takes that place; the others go before Manage (top) or
+ * at the end of Finance and tax.
+ */
+function withModuleScreens(screens) {
+  if (!screens.length) return MENU_STRUCTURE
+  const byId = new Map(screens.map(screen => [screen.id, screen]))
+  const placed = new Set()
+  const swap = item => {
+    const screen = byId.get(item.id)
+    if (!screen) return item
+    placed.add(screen.id)
+    return screenItem(screen)
+  }
+  const sections = MENU_STRUCTURE.map(section => ({
+    ...section,
+    items: section.items.map(item => item.children ? { ...item, children: item.children.map(swap) } : swap(item)),
+  }))
+  const rest = screens.filter(screen => !placed.has(screen.id))
+  const top = rest.filter(screen => screen.group === 'top').map(screenItem)
+  const tax = rest.filter(screen => screen.group === 'financeTax').map(screenItem)
+  return sections.map(section => {
+    const at = section.items.findIndex(item => item.id === 'management')
+    if (at < 0) return section
+    const management = section.items[at]
+    const last = management.children.map(child => child.group).lastIndexOf('financeTax')
+    const children = [...management.children]
+    children.splice(last + 1, 0, ...tax)
+    return { ...section, items: [...section.items.slice(0, at), ...top, { ...management, children }, ...section.items.slice(at + 1)] }
+  })
 }
 
 export function menuEntries(sections) {
@@ -193,7 +243,7 @@ export function navigationSearch(sections, query,
   // A direct screen-name match is more useful than a keyword hit on a
   // different screen (e.g. "clientes" must prioritize customer records).
   const rank = item => {
-    const title = normalizeNavigationText(pageNameForSpace(item.id, spaceKind))
+    const title = normalizeNavigationText(item.title || pageNameForSpace(item.id, spaceKind))
     const parent = normalizeNavigationText(item.parent)
     const keywords = normalizeNavigationText(item.keywords)
     if (title === search) return 0

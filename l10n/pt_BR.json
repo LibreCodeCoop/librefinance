@@ -3398,6 +3398,7 @@
     "Copy of {number}. Review the number and the dates before saving. Payments, charges and fiscal data are not copied." : "Cópia de {number}. Confira o número e as datas antes de salvar. Pagamentos, cobranças e dados fiscais não são copiados.",
     "Region" : "Região",
     "Taxes" : "Impostos",
-    "Duplicate document" : "Duplicar"
+    "Duplicate document" : "Duplicar",
+    "This screen of an installed feature could not be opened. Ask the administrator to update it." : "Não foi possível abrir esta tela de um recurso instalado. Peça ao administrador para atualizá-lo."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }
