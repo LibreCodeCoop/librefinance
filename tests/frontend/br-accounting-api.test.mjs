@@ -1,0 +1,98 @@
+// SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import test from 'node:test'
+
+const stubs = {
+  '@nextcloud/axios': 'export default config => globalThis.brRequestStub(config)',
+  '@nextcloud/router': 'export const generateUrl = path => "/index.php" + path',
+  '@nextcloud/l10n': 'export const t = (_, message, vars) => vars ? message.replace(/\\{(\\w+)\\}/g, (_, k) => vars[k]) : message; export const getLocale = () => "en_US"',
+}
+register('data:text/javascript,' + encodeURIComponent(`
+  const stubs = ${JSON.stringify(stubs)}
+  export function resolve(specifier, context, nextResolve) {
+    if (Object.hasOwn(stubs, specifier)) {
+      return { url: 'data:text/javascript,' + encodeURIComponent(stubs[specifier]), shortCircuit: true }
+    }
+    return nextResolve(specifier, context)
+  }
+`))
+const { bindFinanceSelection } = await import('../../src/services/api.js')
+const {
+  brAccountingApi, brAccountingError, brazilianCompanies, monthWindow, setupSteps,
+} = await import('../../src/services/brAccountingApi.js')
+
+const context = 'ad0d4e8b-78f9-49e5-bf58-d34b0cbb4d33'
+
+function capture(t) {
+  const requests = []
+  const unbind = bindFinanceSelection(() => selection)
+  const selection = { spaceId: 7, context }
+  t.after(unbind)
+  t.after(() => { delete globalThis.brRequestStub })
+  globalThis.brRequestStub = config => {
+    requests.push(config)
+    return Promise.resolve({ data: { ok: true } })
+  }
+  return requests
+}
+
+const company = { id: 3, tax_id: '11222333000181', active: true, country: 'BR', legal_name: 'Synthetic' }
+
+test('the client calls the module routes of the selected workspace', async (t) => {
+  const requests = capture(t)
+  const api = brAccountingApi(7)
+  await api.profiles()
+  await api.saveProfile(company, { taxRegime: 'lucro_real', cooperative: true, cooperativeRegimeYear: '2027', environment: 'restricted' })
+  await api.saveProfile(company, { taxRegime: 'lucro_real', cooperative: false, cooperativeRegimeYear: '2027', environment: 'restricted' })
+  await api.credentials(company)
+  await api.saveCredential(company, 'rfb_integra', 'restricted', ' client-1 ', 's3cret')
+  await api.saveCredential(company, 'cgibs', 'restricted', 'client-2', '')
+  await api.deleteCredential(company, 'cgibs', 'restricted')
+  await api.obligations(company, '2026-12', '2027-02')
+  const base = '/index.php/apps/librefinance_br_accounting/api/spaces/7'
+  assert.deepEqual(requests.map(r => [r.method, r.url.slice(base.length), r.data]), [
+    ['GET', '/profiles', undefined],
+    ['PUT', '/companies/3/profile', { cnpj: '11222333000181', taxRegime: 'lucro_real', cooperative: true,
+      cooperativeRegimeYear: 2027, environment: 'restricted' }],
+    ['PUT', '/companies/3/profile', { cnpj: '11222333000181', taxRegime: 'lucro_real', cooperative: false,
+      cooperativeRegimeYear: null, environment: 'restricted' }],
+    ['GET', '/companies/3/credentials', undefined],
+    ['PUT', '/companies/3/credentials/rfb_integra/restricted', { cnpj: '11222333000181', clientId: 'client-1', clientSecret: 's3cret' }],
+    ['PUT', '/companies/3/credentials/cgibs/restricted', { cnpj: '11222333000181', clientId: 'client-2' }],
+    ['DELETE', '/companies/3/credentials/cgibs/restricted?cnpj=11222333000181', undefined],
+    ['GET', '/companies/3/obligations?from=2026-12&to=2027-02', undefined],
+  ])
+  assert.ok(requests.every(r => r.headers['X-LibreFinance-Context'] === context))
+})
+
+test('invalid values never reach the network', async (t) => {
+  const requests = capture(t)
+  const api = brAccountingApi(7)
+  assert.throws(() => api.saveProfile(company, { taxRegime: 'mei', environment: 'restricted' }))
+  assert.throws(() => api.saveProfile({ ...company, tax_id: '123' }, { taxRegime: 'lucro_real', environment: 'restricted' }))
+  assert.throws(() => api.saveCredential(company, 'serpro', 'restricted', 'x', 'y'))
+  assert.throws(() => api.deleteCredential(company, 'cgibs', 'homologation'))
+  assert.throws(() => api.obligations(company, '2026-13', '2027-01'))
+  assert.throws(() => api.credentials({ id: 'x' }))
+  assert.equal(requests.length, 0)
+})
+
+test('helpers: companies, month window, setup steps and errors', () => {
+  assert.deepEqual(brazilianCompanies([company, { ...company, id: 4, country: 'PT' }, { ...company, id: 5, active: false },
+    { ...company, id: 6, tax_id: '' }]).map(c => c.id), [3])
+  assert.deepEqual(monthWindow('2026-12-21', 3), { from: '2026-12', to: '2027-02' })
+  assert.deepEqual(monthWindow('2026-01-05', 1), { from: '2026-01', to: '2026-01' })
+  const profile = { environment: 'restricted' }
+  const steps = setupSteps(company, profile, [
+    { kind: 'rfb_integra', environment: 'restricted', secretSet: true },
+    { kind: 'cgibs', environment: 'production', secretSet: true },
+  ])
+  assert.deepEqual(steps.map(s => [s.id, s.done]),
+    [['company', true], ['regime', true], ['rfb_integra', true], ['cgibs', false], ['review', false]])
+  assert.deepEqual(setupSteps(null, null, []).map(s => s.done), [false, false, false, false, false])
+  assert.equal(brAccountingError({ response: { status: 422, data: { error: 'client_secret_required' } } }),
+    'Enter the client secret: it is required for a new client ID.')
+})
