@@ -8,6 +8,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from './LfSelect.vue'
+import PayeeConfirmationQueue from './PayeeConfirmationQueue.vue'
 import { generateUrl } from '@nextcloud/router'
 import { financeApi, financeError } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
@@ -243,6 +244,8 @@ function resetSet() {
       </table>
       <p v-else class="lf-muted">{{ t('librefinance', 'No file waiting for review.') }}</p>
     </section>
+
+    <PayeeConfirmationQueue class="lf-portal-settings__block" />
 
     <section class="lf-portal-settings__block">
       <div class="lf-section-heading">
