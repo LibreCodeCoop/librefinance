@@ -20,7 +20,7 @@ use OCP\IUserSession;
 final class DashboardLayoutService {
     private const APP = 'librefinance';
     private const IDS = ['summary', 'cashflow', 'bankAccounts', 'recentActivity', 'quickActions'];
-    public const PORTAL_IDS = ['portalSummary', 'portalOpen', 'portalHistory'];
+    public const PORTAL_IDS = ['portalSummary', 'portalOpen', 'portalHistory', 'portalPayment'];
     public const ROLE_PROFILES = ['viewer', 'auditor', 'operator', 'manager', 'owner'];
     public const PROFILES = [...self::ROLE_PROFILES, 'portal'];
 
@@ -44,6 +44,7 @@ final class DashboardLayoutService {
             ['id' => 'portalSummary', 'width' => 2, 'visible' => true],
             ['id' => 'portalOpen', 'width' => 1, 'visible' => true],
             ['id' => 'portalHistory', 'width' => 1, 'visible' => true],
+            ['id' => 'portalPayment', 'width' => 2, 'visible' => true],
         ];
     }
 
@@ -51,7 +52,7 @@ final class DashboardLayoutService {
     public function get(int $spaceId): array {
         $role = $this->access->requireFinancialCapability($spaceId, 'workspace.read');
         $value = $this->config->getUserValue($this->uid(), self::APP, self::key($spaceId), '');
-        $own = $value === '' ? null : self::decode($value, self::IDS);
+        $own = $value === '' ? null : self::decode($value, self::IDS, self::defaults());
         return ['widgets' => $own ?? $this->profileSet($spaceId, $role) ?? self::defaults()];
     }
 
@@ -118,7 +119,8 @@ final class DashboardLayoutService {
         }
         $value = $this->appConfig->getValueString(self::APP, self::profileKey($spaceId, $profile), '', lazy: true);
         // A missing, corrupt or older-registry set never breaks a home: it falls back to the defaults.
-        return $value === '' ? null : self::decode($value, $profile === 'portal' ? self::PORTAL_IDS : self::IDS);
+        return $value === '' ? null : ($profile === 'portal' ? self::decode($value, self::PORTAL_IDS, self::portalDefaults())
+            : self::decode($value, self::IDS, self::defaults()));
     }
 
     /** @return array{profiles:list<array{profile:string,widgets:list<array{id:string,width:int,visible:bool}>,isDefault:bool}>} */
@@ -153,12 +155,24 @@ final class DashboardLayoutService {
     }
 
     /**
+     * A stored set. One saved before a widget joined the registry gets that widget appended as the defaults
+     * have it, so a new widget shows up without dropping the saved arrangement.
+     *
      * @param list<string> $ids
+     * @param list<array{id:string,width:int,visible:bool}> $defaults
      * @return ?list<array{id:string,width:int,visible:bool}>
      */
-    private static function decode(string $value, array $ids): ?array {
+    private static function decode(string $value, array $ids, array $defaults): ?array {
         try {
             $decoded = json_decode($value, true, 8, JSON_THROW_ON_ERROR);
+            if (is_array($decoded) && array_is_list($decoded)) {
+                $saved = array_map(static fn (mixed $item): mixed => is_array($item) ? ($item['id'] ?? null) : null, $decoded);
+                foreach ($defaults as $widget) {
+                    if (!in_array($widget['id'], $saved, true)) {
+                        $decoded[] = $widget;
+                    }
+                }
+            }
             self::validate($decoded, $ids);
             return $decoded;
         } catch (\Throwable) {

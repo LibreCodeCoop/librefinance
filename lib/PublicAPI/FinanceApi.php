@@ -2475,7 +2475,8 @@ class FinanceApi {
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $contactId = (int)$row['contact_id'];
             $out[$contactId]['activeCount']++;
-            if ((bool)$row['is_preferred']) {
+            // A destination a member sent through the portal pays nothing until the finance team confirms it.
+            if ((bool)$row['is_preferred'] && PayeeDestinations::isUsable($row)) {
                 $destination = PayeeDestinations::fromRow($row);
                 $out[$contactId]['preferred'] = ['id' => (int)$row['id'], 'method' => $destination->method,
                     'masked' => $destination->masked(), 'verified' => $row['verified_at'] !== null,

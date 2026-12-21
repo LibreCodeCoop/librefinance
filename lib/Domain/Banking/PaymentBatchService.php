@@ -165,6 +165,7 @@ class PaymentBatchService {
                 throw new DomainException('payment_amount_exceeds_payable');
             }
         }
+        $this->requireConfirmedDestinations($spaceId, (string)$batch['source'], $items);
         $hash = PaymentBatchPolicy::contentHash((int)$batch['connection_id'], (int)$batch['bank_account_id'],
             (int)$batch['scheduled_at'], (bool)$batch['bank_scheduling'], $items);
         $this->transition($batch, $expectedVersion, PaymentBatchPolicy::PENDING_APPROVAL, [
@@ -738,6 +739,37 @@ class PaymentBatchService {
             }
         }
         return $row;
+    }
+
+    /**
+     * An item whose destinationRef names a payee destination of the workspace (of the item's contact, when it
+     * has one) that a member sent through the portal and the finance team has not confirmed (or rejected) is
+     * refused: payee_destination_unconfirmed. In a module's batch without a contact the reference is the
+     * module's own id and is not looked up. The destination data an item carries is what is paid; data typed
+     * into an item is the preparer's, whatever a portal destination holds.
+     * @param list<array<string,mixed>> $items
+     */
+    private function requireConfirmedDestinations(int $spaceId, string $source, array $items): void {
+        foreach ($items as $item) {
+            if ($item['destination_ref'] === null) {
+                continue;
+            }
+            $contactId = $item['contact_id'] === null ? null : (int)$item['contact_id'];
+            if ($contactId === null && str_starts_with($source, 'module:')) {
+                continue;
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->select('source', 'confirmed_at', 'rejected_by')->from('lf_payee_destinations')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter((int)$item['destination_ref'], IQueryBuilder::PARAM_INT)));
+            if ($contactId !== null) {
+                $q->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+            }
+            $row = $q->executeQuery()->fetchAssociative();
+            if ($row !== false && PayeeDestinations::status($row) !== PayeeDestinations::STATUS_CONFIRMED) {
+                throw new DomainException('payee_destination_unconfirmed');
+            }
+        }
     }
 
     /** @param mixed $input */

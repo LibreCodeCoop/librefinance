@@ -147,7 +147,7 @@ final class PaymentBatchController extends Controller {
      * 403: Capability payments.prepare denied or module disabled
      * 404: Workspace, module, batch or payable not found
      * 409: Stale version, not a draft, connection not active or a payable in another batch
-     * 422: Payable no longer open or amount above it
+     * 422: Payable no longer open or amount above it, or an item whose destinationRef names payment details a member sent through the portal that the finance team has not confirmed (payee_destination_unconfirmed)
      * 503: Provider unavailable
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]

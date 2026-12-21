@@ -561,6 +561,41 @@
       "route": "librefinance.payeedestination.verify"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm",
+      "request": "POST",
+      "route": "librefinance.payeedestination.confirm"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/reject",
+      "request": "POST",
+      "route": "librefinance.payeedestination.reject"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-destinations/pending",
+      "request": "GET",
+      "route": "librefinance.payeedestination.pending"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations",
+      "request": "GET",
+      "route": "librefinance.portalpayeedestination.index"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations",
+      "request": "POST",
+      "route": "librefinance.portalpayeedestination.create"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/preferred",
+      "request": "POST",
+      "route": "librefinance.portalpayeedestination.prefer"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}",
+      "request": "DELETE",
+      "route": "librefinance.portalpayeedestination.archive"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches",
       "request": "GET",
       "route": "librefinance.paymentbatch.index"
