@@ -221,6 +221,66 @@
       "route": "librefinance.account.delete"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-schemes",
+      "request": "GET",
+      "route": "librefinance.accountmapping.schemes"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-document-sources",
+      "request": "GET",
+      "route": "librefinance.fiscaldocument.sources"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-documents",
+      "request": "GET",
+      "route": "librefinance.fiscaldocument.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview",
+      "request": "POST",
+      "route": "librefinance.yearendclosing.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/confirm",
+      "request": "POST",
+      "route": "librefinance.yearendclosing.confirm"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/balance-sheet",
+      "request": "GET",
+      "route": "librefinance.financialstatement.balancesheet"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/income-statement",
+      "request": "GET",
+      "route": "librefinance.financialstatement.incomestatement"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
+      "request": "GET",
+      "route": "librefinance.accountmapping.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
+      "request": "POST",
+      "route": "librefinance.accountmapping.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings/{mappingId}",
+      "request": "DELETE",
+      "route": "librefinance.accountmapping.destroy"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings/completeness",
+      "request": "GET",
+      "route": "librefinance.accountmapping.completeness"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/nature",
+      "request": "PUT",
+      "route": "librefinance.accountmapping.nature"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/categories",
       "request": "GET",
       "route": "librefinance.category.index"

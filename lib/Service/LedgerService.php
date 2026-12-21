@@ -11,6 +11,7 @@ namespace OCA\LibreFinance\Service;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Accounting\AccountHierarchy;
+use OCA\LibreFinance\Domain\Accounting\AccountNature;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Domain\Currency\JournalPostingValidation;
 use OCA\LibreFinance\Domain\Currency\RateQuote;
@@ -98,7 +99,7 @@ final class LedgerService {
         $spaceParam = $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT);
         $qb->select('a.id', 'a.code', 'a.name', 'a.class', 'a.currency', 'a.is_bank', 'a.active', 'a.institution_name',
             'a.institution_code', 'a.branch_number', 'a.account_number', 'a.account_type', 'a.iban', 'a.swift_bic',
-            'a.logo_version', 'a.kind', 'a.parent_id')
+            'a.logo_version', 'a.kind', 'a.parent_id', 'a.nature')
             ->from('lf_accounts', 'a')
             ->where($qb->expr()->eq('a.space_id', $spaceParam))
             ->orderBy('a.code', 'ASC');
@@ -166,6 +167,10 @@ final class LedgerService {
             $account['kind'] = (string)($account['kind'] ?? '') === AccountHierarchy::KIND_GROUP
                 ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF;
             $account['parent_id'] = $account['parent_id'] === null ? null : (int)$account['parent_id'];
+            // Effective reporting nature; the stored override (if any) is exposed separately.
+            $override = $account['nature'] ?? null;
+            $account['nature_override'] = ($override === null || $override === '') ? null : (string)$override;
+            $account['nature'] = AccountNature::effective((string)$account['class'], $account['nature_override']);
             // A leaf balance outside the PHP integer range (PostgreSQL SUM returns an
             // exact numeric) stays exact in split parts for the rollups. The legacy
             // integer field then carries PHP_INT_MAX/PHP_INT_MIN explicitly, and the
@@ -1607,6 +1612,7 @@ final class LedgerService {
             throw new DomainException('invalid_idempotency_key');
         }
         self::requireUnreservedHistoricalKey($externalKey);
+        self::requireUnreservedClosingKey($externalKey);
         $currency = $this->spaceCurrency($spaceId);
         if ($categoryId !== null) {
             if ($categoryId < 1) {
@@ -1706,6 +1712,27 @@ final class LedgerService {
             [], null, null, [], true);
     }
 
+    /**
+     * Year-end result closing journal (YearEndClosingService). Same boundary as postJournal
+     * (ledger.post, period lock, replay by key, balanced active leaf legs); only this entry
+     * point may write a key with the reserved CLOSING_KEY_PREFIX. The guard runs inside the posting
+     * transaction after the account reservations.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    public function postYearClosingJournal(int $spaceId, string $date, string $memo, string $externalKey,
+        array $legs, ?\Closure $guard = null): array {
+        if (strncmp($externalKey, self::CLOSING_KEY_PREFIX, strlen(self::CLOSING_KEY_PREFIX)) !== 0) {
+            throw new DomainException('invalid_idempotency_key');
+        }
+        return $this->postJournalGuarded($spaceId, $date, $memo, $externalKey, $legs, null,
+            [], null, $guard, [], false, true);
+    }
+
+    /** Key prefix of year-end closing journals; only postYearClosingJournal may write it. */
+    public const CLOSING_KEY_PREFIX = 'year-close:';
+
     /** Historical cash-posting key prefixes: only postHistoricalJournal may write them. */
     private const HISTORICAL_KEY_PREFIXES = [HistoricalCashPostingService::TRANSACTION,
         HistoricalCashPostingService::TRANSFER, HistoricalCashPostingService::OPENING];
@@ -1715,6 +1742,12 @@ final class LedgerService {
      * transfer or opening (and receives its imported custom-field values), so an ordinary
      * journal may never claim one. Case-insensitive, like the LIKE exclusions on MySQL.
      */
+    private static function requireUnreservedClosingKey(string $externalKey): void {
+        if (strncasecmp($externalKey, self::CLOSING_KEY_PREFIX, strlen(self::CLOSING_KEY_PREFIX)) === 0) {
+            throw new DomainException('reserved_journal_key');
+        }
+    }
+
     private static function requireUnreservedHistoricalKey(string $externalKey): void {
         foreach (self::HISTORICAL_KEY_PREFIXES as $prefix) {
             if (strncasecmp($externalKey, $prefix, strlen($prefix)) === 0) {
@@ -1729,7 +1762,7 @@ final class LedgerService {
      */
     private function postJournalGuarded(int $spaceId, string $date, string $memo, string $externalKey,
         array $legs, ?int $categoryId, array $customFields, ?string $notesMarkdown, ?\Closure $guard,
-        array $allocations = [], bool $historical = false): array {
+        array $allocations = [], bool $historical = false, bool $closing = false): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
         $allocations = self::normalizeAllocations($allocations, is_array($legs) ? count($legs) : 0);
         $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
@@ -1749,6 +1782,9 @@ final class LedgerService {
         }
         if (!$historical) {
             self::requireUnreservedHistoricalKey($externalKey);
+        }
+        if (!$closing) {
+            self::requireUnreservedClosingKey($externalKey);
         }
         if (!array_is_list($legs) || count($legs) < 2 || count($legs) > JournalPostingValidation::MAX_LEGS) {
             throw new DomainException('invalid_journal_legs');

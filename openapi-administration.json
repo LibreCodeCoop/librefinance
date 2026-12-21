@@ -1494,6 +1494,10 @@
     },
     "tags": [
         {
+            "name": "account_mapping",
+            "description": "Account reporting nature and mappings of accounts to external code schemes (for example a national referential chart). Reads need accounts.read, changes need accounts.manage. Postings and balances are never changed."
+        },
+        {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
         },
@@ -1516,6 +1520,14 @@
         {
             "name": "file_store",
             "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
+        },
+        {
+            "name": "financial_statement",
+            "description": "Financial statements (reports module, reports.read)."
+        },
+        {
+            "name": "fiscal_document",
+            "description": "Read-only fiscal documents (for example NFS-e) that installed apps provide, for reports and statutory accounting. Needs reports.read."
         },
         {
             "name": "fiscal_period",
@@ -1560,6 +1572,10 @@
         {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
+        },
+        {
+            "name": "year_end_closing",
+            "description": "Year-end result closing of a prepared fiscal year: preview and confirm. Needs ledger.post and accounts.read."
         }
     ]
 }

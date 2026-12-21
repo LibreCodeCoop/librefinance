@@ -1981,8 +1981,185 @@ namespace OCA\LibreFinance;
  *     currencyMetadataVersion: int,
  *     kind: string,
  *     parent_id: ?int,
+ *     nature: string,
+ *     nature_override: ?string,
  *     rollup_minor: ?int,
  *     rollup_minor_exact: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountScheme = array{
+ *     id: string,
+ *     label: string,
+ *     appId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountSchemeList = array{
+ *     schemes: list<LibreFinanceAccountScheme>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMapping = array{
+ *     id: int,
+ *     accountId: int,
+ *     scheme: string,
+ *     schemeInstalled: bool,
+ *     code: string,
+ *     codeLabel: ?string,
+ *     validFrom: string,
+ *     validThrough: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingList = array{
+ *     mappings: list<LibreFinanceAccountMapping>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingDeleted = array{
+ *     deleted: bool,
+ *     id: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingGap = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMappingCompleteness = array{
+ *     scheme: string,
+ *     date: string,
+ *     leafAccounts: int,
+ *     mapped: int,
+ *     unmapped: list<LibreFinanceAccountMappingGap>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountNature = array{
+ *     id: int,
+ *     nature: string,
+ *     natureOverride: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentSource = array{
+ *     id: string,
+ *     label: string,
+ *     appId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentSourceList = array{
+ *     sources: list<LibreFinanceFiscalDocumentSource>,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentTax = array{
+ *     tax: string,
+ *     baseMinor: int,
+ *     amountMinor: int,
+ *     rate: ?string,
+ *     withheld: bool,
+ *     situation: ?string,
+ *     classification: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocument = array{
+ *     key: string,
+ *     model: string,
+ *     direction: 'outbound'|'inbound',
+ *     status: 'authorized'|'cancelled'|'replaced',
+ *     number: string,
+ *     issuedAt: int,
+ *     competence: string,
+ *     issuerTaxId: string,
+ *     counterpartyTaxId: ?string,
+ *     totalMinor: int,
+ *     currency: string,
+ *     invoiceId: ?int,
+ *     taxes: list<LibreFinanceFiscalDocumentTax>,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalDocumentPage = array{
+ *     source: string,
+ *     from: string,
+ *     to: string,
+ *     documents: list<LibreFinanceFiscalDocument>,
+ *     nextAfterKey: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingLine = array{
+ *     accountId: int,
+ *     code: string,
+ *     name: string,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingShare = array{
+ *     accountId: int,
+ *     code: string,
+ *     name: string,
+ *     amountMinor: int,
+ *     basisPoints: int,
+ *     targetMinor: int,
+ *     postedMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingUnresolved = array{
+ *     accountId: int,
+ *     code: string,
+ *     reason: string,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingPreview = array{
+ *     yearId: int,
+ *     yearLabel: string,
+ *     endsOn: string,
+ *     currency: string,
+ *     netResultMinor: int,
+ *     lines: list<LibreFinanceYearEndClosingLine>,
+ *     shares: list<LibreFinanceYearEndClosingShare>,
+ *     remainder: LibreFinanceYearEndClosingLine,
+ *     remainingAccounts: int,
+ *     finalStep: bool,
+ *     unresolved: list<LibreFinanceYearEndClosingUnresolved>,
+ *     canConfirm: bool,
+ *     previewHash: string,
+ * }
+ *
+ * @psalm-type LibreFinanceYearEndClosingResult = array{
+ *     journalId: int,
+ *     replayed: bool,
+ *     previewHash: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBalanceSheetAccount = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     kind: string,
+ *     parentId: ?int,
+ *     depth: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBalanceSheetSection = array{
+ *     totalMinor: int,
+ *     accounts: list<LibreFinanceBalanceSheetAccount>,
+ * }
+ *
+ * @psalm-type LibreFinanceBalanceSheet = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     date: string,
+ *     sections: array{asset: LibreFinanceBalanceSheetSection, liability: LibreFinanceBalanceSheetSection, equity: LibreFinanceBalanceSheetSection, memorandum: LibreFinanceBalanceSheetSection, other: LibreFinanceBalanceSheetSection},
+ *     unclosedResultMinor: int,
+ *     liabilitiesAndEquityMinor: int,
+ *     differenceMinor: int,
+ *     balanced: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceIncomeStatement = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     from: string,
+ *     to: string,
+ *     sections: array{revenue: LibreFinanceBalanceSheetSection, expense: LibreFinanceBalanceSheetSection},
+ *     netResultMinor: int,
  * }
  *
  * @psalm-type LibreFinanceAccountList = array{

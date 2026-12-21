@@ -44,6 +44,8 @@
                     "currencyMetadataVersion",
                     "kind",
                     "parent_id",
+                    "nature",
+                    "nature_override",
                     "rollup_minor",
                     "rollup_minor_exact"
                 ],
@@ -126,6 +128,13 @@
                     "parent_id": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "nature": {
+                        "type": "string"
+                    },
+                    "nature_override": {
+                        "type": "string",
                         "nullable": true
                     },
                     "rollup_minor": {
@@ -286,6 +295,137 @@
                     }
                 }
             },
+            "AccountMapping": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "accountId",
+                    "scheme",
+                    "schemeInstalled",
+                    "code",
+                    "codeLabel",
+                    "validFrom",
+                    "validThrough"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "scheme": {
+                        "type": "string"
+                    },
+                    "schemeInstalled": {
+                        "type": "boolean"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "codeLabel": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "validFrom": {
+                        "type": "string"
+                    },
+                    "validThrough": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "AccountMappingCompleteness": {
+                "type": "object",
+                "required": [
+                    "scheme",
+                    "date",
+                    "leafAccounts",
+                    "mapped",
+                    "unmapped"
+                ],
+                "properties": {
+                    "scheme": {
+                        "type": "string"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "leafAccounts": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "mapped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unmapped": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AccountMappingGap"
+                        }
+                    }
+                }
+            },
+            "AccountMappingDeleted": {
+                "type": "object",
+                "required": [
+                    "deleted",
+                    "id"
+                ],
+                "properties": {
+                    "deleted": {
+                        "type": "boolean"
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "AccountMappingGap": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "code",
+                    "name"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    }
+                }
+            },
+            "AccountMappingList": {
+                "type": "object",
+                "required": [
+                    "mappings",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "mappings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AccountMapping"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "AccountMoved": {
                 "type": "object",
                 "required": [
@@ -301,6 +441,60 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    }
+                }
+            },
+            "AccountNature": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "nature",
+                    "natureOverride"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nature": {
+                        "type": "string"
+                    },
+                    "natureOverride": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "AccountScheme": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "label",
+                    "appId"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "appId": {
+                        "type": "string"
+                    }
+                }
+            },
+            "AccountSchemeList": {
+                "type": "object",
+                "required": [
+                    "schemes"
+                ],
+                "properties": {
+                    "schemes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AccountScheme"
+                        }
                     }
                 }
             },
@@ -1286,6 +1480,132 @@
                     },
                     "fingerprint": {
                         "type": "string"
+                    }
+                }
+            },
+            "BalanceSheet": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "date",
+                    "sections",
+                    "unclosedResultMinor",
+                    "liabilitiesAndEquityMinor",
+                    "differenceMinor",
+                    "balanced"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "sections": {
+                        "type": "object",
+                        "required": [
+                            "asset",
+                            "liability",
+                            "equity",
+                            "memorandum",
+                            "other"
+                        ],
+                        "properties": {
+                            "asset": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "liability": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "equity": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "memorandum": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "other": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            }
+                        }
+                    },
+                    "unclosedResultMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "liabilitiesAndEquityMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanced": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "BalanceSheetAccount": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "code",
+                    "name",
+                    "kind",
+                    "parentId",
+                    "depth",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parentId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "BalanceSheetSection": {
+                "type": "object",
+                "required": [
+                    "totalMinor",
+                    "accounts"
+                ],
+                "properties": {
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BalanceSheetAccount"
+                        }
                     }
                 }
             },
@@ -4692,6 +5012,186 @@
                     }
                 }
             },
+            "FiscalDocument": {
+                "type": "object",
+                "required": [
+                    "key",
+                    "model",
+                    "direction",
+                    "status",
+                    "number",
+                    "issuedAt",
+                    "competence",
+                    "issuerTaxId",
+                    "counterpartyTaxId",
+                    "totalMinor",
+                    "currency",
+                    "invoiceId",
+                    "taxes"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": [
+                            "outbound",
+                            "inbound"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "authorized",
+                            "cancelled",
+                            "replaced"
+                        ]
+                    },
+                    "number": {
+                        "type": "string"
+                    },
+                    "issuedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "competence": {
+                        "type": "string"
+                    },
+                    "issuerTaxId": {
+                        "type": "string"
+                    },
+                    "counterpartyTaxId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "taxes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalDocumentTax"
+                        }
+                    }
+                }
+            },
+            "FiscalDocumentPage": {
+                "type": "object",
+                "required": [
+                    "source",
+                    "from",
+                    "to",
+                    "documents",
+                    "nextAfterKey"
+                ],
+                "properties": {
+                    "source": {
+                        "type": "string"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    },
+                    "documents": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalDocument"
+                        }
+                    },
+                    "nextAfterKey": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "FiscalDocumentSource": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "label",
+                    "appId"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "appId": {
+                        "type": "string"
+                    }
+                }
+            },
+            "FiscalDocumentSourceList": {
+                "type": "object",
+                "required": [
+                    "sources"
+                ],
+                "properties": {
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalDocumentSource"
+                        }
+                    }
+                }
+            },
+            "FiscalDocumentTax": {
+                "type": "object",
+                "required": [
+                    "tax",
+                    "baseMinor",
+                    "amountMinor",
+                    "rate",
+                    "withheld",
+                    "situation",
+                    "classification"
+                ],
+                "properties": {
+                    "tax": {
+                        "type": "string"
+                    },
+                    "baseMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "rate": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "withheld": {
+                        "type": "boolean"
+                    },
+                    "situation": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "classification": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "FiscalLookup": {
                 "type": "object",
                 "required": [
@@ -6939,6 +7439,51 @@
                     },
                     "selectable": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "IncomeStatement": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "from",
+                    "to",
+                    "sections",
+                    "netResultMinor"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    },
+                    "sections": {
+                        "type": "object",
+                        "required": [
+                            "revenue",
+                            "expense"
+                        ],
+                        "properties": {
+                            "revenue": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "expense": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            }
+                        }
+                    },
+                    "netResultMinor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -18257,6 +18802,182 @@
                         "type": "string"
                     }
                 }
+            },
+            "YearEndClosingLine": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "name",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "YearEndClosingPreview": {
+                "type": "object",
+                "required": [
+                    "yearId",
+                    "yearLabel",
+                    "endsOn",
+                    "currency",
+                    "netResultMinor",
+                    "lines",
+                    "shares",
+                    "remainder",
+                    "remainingAccounts",
+                    "finalStep",
+                    "unresolved",
+                    "canConfirm",
+                    "previewHash"
+                ],
+                "properties": {
+                    "yearId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "yearLabel": {
+                        "type": "string"
+                    },
+                    "endsOn": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "netResultMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingLine"
+                        }
+                    },
+                    "shares": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingShare"
+                        }
+                    },
+                    "remainder": {
+                        "$ref": "#/components/schemas/YearEndClosingLine"
+                    },
+                    "remainingAccounts": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "finalStep": {
+                        "type": "boolean"
+                    },
+                    "unresolved": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingUnresolved"
+                        }
+                    },
+                    "canConfirm": {
+                        "type": "boolean"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    }
+                }
+            },
+            "YearEndClosingResult": {
+                "type": "object",
+                "required": [
+                    "journalId",
+                    "replayed",
+                    "previewHash"
+                ],
+                "properties": {
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "boolean"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    }
+                }
+            },
+            "YearEndClosingShare": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "name",
+                    "amountMinor",
+                    "basisPoints",
+                    "targetMinor",
+                    "postedMinor"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "basisPoints": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "targetMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "postedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "YearEndClosingUnresolved": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "reason"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                }
             }
         }
     },
@@ -20007,6 +20728,757 @@
                     },
                     "404": {
                         "description": "Workspace or account not found in this workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-schemes": {
+            "get": {
+                "operationId": "account_mapping-schemes",
+                "summary": "List the installed account code schemes",
+                "tags": [
+                    "account_mapping"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Schemes sorted by identifier; always includes the built-in custom scheme",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountSchemeList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-mappings": {
+            "get": {
+                "operationId": "account_mapping-index",
+                "summary": "List account mappings",
+                "tags": [
+                    "account_mapping"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "scheme",
+                        "in": "query",
+                        "description": "Only mappings of this scheme (empty for all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "accountId",
+                        "in": "query",
+                        "description": "Only mappings of this account",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only mappings with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of up to 200 mappings",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountMappingList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "account_mapping-create",
+                "summary": "Map an account to a scheme code for a validity range",
+                "tags": [
+                    "account_mapping"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "accountId",
+                                    "scheme",
+                                    "code",
+                                    "validFrom"
+                                ],
+                                "properties": {
+                                    "accountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Account identifier in the workspace"
+                                    },
+                                    "scheme": {
+                                        "type": "string",
+                                        "description": "Installed scheme identifier"
+                                    },
+                                    "code": {
+                                        "type": "string",
+                                        "description": "Code valid in the scheme"
+                                    },
+                                    "validFrom": {
+                                        "type": "string",
+                                        "description": "First day (Y-m-d) the mapping applies"
+                                    },
+                                    "validThrough": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Last day (Y-m-d, inclusive), or null for open-ended"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Mapping stored",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountMapping"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, account or scheme not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Overlaps another mapping of the account in the scheme",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid code or dates",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-mappings/{mappingId}": {
+            "delete": {
+                "operationId": "account_mapping-destroy",
+                "summary": "Delete an account mapping",
+                "tags": [
+                    "account_mapping"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "mappingId",
+                        "in": "path",
+                        "description": "Mapping identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Mapping deleted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountMappingDeleted"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or mapping not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-mappings/completeness": {
+            "get": {
+                "operationId": "account_mapping-completeness",
+                "summary": "Leaf accounts without a mapping of a scheme on a date",
+                "tags": [
+                    "account_mapping"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "scheme",
+                        "in": "query",
+                        "description": "Installed scheme identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "date",
+                        "in": "query",
+                        "description": "Reference day (Y-m-d)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Active leaf accounts and those still unmapped, by code",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountMappingCompleteness"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or scheme not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/nature": {
+            "put": {
+                "operationId": "account_mapping-nature",
+                "summary": "Set or clear the reporting nature override of an account",
+                "tags": [
+                    "account_mapping"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "nature": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "asset, liability, equity, result, memorandum or other; null derives it from the class"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "accountId",
+                        "in": "path",
+                        "description": "Account identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Effective nature and stored override",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountNature"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid nature",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -31796,6 +33268,505 @@
                     },
                     "422": {
                         "description": "Invalid kind, subject, description, empty or too large file",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/balance-sheet": {
+            "get": {
+                "operationId": "financial_statement-balance-sheet",
+                "summary": "Get the statement of financial position at a date",
+                "description": "Read-only, in exact functional minor units with natural signs (assets as debit balances, liabilities and equity as credit balances). The result of a year not yet closed is a computed equity line; memorandum and other accounts are listed apart and never enter the totals.",
+                "tags": [
+                    "financial_statement"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "date",
+                        "in": "query",
+                        "description": "Inclusive date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Statement with sections by account nature",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BalanceSheet"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/income-statement": {
+            "get": {
+                "operationId": "financial_statement-income-statement",
+                "summary": "Get the income statement of a period",
+                "description": "Read-only movement of result accounts by hierarchy, revenue as credit and expenses as debit movement. Year-end closing journals and their reversals are left out, so a closed year still shows its result.",
+                "tags": [
+                    "financial_statement"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD; at most ten years)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Revenue and expense sections and the net result",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IncomeStatement"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date or period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-document-sources": {
+            "get": {
+                "operationId": "fiscal_document-sources",
+                "summary": "List the installed fiscal document sources",
+                "tags": [
+                    "fiscal_document"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Sources sorted by identifier (empty when no app provides one)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiscalDocumentSourceList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-documents": {
+            "get": {
+                "operationId": "fiscal_document-index",
+                "summary": "List the fiscal documents of a source by competence date",
+                "tags": [
+                    "fiscal_document"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "description": "Source identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "First competence day (Y-m-d, inclusive)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Last competence day (Y-m-d, inclusive; at most 366 days after from)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterKey",
+                        "in": "query",
+                        "description": "Cursor: only documents with a greater key (empty for the first page)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of up to 200 documents ordered by key",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiscalDocumentPage"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or source not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid dates, range or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "The source returned an invalid page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The source failed",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -62952,9 +64923,356 @@
                     }
                 }
             }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview": {
+            "post": {
+                "operationId": "year_end_closing-preview",
+                "summary": "Preview the year-end result closing; nothing is written",
+                "tags": [
+                    "year_end_closing"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "remainderAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Equity leaf account that receives the result (or what the rules leave)"
+                                    },
+                                    "rules": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Up to 10 allocation rules of a surplus to other equity accounts, in basis points (10000 = 100%)",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "accountId",
+                                                "basisPoints"
+                                            ],
+                                            "properties": {
+                                                "accountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "basisPoints": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "yearId",
+                        "in": "path",
+                        "description": "Fiscal year identifier (must be ready for closure)",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing plan with its preview hash",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/YearEndClosingPreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, fiscal year or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Fiscal year not ready for closure",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid rule or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/confirm": {
+            "post": {
+                "operationId": "year_end_closing-confirm",
+                "summary": "Post exactly the previewed year-end closing step",
+                "tags": [
+                    "year_end_closing"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "remainderAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Same remainder account as the preview"
+                                    },
+                                    "rules": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Same rules as the preview",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "accountId",
+                                                "basisPoints"
+                                            ],
+                                            "properties": {
+                                                "accountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "basisPoints": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "previewHash": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Hash returned by the preview"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Must be the JSON literal true"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "yearId",
+                        "in": "path",
+                        "description": "Fiscal year identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Closing journal posted, or the same step replayed (replayed true)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/YearEndClosingResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, fiscal year or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Fiscal year not ready for closure or the closing date is in a closed period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stale preview, nothing to close, unresolved accounts or confirmation missing",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "tags": [
+        {
+            "name": "account_mapping",
+            "description": "Account reporting nature and mappings of accounts to external code schemes (for example a national referential chart). Reads need accounts.read, changes need accounts.manage. Postings and balances are never changed."
+        },
         {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
@@ -62978,6 +65296,14 @@
         {
             "name": "file_store",
             "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
+        },
+        {
+            "name": "financial_statement",
+            "description": "Financial statements (reports module, reports.read)."
+        },
+        {
+            "name": "fiscal_document",
+            "description": "Read-only fiscal documents (for example NFS-e) that installed apps provide, for reports and statutory accounting. Needs reports.read."
         },
         {
             "name": "fiscal_period",
@@ -63022,6 +65348,10 @@
         {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
+        },
+        {
+            "name": "year_end_closing",
+            "description": "Year-end result closing of a prepared fiscal year: preview and confirm. Needs ledger.post and accounts.read."
         }
     ]
 }

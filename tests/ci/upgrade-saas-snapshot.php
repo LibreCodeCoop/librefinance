@@ -143,6 +143,20 @@ foreach ($tables as $table) {
                 json_encode($hierarchy, JSON_THROW_ON_ERROR), PHP_EOL;
             // The creation idempotency records live in their own table (lf_acct_requests): the
             // historical lf_accounts rows gain no further column.
+            // Additive nullable nature override (Version007500): historical accounts keep NULL
+            // (nature derived from the class); an override is never inferred or backfilled. The
+            // reviewed SaaS intermediate predates the column, so only a snapshot taken on an
+            // intermediate-phase run may lack it.
+            $natureMayBeAbsent = getenv('LF_UPGRADE_INTERMEDIATE_PHASE') === 'yes';
+            if (getenv('LF_UPGRADE_PHASE') === 'after'
+                && ((!$natureMayBeAbsent && !array_key_exists('nature', $row))
+                    || ($row['nature'] ?? null) !== null)) {
+                throw new RuntimeException('Missing or invented historical account nature');
+            }
+            if (array_key_exists('nature', $row) && $row['nature'] !== null) {
+                throw new RuntimeException('Unexpected populated account nature in legacy fixture');
+            }
+            unset($row['nature']);
         }
         if ($table === 'lf_postings') {
             // Additive typed posting columns: historical rows keep NULL (legacy
