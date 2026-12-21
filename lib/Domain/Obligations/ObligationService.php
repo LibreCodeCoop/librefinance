@@ -727,6 +727,54 @@ final class ObligationService {
     }
 
     /**
+     * Undo recordInvoiceAllocation() for one reversed invoice payment, inside the caller's transaction:
+     * its settlement row is removed and the obligation is open (or partial) again. An allocation that
+     * never recorded a settlement (imported before obligations were linked) changes nothing here.
+     */
+    public function reverseInvoiceAllocation(int $spaceId, int $invoiceId, int $journalId, int $amountMinor): void {
+        $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.manage');
+        $obligationId = $this->linkedObligationId($spaceId, $invoiceId);
+        if ($obligationId === null) {
+            return;
+        }
+        $key = 'invoice:' . $invoiceId . ':journal:' . $journalId;
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'amount_minor')->from('lfob_settlements')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('obligation_id', $q->createNamedParameter($obligationId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('operation_key', $q->createNamedParameter($key)));
+        $settlement = $q->executeQuery()->fetchAssociative();
+        if ($settlement === false) {
+            return;
+        }
+        $obligation = $this->find($spaceId, $obligationId);
+        if ($obligation === null || (int)$settlement['amount_minor'] !== $amountMinor
+            || (int)$obligation['paid_minor'] < $amountMinor
+            || !in_array($obligation['status'], ['partial', 'settled'], true)) {
+            throw new DomainException('invoice_obligation_mismatch');
+        }
+        $paid = (int)$obligation['paid_minor'] - $amountMinor;
+        $d = $this->db->getQueryBuilder();
+        $removed = $d->delete('lfob_settlements')
+            ->where($d->expr()->eq('id', $d->createNamedParameter((int)$settlement['id'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('space_id', $d->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        $u = $this->db->getQueryBuilder();
+        $changed = $u->update('lfob_obligations')
+            ->set('paid_minor', $u->createNamedParameter($paid, IQueryBuilder::PARAM_INT))
+            ->set('status', $u->createNamedParameter($paid === 0 ? 'open' : 'partial'))
+            ->set('version', $u->createNamedParameter((int)$obligation['version'] + 1, IQueryBuilder::PARAM_INT))
+            ->where($u->expr()->eq('id', $u->createNamedParameter($obligationId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('space_id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('version', $u->createNamedParameter((int)$obligation['version'], IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        if ($removed !== 1 || $changed !== 1) {
+            throw new DomainException('invoice_obligation_mismatch');
+        }
+        $this->audit($spaceId, $obligationId, 'obligation.invoice_allocation_reversed');
+    }
+
+    /**
      * Enable generation for a previewed schedule. The caller must present the
      * exact previewed issue dates and the previewed amount; any drift is
      * refused. Only future occurrences are materialized, as pending rows.

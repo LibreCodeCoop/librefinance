@@ -2159,7 +2159,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || fileLayoutPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 46)
+  assert.equal(routes.length, 47)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2193,7 +2193,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
     'librefinance.invoice.setcategory': ['200', write, ['id', 'category_id', 'version'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['categoryId', false]]],
-    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation', 'sourceEvidence'],
+    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'paymentReversals', 'obligationId', 'cancellation', 'sourceEvidence'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
@@ -2271,6 +2271,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.paymentworkflow.invoice': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['invoiceId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
+    'librefinance.paymentworkflow.reverseinvoice': ['200', write,
+      ['replayed', 'invoiceId', 'allocationId', 'journalId', 'reversalJournalId', 'amountMinor', 'status', 'paidMinor'],
+      [['spaceId', true], ['invoiceId', true], ['allocationId', true]], [['reason', true], ['operationKey', true]]],
     'librefinance.paymentworkflow.obligation': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['obligationId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],

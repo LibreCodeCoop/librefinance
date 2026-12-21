@@ -463,7 +463,7 @@ lf_integration_core() {
 lf_integration_finance() {
   # banking.php already requires banking-provider-staging.php before its final
   # completion marker; calling the latter directly reruns the entire suite.
-  for domain_test in banking banking-candidates banking-sync-checkpoints obligations invoicing payments; do
+  for domain_test in banking banking-candidates banking-sync-checkpoints obligations invoicing payments payment-reversals; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   echo "PASS: Native banking, obligations, invoicing and payments integration suites."

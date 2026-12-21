@@ -3349,10 +3349,23 @@ namespace OCA\LibreFinance;
  *     created_at: int,
  * }
  *
+ * @psalm-type LibreFinanceInvoicePaymentReversal = array{
+ *     id: int,
+ *     allocation_id: int,
+ *     bank_account_id: int,
+ *     journal_id: int,
+ *     reversal_journal_id: int,
+ *     amount_minor: int,
+ *     reason: string,
+ *     created_by: string,
+ *     created_at: int,
+ * }
+ *
  * @psalm-type LibreFinanceInvoiceDetail = array{
  *     invoice: LibreFinanceInvoiceHeader,
  *     lines: list<LibreFinanceInvoiceLine>,
  *     allocations: list<LibreFinanceInvoiceAllocation>,
+ *     paymentReversals: list<LibreFinanceInvoicePaymentReversal>,
  *     obligationId: ?int,
  *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
  *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string, deletedAt?: string},
@@ -3640,6 +3653,17 @@ namespace OCA\LibreFinance;
  *     id: int,
  *     sourceId: int,
  *     receiptNumber: ?string,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentReversed = array{
+ *     replayed: bool,
+ *     invoiceId: int,
+ *     allocationId: int,
+ *     journalId: int,
+ *     reversalJournalId: int,
+ *     amountMinor: int,
+ *     status: string,
+ *     paidMinor: int,
  * }
  *
  * @psalm-type LibreFinanceReceiptNumberSettings = array{

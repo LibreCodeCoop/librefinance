@@ -20,6 +20,7 @@ use OCP\IRequest;
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentRecorded from ResponseDefinitions
+ * @psalm-import-type LibreFinancePaymentReversed from ResponseDefinitions
  * @psalm-import-type LibreFinanceReceiptNumberSettings from ResponseDefinitions
  * @psalm-import-type LibreFinanceReceiptNumber from ResponseDefinitions
  */
@@ -58,6 +59,37 @@ final class PaymentWorkflowController extends ApiController {
         int $counterAccountId, int $amountMinor, string $paidOn, string $operationKey): JSONResponse {
         return $this->respond(fn() => $this->payments->forInvoice($spaceId, $invoiceId,
             $bankAccountId, $counterAccountId, $amountMinor, $paidOn, $operationKey), 201);
+    }
+
+    /**
+     * Reverse one recorded payment of an invoice or bill (estorno)
+     *
+     * Releases the document's claim on the payment journal, posts its inverse journal today, removes the
+     * allocation and its obligation settlement (the document is open again for that amount) and keeps a
+     * history row. A bank charge settled by that payment is marked reversed. An exact retry of the same
+     * operation key, or a second request for an allocation already reversed, is replayed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Document identifier
+     * @param int $allocationId Payment allocation identifier, from the document's allocations
+     * @param string $reason Why the payment is reversed, 1 to 255 characters
+     * @param string $operationKey Idempotency key, 12 to 64 characters of A-Z a-z 0-9 _ . : -
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePaymentReversed, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Payment reversed or replayed
+     * 401: Authentication required
+     * 403: Capability invoice.manage, ledger.post or ledger.reverse denied, or module disabled
+     * 404: Workspace, module, document or allocation not found
+     * 409: Payment period closed, journal claimed by another module, concurrent change or idempotency conflict
+     * 422: Invalid reason or idempotency key
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/reverse')]
+    public function reverseInvoice(int $spaceId, int $invoiceId, int $allocationId, string $reason,
+        string $operationKey): JSONResponse {
+        return $this->respond(fn() => $this->payments->reverseInvoicePayment($spaceId, $invoiceId,
+            $allocationId, $reason, $operationKey));
     }
 
     /**

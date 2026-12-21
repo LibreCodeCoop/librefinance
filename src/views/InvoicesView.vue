@@ -21,6 +21,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
+import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
@@ -212,6 +213,12 @@ function beginCashPayment() {
   cashTarget.value=chosen.value
   closeDetails(false)
 }
+async function onPaymentReversed(result) {
+  const id=chosen.value?.id
+  success.value=t('librefinance', 'Payment reversed. Journal entry #{id} posts the inverse movement and the document is open again.', { id: result.reversalJournalId }, { escape: false, sanitize: false })
+  await load()
+  if(id)await showInvoice(id, true)
+}
 async function onCashPaid(result) {
   const target=cashTarget.value
   cashTarget.value=null
@@ -225,6 +232,9 @@ const chosenSourceEvidence=ref(null)
 // Read-only dated source-payment history (never a live payment or allocation).
 const chosenHistoricalPayments=ref([])
 const chosenLines=ref([])
+// Recorded payments of the shown document and their reversals (estornos).
+const chosenAllocations=ref([])
+const chosenReversals=ref([])
 const allocated=ref(false)
 const form=ref({
   number:'',kind:creationKind.value,contactId:0,country:'',region:'',
@@ -311,6 +321,8 @@ function closeDetails(open) {
   chosenSourceEvidence.value=null
   chosenHistoricalPayments.value=[]
   chosenLines.value=[]
+  chosenAllocations.value=[]
+  chosenReversals.value=[]
   allocated.value=false
 }
 function rateBps(value) {
@@ -454,6 +466,8 @@ async function showInvoice(id, refresh=false) {
       chosen.value=response.invoice
       chosenObligationId.value=response.obligationId
       chosenLines.value=response.lines||[]
+      chosenAllocations.value=Array.isArray(response.allocations)?response.allocations:[]
+      chosenReversals.value=Array.isArray(response.paymentReversals)?response.paymentReversals:[]
       chosenCancellation.value=response.cancellation||null
       chosenSourceEvidence.value=invoiceSourceEvidence(response)
       chosenHistoricalPayments.value=Array.isArray(response?.historicalPayments?.payments)
@@ -1204,6 +1218,9 @@ function openLinkedObligation() {
           <div class="lf-kpi"><span>{{ t('librefinance', 'Outstanding') }}</span>
             <strong>{{money(chosen.remaining_minor??(chosen.total_minor-chosen.paid_minor), chosen)}}</strong></div>
         </div>
+        <InvoicePaymentReversals :record="chosen" :allocations="chosenAllocations" :reversals="chosenReversals"
+          :can-reverse="Boolean(manager)&&['partially_paid','paid'].includes(chosen.status)"
+          :money="money" @reversed="onPaymentReversed" />
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
         </p>
