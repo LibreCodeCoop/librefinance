@@ -10,6 +10,7 @@ namespace OCA\LibreFinance\PublicAPI;
 use DomainException;
 use OCA\LibreFinance\Domain\Banking\PayeeDestinations;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Invoicing\TaxCalculator;
 use OCA\LibreFinance\Import\Source\DiscoveryInventory;
 use OCA\LibreFinance\Import\Source\DiscoveryPage;
 use OCA\LibreFinance\Import\Source\DiscoverySource;
@@ -2150,6 +2151,44 @@ class FinanceApi {
         unset($event);
     }
 
+    /**
+     * Per-component tax evidence of ONE stored line without a single tax rule (the v1 multi-component
+     * contract, or historical recorded withholdings), read from its immutable snapshot through
+     * TaxCalculator::reconcileLine: nothing is recalculated. A single-rule line keeps taxRuleId and has
+     * no components; a line whose snapshot does not reconcile with its stored amounts also has none, so
+     * a reader that needs them fails closed on its non-zero taxMinor/withheldMinor. Recorded historical
+     * components carry taxRuleId null, their source label as code, the source tax id as sourceTaxId and
+     * recorded = true (they are evidence, never a core rule).
+     *
+     * @param array<string,mixed> $line
+     * @return array{discountMinor:int,taxComponents:list<array{taxRuleId:?int,code:?string,sourceTaxId:?string,kind:string,
+     *     rateBps:int,inclusive:bool,taxMinor:int,withheldMinor:int,baseMinor:int,recorded:bool}>}
+     */
+    private static function lineTaxComponents(array $line): array {
+        if ($line['tax_rule_id'] !== null || $line['tax_snapshot'] === null) {
+            return ['discountMinor' => 0, 'taxComponents' => []];
+        }
+        $snapshot = json_decode((string)$line['tax_snapshot'], true);
+        $reconciled = TaxCalculator::reconcileLine($line);
+        if (!is_array($snapshot) || $reconciled === null) {
+            return ['discountMinor' => 0, 'taxComponents' => []];
+        }
+        $recorded = ($snapshot['contractVersion'] ?? null) === TaxCalculator::HISTORICAL_WITHHOLDING_VERSION;
+        $sources = $recorded ? array_values(array_map(static fn(array $w): string => (string)$w['tax_id'],
+            $snapshot['recordedWithholdings'])) : [];
+        $components = [];
+        foreach ($reconciled['components'] as $i => $c) {
+            $withholding = $c['kind'] === 'withholding';
+            $components[] = ['taxRuleId' => $recorded ? null : $c['ruleId'], 'code' => $c['code'],
+                'sourceTaxId' => $sources[$i] ?? null,
+                'kind' => $c['kind'], 'rateBps' => $c['rateBps'], 'inclusive' => $c['inclusive'],
+                'taxMinor' => $withholding ? 0 : $c['amountMinor'],
+                'withheldMinor' => $withholding ? $c['amountMinor'] : 0,
+                'baseMinor' => $c['taxableBaseMinor'], 'recorded' => $recorded];
+        }
+        return ['discountMinor' => $reconciled['discountMinor'], 'taxComponents' => $components];
+    }
+
     private static function encodeCashCursor(int $source, int $afterId, string $from, string $through): string {
         $json = json_encode(['v' => 1, 's' => $source, 'id' => $afterId,
             'w' => substr(hash('sha256', $from . '|' . $through), 0, 16)], JSON_THROW_ON_ERROR);
@@ -2183,6 +2222,11 @@ class FinanceApi {
      * its dated source payments sum to historicalPaymentsMinor. createdByModule ({moduleId, reference}) marks a
      * bill created through createModuleBills(), null otherwise. 'archived' means deleted in the source
      * system (archived = true): it is history, not a commercial document.
+     *
+     * Each line carries taxRuleId (single-rule lines) or, for a multi-component (v1 taxRuleIds) or
+     * historical recorded-withholding line, taxRuleId null with taxComponents ({taxRuleId, code, sourceTaxId,
+     * kind, rateBps, inclusive, taxMinor, withheldMinor, baseMinor, recorded}) and the line discountMinor,
+     * read from the stored snapshot (see lineTaxComponents()).
      *
      * Authorized by invoice.read, and obligations.read unless only sales invoices are requested.
      *
@@ -2257,11 +2301,11 @@ class FinanceApi {
             $rows = array_slice($rows, 0, self::DOCUMENTS_PAGE);
         }
         $docIds = array_map(static fn(array $r): int => (int)$r['id'], $rows);
-        $lines = $origins = $history = $markers = [];
+        $lines = $origins = $history = $markers = $moduleNotes = [];
         if ($docIds !== []) {
             $l = $this->db->getQueryBuilder();
             $l->select('invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
-                'base_minor', 'tax_minor', 'withheld_minor', 'total_minor')
+                'tax_snapshot', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor')
                 ->from('lfi_invoice_lines')
                 ->where($l->expr()->eq('space_id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($l->expr()->in('invoice_id', $l->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)))
@@ -2272,10 +2316,11 @@ class FinanceApi {
                     'unitPriceMinor' => (int)$line['unit_price_minor'],
                     'baseMinor' => (int)$line['base_minor'], 'taxMinor' => (int)$line['tax_minor'],
                     'withheldMinor' => (int)$line['withheld_minor'], 'totalMinor' => (int)$line['total_minor'],
-                    'taxRuleId' => $line['tax_rule_id'] === null ? null : (int)$line['tax_rule_id']];
+                    'taxRuleId' => $line['tax_rule_id'] === null ? null : (int)$line['tax_rule_id']]
+                    + self::lineTaxComponents($line);
             }
             $o = $this->db->getQueryBuilder();
-            $o->select('invoice_id', 'source_status', 'source_paid_minor')->from('lfi_bill_origins')
+            $o->select('invoice_id', 'source_status', 'source_paid_minor', 'source_notes')->from('lfi_bill_origins')
                 ->where($o->expr()->eq('space_id', $o->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($o->expr()->in('invoice_id', $o->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)));
             foreach ($o->executeQuery()->fetchAllAssociative() as $origin) {
@@ -2292,12 +2337,13 @@ class FinanceApi {
                 $history[(int)$sum['invoice_id']][(string)$sum['direction']] = (int)$sum['total_minor'];
             }
             $m = $this->db->getQueryBuilder();
-            $m->select('invoice_id', 'module_id', 'reference')->from('lfi_module_docs')
+            $m->select('invoice_id', 'module_id', 'reference', 'notes')->from('lfi_module_docs')
                 ->where($m->expr()->eq('space_id', $m->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($m->expr()->in('invoice_id', $m->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)));
             foreach ($m->executeQuery()->fetchAllAssociative() as $marker) {
                 $markers[(int)$marker['invoice_id']] = ['moduleId' => (string)$marker['module_id'],
                     'reference' => $marker['reference'] === null ? null : (string)$marker['reference']];
+                $moduleNotes[(int)$marker['invoice_id']] = $marker['notes'] === null ? null : (string)$marker['notes'];
             }
         }
         $documents = [];
@@ -2320,6 +2366,9 @@ class FinanceApi {
                 'evidencePaidMinor' => $origin === null ? 0 : (int)$origin['source_paid_minor'],
                 'historicalPaymentsMinor' => $history[$id][$direction] ?? 0,
                 'createdByModule' => $markers[$id] ?? null,
+                // Free-text notes: the imported source document's, else those of the module that created it.
+                'notes' => $origin !== null && $origin['source_notes'] !== null
+                    ? (string)$origin['source_notes'] : ($moduleNotes[$id] ?? null),
                 'lines' => $lines[$id] ?? []];
         }
         return ['currency' => $currency, 'currencyPrecision' => $meta['currencyPrecision'],
@@ -2475,7 +2524,8 @@ class FinanceApi {
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $contactId = (int)$row['contact_id'];
             $out[$contactId]['activeCount']++;
-            if ((bool)$row['is_preferred']) {
+            // A destination a member sent through the portal pays nothing until the finance team confirms it.
+            if ((bool)$row['is_preferred'] && PayeeDestinations::isUsable($row)) {
                 $destination = PayeeDestinations::fromRow($row);
                 $out[$contactId]['preferred'] = ['id' => (int)$row['id'], 'method' => $destination->method,
                     'masked' => $destination->masked(), 'verified' => $row['verified_at'] !== null,

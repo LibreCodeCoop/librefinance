@@ -21,7 +21,14 @@ use OCA\LibreFinance\Domain\Banking\Providers\PixKeyOwner;
 final class PayeeDestinations {
     public const SOURCE_MANUAL = 'manual';
     public const SOURCE_HISTORY = 'history';
+    /** Sent by a cooperative member through the portal: unusable for payments until the finance team confirms it. */
+    public const SOURCE_PORTAL = 'portal';
+    /** Sources the finance team may create directly; `portal` rows are only made by the portal. */
     public const SOURCES = [self::SOURCE_MANUAL, self::SOURCE_HISTORY];
+
+    public const STATUS_CONFIRMED = 'confirmed';
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_REJECTED = 'rejected';
 
     /** Stored destination columns, in PaymentDestination::toArray() order. */
     public const COLUMNS = ['method', 'key_type', 'pix_key', 'ispb', 'bank_code', 'branch', 'account',
@@ -117,6 +124,72 @@ final class PayeeDestinations {
             $v('holder_name'), $v('holder_tax_id'));
     }
 
+    /**
+     * Confirmation status of a stored row: `confirmed` for destinations the finance team entered (manual,
+     * history) or confirmed, `pending` for active portal destinations waiting for confirmation, `rejected`
+     * for portal destinations the finance team turned down (archived).
+     *
+     * @param array<string,mixed> $row
+     */
+    public static function status(array $row): string {
+        if (($row['source'] ?? null) !== self::SOURCE_PORTAL || ($row['confirmed_at'] ?? null) !== null) {
+            return self::STATUS_CONFIRMED;
+        }
+        return ($row['rejected_by'] ?? null) !== null ? self::STATUS_REJECTED : self::STATUS_PENDING;
+    }
+
+    /**
+     * Whether payments may use a stored row: active and confirmed. A portal destination the finance team has
+     * not confirmed never pays.
+     *
+     * @param array<string,mixed> $row
+     */
+    public static function isUsable(array $row): bool {
+        return ($row['archived_at'] ?? null) === null && self::status($row) === self::STATUS_CONFIRMED;
+    }
+
+    /**
+     * Whether a destination a member sends belongs to their contact: a bank account's holder CPF/CNPJ, and a
+     * CPF or CNPJ Pix key, must be the contact's own (valid) CPF/CNPJ. An e-mail, phone or random key names
+     * no tax id; the finance team checks it before confirming (optionally with the bank's DICT lookup).
+     */
+    public static function belongsTo(PaymentDestination $destination, ?string $contactTaxId): bool {
+        $taxId = self::normalizeTaxId($contactTaxId);
+        $valid = $taxId !== null && BrazilianTaxId::isValid($taxId);
+        if ($destination->method === PaymentDestination::PIX_KEY) {
+            return !in_array($destination->keyType, ['cpf', 'cnpj'], true) || ($valid && $destination->key === $taxId);
+        }
+        return $valid && $destination->holderTaxId === $taxId;
+    }
+
+    /**
+     * Portal form of a stored row, for the member the contact belongs to: masked values only (no Pix key,
+     * account number, digit or holder tax id), whether it is preferred and its confirmation status.
+     *
+     * @param array<string,mixed> $row
+     * @return array<string,mixed>
+     */
+    public static function presentForPortal(array $row): array {
+        $destination = self::fromRow($row);
+        return [
+            'id' => (int)$row['id'],
+            'method' => $destination->method,
+            'keyType' => $destination->keyType,
+            'bankCode' => $destination->bankCode,
+            'ispb' => $destination->ispb,
+            'branch' => $destination->branch,
+            'accountType' => $destination->accountType,
+            'holderName' => $destination->holderName,
+            'holderTaxIdMasked' => self::maskTaxId($destination->holderTaxId),
+            'masked' => $destination->masked(),
+            'preferred' => (bool)($row['is_preferred'] ?? false),
+            'preferenceRequested' => ($row['preference_requested_at'] ?? null) !== null,
+            'status' => self::status($row),
+            'sentByMember' => ($row['source'] ?? null) === self::SOURCE_PORTAL,
+            'createdAt' => (int)$row['created_at'],
+        ];
+    }
+
     /** Masked CPF or CNPJ, e.g. "***.982.247-**"; null for anything else. */
     public static function maskTaxId(?string $taxId): ?string {
         if ($taxId === null || !BrazilianTaxId::isValid($taxId)) {
@@ -160,6 +233,12 @@ final class PayeeDestinations {
                 'taxIdMatch' => $taxIdMatch === null ? null : (bool)$taxIdMatch,
             ],
             'source' => (string)$row['source'],
+            'status' => self::status($row),
+            'confirmedAt' => ($row['confirmed_at'] ?? null) === null ? null : (int)$row['confirmed_at'],
+            'confirmedBy' => ($row['confirmed_by'] ?? null) === null ? null : (string)$row['confirmed_by'],
+            'rejectedBy' => ($row['rejected_by'] ?? null) === null ? null : (string)$row['rejected_by'],
+            'rejectionReason' => ($row['rejection_reason'] ?? null) === null ? null : (string)$row['rejection_reason'],
+            'preferenceRequested' => ($row['preference_requested_at'] ?? null) !== null,
             'createdBy' => (string)$row['created_by'],
             'createdAt' => (int)$row['created_at'],
             'updatedAt' => (int)$row['updated_at'],

@@ -1082,9 +1082,14 @@ final class ImportService {
                 }
                 if ($prior !== null) {
                     ++$replayed;
-                    $items[] = ['kind' => $kind, 'sourceId' => $sourceId,
+                    $item = ['kind' => $kind, 'sourceId' => $sourceId,
                         'destinationId' => (int)$prior['target_id'],
                         'result' => 'replayed', 'reason' => 'source_mapping_exists'];
+                    if (in_array($kind, ['bill', 'salesInvoice'], true) && isset($row['notes'])
+                        && $this->fillMissingNotes($spaceId, (int)$prior['target_id'], (string)$row['notes'])) {
+                        $item['notesFilled'] = true;
+                    }
+                    $items[] = $item;
                     continue;
                 }
                 if ($kind === 'company' && $destinationCompanyId > 0) {
@@ -1295,6 +1300,20 @@ final class ImportService {
             (int)$row['paidMinor'], self::sourceEvidence($row),
             $category === null ? null : (int)$category['target_id']);
         return (int)$target['id'];
+    }
+
+    /**
+     * The notes of a document imported before its source sent them: written once, only while the stored
+     * notes are empty (never overwritten), on the document of this workspace that the mapping points at.
+     */
+    private function fillMissingNotes(int $spaceId, int $documentId, string $notes): bool {
+        $q = $this->db->getQueryBuilder();
+        return $q->update('lfi_bill_origins')
+            ->set('source_notes', $q->createNamedParameter($notes))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNull('source_notes'))
+            ->executeStatement() === 1;
     }
 
     /**
@@ -2218,11 +2237,13 @@ final class ImportService {
             }
             // Original document evidence: exact canonical text, never trimmed or case-folded.
             $evidence = [];
-            foreach (['sourceNumber' => 80, 'notes' => 1000, 'orderReference' => 80] as $field => $limit) {
+            foreach (['sourceNumber' => 80, 'notes' => 10000, 'orderReference' => 80] as $field => $limit) {
                 $value = $row[$field] ?? null;
+                // Notes may span lines (tab and line feed); no other control character anywhere.
+                $control = $field === 'notes' ? '/[\x00-\x08\x0B-\x1F\x7F]/' : '/[\x00-\x1F\x7F]/';
                 if ($value !== null && (!is_string($value) || $value === ''
                     || mb_strlen($value) > $limit
-                    || preg_match('/[\x00-\x1F\x7F]/', $value) === 1
+                    || preg_match($control, $value) === 1
                     || preg_match('//u', $value) !== 1)) {
                     throw new DomainException('invalid_import_bill');
                 }
@@ -3581,6 +3602,9 @@ final class ImportService {
     }
 
     private static function rowHash(array $row): string {
+        // Document notes are free-text evidence, not identity or amounts: they stay out of the hash, so a
+        // source that starts sending them replays its documents unchanged and fills the missing notes.
+        unset($row['notes']);
         return hash('sha256', json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 

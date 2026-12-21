@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
 // Monthly closing (legacy "Fechamento"): runs of a competence and their
-// calculate, approve, supersede, publish and unpublish actions.
+// calculate, approve, supersede, publish, unpublish and payment batch actions.
 import { formatInstant } from '../../date.js'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
@@ -16,6 +16,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import CoopRunDetail from './CoopRunDetail.vue'
 import CoopStatement from './CoopStatement.vue'
+import CoopPaymentBatch from './CoopPaymentBatch.vue'
 import { coopProductionError, runActions } from '../../services/coopProductionApi.js'
 import { statusClass, statusLabel } from './coopLabels.js'
 
@@ -31,6 +32,7 @@ const statementMember = ref(null)
 const confirm = ref(null)
 const reason = ref('')
 const supersede = ref(false)
+const paying = ref(null)
 let generation = 0
 
 const approvedByCompetence = computed(() => Object.fromEntries(runs.value
@@ -167,6 +169,7 @@ onBeforeUnmount(() => { ++generation })
                 <NcButton v-if="actions(row).supersede" :disabled="busy" @click="ask('supersede', row)">{{ t('librefinance', 'Approve and supersede') }}</NcButton>
                 <NcButton v-if="actions(row).publish" :disabled="busy" @click="ask('publish', row)">{{ t('librefinance', 'Publish') }}</NcButton>
                 <NcButton v-if="actions(row).unpublish" :disabled="busy" @click="ask('unpublish', row)">{{ t('librefinance', 'Withdraw publication') }}</NcButton>
+                <NcButton v-if="actions(row).payBatch" :disabled="busy" data-testid="coop-pay-batch" @click="paying = row">{{ t('librefinance', 'Generate payment batch') }}</NcButton>
               </td>
             </tr>
           </tbody>
@@ -175,6 +178,7 @@ onBeforeUnmount(() => { ++generation })
       <NcEmptyContent v-else-if="!busy" :name="t('librefinance', 'No runs')"
         :description="t('librefinance', 'Calculate the competence after importing the hours.')" />
     </section>
+    <CoopPaymentBatch v-if="paying" :run="paying" @close="paying = null" />
     <NcDialog v-if="confirm" :open="true" size="normal" content-classes="lf-finance-dialog-content"
       :name="t('librefinance', 'Confirm run #{id}', { id: confirm.run.id })" @update:open="$event || (confirm = null)">
       <form class="lf-dialog-form" @submit.prevent="run">

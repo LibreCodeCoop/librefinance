@@ -164,7 +164,8 @@ final class NeutralRecordLayout {
                     'reference' => $text(false, 80),
                     // Original document evidence: exact text, never rewritten into `number`.
                     'source_number' => $text(false, 80, 'exact_no_control'),
-                    'notes' => $text(false, 1000, 'no_control'),
+                    // Free-text notes of the source document, kept exactly (several lines allowed).
+                    'notes' => $text(false, 10000, 'multiline_no_control'),
                     'order_reference' => $text(false, 80, 'no_control'),
                     'order_reference_verified' => ['type' => 'bool', 'required' => false],
                     // A source rounding residue of one minor unit between its line subtotal and its recorded
@@ -210,7 +211,8 @@ final class NeutralRecordLayout {
                     'reference' => $text(false, 80),
                     // Original document evidence: exact text, never rewritten into `number`.
                     'source_number' => $text(false, 80, 'exact_no_control'),
-                    'notes' => $text(false, 1000, 'no_control'),
+                    // Free-text notes of the source document, kept exactly (several lines allowed).
+                    'notes' => $text(false, 10000, 'multiline_no_control'),
                     'order_reference' => $text(false, 80, 'no_control'),
                     'order_reference_verified' => ['type' => 'bool', 'required' => false],
                     // A source rounding residue of one minor unit between its line subtotal and its recorded

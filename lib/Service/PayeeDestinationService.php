@@ -25,17 +25,25 @@ use OCP\IDBConnection;
  * workspace pays a contact with. contacts.read lists them masked, payees.read in full, payees.manage
  * creates, changes, archives, prefers and verifies them. Every change is written to lf_audit; changing the
  * key or account clears the verification. At most one active destination per contact is preferred.
- * Nothing here moves money.
+ *
+ * Portal: a cooperative member granted the portal view of their contact (PortalService::requireGrant) lists
+ * that contact's active destinations masked, adds one (source `portal`), asks to prefer one and archives the
+ * ones sent through the portal. A portal destination pays nothing until someone with payees.manage confirms
+ * it; it is never preferred before that (a requested preference waits for the confirmation), so the
+ * preferred destination of a contact is always usable. Nothing here moves money.
  */
 class PayeeDestinationService {
     private const TABLE = 'lf_payee_destinations';
     private const ENTITY = 'payee_destination';
     private const VERIFICATION_COLUMNS = ['verified_at', 'verified_holder_name', 'verified_by_provider',
         'verified_tax_id_match'];
+    /** Portal destinations of one contact that may wait for confirmation at once. */
+    public const MAX_PORTAL_PENDING = 5;
+    public const REJECTION_REASON_MAX_LENGTH = 255;
 
     public function __construct(private IDBConnection $db, private AccessService $access,
         private WriteService $writer, private BankConnectionService $connections,
-        private BankProviderRegistry $providers) {}
+        private BankProviderRegistry $providers, private PortalService $portal) {}
 
     /**
      * Destinations of a contact, preferred first, then newest. Archived ones only with $includeArchived.
@@ -88,8 +96,9 @@ class PayeeDestinationService {
             ]);
             $id = (int)$this->db->lastInsertId('*PREFIX*' . self::TABLE);
             $this->audit($spaceId, $id, 'payee_destination.created');
-            // The only active destination of a contact is the one to pay with.
-            if ($preferred || $active === []) {
+            // A contact without a preferred destination is paid with this one (portal destinations waiting for
+            // confirmation are never preferred).
+            if ($preferred || $this->preferredRow($spaceId, $contactId) === null) {
                 $this->prefer($spaceId, $contactId, $id);
             }
             $this->db->commit();
@@ -118,7 +127,11 @@ class PayeeDestinationService {
             }
             if ($current !== $columns) {
                 $this->rejectDuplicate($this->rows($spaceId, $contactId, false), $columns, $destinationId);
-                $this->writer->update(self::TABLE, $columns
+                // Data typed by the finance team needs no other confirmation: a portal destination it corrects
+                // is confirmed by whoever corrected it.
+                $confirmation = PayeeDestinations::status($row) === PayeeDestinations::STATUS_CONFIRMED ? []
+                    : ['confirmed_at' => time(), 'confirmed_by' => $this->access->uid()];
+                $this->writer->update(self::TABLE, $columns + $confirmation
                     + array_fill_keys(self::VERIFICATION_COLUMNS, null) + ['updated_at' => time()],
                     ['space_id' => $spaceId, 'contact_id' => $contactId, 'id' => $destinationId]);
                 $this->audit($spaceId, $destinationId, 'payee_destination.updated');
@@ -163,6 +176,9 @@ class PayeeDestinationService {
         $this->db->beginTransaction();
         try {
             $row = $this->activeRow($spaceId, $contactId, $destinationId);
+            if (!PayeeDestinations::isUsable($row)) {
+                throw new DomainException('payee_destination_unconfirmed');
+            }
             if (!(bool)$row['is_preferred']) {
                 $this->prefer($spaceId, $contactId, $destinationId);
             }
@@ -221,6 +237,267 @@ class PayeeDestinationService {
     }
 
     /**
+     * Confirm a destination a member sent through the portal: it becomes usable for payments and, when the
+     * member asked for it, the contact's preferred one. Confirming a confirmed destination changes nothing.
+     * @return array<string,mixed>
+     */
+    public function confirm(int $spaceId, int $contactId, int $destinationId): array {
+        $this->access->requireFinancialCapability($spaceId, 'payees.manage');
+        $this->contact($spaceId, $contactId);
+        $this->db->beginTransaction();
+        try {
+            $row = $this->activeRow($spaceId, $contactId, $destinationId);
+            if (PayeeDestinations::status($row) === PayeeDestinations::STATUS_PENDING) {
+                $now = time();
+                $q = $this->db->getQueryBuilder();
+                $q->update(self::TABLE)
+                    ->set('confirmed_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                    ->set('confirmed_by', $q->createNamedParameter($this->access->uid()))
+                    ->set('preference_requested_at', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                    ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('id', $q->createNamedParameter($destinationId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->isNull('confirmed_at'))
+                    ->andWhere($q->expr()->isNull('archived_at'));
+                // Only the request that confirms it acts on the confirmation (a concurrent one changes nothing).
+                if ($q->executeStatement() === 1) {
+                    $this->audit($spaceId, $destinationId, 'payee_destination.confirmed');
+                    if ($row['preference_requested_at'] !== null || $this->preferredRow($spaceId, $contactId) === null) {
+                        $this->prefer($spaceId, $contactId, $destinationId);
+                    }
+                }
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return PayeeDestinations::present($this->row($spaceId, $contactId, $destinationId), true);
+    }
+
+    /**
+     * Reject a destination a member sent through the portal and is still waiting for confirmation: it is
+     * archived with the reason, which the member does not see. Only pending portal destinations can be rejected.
+     * @return array<string,mixed>
+     */
+    public function reject(int $spaceId, int $contactId, int $destinationId, string $reason): array {
+        $this->access->requireFinancialCapability($spaceId, 'payees.manage');
+        $this->contact($spaceId, $contactId);
+        $reason = trim((string)preg_replace('/\s+/u', ' ', $reason));
+        if (preg_match('/^[^\p{C}]{1,' . self::REJECTION_REASON_MAX_LENGTH . '}$/uD', $reason) !== 1) {
+            throw new DomainException('payee_rejection_reason_invalid');
+        }
+        $this->db->beginTransaction();
+        try {
+            $row = $this->activeRow($spaceId, $contactId, $destinationId);
+            if (PayeeDestinations::status($row) !== PayeeDestinations::STATUS_PENDING) {
+                throw new DomainException('payee_destination_not_pending');
+            }
+            $now = time();
+            $q = $this->db->getQueryBuilder();
+            $q->update(self::TABLE)
+                ->set('archived_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->set('rejected_by', $q->createNamedParameter($this->access->uid()))
+                ->set('rejection_reason', $q->createNamedParameter($reason))
+                ->set('is_preferred', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))
+                ->set('preference_requested_at', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($destinationId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('confirmed_at'))
+                ->andWhere($q->expr()->isNull('archived_at'));
+            if ($q->executeStatement() !== 1) {
+                throw new DomainException('payee_destination_not_pending');
+            }
+            $this->audit($spaceId, $destinationId, 'payee_destination.rejected');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return PayeeDestinations::present($this->row($spaceId, $contactId, $destinationId), true);
+    }
+
+    /**
+     * Portal destinations of the workspace waiting for confirmation, oldest first (at most 200), with the
+     * contact name. payees.read sees them in full, as in a contact's list.
+     * @return array{destinations:list<array{contactName:string,destination:array<string,mixed>}>,canManage:bool}
+     */
+    public function pending(int $spaceId): array {
+        $role = $this->access->requireFinancialCapability($spaceId, 'payees.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('d.*', 'c.name AS contact_name')->from(self::TABLE, 'd')
+            ->innerJoin('d', 'lf_contacts', 'c', 'c.id = d.contact_id AND c.space_id = d.space_id')
+            ->where($q->expr()->eq('d.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('d.source', $q->createNamedParameter(PayeeDestinations::SOURCE_PORTAL)))
+            ->andWhere($q->expr()->isNull('d.confirmed_at'))
+            ->andWhere($q->expr()->isNull('d.archived_at'))
+            ->orderBy('d.created_at', 'ASC')->addOrderBy('d.id', 'ASC')
+            ->setMaxResults(200);
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $out[] = ['contactName' => (string)$row['contact_name'], 'destination' => PayeeDestinations::present($row, true)];
+        }
+        return ['destinations' => $out, 'canManage' => FinancialCapabilities::allows($role, 'payees.manage')];
+    }
+
+    /**
+     * PORTAL: the active destinations of the caller's granted contact, masked, preferred first.
+     * @return array{destinations:list<array<string,mixed>>,maxPending:int}
+     */
+    public function portalList(int $spaceId, int $contactId): array {
+        $this->portal->requireGrant($spaceId, $contactId);
+        $rows = $this->rows($spaceId, $contactId, false);
+        $rank = static fn (array $row): array => [(bool)$row['is_preferred'], (int)$row['id']];
+        usort($rows, static fn (array $a, array $b): int => $rank($b) <=> $rank($a));
+        return ['destinations' => array_map(static fn (array $row): array => PayeeDestinations::presentForPortal($row), $rows),
+            'maxPending' => self::MAX_PORTAL_PENDING];
+    }
+
+    /**
+     * PORTAL: a destination the member of the granted contact sends. It must belong to the contact (a bank
+     * account's holder CPF/CNPJ, or a CPF/CNPJ Pix key, equal to the contact's) and waits for the finance
+     * team's confirmation; with $preferred it becomes preferred once confirmed.
+     * @param array<string,mixed> $input see PayeeDestinations::fromInput()
+     * @return array<string,mixed> the new destination, masked
+     */
+    public function portalCreate(int $spaceId, int $contactId, array $input, bool $preferred = false): array {
+        $this->portal->requireGrant($spaceId, $contactId);
+        $contactTaxId = $this->contact($spaceId, $contactId);
+        $destination = PayeeDestinations::fromInput($input);
+        if (!PayeeDestinations::belongsTo($destination, $contactTaxId)) {
+            throw new DomainException('payee_holder_tax_id_mismatch');
+        }
+        $columns = PayeeDestinations::columns($destination);
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $this->portal->requireGrant($spaceId, $contactId);
+            $active = $this->rows($spaceId, $contactId, false);
+            $this->rejectDuplicate($active, $columns, 0);
+            $waiting = array_filter($active, static fn (array $row): bool =>
+                PayeeDestinations::status($row) === PayeeDestinations::STATUS_PENDING);
+            if (count($waiting) >= self::MAX_PORTAL_PENDING) {
+                throw new DomainException('portal_destination_limit');
+            }
+            $this->writer->insert(self::TABLE, $columns + [
+                'space_id' => $spaceId, 'contact_id' => $contactId, 'is_preferred' => false,
+                'source' => PayeeDestinations::SOURCE_PORTAL, 'created_by' => $this->access->uid(),
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $id = (int)$this->db->lastInsertId('*PREFIX*' . self::TABLE);
+            $this->audit($spaceId, $id, 'payee_destination.portal_created');
+            if ($preferred) {
+                $this->requestPreference($spaceId, $contactId, $id);
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return PayeeDestinations::presentForPortal($this->row($spaceId, $contactId, $id));
+    }
+
+    /**
+     * PORTAL: the member asks to be paid with one of the contact's active destinations. A confirmed one becomes
+     * preferred at once; one waiting for confirmation is marked and becomes preferred when it is confirmed.
+     * @return array<string,mixed>
+     */
+    public function portalPrefer(int $spaceId, int $contactId, int $destinationId): array {
+        $this->portal->requireGrant($spaceId, $contactId);
+        $this->db->beginTransaction();
+        try {
+            $row = $this->activeRow($spaceId, $contactId, $destinationId);
+            if (PayeeDestinations::isUsable($row)) {
+                if (!(bool)$row['is_preferred']) {
+                    $this->clearPreferenceRequests($spaceId, $contactId);
+                    $this->prefer($spaceId, $contactId, $destinationId);
+                }
+            } elseif ($row['preference_requested_at'] === null) {
+                $this->requestPreference($spaceId, $contactId, $destinationId);
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return PayeeDestinations::presentForPortal($this->row($spaceId, $contactId, $destinationId));
+    }
+
+    /**
+     * PORTAL: the member archives a destination sent through the portal (confirmed or not). Destinations the
+     * finance team entered are archived by the finance team.
+     * @return array<string,mixed>
+     */
+    public function portalArchive(int $spaceId, int $contactId, int $destinationId): array {
+        $this->portal->requireGrant($spaceId, $contactId);
+        $this->db->beginTransaction();
+        try {
+            $row = $this->activeRow($spaceId, $contactId, $destinationId);
+            if ($row['source'] !== PayeeDestinations::SOURCE_PORTAL) {
+                throw new DomainException('portal_destination_read_only');
+            }
+            $now = time();
+            $this->writer->update(self::TABLE, ['archived_at' => $now, 'is_preferred' => false,
+                'preference_requested_at' => null, 'updated_at' => $now],
+                ['space_id' => $spaceId, 'contact_id' => $contactId, 'id' => $destinationId]);
+            $this->audit($spaceId, $destinationId, 'payee_destination.portal_archived');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return PayeeDestinations::presentForPortal($this->row($spaceId, $contactId, $destinationId));
+    }
+
+    /** Mark the one destination of the contact whose preference waits for its confirmation; in a transaction. */
+    private function requestPreference(int $spaceId, int $contactId, int $destinationId): void {
+        $this->clearPreferenceRequests($spaceId, $contactId);
+        $this->writer->update(self::TABLE, ['preference_requested_at' => time()],
+            ['space_id' => $spaceId, 'contact_id' => $contactId, 'id' => $destinationId]);
+        $this->audit($spaceId, $destinationId, 'payee_destination.preference_requested');
+    }
+
+    private function clearPreferenceRequests(int $spaceId, int $contactId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update(self::TABLE)
+            ->set('preference_requested_at', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNotNull('preference_requested_at'));
+        $q->executeStatement();
+    }
+
+    /** @return ?array<string,mixed> the contact's preferred active destination */
+    private function preferredRow(int $spaceId, int $contactId): ?array {
+        foreach ($this->rows($spaceId, $contactId, false) as $row) {
+            if ((bool)$row['is_preferred']) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * INTERNAL, no authorization: the stored row of a destination of the workspace (and of the contact, when
+     * given), or null.
+     * @return ?array<string,mixed>
+     */
+    public function storedRow(int $spaceId, int $destinationId, ?int $contactId): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from(self::TABLE)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($destinationId, IQueryBuilder::PARAM_INT)));
+        if ($contactId !== null) {
+            $q->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        }
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row === false ? null : $row;
+    }
+
+    /**
      * INTERNAL, no authorization: the preferred active destination of a contact, for core services that
      * already authorized the caller (e.g. paying a batch). Null when the contact has none.
      * @return ?array{id:int,destination:PaymentDestination}
@@ -246,7 +523,10 @@ class PayeeDestinationService {
                 ->andWhere($q->expr()->isNull('archived_at'))
                 ->orderBy('id', 'ASC');
             foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-                $out[(int)$row['contact_id']] = ['id' => (int)$row['id'], 'destination' => PayeeDestinations::fromRow($row)];
+                // Never preferred unless usable; checked again so an unconfirmed portal row can never pay.
+                if (PayeeDestinations::isUsable($row)) {
+                    $out[(int)$row['contact_id']] = ['id' => (int)$row['id'], 'destination' => PayeeDestinations::fromRow($row)];
+                }
             }
         }
         return $out;

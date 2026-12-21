@@ -522,6 +522,14 @@ final class NeutralRecordLayoutValidator {
                         && preg_match('/[\p{Cc}]/u', $v) === 0
                         && preg_match('/[^\p{Z}\p{C}]/u', $v) === 1;
                 }
+                if ($pattern === 'multiline_no_control') {
+                    // Free-text document notes: exact source text over several lines. Tab and line feed are
+                    // kept; any other control character (carriage return included) is rejected.
+                    return is_string($v) && $v !== '' && preg_match('//u', $v) === 1
+                        && mb_strlen($v) <= $spec['max']
+                        && preg_match('/[\x00-\x08\x0B-\x1F\x7F]/', $v) === 0
+                        && preg_match('/[^\p{Z}\p{C}]/u', $v) === 1;
+                }
                 if (!is_string($v) || $v === '' || $v !== trim($v) || mb_strlen($v) > $spec['max']) return false;
                 if ($pattern === null) return true;
                 if ($pattern === 'email') return filter_var($v, FILTER_VALIDATE_EMAIL) !== false;

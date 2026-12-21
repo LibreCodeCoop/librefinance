@@ -133,7 +133,7 @@ $setStatus = static function (int $doc, string $status) use ($db, $qInt): void {
     $q->update('lfi_invoices')->set('status', $q->createNamedParameter($status))
         ->where($q->expr()->eq('id', $q->createNamedParameter($doc, $qInt)))->executeStatement();
 };
-$origin = static function (int $doc, string $sourceStatus, int $total, int $paid) use ($db, $qInt, $space, $tag): void {
+$origin = static function (int $doc, string $sourceStatus, int $total, int $paid, ?string $notes = null) use ($db, $qInt, $space, $tag): void {
     $o = $db->getQueryBuilder();
     $o->insert('lfi_bill_origins')->values([
         'space_id' => $o->createNamedParameter($space, $qInt), 'invoice_id' => $o->createNamedParameter($doc, $qInt),
@@ -143,6 +143,7 @@ $origin = static function (int $doc, string $sourceStatus, int $total, int $paid
         'source_paid_minor' => $o->createNamedParameter($paid, $qInt),
         'outstanding_minor' => $o->createNamedParameter($total - $paid, $qInt),
         'created_by' => $o->createNamedParameter('lfmaintestA'), 'created_at' => $o->createNamedParameter(time(), $qInt),
+        'source_notes' => $o->createNamedParameter($notes),
     ])->executeStatement();
 };
 $system = 'synthetic';
@@ -181,7 +182,7 @@ $t->checkModule('allocate native bill', $a, $inv, 'POST', $base . '/invoices/' .
 // with its cash-basis journal and one whose journal was never posted (e.g. unmapped category).
 $imported = $document('imported-paid', 'invoice', $customer, '2026-11-20', 9000);
 $setStatus($imported, 'paid');
-$origin($imported, 'paid', 9000, 9000);
+$origin($imported, 'paid', 9000, 9000, "Cooperado: Teste, CPF: 00000000191, Valor: R$ 90,00\n\tsegunda linha");
 $hist1 = $history($imported, 'tx-1-' . $tag, '2026-11-21', 'in', 5000, $space);
 $hist2 = $history($imported, 'tx-2-' . $tag, '2026-12-02', 'in', 4000, $space);
 $histJournal = $journal('imported-payment-1', '2026-11-21', $chart['1000'], $chart['4000'], 5000, $hctx('tx-1-' . $tag));
@@ -361,6 +362,9 @@ $t->record('imported paid sale keeps paidMinor 0 and exposes its evidence', ($d[
     && $d[$imported]['paidMinor'] === 0 && $d[$imported]['evidencePaidMinor'] === 9000
     && $d[$imported]['historicalPaymentsMinor'] === 9000 && $d[$imported]['historical'] === true
     && $d[$imported]['sourceStatus'] === 'paid', 'paid_minor = 0 trap');
+$t->record('documents expose the imported source notes exactly, and null without notes',
+    ($d[$imported]['notes'] ?? null) === "Cooperado: Teste, CPF: 00000000191, Valor: R$ 90,00\n\tsegunda linha"
+    && array_key_exists('notes', $d[$native]) && $d[$native]['notes'] === null, 'notes');
 $t->record('archived document is returned and flagged', ($d[$archived]['archived'] ?? null) === true
     && $d[$archived]['status'] === 'archived' && $d[$archived]['historical'] === true
     && ($d[$cancelled]['status'] ?? null) === 'cancelled' && $d[$cancelled]['archived'] === false
@@ -629,5 +633,43 @@ $t->record('contacts by tax id match the normalized id, list all matches of this
     && $byTax[0]['taxId'] === '11.222.333/0001-81', 'tax id digits', ['contacts' => $byTax]);
 $t->record('contacts by tax id refuse formatted input', $code($a, fn() => $api->contactsByTaxIds($space, $caller,
     ['11.222.333/0001-81'])) === 'invalid_tax_id', 'digits only');
+
+// Multi-component lines (v1 taxRuleIds): documents() exposes each component from the stored snapshot, so a
+// module can classify PIS/COFINS/IRRF withheld on ONE service line; single-rule lines keep taxRuleId only.
+$ruleBase = ['label' => 'Synthetic withholding', 'country' => 'GB', 'kind' => 'withholding', 'inclusive' => false,
+    'validFrom' => '2026-01-01', 'validThrough' => '2026-12-31', 'sourceRef' => 'synthetic:prd'];
+$componentRules = [];
+foreach (['PIS' => 65, 'COFINS' => 300, 'IRRF' => 150] as $c => $bps) {
+    $componentRules[$c] = (int)$t->checkModule('create ' . $c . ' withholding rule', $a, $inv, 'POST', $base . '/tax-rules',
+        $ruleBase + ['code' => $c . '_' . $tag, 'rateBps' => $bps], 201)['id'];
+}
+$vatRule = (int)$t->checkModule('create single VAT rule', $a, $inv, 'POST', $base . '/tax-rules',
+    array_replace($ruleBase, ['code' => 'VAT_' . $tag, 'kind' => 'vat', 'rateBps' => 2000]), 201)['id'];
+// Hand calculation: base 100000; PIS 650 + COFINS 3000 + IRRF 1500 = 5150 withheld; total 94850.
+$multi = (int)$t->checkModule('multi-component sale draft', $a, $inv, 'POST', $base . '/invoices', [
+    'number' => 'PRD-multi-' . $tag, 'kind' => 'invoice', 'contactId' => $customer, 'issueOn' => '2026-10-01',
+    'dueOn' => '2026-12-20', 'country' => 'GB', 'lines' => [
+        ['description' => 'Synthetic service', 'quantity' => 1, 'unitPriceMinor' => 100000,
+            'taxRuleIds' => array_values($componentRules)],
+        ['description' => 'Synthetic VAT line', 'quantity' => 1, 'unitPriceMinor' => 1000, 'taxRuleId' => $vatRule]]],
+    201, static fn(array $v): bool => $v['withheldMinor'] === 5150 && $v['taxMinor'] === 200)['id'];
+$multiDoc = $as($a, fn() => $api->documents($space, $caller, [$multi]))['documents'][0] ?? [];
+$service = $multiDoc['lines'][0] ?? [];
+$components = $service['taxComponents'] ?? null;
+$t->record('a multi-component line exposes each component with its core rule, code and amounts',
+    array_key_exists('taxRuleId', $service) && $service['taxRuleId'] === null && is_array($components)
+    && array_column($components, 'taxRuleId') === array_values($componentRules)
+    && array_column($components, 'code') === ['PIS_' . strtoupper($tag), 'COFINS_' . strtoupper($tag), 'IRRF_' . strtoupper($tag)]
+    && array_column($components, 'withheldMinor') === [650, 3000, 1500]
+    && array_column($components, 'taxMinor') === [0, 0, 0] && array_column($components, 'rateBps') === [65, 300, 150]
+    && array_column($components, 'baseMinor') === [100000, 100000, 100000]
+    && array_column($components, 'recorded') === [false, false, false]
+    && $service['withheldMinor'] === 5150 && $service['discountMinor'] === 0, 'taxComponents', ['line' => $service]);
+$single = $multiDoc['lines'][1] ?? [];
+$t->record('a single-rule line keeps taxRuleId and has no components', ($single['taxRuleId'] ?? null) === $vatRule
+    && ($single['taxComponents'] ?? null) === [] && ($single['taxMinor'] ?? null) === 200, 'single rule');
+$plain = $as($a, fn() => $api->documents($space, $caller, [$native]))['documents'][0]['lines'][0] ?? [];
+$t->record('an untaxed line has no components', ($plain['taxComponents'] ?? null) === []
+    && array_key_exists('taxRuleId', $plain) && $plain['taxRuleId'] === null, 'untaxed');
 
 $t->finish();

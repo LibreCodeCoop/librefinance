@@ -2368,6 +2368,12 @@ namespace OCA\LibreFinance;
  *     preferred: bool,
  *     verification: ?LibreFinancePayeeVerification,
  *     source: string,
+ *     status: string,
+ *     confirmedAt: ?int,
+ *     confirmedBy: ?string,
+ *     rejectedBy: ?string,
+ *     rejectionReason: ?string,
+ *     preferenceRequested: bool,
  *     createdBy: string,
  *     createdAt: int,
  *     updatedAt: int,
@@ -2378,6 +2384,40 @@ namespace OCA\LibreFinance;
  *     destinations: list<LibreFinancePayeeDestination>,
  *     full: bool,
  *     canManage: bool,
+ * }
+ *
+ * @psalm-type LibreFinancePayeeDestinationPending = array{
+ *     contactName: string,
+ *     destination: LibreFinancePayeeDestination,
+ * }
+ *
+ * @psalm-type LibreFinancePayeeDestinationPendingList = array{
+ *     destinations: list<LibreFinancePayeeDestinationPending>,
+ *     canManage: bool,
+ * }
+ *
+ * Portal form of a payment destination: masked values only.
+ * @psalm-type LibreFinancePortalPayeeDestination = array{
+ *     id: int,
+ *     method: string,
+ *     keyType: ?string,
+ *     bankCode: ?string,
+ *     ispb: ?string,
+ *     branch: ?string,
+ *     accountType: ?string,
+ *     holderName: ?string,
+ *     holderTaxIdMasked: ?string,
+ *     masked: string,
+ *     preferred: bool,
+ *     preferenceRequested: bool,
+ *     status: string,
+ *     sentByMember: bool,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePortalPayeeDestinationList = array{
+ *     destinations: list<LibreFinancePortalPayeeDestination>,
+ *     maxPending: int,
  * }
  *
  * Workspace and environment authority, catalogue and related endpoints (#187).

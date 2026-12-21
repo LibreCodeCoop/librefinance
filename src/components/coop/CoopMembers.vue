@@ -26,6 +26,7 @@ const error = ref('')
 const success = ref('')
 const selected = ref(null)
 const kimaiUser = ref('')
+const account = ref('')
 const dialog = ref(null) // 'member' | 'version'
 const form = ref({})
 let generation = 0
@@ -55,6 +56,7 @@ async function open(memberId) {
   try {
     selected.value = await api.member(memberId)
     kimaiUser.value = links.value[memberId] || ''
+    account.value = selected.value.member.userId || ''
   } catch (cause) {
     error.value = coopProductionError(cause)
   }
@@ -90,7 +92,7 @@ function terms() {
   }
 }
 function newMember() {
-  form.value = { contactId: '', taxId: '', ...emptyTerms() }
+  form.value = { contactId: '', taxId: '', userId: '', ...emptyTerms() }
   dialog.value = 'member'
 }
 function newVersion() {
@@ -110,7 +112,8 @@ async function save() {
   }
   const memberId = selected.value?.member.id
   const ok = dialog.value === 'member'
-    ? await act(() => api.createMember({ ...body, contactId: Number(form.value.contactId), taxId: form.value.taxId.trim() }),
+    ? await act(() => api.createMember({ ...body, contactId: Number(form.value.contactId), taxId: form.value.taxId.trim(),
+      userId: form.value.userId.trim() || null }),
       t('librefinance', 'Member registered.'))
     : await act(() => api.addMemberVersion(memberId, body), t('librefinance', 'New terms recorded.'))
   if (ok) {
@@ -121,6 +124,10 @@ async function save() {
 async function saveKimai() {
   const memberId = selected.value.member.id
   if (await act(() => api.linkKimai(memberId, kimaiUser.value.trim()), t('librefinance', 'Kimai link saved.'))) await open(memberId)
+}
+async function saveAccount() {
+  const memberId = selected.value.member.id
+  if (await act(() => api.linkMemberUser(memberId, account.value.trim()), t('librefinance', 'Nextcloud account saved.'))) await open(memberId)
 }
 watch(() => props.competence, () => { selected.value = null; load() }, { immediate: true })
 onBeforeUnmount(() => { ++generation })
@@ -149,6 +156,12 @@ onBeforeUnmount(() => { ++generation })
           <td class="lf-numeric">{{ money(v.capitalDeductionMinor) }}</td><td>{{ v.createdBy }}</td>
         </tr></tbody>
       </table></div>
+      <h3>{{ t('librefinance', 'Nextcloud account') }}</h3>
+      <p class="lf-muted">{{ t('librefinance', 'Optional. Links the member to their Nextcloud account; it does not change any calculation.') }}</p>
+      <form class="lf-form-grid" @submit.prevent="saveAccount">
+        <NcTextField v-model="account" :label="t('librefinance', 'Nextcloud account (empty removes the link)')" maxlength="64" />
+        <div class="lf-form-actions"><NcButton type="submit" :disabled="busy">{{ t('librefinance', 'Save Nextcloud account') }}</NcButton></div>
+      </form>
       <h3>{{ t('librefinance', 'Kimai user') }}</h3>
       <form class="lf-form-grid" @submit.prevent="saveKimai">
         <NcTextField v-model="kimaiUser" :label="t('librefinance', 'Kimai user (empty removes the link)')" maxlength="190" />
@@ -165,6 +178,7 @@ onBeforeUnmount(() => { ++generation })
         <thead><tr><th>{{ t('librefinance', 'Cooperative member') }}</th><th>{{ t('librefinance', 'CPF/CNPJ') }}</th>
           <th>{{ t('librefinance', 'Weight') }}</th><th>{{ t('librefinance', 'Contracted hours') }}</th>
           <th>{{ t('librefinance', 'Dependents') }}</th><th class="lf-numeric">{{ t('librefinance', 'Capital deduction') }}</th>
+          <th>{{ t('librefinance', 'Nextcloud account') }}</th>
           <th>{{ t('librefinance', 'Kimai user') }}</th><th>{{ t('librefinance', 'Status') }}</th><th /></tr></thead>
         <tbody><tr v-for="e in members" :key="e.member.id">
           <td><strong>{{ contactName(e.member.contactId) }}</strong></td>
@@ -172,6 +186,7 @@ onBeforeUnmount(() => { ++generation })
           <td>{{ e.version?.weight ?? '—' }}</td><td>{{ e.version?.contractedHours ?? '—' }}</td>
           <td>{{ e.version?.dependents ?? '—' }}</td>
           <td class="lf-numeric">{{ e.version ? money(e.version.capitalDeductionMinor) : '—' }}</td>
+          <td>{{ e.member.userId || '—' }}</td>
           <td>{{ links[e.member.id] || '—' }}</td>
           <td><span :class="e.active ? 'lf-state lf-state-good' : 'lf-state'">{{ e.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</span></td>
           <td><NcButton variant="tertiary" @click="open(e.member.id)">{{ t('librefinance', 'Details') }}</NcButton></td>
@@ -187,6 +202,7 @@ onBeforeUnmount(() => { ++generation })
         <template v-if="dialog === 'member'">
           <LfSelect id="lf-coop-member-contact" v-model="form.contactId" :options="contactOptions" :label="t('librefinance', 'Contact')" />
           <NcTextField v-model="form.taxId" :label="t('librefinance', 'CPF/CNPJ')" required maxlength="20" />
+          <NcTextField v-model="form.userId" :label="t('librefinance', 'Nextcloud account (optional)')" maxlength="64" />
         </template>
         <NcTextField v-model="form.effectiveFrom" :label="t('librefinance', 'Effective from (YYYY-MM)')" required maxlength="7" />
         <NcTextField v-model="form.weight" :label="t('librefinance', 'Weight')" inputmode="decimal" required />

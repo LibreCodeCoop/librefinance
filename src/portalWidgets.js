@@ -21,6 +21,7 @@ export function portalWidgetLabels() {
     portalSummary: t('librefinance', 'Open balance'),
     portalOpen: t('librefinance', 'Open documents'),
     portalHistory: t('librefinance', 'All documents'),
+    portalPayment: t('librefinance', 'My payment details'),
   }
 }
 
@@ -29,4 +30,5 @@ export const portalDefaultWidgets = [
   { id: 'portalSummary', width: 2, visible: true },
   { id: 'portalOpen', width: 1, visible: true },
   { id: 'portalHistory', width: 1, visible: true },
+  { id: 'portalPayment', width: 2, visible: true },
 ]

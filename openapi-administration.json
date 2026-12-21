@@ -1546,6 +1546,10 @@
             "description": "The portal: Nextcloud accounts (guest or regular) that see only the documents of the contact they were granted. A grant is not a workspace membership and opens no other endpoint."
         },
         {
+            "name": "portal_payee_destination",
+            "description": "\"Meus dados de pagamento\" in the portal: a Nextcloud account granted the portal view of a contact keeps the Pix keys and bank accounts the workspace pays that contact with. Only that contact, only masked values, and nothing sent here pays before the finance team confirms it. A grant is not a membership: every other endpoint still refuses the account."
+        },
+        {
             "name": "saas_policy",
             "description": "Phase-one instance policy configuration. Never opens financial workspaces. Per-environment and per-user APIs will require authenticated tenant scopes."
         },

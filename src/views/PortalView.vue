@@ -12,6 +12,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from '../components/LfSelect.vue'
+import PortalPaymentDetails from '../components/PortalPaymentDetails.vue'
 import { formatLedgerMoney } from '../money.js'
 import { businessToday, formatInstantDate, formatLedgerDate } from '../date.js'
 import { portalDefaultWidgets, portalWidgetLabels } from '../portalWidgets.js'
@@ -193,6 +194,7 @@ watch(() => props.grants, () => {
             {{ t('librefinance', '{open} open, {overdue} overdue', { open: open.length, overdue }) }}
           </p>
         </template>
+        <PortalPaymentDetails v-else-if="widget.id === 'portalPayment' && current" :grant="current" />
         <template v-else>
           <NcEmptyContent v-if="!(widget.id === 'portalOpen' ? open : documents).length"
             :name="widget.id === 'portalOpen' ? t('librefinance', 'Nothing open.') : t('librefinance', 'No documents yet.')" />
