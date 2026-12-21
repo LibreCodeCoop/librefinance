@@ -55,7 +55,7 @@ async function load() {
     // Text fields and selects edit strings; empty means none.
     publication.value = Object.fromEntries(Object.entries(p).map(([key, value]) =>
       [key, typeof value === 'number' ? String(value) : value ?? '']))
-    kimai.value = { ...k, baseUrl: k.baseUrl ?? '' }
+    kimai.value = k === null ? null : { ...k, baseUrl: k.baseUrl ?? '' }
   } catch (cause) {
     if (alive) error.value = coopProductionError(cause)
   } finally {

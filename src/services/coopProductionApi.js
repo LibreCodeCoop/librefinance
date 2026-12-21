@@ -100,6 +100,8 @@ export function coopProductionApi(spaceId, routing = () => coopRouting(null)) {
   const callApp = (app, route, method = 'GET', data) => financeApi(app, spaceId, route, method, data)
   const query = value => value ? '?competence=' + competence(value) : ''
   const viaKimai = screen => routing()[screen] === COOP_KIMAI_APP
+  // A module without a kimai hours source (0.9 without the Kimai connector) has no Kimai screens.
+  const withKimai = () => routing().hoursSources.includes('kimai')
   const mappingSource = source => {
     if (!MAPPING_SOURCES.includes(source)) throw invalid()
     return source
@@ -110,10 +112,12 @@ export function coopProductionApi(spaceId, routing = () => coopRouting(null)) {
     saveSettings: body => call('/settings', 'PUT', body),
     publicationSettings: () => call('/settings/publication'),
     savePublicationSettings: body => call('/settings/publication', 'PUT', body),
-    kimai: () => viaKimai('kimaiConnection') ? callApp(COOP_KIMAI_APP, '/connection') : call('/kimai'),
+    kimai: () => !withKimai() ? Promise.resolve(null)
+      : viaKimai('kimaiConnection') ? callApp(COOP_KIMAI_APP, '/connection') : call('/kimai'),
     saveKimai: body => viaKimai('kimaiConnection')
       ? callApp(COOP_KIMAI_APP, '/connection', 'PUT', body) : call('/kimai', 'PUT', body),
-    kimaiLinks: () => viaKimai('kimaiLinks') ? callApp(COOP_KIMAI_APP, '/links') : call('/kimai/links'),
+    kimaiLinks: () => !withKimai() ? Promise.resolve({ links: [] })
+      : viaKimai('kimaiLinks') ? callApp(COOP_KIMAI_APP, '/links') : call('/kimai/links'),
     linkKimai: (memberId, kimaiUser) => {
       const body = { kimaiUser: kimaiUser === '' ? null : kimaiUser }
       return viaKimai('kimaiLinks')

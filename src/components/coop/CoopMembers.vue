@@ -17,8 +17,9 @@ import { coopProductionError, isCompetence } from '../../services/coopProduction
 import { formatMinorUnits, parseMinorUnits } from '../../money.js'
 
 const props = defineProps({ competence: { type: String, default: '' } })
-const { api, contactName, money } = inject('lfCoop')
+const { api, routing, contactName, money } = inject('lfCoop')
 const w = inject('lfWorkspace')
+const kimaiSource = computed(() => routing.value.hoursSources.includes('kimai'))
 const members = ref([])
 const links = ref({})
 const busy = ref(false)
@@ -149,8 +150,8 @@ onBeforeUnmount(() => { ++generation })
           <td class="lf-numeric">{{ money(v.capitalDeductionMinor) }}</td><td>{{ v.createdBy }}</td>
         </tr></tbody>
       </table></div>
-      <h3>{{ t('librefinance', 'Kimai user') }}</h3>
-      <form class="lf-form-grid" @submit.prevent="saveKimai">
+      <h3 v-if="kimaiSource">{{ t('librefinance', 'Kimai user') }}</h3>
+      <form v-if="kimaiSource" class="lf-form-grid" @submit.prevent="saveKimai">
         <NcTextField v-model="kimaiUser" :label="t('librefinance', 'Kimai user (empty removes the link)')" maxlength="190" />
         <div class="lf-form-actions"><NcButton type="submit" :disabled="busy">{{ t('librefinance', 'Save Kimai link') }}</NcButton></div>
       </form>

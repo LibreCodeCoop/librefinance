@@ -270,6 +270,14 @@ test('without the optional apps the module serves sector contacts and Kimai', as
   assert.throws(() => api.saveSectorContacts('x'), /Invalid financial request/)
 })
 
+test('without a kimai hours source there are no Kimai screens to read', async (t) => {
+  const requests = capture(t)
+  const api = coopProductionApi(7, () => coopRouting({ models: ['valued_entries'], hoursSources: ['csv'], settings: [] }))
+  assert.equal(await api.kimai(), null)
+  assert.deepEqual(await api.kimaiLinks(), { links: [] })
+  assert.deepEqual(requests, [])
+})
+
 test('hours sources show a label, unknown ones their id', () => {
   assert.deepEqual(['csv', 'kimai', 'manual', 'shifts', null, ''].map(hoursSourceLabel),
     ['CSV', 'Kimai', 'Manual', 'shifts', '—', '—'])
