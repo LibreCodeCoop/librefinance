@@ -64,7 +64,7 @@ $r = $t->calDav($a, 'REPORT', $calendar, $report, ['Depth: 1', 'Content-Type: ap
 $object = 'librefinance-' . $spaceId . '-title-' . (int)$title['id'] . '.ics';
 $t->record('a time-range query returns the due date as an all-day event', $r['code'] === 207
     && str_contains($r['body'], $object) && str_contains($r['body'], 'DTSTART;VALUE=DATE:' . $due->format('Ymd'))
-    && str_contains($r['body'], 'Synthetic rent ' . $tag) && str_contains($r['body'], 'BRL 1234,56'),
+    && str_contains($r['body'], 'Synthetic rent ' . $tag) && str_contains($r['body'], 'BRL 1234\\,56'), // iCalendar escapes the comma (RFC 5545 3.3.11)
     'HTTP ' . $r['code'], ['body' => substr($r['body'], 0, 2000)]);
 $late = '<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
     . '<d:prop><d:getetag/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
