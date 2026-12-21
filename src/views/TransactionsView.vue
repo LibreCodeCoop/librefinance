@@ -15,6 +15,8 @@ import { mdiPlus, mdiArrowUpRight, mdiArrowDownLeft } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
+import LfCategory from '../components/LfCategory.vue'
+import { categoryOptions } from '../categories.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfMarkdownEditor from '../components/LfMarkdownEditor.vue'
@@ -45,8 +47,7 @@ const counterpartChoices = computed(() => categories.value.map(a =>
   ({ value: a.id, label: a.name + ' · ' + a.code })))
 const categoryChoices = computed(() => [
   { value: 0, label: t('librefinance', 'No category') },
-  ...categoryRecords.value.filter(c => c.kind === direction.value && c.active && c.effective_account_id)
-    .map(c => ({ value: c.id, label: c.code + ' · ' + c.name })),
+  ...categoryOptions(categoryRecords.value, c => c.kind === direction.value && c.active && c.effective_account_id),
 ])
 const entryError = ref('')
 const entryFields = ref({})
@@ -185,9 +186,7 @@ const postingAccounts = (entry, debit) => [...new Set((entry.postings ?? [])
               <td><strong>{{ entry.memo }}</strong>
                 <small v-if="entry.notes_md" class="lf-muted">{{ t('librefinance', 'Markdown notes attached') }}</small><small v-if="entry.payment_method_id && paymentLabel(entry.payment_method_id)"
                   class="lf-muted"> · {{ paymentLabel(entry.payment_method_id) }}</small></td>
-              <td>{{ entry.category_id
-                ? (categoryRecords.find(c => c.id === entry.category_id)?.name || '#' + entry.category_id)
-                : t('librefinance', 'Unclassified') }}</td>
+              <td><LfCategory :category-id="entry.category_id" :empty="t('librefinance', 'Unclassified')" /></td>
               <td>{{ postingAccounts(entry, true) }}</td>
               <td>{{ postingAccounts(entry, false) }}</td>
               <td class="lf-numeric lf-nowrap"><strong>{{ formatted(entry) }}</strong></td>

@@ -401,7 +401,6 @@ test('category colors use the official Nextcloud color picker, not a custom inpu
   await expect(colorDialog).toBeVisible()
   await colorDialog.locator('label.color-picker__simple-color-circle:has(input[aria-label="Azul Nextcloud"])').click()
   await colorDialog.getByRole('button', { name: 'Escolher', exact: true }).click()
-  await dialog.getByRole('textbox', { name: 'Código' }).fill('COLOR_UX')
   await dialog.getByRole('textbox', { name: 'Nome da categoria' }).fill('Categoria Azul')
   await dialog.getByRole('button', { name: 'Salvar categoria' }).click()
   await expect(page.getByRole('row', { name: /Categoria Azul/ })).toBeVisible()

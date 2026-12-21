@@ -150,7 +150,7 @@ test('draft editor round-trips line discounts and several tax components with se
   // A legacy single-rule draft keeps the single-rule control and its payload.
   await openRowAction(row('CMP-LEGACY'), 'Ver detalhes')
   await detail.getByRole('button', { name: 'Editar rascunho' }).click()
-  await expect(edit.getByRole('checkbox', toggle)).not.toBeChecked()
+  await expect(edit.getByRole('button', toggle)).toHaveAttribute('aria-pressed', 'false')
   await expect(edit.getByRole('textbox', { name: 'Desconto da linha 1' })).toHaveCount(0)
   await edit.getByRole('button', { name: 'Salvar alterações' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Rascunho atualizado.' })).toBeVisible()
@@ -173,7 +173,7 @@ test('draft editor round-trips line discounts and several tax components with se
 
   // Editing reloads every rule and the discount without loss.
   await detail.getByRole('button', { name: 'Editar rascunho' }).click()
-  await expect(edit.getByRole('checkbox', toggle)).toBeChecked()
+  await expect(edit.getByRole('button', toggle)).toHaveAttribute('aria-pressed', 'true')
   await expect(edit.getByRole('textbox', { name: 'Desconto da linha 1' })).toHaveValue('10,00')
   const vatBox = edit.getByRole('checkbox', { name: /Synthetic VAT/ })
   const whtBox = edit.getByRole('checkbox', { name: /Synthetic withholding/ })

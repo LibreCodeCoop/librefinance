@@ -13,6 +13,8 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline, mdiFilterVariant, mdiDeleteOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
+import LfCategory from '../components/LfCategory.vue'
+import { categoryIndex, categoryOptions, categoryPath, newCategoryCode } from '../categories.js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -30,7 +32,7 @@ const dialog = ref(false)
 const editDialog = ref(false)
 const editWorking = ref(false)
 const editProblem = ref('')
-const editForm = ref({ id: 0, code: '', name: '', kind: 'income', parentId: 0, accountId: 0,
+const editForm = ref({ id: 0, name: '', kind: 'income', parentId: 0, accountId: 0,
   color: '#64748B', active: true })
 const confirmDelete = ref(false)
 const kindOptions = [
@@ -50,15 +52,14 @@ const editDescendants = computed(() => {
   return out
 })
 const editParents = computed(() => [{value:0,label:t('librefinance', 'No parent category')},
-  ...categoryRecords.value.filter(c => c.kind===editForm.value.kind
-    && (c.active || c.id===editForm.value.parentId) && !editDescendants.value.has(c.id))
-    .map(c=>({value:c.id,label:c.code+' · '+c.name}))])
+  ...categoryOptions(categoryRecords.value, c => c.kind===editForm.value.kind
+    && (c.active || c.id===editForm.value.parentId) && !editDescendants.value.has(c.id))])
 const editAccounts = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
   ...accounts.value.filter(a=>(a.active || a.id===editForm.value.accountId) && a.kind !== 'group' &&
     a.class===(editForm.value.kind==='income'?'revenue':'expense'))
     .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
 const filter = ref('all')
-const localSort = useLoadedSort('code')
+const localSort = useLoadedSort('name')
 const categoryFilters = [
   {value:'all',label:t('librefinance', 'All categories')},
   {value:'income',label:t('librefinance', 'Income')},
@@ -67,14 +68,15 @@ const categoryFilters = [
 // The kind filter stays in the URL (reload and shared links keep it).
 useUrlFilters({ kind: { default: 'all', parse: oneOf(categoryFilters.map(option => option.value)) } },
   { kind: filter })
+const byId = computed(() => categoryIndex(categoryRecords.value))
 const categories = computed(() => localSort.order(
   filter.value === 'all' ? categoryRecords.value
     : categoryRecords.value.filter(c => c.kind === filter.value),
-  {parent: row => categoryRecords.value.find(c => c.id===row.parent_id)?.name || '',
+  // Sorted by the full path, so subcategories follow their parent.
+  {name: row => categoryPath(row, byId.value), parent: row => categoryRecords.value.find(c => c.id===row.parent_id)?.name || '',
     account: row => accounts.value.find(a => a.id===row.effective_account_id)?.name || ''}))
 const parents = computed(() => [{value:0,label:t('librefinance', 'No parent category')},
-  ...categoryRecords.value.filter(c => c.kind===categoryKind.value && c.active)
-    .map(c=>({value:c.id,label:c.code+' · '+c.name}))])
+  ...categoryOptions(categoryRecords.value, c => c.kind===categoryKind.value && c.active)])
 const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
   ...accounts.value.filter(a=>a.active && a.kind !== 'group' &&
     a.class===(categoryKind.value==='income'?'revenue':'expense'))
@@ -91,7 +93,6 @@ function categoryError(e) {
     category_in_use: t('librefinance', 'This category is in use. Deactivate it instead, or choose a category that nothing uses.'),
     category_cycle: t('librefinance', 'A category cannot be placed below itself or one of its subcategories.'),
     category_parent_incompatible: t('librefinance', 'The parent category must be active and have the same nature.'),
-    category_code_conflict: t('librefinance', 'Another category already uses this code.'),
     category_depth_exceeded: t('librefinance', 'The category hierarchy is too deep.'),
   }
   return messages[code] || financeError(e)
@@ -99,7 +100,7 @@ function categoryError(e) {
 function edit(category) {
   editProblem.value = ''
   confirmDelete.value = false
-  editForm.value = { id: category.id, code: category.code, name: category.name, kind: category.kind,
+  editForm.value = { id: category.id, name: category.name, kind: category.kind,
     parentId: category.parent_id ?? 0, accountId: category.account_id ?? 0,
     color: category.color || '#64748B', active: category.active }
   editDialog.value = true
@@ -111,7 +112,7 @@ async function saveEdit() {
   try {
     await financeApi('librefinance', Number(activeId.value), '/categories/' + editForm.value.id,
       'PUT', { name: editForm.value.name, color: editForm.value.color,
-        active: editForm.value.active, code: editForm.value.code, kind: editForm.value.kind,
+        active: editForm.value.active, kind: editForm.value.kind,
         // 0 = root category / inherited account
         parentId: Number(editForm.value.parentId) || 0, accountId: Number(editForm.value.accountId) || 0 })
     await refreshCurrent()
@@ -139,9 +140,11 @@ watch(() => editForm.value.kind, () => {
   if (!editAccounts.value.some(o => o.value === Number(editForm.value.accountId))) editForm.value.accountId = 0
 })
 async function save() {
-  if (!categoryCode.value.trim() || !categoryName.value.trim() || categoryAccountId.value === null || categoryAccountId.value === '') return
+  if (!categoryName.value.trim() || categoryAccountId.value === null || categoryAccountId.value === '') return
   // The selected account must still be one of the current options at submit time.
   if (!accountsForKind.value.some(option => String(option.value) === String(categoryAccountId.value))) return
+  // The code is an internal identifier: the person only names the category.
+  categoryCode.value = newCategoryCode(categoryName.value)
   await createCategory()
   if (!w.error.value) dialog.value=false
 }
@@ -474,7 +477,7 @@ const toggleDimensionArchive = value => dimRun(async () => {
         <table class="lf-data-table">
           <thead><tr>
             <th v-for="col in [
-              {key:'code',label:t('librefinance', 'Code')}, {key:'name',label:t('librefinance', 'Category')},
+              {key:'name',label:t('librefinance', 'Category')},
               {key:'kind',label:t('librefinance', 'Type')}, {key:'parent',label:t('librefinance', 'Parent category')},
               {key:'account',label:t('librefinance', 'Linked account')}]" :key="col.key"
               :aria-sort="localSort.ariaSort(col.key)">
@@ -484,12 +487,9 @@ const toggleDimensionArchive = value => dimRun(async () => {
             </th>
             <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
           <tbody><tr v-for="cat in categories" :key="cat.id">
-            <td class="lf-code">{{cat.code}}</td><td>
-              <span class="lf-category-name"><span class="lf-category-dot"
-                :style="{ backgroundColor: cat.color || '#64748B' }" aria-hidden="true" />
-                <strong>{{cat.name}}</strong></span></td>
+            <td><strong><LfCategory :category-id="cat.id" /></strong></td>
             <td>{{cat.kind==='income'?t('librefinance', 'Revenue'):t('librefinance', 'Expense')}}</td>
-            <td>{{cat.parent_id ? (categoryRecords.find(c=>c.id===cat.parent_id)?.name||'#'+cat.parent_id) : t('librefinance', 'Root')}}</td>
+            <td><LfCategory :category-id="cat.parent_id" :empty="t('librefinance', 'Root')" /></td>
             <td>{{cat.effective_account_id ?
               (accounts.find(a=>a.id===cat.effective_account_id)?.name||'#'+cat.effective_account_id)
               :t('librefinance', 'Not defined')}}</td>
@@ -612,8 +612,6 @@ const toggleDimensionArchive = value => dimRun(async () => {
     </NcDialog>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="dialog" :name="t('librefinance', 'Register category')" @update:open="dialog=$event">
       <form class="lf-dialog-form" @submit.prevent="save">
-        <NcTextField v-model="categoryCode" :label="t('librefinance', 'Code')" maxlength="40"
-          :placeholder="t('librefinance', 'E.G. CONSULTING')" required />
         <NcTextField v-model="categoryName" :label="t('librefinance', 'Category name')" maxlength="150" required />
         <LfSelect id="lf-category-kind" v-model="categoryKind" :label="t('librefinance', 'Account nature')"
           :options="[{value:'income',label:t('librefinance', 'Revenue')},{value:'expense',label:t('librefinance', 'Expense')}]" />
@@ -639,7 +637,6 @@ const toggleDimensionArchive = value => dimRun(async () => {
       :name="t('librefinance', 'Edit category')" @update:open="editDialog=$event">
       <form class="lf-dialog-form" @submit.prevent="saveEdit">
         <NcNoteCard v-if="editProblem" type="error" role="alert">{{ editProblem }}</NcNoteCard>
-        <NcTextField v-model="editForm.code" :label="t('librefinance', 'Code')" required maxlength="40" />
         <NcTextField v-model="editForm.name" :label="t('librefinance', 'Category name')" required maxlength="150" />
         <LfSelect id="lf-category-edit-kind" v-model="editForm.kind" :label="t('librefinance', 'Account nature')"
           :options="kindOptions" />

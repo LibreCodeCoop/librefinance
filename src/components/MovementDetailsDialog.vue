@@ -10,6 +10,7 @@ import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import { financeApi, financeError } from '../services/api.js'
+import LfCategory from './LfCategory.vue'
 import { formatLedgerDate } from '../date.js'
 
 const props = defineProps({
@@ -29,7 +30,6 @@ const error = ref('')
 let generation = 0
 
 const money = minor => w.money(Number(minor), props.row)
-const categoryName = id => (w.categoryRecords?.value || []).find(c => Number(c.id) === Number(id))?.name || '#' + id
 const contactName = id => (w.contacts?.value || []).find(c => Number(c.id) === Number(id))?.name || '#' + id
 const obligationStatus = status => ({
   open: t('librefinance', 'Open'),
@@ -149,7 +149,7 @@ watch(() => w.activeId.value, () => emit('close'))
       <template v-if="journal">
         <div class="lf-reconciliation-details" data-testid="movement-details-journal">
           <span>{{ t('librefinance', 'Category') }}</span>
-          <strong>{{ journal.category_id ? categoryName(journal.category_id) : t('librefinance', 'No category') }}</strong>
+          <strong><LfCategory :category-id="journal.category_id" :empty="t('librefinance', 'No category')" /></strong>
           <template v-if="journal.payment_method_id">
             <span>{{ t('librefinance', 'Payment method') }}</span>
             <strong>{{ methodName || '…' }}</strong>

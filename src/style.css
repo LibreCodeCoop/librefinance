@@ -89,6 +89,8 @@
   flex-wrap: wrap;
 }
 #librefinance-app .lf-view { min-width: 0; padding-top: 22px; display: grid; gap: 20px; }
+/* A wide table scrolls inside its own area instead of widening the page. */
+#librefinance-app .lf-view > * { min-width: 0; }
 #librefinance-app .lf-page-header {
   display: flex;
   justify-content: space-between;
@@ -336,15 +338,6 @@
 }
 #librefinance-app .lf-loading p { margin: 0; }
 #librefinance-app .lf-search-field { max-width: 300px; }
-#librefinance-app .lf-invoice-line {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, .7fr) minmax(0,1fr) minmax(0,1.3fr);
-  gap: 10px;
-  align-items: end;
-  border: 1px solid var(--lf-border);
-  padding: 14px;
-  border-radius: 10px;
-}
 #librefinance-app .lf-settings-module {
   display: flex;
   align-items: center; justify-content: space-between;
@@ -385,7 +378,6 @@
 @media (max-width:1100px) {
   #librefinance-app .lf-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #librefinance-app .lf-dashboard-grid { grid-template-columns:1fr; }
-  #librefinance-app .lf-invoice-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width:700px) {
   #librefinance-app .lf-workspace { padding: 0 14px 48px; }
@@ -396,7 +388,6 @@
   #librefinance-app .lf-page-header h1 { font-size: 25px; }
   #librefinance-app .lf-surface { border-radius:0; padding:0; }
   #librefinance-app .lf-form-grid { grid-template-columns:1fr; }
-  #librefinance-app .lf-invoice-line { grid-template-columns:1fr; }
   #librefinance-app .lf-activity-list li { flex-wrap:wrap;gap:8px; }
   #librefinance-app .lf-activity-date { min-width:100%; }
   #librefinance-app .lf-shortcut-grid { grid-template-columns:1fr; }
@@ -438,17 +429,8 @@
 }
 .lf-dialog-form .lf-field { min-width: 0; display: grid; gap: 5px; }
 .lf-dialog-form .lf-field-label { font-size: 13px; font-weight: 570; }
-.lf-dialog-form .lf-invoice-line {
-  display: grid;
-  grid-template-columns: minmax(0,2fr) minmax(0,.7fr) minmax(0,1fr);
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-}
 @media (max-width: 700px) {
-  .lf-dialog-form .lf-form-grid,
-  .lf-dialog-form .lf-invoice-line { grid-template-columns: 1fr; }
+  .lf-dialog-form .lf-form-grid { grid-template-columns: 1fr; }
 }
 
 /* 2026 workspace refinement: task-first navigation, finance dashboard and
@@ -1156,6 +1138,13 @@
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 12px 24px;
   margin: 0;
+}
+.lf-finance-dialog-content .lf-invoice-view-grid dt,
+.lf-finance-dialog-content .lf-invoice-view-grid dd {
+  display: block;
+  width: auto;
+  padding: 0;
+  text-align: start;
 }
 .lf-finance-dialog-content .lf-invoice-view-grid dt {
   color: var(--color-text-maxcontrast);

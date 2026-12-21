@@ -240,7 +240,7 @@ async function refreshCurrent(options = {}) {
   const requests = paths.map((path) => (
     (path === 'members' || path === 'groups') && !manager.value
       ? Promise.resolve({ [path]: [] })
-      : call('GET', '/api/spaces/' + current + '/' + path).catch(error => {
+      : (path === 'categories' ? allCategories(current) : call('GET', '/api/spaces/' + current + '/' + path)).catch(error => {
         if (path === 'contacts' && isContactAccessDenied(error)
           && generation === loadSequence && selection === requestSelection.value
           && contactEpoch === contactAccessEpoch.value) invalidateContacts()
@@ -550,6 +550,17 @@ async function createCategory() {
     categoryAccountId.value = 0
     await refreshCurrent()
   }, t('librefinance', 'Hierarchical category registered.'))
+}
+// Lists and selects show categories by name and colour, so every page is loaded at once
+// (a category left on a later page would otherwise appear as a bare number).
+async function allCategories(spaceId) {
+  const page = await call('GET', '/api/spaces/' + spaceId + '/categories')
+  for (let pages = 1; page.nextAfterId && pages < 40; pages++) {
+    const next = await call('GET', '/api/spaces/' + spaceId + '/categories?afterId=' + page.nextAfterId)
+    page.categories = [...page.categories, ...next.categories]
+    page.nextAfterId = next.nextAfterId
+  }
+  return page
 }
 async function loadMoreCategories() {
   const selection = requestSelection.value

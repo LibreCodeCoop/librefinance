@@ -489,14 +489,16 @@ test('categories are created using Nextcloud dialog controls and are space scope
   await goToView(page, 'Categorias')
   await page.getByRole('button', { name: 'Nova categoria' }).click()
   const dialog = page.getByRole('dialog', { name: 'Cadastrar categoria' })
-  const code = 'E2E_' + Math.random().toString(36).slice(2, 8).toUpperCase()
-  await dialog.getByRole('textbox', { name: 'Código', exact: true }).fill(code)
+  // The code is an internal identifier: it is neither asked for nor shown.
+  await expect(dialog.getByRole('textbox', { name: 'Código', exact: true })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: 'Nome da categoria' })
     .fill('Synthetic categorization')
   await dialog.locator('#lf-category-account').click()
   await page.getByRole('option').last().click()
   await dialog.getByRole('button', { name: 'Salvar categoria' }).click()
-  await expect(page.getByRole('row', { name: new RegExp(code) })).toBeVisible()
+  const row = page.getByRole('row', { name: /Synthetic categorization/ })
+  await expect(row.locator('.lf-category-dot')).toBeVisible()
+  await expect(page.getByText(/SYNTHETIC_CATEGORIZATION_/)).toHaveCount(0)
 })
 
 test('rapid switching between two finance spaces discards stale visual state', async ({ page }) => {
@@ -882,11 +884,12 @@ test('plan-bound catalog import applies, replays, rejects stale input and stays 
   await expect(page.getByRole('row').filter({ hasText: 'Synthetic XB vendor' })).toBeVisible()
   await page.screenshot({ path: 'test-results/catalog-import-contacts.png', animations: 'disabled' })
   await goToView(page, 'Categorias')
-  // The child row repeats the parent name in its parent cell, so select by unique code.
-  await expect(page.getByRole('row').filter({ hasText: 'XAPA_' + tag })).toHaveCount(1)
-  await expect(page.getByRole('row').filter({ hasText: 'XAPA_' + tag })).toContainText('Parent XA')
-  await expect(page.getByRole('row').filter({ hasText: 'XACH_' + tag })).toHaveCount(1)
-  await expect(page.getByRole('row').filter({ hasText: 'XACH_' + tag })).toContainText('Child XA')
+  // The child row repeats the parent name in its parent cell; the internal codes never appear.
+  const categoryRow = name => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }).first() })
+  await expect(categoryRow('Child XA')).toHaveCount(1)
+  await expect(categoryRow('Child XA')).toContainText('Parent XA')
+  await expect(categoryRow('Parent XA')).toHaveCount(2)
+  await expect(page.getByText(new RegExp('XA(PA|CH)_' + tag))).toHaveCount(0)
   await page.screenshot({ path: 'test-results/catalog-import-categories.png', animations: 'disabled' })
 })
 
@@ -1320,7 +1323,7 @@ test('native invoice details show an imported receivable balance as evidence, no
   await goToView(page, 'Faturas')
   await openRowAction(page.getByRole('row', { name: /HIST-SALE-1/ }), 'Ver detalhes')
   const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
-  await expect(dialog.locator('.lf-kpi').filter({ hasText: 'Em aberto' })).toContainText('160,00')
+  await expect(dialog.getByTestId('invoice-outstanding')).toContainText('160,00')
   await expect(dialog.locator('[data-historical-evidence]')).toContainText('40,00')
   await expect(dialog.locator('[data-historical-evidence]')).toContainText('nenhuma cobrança é enviada')
   expect(writes).toEqual([])

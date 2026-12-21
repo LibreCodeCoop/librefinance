@@ -29,6 +29,8 @@ import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
+import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
+import LfCategory from '../components/LfCategory.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
@@ -55,6 +57,7 @@ import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import LfFilterBar from '../components/LfFilterBar.vue'
+import { categoryOptions } from '../categories.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
@@ -134,6 +137,7 @@ function categoryLabel(id){
   const category=categoryRecords.value.find(c=>c.id===Number(id))
   return category?category.name:'#'+id
 }
+const chosenHasTaxes=computed(()=>chosenLines.value.some(line=>lineTaxLabel(line)!=='—'))
 const chosenCategoryId=ref(0)
 const categorySaving=ref(false)
 const categoryProblem=ref('')
@@ -144,8 +148,7 @@ const chosenCategoryOptions=computed(()=>{
   const stored=chosen.value.category_id??null
   return [{value:0,label:t('librefinance', 'No category')},
     // A historical document may keep its imported parent category: show it, but only leaves can be chosen anew.
-    ...categoryRecords.value.filter(c=>c.id===stored||(c.kind===kind&&!parents.has(c.id)&&c.active))
-      .map(c=>({value:c.id,label:c.code+' · '+c.name})),
+    ...categoryOptions(categoryRecords.value,c=>c.id===stored||(c.kind===kind&&!parents.has(c.id)&&c.active)),
     ...(stored!==null&&!categoryRecords.value.some(c=>c.id===stored)?[{value:stored,label:'#'+stored}]:[])]
 })
 // The dialog ignores Escape inside a text input, and focus lands on the category selector when a
@@ -1058,7 +1061,7 @@ function openLinkedObligation() {
             <td><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></td>
             <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}</td>
             <td class="lf-numeric">{{money(invoice.paid_minor, invoice)}}</td>
-            <td>{{categoryLabel(invoice.category_id)||'—'}}</td>
+            <td><LfCategory :category-id="invoice.category_id" /></td>
             <td class="lf-row-actions">
               <NcActions force-menu data-testid="invoice-actions"
                 :aria-label="t('librefinance', 'Actions for {document}', { document: invoice.number }, { escape: false, sanitize: false })">
@@ -1168,27 +1171,12 @@ function openLinkedObligation() {
             @validity-change="duplicateDateValid = $event" />
           <LfDateField id="lf-invoice-due" v-model="form.dueOn" :label="t('librefinance', 'Due date')" />
         </div>
-        <h3>{{ isPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items') }}</h3>
-        <div v-for="(line,index) in form.lines" :key="index" class="lf-invoice-line">
-          <NcTextField v-model="line.description" :label="t('librefinance', 'Line {index} description', { index: index + 1 }, { escape: false, sanitize: false })"
-            maxlength="255" required />
-          <NcTextField v-model="line.quantity" :label="t('librefinance', 'Quantity')" type="number" required />
-          <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal"
-            :placeholder="amountPlaceholder" required />
-          <LfSelect v-if="!line.components" :id="'lf-invoice-tax-'+index" v-model="line.taxRuleId"
-            :label="t('librefinance', 'Tax')" :options="taxChoices" />
-          <InvoiceTaxComponents v-model="form.lines[index]" :index="index"
-            :id-prefix="'lf-invoice-line-'+index" :rule-options="createComponentRules"
-            :disabled="busy||!writable" :format-amount="minor=>money(minor)" />
-          <NcButton v-if="taxNext" variant="tertiary" :disabled="busy" @click="more('tax')">
-            {{ t('librefinance', 'Load more rules') }}
-          </NcButton>
-          <NcButton variant="tertiary" :disabled="form.lines.length===1"
-            @click="form.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
-        </div>
-        <NcButton variant="secondary" :disabled="form.lines.length>=1000" @click="addLine">
-          {{ t('librefinance', 'Add line') }}
-        </NcButton>
+        <InvoiceLinesEditor v-model="form.lines" id-prefix="lf-invoice"
+          :title="isPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items')"
+          :tax-options="taxChoices" :component-rules="createComponentRules" :disabled="busy||!writable"
+          :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
+          v-bind="linePayloadOptions" :format-amount="minor=>money(minor)"
+          @add="addLine" @load-taxes="more('tax')" />
         <InvoiceDuplicateCandidates v-if="newInvoice" :key="activeId + ':' + creationKind"
           :kind="creationKind" :contact-id="Number(form.contactId)" :reference="form.number"
           :issue-on="form.issueOn" :date-valid="duplicateDateValid" />
@@ -1220,27 +1208,12 @@ function openLinkedObligation() {
           <LfDateField id="lf-edit-date" v-model="editForm.issueOn" @validity-change="editIssueValid = $event" :label="t('librefinance', 'Issue date')" />
           <LfDateField id="lf-edit-due" v-model="editForm.dueOn" @validity-change="editDueValid = $event" :label="t('librefinance', 'Due date')" />
         </div>
-        <h3>{{ editPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items') }}</h3>
-        <div v-for="(line,index) in editForm.lines" :key="index" class="lf-invoice-line">
-          <NcTextField v-model="line.description" :label="t('librefinance', 'Line {index} description', { index: index + 1 }, { escape: false, sanitize: false })"
-            maxlength="255" required />
-          <NcTextField v-model="line.quantity" :label="t('librefinance', 'Quantity')" type="number" required />
-          <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal"
-            :placeholder="amountPlaceholder" required />
-          <LfSelect v-if="!line.components" :id="'lf-edit-tax-'+index" v-model="line.taxRuleId"
-            :label="t('librefinance', 'Tax')" :options="editTaxChoices" />
-          <InvoiceTaxComponents v-model="editForm.lines[index]" :index="index"
-            :id-prefix="'lf-edit-line-'+index" :rule-options="editComponentRules"
-            :disabled="busy||!writable" :format-amount="minor=>money(minor,editTarget)" />
-          <NcButton v-if="taxNext" variant="tertiary" :disabled="busy" @click="more('tax')">
-            {{ t('librefinance', 'Load more rules') }}
-          </NcButton>
-          <NcButton variant="tertiary" :disabled="editForm.lines.length===1"
-            @click="editForm.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
-        </div>
-        <NcButton variant="secondary" :disabled="editForm.lines.length>=1000" @click="addEditLine">
-          {{ t('librefinance', 'Add line') }}
-        </NcButton>
+        <InvoiceLinesEditor v-model="editForm.lines" id-prefix="lf-edit"
+          :title="editPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items')"
+          :tax-options="editTaxChoices" :component-rules="editComponentRules" :disabled="busy||!writable"
+          :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
+          v-bind="linePayloadOptions" :format-amount="minor=>money(minor,editTarget)"
+          @add="addEditLine" @load-taxes="more('tax')" />
         <CustomFieldsPanel :key="activeId+':'+editTarget.kind+':'+editTarget.id"
           v-model="editForm.customFields" :entity-kind="editTarget.kind" />
         </fieldset>
@@ -1332,7 +1305,7 @@ function openLinkedObligation() {
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>
           <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd><time :datetime="chosen.due_on">{{ formatLedgerDate(chosen.due_on) }}</time></dd></div>
           <div><dt>{{ t('librefinance', 'Category') }}</dt>
-            <dd data-testid="invoice-category">{{categoryLabel(chosen.category_id)||t('librefinance', 'No category')}}</dd></div>
+            <dd data-testid="invoice-category"><LfCategory :category-id="chosen.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
         </dl>
         <form v-if="writable&&!['removed','archived'].includes(chosen.status)" class="lf-category-form" data-testid="invoice-category-form"
           @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
@@ -1359,38 +1332,46 @@ function openLinkedObligation() {
             <dd>{{chosenSourceEvidence.reference||'—'}}</dd>
           </dl>
         </section>
-        <section v-if="chosenLines.length" data-testid="invoice-detail-lines">
+        <section v-if="chosenLines.length" class="lf-invoice-items" data-testid="invoice-detail-lines">
           <h4>{{ isPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items') }}</h4>
-          <div class="lf-table-scroll"><table class="lf-data-table lf-invoice-view-lines">
+          <div class="lf-invoice-items__scroll"><table class="lf-invoice-items__view">
             <thead><tr>
               <th>{{ t('librefinance', 'Description') }}</th>
-              <th class="lf-numeric">{{ t('librefinance', 'Quantity') }}</th>
-              <th class="lf-numeric">{{ t('librefinance', 'Unit price') }}</th>
-              <th>{{ t('librefinance', 'Tax') }}</th>
-              <th class="lf-numeric">{{ t('librefinance', 'Total') }}</th>
+              <th class="lf-invoice-items__number">{{ t('librefinance', 'Quantity') }}</th>
+              <th class="lf-invoice-items__number">{{ t('librefinance', 'Unit price') }}</th>
+              <th v-if="chosenHasTaxes">{{ t('librefinance', 'Tax') }}</th>
+              <th class="lf-invoice-items__number">{{ t('librefinance', 'Total') }}</th>
             </tr></thead>
             <tbody><tr v-for="(line,index) in chosenLines" :key="line.id||index">
-              <td>{{line.description}}
-                <InvoiceTaxComponents v-if="chosenComponentLines[index]?.persisted" readonly
-                  :model-value="chosenComponentLines[index]" :index="index"
-                  :format-amount="minor=>money(minor, chosen)" />
+              <td><span class="lf-invoice-items__description">{{line.description}}</span>
+                <details v-if="chosenComponentLines[index]?.persisted" class="lf-invoice-items__tax-details">
+                  <summary>{{ t('librefinance', 'Tax and discount details') }}</summary>
+                  <InvoiceTaxComponents readonly :model-value="chosenComponentLines[index]" :index="index"
+                    :format-amount="minor=>money(minor, chosen)" />
+                </details>
               </td>
-              <td class="lf-numeric">{{line.quantity}}</td>
-              <td class="lf-numeric">{{money(line.unit_price_minor, chosen)}}</td>
-              <td>{{lineTaxLabel(line)}}</td>
-              <td class="lf-numeric">{{money(line.total_minor, chosen)}}</td>
+              <td class="lf-invoice-items__number">{{line.quantity}}</td>
+              <td class="lf-invoice-items__number">{{money(line.unit_price_minor, chosen)}}</td>
+              <td v-if="chosenHasTaxes">{{lineTaxLabel(line)}}</td>
+              <td class="lf-invoice-items__number">{{money(line.total_minor, chosen)}}</td>
             </tr></tbody>
           </table></div>
         </section>
-        <div class="lf-kpis">
-          <div v-if="Number(chosen.tax_minor)" class="lf-kpi"><span>{{ t('librefinance', 'Taxes') }}</span>
-            <strong>{{money(chosen.tax_minor, chosen)}}</strong></div>
-          <div v-if="Number(chosen.withheld_minor)" class="lf-kpi"><span>{{ t('librefinance', 'Withheld') }}</span>
-            <strong>{{money(chosen.withheld_minor, chosen)}}</strong></div>
-          <div class="lf-kpi"><span>{{ t('librefinance', 'Total') }}</span>
-            <strong>{{money(chosen.total_minor, chosen)}}</strong></div>
-          <div class="lf-kpi"><span>{{ t('librefinance', 'Outstanding') }}</span>
-            <strong>{{money(chosen.remaining_minor??(chosen.total_minor-chosen.paid_minor), chosen)}}</strong></div>
+        <div class="lf-invoice-items__footer">
+          <dl class="lf-invoice-totals" data-testid="invoice-totals">
+            <div v-if="Number(chosen.tax_minor)||Number(chosen.withheld_minor)"><dt>{{ t('librefinance', 'Subtotal') }}</dt>
+              <dd>{{money(chosen.subtotal_minor, chosen)}}</dd></div>
+            <div v-if="Number(chosen.tax_minor)"><dt>{{ t('librefinance', 'Taxes') }}</dt>
+              <dd>{{money(chosen.tax_minor, chosen)}}</dd></div>
+            <div v-if="Number(chosen.withheld_minor)"><dt>{{ t('librefinance', 'Withheld') }}</dt>
+              <dd>{{money(-chosen.withheld_minor, chosen)}}</dd></div>
+            <div class="lf-invoice-totals__total"><dt>{{ t('librefinance', 'Total') }}</dt>
+              <dd>{{money(chosen.total_minor, chosen)}}</dd></div>
+            <div v-if="Number(chosen.paid_minor)"><dt>{{ t('librefinance', 'Settled') }}</dt>
+              <dd>{{money(chosen.paid_minor, chosen)}}</dd></div>
+            <div data-testid="invoice-outstanding"><dt>{{ t('librefinance', 'Outstanding') }}</dt>
+              <dd>{{money(chosen.remaining_minor??(chosen.total_minor-chosen.paid_minor), chosen)}}</dd></div>
+          </dl>
         </div>
         <LfCustomFieldValues :key="activeId+':'+chosen.kind+':'+chosen.id" :entity-kind="chosen.kind"
           :values="chosen.custom_fields" />

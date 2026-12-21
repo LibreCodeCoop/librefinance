@@ -247,12 +247,16 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
   await expect(view.getByRole('button', { name: 'Mais registros', exact: true })).toHaveCount(0)
 
   // Category filter keeps only the categorised sale (5000).
-  await view.locator('#lf-summary-category').fill(String(category.id))
+  const pickCategory = async name => {
+    await view.locator('#lf-summary-category').click()
+    await page.getByRole('option', { name, exact: true }).click()
+  }
+  await pickCategory('Synthetic income')
   await expect(metrics).toHaveCount(0)
   await apply.click()
   await expect(metrics).toContainText('50,00')
   await expect(rows).toHaveCount(1)
-  await view.locator('#lf-summary-category').fill('')
+  await pickCategory('Todas')
 
   // Currency filter: another currency has no rows and no invented zero.
   await view.locator('#lf-summary-currency').fill('USD')
