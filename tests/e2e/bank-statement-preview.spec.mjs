@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, openListFilter } from './helpers.mjs'
 
 test('statement preview cancels, rejects stale evidence and confirms only current pending rows', async ({ page }) => {
   test.setTimeout(120_000)
@@ -172,11 +172,12 @@ test('derived OFX export downloads in the browser and denies another workspace',
 
   // Native browser download from the banking view.
   await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking&forceLanguage=en')
-  await page.locator('#lf-bank-filter').click()
-  await page.getByRole('button', { name: account.name }).first().click()
-  await page.locator('#lf-bank-from').fill('2026-11-01')
-  await page.locator('#lf-bank-through').fill('2026-11-30')
-  await page.getByRole('button', { name: 'Apply period', exact: true }).click()
+  await (await openListFilter(page, 'lf-bank', 'account', 'Account'))
+    .getByRole('button', { name: account.name }).first().click()
+  const period = await openListFilter(page, 'lf-bank', 'period', 'Period')
+  await page.locator('#lf-bank-period-from').fill('2026-11-01')
+  await page.locator('#lf-bank-period-through').fill('2026-11-30')
+  await period.getByRole('button', { name: 'Apply period', exact: true }).click()
   await expect(page.getByText('It is not an original bank statement.')).toBeVisible()
   await expect(page.locator('#lf-bank-derived-notice')).toContainText('Derived export, not a bank original')
   // Imported without a preserved original: reported, never shown as verified.
@@ -242,8 +243,8 @@ test('account review compares an explicit statement balance read-only and never 
   const before = await snapshot()
 
   await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking&forceLanguage=en')
-  await page.locator('#lf-bank-filter').click()
-  await page.getByRole('button', { name: account.name }).first().click()
+  await (await openListFilter(page, 'lf-bank', 'account', 'Account'))
+    .getByRole('button', { name: account.name }).first().click()
   const review = page.locator('#lf-bank-review')
   await expect(review).toBeVisible()
   await review.locator('#lf-bank-review-cutoff').fill('2026-11-30')

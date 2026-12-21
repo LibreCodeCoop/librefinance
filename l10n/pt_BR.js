@@ -3420,6 +3420,7 @@ OC.L10N.register(
     "Until {date}" : "Até {date}",
     "Up to {amount}" : "Até {amount}",
     "Search invoices" : "Pesquisar faturas",
-    "Number or contact" : "Número ou contato"
+    "Number or contact" : "Número ou contato",
+    "Search statement" : "Pesquisar extrato"
 },
 "nplurals=2; plural=(n > 1);");
