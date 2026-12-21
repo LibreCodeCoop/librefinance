@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Reports;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\BusinessClock;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -44,7 +45,7 @@ final class AgeingReportService {
     ];
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db,
-        private LedgerQueryBudget $budget) {}
+        private LedgerQueryBudget $budget, private BusinessClock $clock) {}
 
     /** @return array<string,mixed> */
     public function summary(int $spaceId, string $asOf, string $direction, int $partyId = 0,
@@ -263,7 +264,7 @@ final class AgeingReportService {
                     $evidence = 'evidence_unavailable';
                     $reason = 'cancelled_without_verified_evidence';
                 } else {
-                    $cancelledByCutoff = gmdate('Y-m-d', $events[0]) <= $scope['asOf'];
+                    $cancelledByCutoff = $this->clock->dateOf($events[0], $scope['spaceId']) <= $scope['asOf'];
                 }
             } elseif ($totalSettled !== (int)$row['paid_minor'] || $totalSettled > $amount
                 || ($current[$id] ?? null) !== $totalSettled) {

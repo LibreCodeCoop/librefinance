@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Reports;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\BusinessClock;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -40,14 +41,16 @@ final class ProjectedCashFlowService {
     public const MAX_OVERDUE_ITEMS = 500;
     public const OVERDUE = 'overdue';
 
-    public function __construct(private FinanceApi $finance, private IDBConnection $db) {}
+    public function __construct(private FinanceApi $finance, private IDBConnection $db,
+        private BusinessClock $clock) {}
 
     /** @return array<string,mixed> */
     public function projection(int $spaceId, string $asOf = '', int $months = 6, bool $includeDrafts = true): array {
         $this->finance->requireModuleCapability($spaceId, self::REPORTS_MODULE, 'reports.read');
         $this->finance->requireModuleCapability($spaceId, self::OBLIGATIONS_MODULE, 'obligations.read');
+        $today = $this->clock->today($spaceId);
         if ($asOf === '') {
-            $asOf = gmdate('Y-m-d');
+            $asOf = $today;
         }
         $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $asOf, new \DateTimeZone('UTC'));
         if ($day === false || $day->format('Y-m-d') !== $asOf) {
@@ -55,7 +58,7 @@ final class ProjectedCashFlowService {
         }
         // Statuses and paid amounts are current, so a past reference date
         // would mix today's settlements with an older bank balance.
-        if ($asOf < gmdate('Y-m-d')) {
+        if ($asOf < $today) {
             throw new DomainException('invalid_date');
         }
         if ($months < 1 || $months > self::MAX_MONTHS) {

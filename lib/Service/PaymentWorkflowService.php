@@ -33,6 +33,7 @@ final class PaymentWorkflowService {
         private IDBConnection $db,
         private FiscalPeriodService $periods,
         private ReceiptNumberService $receipts,
+        private BusinessClock $clock,
     ) {}
 
     /** @return array<string,int|string|bool> */
@@ -179,7 +180,7 @@ final class PaymentWorkflowService {
         if ($paidOn === false) {
             throw new DomainException('journal_not_found');
         }
-        $dates = array_values(array_unique([(string)$paidOn, date('Y-m-d')]));
+        $dates = array_values(array_unique([(string)$paidOn, $this->clock->today($spaceId)]));
         sort($dates, SORT_STRING);
         try {
             $w = $this->db->getQueryBuilder();

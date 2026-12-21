@@ -17,7 +17,6 @@ use OCP\Files\ForbiddenException;
 use OCP\Files\InvalidPathException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
-use OCP\IDateTimeZone;
 use OCP\IDBConnection;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
@@ -55,7 +54,7 @@ final class FileStoreService {
         private ReceiptNumberService $receipts,
         private EvidenceService $evidence,
         private ILockingProvider $locks,
-        private IDateTimeZone $timeZone,
+        private BusinessClock $clock,
     ) {}
 
     /**
@@ -165,8 +164,8 @@ final class FileStoreService {
         if ($document === null) {
             throw new DomainException('file_subject_not_found');
         }
-        // The sender's own day (their Nextcloud time zone), so a late upload never lands in tomorrow's folder.
-        $today = (new \DateTimeImmutable('now', $this->timeZone->getTimeZone()))->format('Y-m-d');
+        // The space's day (docs/DATES.md), so a late upload never lands in tomorrow's folder.
+        $today = $this->clock->today($spaceId);
         $values = ['date' => $today, 'document_number' => (string)$document['number'],
             'contact' => $document['contact'] ?? null, 'contact_tax_id' => $document['contact_tax_id'] ?? null,
             'category' => $document['category'] ?? null, 'kind' => 'enviado pelo portal'];
