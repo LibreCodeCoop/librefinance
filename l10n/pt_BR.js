@@ -3359,6 +3359,16 @@ OC.L10N.register(
     "once" : "uma vez",
     "{count} times" : "{count} vezes",
     "created 1 day before" : "criado 1 dia antes",
-    "created {count} days before" : "criado {count} dias antes"
+    "created {count} days before" : "criado {count} dias antes",
+    "the draft was edited after it was generated; review and issue it yourself" : "o rascunho foi editado depois de gerado; revise e emita você mesmo",
+    "a date of the rule does not exist in that month" : "uma data da regra não existe naquele mês",
+    "the document could not be issued" : "o documento não pôde ser emitido",
+    "scheduled" : "agendado",
+    "Contact: %s" : "Contato: %s",
+    "Reference: %s" : "Referência: %s",
+    "Amount: %s" : "Valor: %s",
+    "Approved recurrence; the entry is created on %s." : "Recorrência aprovada; o lançamento é criado em %s.",
+    "Draft document, not issued yet." : "Documento em rascunho, ainda não emitido.",
+    "Overdue." : "Vencido."
 },
 "nplurals=2; plural=(n > 1);");

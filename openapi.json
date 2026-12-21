@@ -15669,6 +15669,7 @@
                     "lastRunCreated",
                     "rule",
                     "scheduledThrough",
+                    "extendError",
                     "createdBy",
                     "updatedBy",
                     "counts"
@@ -15741,6 +15742,10 @@
                         "$ref": "#/components/schemas/RecurrenceRule"
                     },
                     "scheduledThrough": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "extendError": {
                         "type": "string",
                         "nullable": true
                     },
@@ -15942,6 +15947,7 @@
                     "rule",
                     "autoIssue",
                     "scheduledThrough",
+                    "extendError",
                     "status",
                     "approvedBy",
                     "approvedAt",
@@ -16004,6 +16010,10 @@
                         "type": "boolean"
                     },
                     "scheduledThrough": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "extendError": {
                         "type": "string",
                         "nullable": true
                     },

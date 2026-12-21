@@ -2155,6 +2155,28 @@ $rcNever = $t->checkModule('a monthly rule without end lists the dates up to the
 $t->checkModule('an until date before the start is refused', $a, $app, 'POST', $rcTemplates . '/preview',
     $rcSpec(['startOn' => '2033-01-10', 'limitBy' => 'until', 'untilOn' => '2032-12-31']), 422,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_recurrence');
+$t->checkModule('automatic issue is refused for a start in the past', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2020-01-06', 'count' => 2, 'autoIssue' => true]), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'auto_issue_past_start');
+$t->checkModule('a rule without end cannot start in the past', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2020-01-06', 'count' => 0, 'frequency' => 'weekly', 'limitBy' => 'never']), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_start_in_past');
+// A draft edited after generation is not issued automatically: a person reviews it.
+$rcChgSpec = $rcSpec(['startOn' => '2032-05-03', 'count' => 1, 'leadDays' => 1, 'autoIssue' => true, 'numberPrefix' => 'CHG']);
+$rcChgPreview = $t->checkModule('preview an automatic issue template', $a, $app, 'POST', $rcTemplates . '/preview', $rcChgSpec, 200);
+$rcChg = $t->checkModule('approve an automatic issue template', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcChgSpec, $rcChgPreview, 'rc-chg-' . $tag), 201);
+$rcChgId = (int)$rcChg['id'];
+$rcService->generateDue('2032-05-02', 50);
+$q = $rcDbConn->getQueryBuilder();
+$q->update('lfi_invoices')->set('version', $q->createFunction('version + 1'))
+    ->where($q->expr()->eq('space_id', $q->createNamedParameter($rcId, $rcInt)))
+    ->andWhere($q->expr()->like('number', $q->createNamedParameter('CHG-' . $rcChgId . '-%')))->executeStatement();
+$rcService->generateDue('2032-05-03', 50);
+$rcChgRow = $rcRows($rcChgId)[0];
+$t->record('automatic issue refuses a draft edited after generation', $rcChgRow['auto_issue_state'] === 'failed'
+    && $rcChgRow['issue_error'] === 'draft_changed' && $rcDocuments('CHG-' . $rcChgId . '-')[0]['status'] === 'draft',
+    'local assertion', $rcChgRow);
 // ---- Document category: only a leaf of the document's nature classifies it, bound to the version.
 $catIncomeRoot=$t->check('category: income group',$a,'POST',$base.'/categories',
     ['code'=>'DCI_'.$tag,'name'=>'Synthetic income group','kind'=>'income','accountId'=>$chart['4000']],201);

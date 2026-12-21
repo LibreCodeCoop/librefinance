@@ -137,7 +137,7 @@ final class ProjectedCashFlowService {
             'includeScheduled' => $includeScheduled,
             'scheduledDocumentsAvailable' => $includeScheduled && $documentsReadable,
         ] + $result + [
-            'basis' => 'open_titles_and_drafts_by_due_date',
+            'basis' => $includeScheduled ? 'open_titles_drafts_and_scheduled_by_due_date' : 'open_titles_and_drafts_by_due_date',
             'isForecast' => true,
         ];
     }
@@ -297,6 +297,8 @@ final class ProjectedCashFlowService {
             ->andWhere($q->expr()->in('o.status', $q->createNamedParameter(['pending', 'claimed', 'blocked'],
                 IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere($q->expr()->eq('t.status', $q->createNamedParameter('active')))
+            // A draft written by an interrupted run already counts as a draft, never twice.
+            ->andWhere($q->expr()->isNull('o.invoice_id'))
             ->andWhere($q->expr()->gte('o.due_on', $q->createNamedParameter($from)))
             ->andWhere($q->expr()->lte('o.due_on', $q->createNamedParameter($through)))
             ->orderBy('o.id', 'ASC')->setMaxResults(self::MAX_ITEMS + 1);

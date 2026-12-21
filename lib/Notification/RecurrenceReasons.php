@@ -21,6 +21,9 @@ final class RecurrenceReasons {
             'invoice_number_conflict' => $l->t('the document number is already in use'),
             'period_closed', 'fiscal_period_closed' => $l->t('the period is closed'),
             'generation_failed' => $l->t('repeated technical failures'),
+            'draft_changed' => $l->t('the draft was edited after it was generated; review and issue it yourself'),
+            'recurrence_day_unavailable' => $l->t('a date of the rule does not exist in that month'),
+            'issue_failed' => $l->t('the document could not be issued'),
             '' => $l->t('unknown'),
             default => $reason,
         };

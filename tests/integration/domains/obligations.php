@@ -963,6 +963,11 @@ $t->checkModule('a long count stops at the horizon and continues later', $a, $ap
 $t->checkModule('an unknown frequency is refused', $a, $app, 'GET',
     $recBase . '/obligations/' . $untilSource . '/recurrence-preview?' . http_build_query(['frequency' => 'hourly',
         'limitBy' => 'never']), null, 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_recurrence');
+$eomSource = $recSource('EOM', '2097-01-31');
+$t->checkModule('a day that does not exist beyond the window is refused at preview (legacy form)', $a, $app, 'GET',
+    $recBase . '/obligations/' . $eomSource . '/recurrence-preview?' . http_build_query(['count' => 24,
+        'stepMonths' => 7, 'endOfMonth' => 'reject']), null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_day_unavailable');
 $t->checkModule('generated obligation survives the stop', $a, $app, 'GET',
     $recBase . '/obligations/' . (int)$createdBeforeStop[0]['id'], null, 200,
     static fn(array $v): bool => $v['obligation']['status'] === 'open');

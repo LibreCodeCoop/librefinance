@@ -246,6 +246,9 @@ final class ObligationService {
      */
     private static function window(RecurrenceRule $rule, string $baseIssued, string $baseDue, int $fromIndex,
         ?string $after, string $through): array {
+        if ($fromIndex === 1) {
+            self::assertRuleDates($rule, $baseIssued, $baseDue);
+        }
         $result = $rule->occurrences($baseIssued, $fromIndex, $after, $through);
         $occurrences = [];
         foreach ($result['dates'] as $index => $issuedOn) {
@@ -262,6 +265,25 @@ final class ObligationService {
         }
         return ['occurrences' => $occurrences, 'complete' => $result['complete'],
             'nextIndex' => $result['nextIndex'], 'through' => $covered];
+    }
+
+    /**
+     * With endOfMonth=reject, a date that does not exist must be refused at approval, not
+     * discovered years later when the window reaches it: every counted date (or, for rules
+     * ending on a date or never, the first MAX_COUNT) is computed once; it is plain arithmetic.
+     */
+    private static function assertRuleDates(RecurrenceRule $rule, string $baseIssued, string $baseDue): void {
+        if ($rule->endOfMonth !== 'reject') {
+            return;
+        }
+        $last = $rule->limitBy === 'count' ? $rule->count : RecurrenceRule::MAX_COUNT;
+        for ($k = 1; $k <= $last; $k++) {
+            $issued = $rule->dateAt($baseIssued, $k);
+            if ($rule->limitBy === 'until' && $issued > (string)$rule->untilOn) {
+                return;
+            }
+            $rule->dateAt($baseDue, $k);
+        }
     }
 
     /**
@@ -929,6 +951,7 @@ final class ObligationService {
             foreach ($rule->columns() + [
                 'next_index' => $window['complete'] ? 0 : $window['nextIndex'],
                 'materialized_through' => $window['complete'] ? null : $window['through'],
+                'extend_error' => null,
                 'effective_start' => reset($future)['issuedOn'],
             ] as $column => $value) {
                 $q->set($column, $value === null ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
@@ -988,6 +1011,12 @@ final class ObligationService {
             // The guarded update takes the row lock and serializes against revise/stop;
             // the version used below is read only after that lock is held.
             $this->updateTemplate($spaceId, $templateId, ['paused' => 0]);
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_templates')
+                ->set('extend_error', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
             // Re-read after the update (some drivers report 0 rows for a no-op update).
             $tpl = $this->requireLiveTemplate($spaceId, $templateId);
             // Invalidate refusals computed by in-flight workers for the superseded state:
@@ -1172,11 +1201,12 @@ final class ObligationService {
             ->where($q->expr()->eq('status', $q->createNamedParameter('active')))
             ->andWhere($q->expr()->eq('paused', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('next_index', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNull('extend_error'))
             ->andWhere($q->expr()->orX(
                 $q->expr()->isNull('materialized_through'),
                 $q->expr()->lt('materialized_through', $q->createNamedParameter($horizon)),
             ))
-            ->orderBy('id', 'ASC')->setMaxResults(20);
+            ->orderBy('materialized_through', 'ASC')->addOrderBy('id', 'ASC')->setMaxResults(20);
         if ($spaceId !== null) {
             $q->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         }
@@ -1184,8 +1214,16 @@ final class ObligationService {
             try {
                 $this->extendTemplate($tpl, $horizon);
             } catch (\Throwable $e) {
+                $reason = $e instanceof DomainException ? $e->getMessage() : 'generation_failed';
+                // Not retried on every run (no repeated notices, no starving of other templates):
+                // a resume or a revision clears the mark and tries again.
+                $u = $this->db->getQueryBuilder();
+                $u->update('lfob_rec_templates')
+                    ->set('extend_error', $u->createNamedParameter(substr($reason, 0, 64)))
+                    ->where($u->expr()->eq('id', $u->createNamedParameter((int)$tpl['id'], IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
                 $this->alerts->notify('recurrence_extend_failed', 'obligation', (int)$tpl['space_id'],
-                    (int)$tpl['id'], 0, '', $e instanceof DomainException ? $e->getMessage() : 'generation_failed',
+                    (int)$tpl['id'], 0, '', $reason,
                     (string)$tpl['description'], [(string)$tpl['updated_by'], (string)$tpl['created_by']]);
             }
         }
@@ -1595,6 +1633,7 @@ final class ObligationService {
             'lastRunCreated' => (int)$r['last_run_created'],
             'rule' => RecurrenceRule::fromRow($r)->describe(),
             'scheduledThrough' => $r['materialized_through'] === null ? null : (string)$r['materialized_through'],
+            'extendError' => ($r['extend_error'] ?? null) === null ? null : (string)$r['extend_error'],
             'createdBy' => (string)$r['created_by'], 'updatedBy' => (string)$r['updated_by'],
             'counts' => [
                 'pending' => $counts['pending'] ?? 0, 'created' => $counts['created'] ?? 0,

@@ -60,6 +60,18 @@ class RecurringInvoiceTemplateService {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         $spec = self::normalize($spec);
         $this->finance->requireActiveContact($spaceId, self::MODULE, $spec['contactId']);
+        $today = $this->clock->today($spaceId);
+        if ($spec['startOn'] < $today) {
+            // Catching up a few missed dates is the legacy behaviour; long or endless rules
+            // and automatic issue would create (and issue) many back-dated documents at once.
+            $rule = $spec['rule'];
+            if ($spec['autoIssue']) {
+                throw new DomainException('auto_issue_past_start');
+            }
+            if ($rule->limitBy !== 'count' || $rule->count > 24) {
+                throw new DomainException('recurrence_start_in_past');
+            }
+        }
         $window = self::window($spec, 1, $this->firstHorizon($spaceId, $spec['startOn']));
         $rows = [];
         $sum = 0;
@@ -198,7 +210,7 @@ class RecurringInvoiceTemplateService {
         if ($current['status'] === $to) {
             // Resume on an active template re-approves and retries blocked occurrences;
             // with nothing blocked it stays an idempotent no-op.
-            if ($to !== 'active' || !$this->hasBlocked($templateId)) {
+            if ($to !== 'active' || !$this->needsRetry($current)) {
                 return $this->present($current);
             }
             $from[] = 'active';
@@ -218,7 +230,8 @@ class RecurringInvoiceTemplateService {
                 ->andWhere($q->expr()->in('status', $q->createNamedParameter($from, IQueryBuilder::PARAM_STR_ARRAY)));
             if ($to === 'active') {
                 $q->set('approved_by', $q->createNamedParameter($uid))
-                    ->set('approved_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT));
+                    ->set('approved_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                    ->set('extend_error', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL));
             }
             if ($q->executeStatement() !== 1) {
                 throw new DomainException('recurrence_stopped');
@@ -227,6 +240,7 @@ class RecurringInvoiceTemplateService {
                 $this->moveOccurrences($templateId, ['pending', 'blocked', 'claimed'], 'cancelled', $now);
             } elseif ($to === 'active') {
                 $this->moveOccurrences($templateId, ['blocked'], 'pending', $now);
+                $this->retryFailedIssues($templateId, $now);
             }
             $this->db->commit();
         } catch (\Throwable $e) {
@@ -236,13 +250,34 @@ class RecurringInvoiceTemplateService {
         return $this->present($this->requireTemplate($spaceId, $templateId));
     }
 
-    private function hasBlocked(int $templateId): bool {
+    /** @param array<string,mixed> $template */
+    private function needsRetry(array $template): bool {
+        if (($template['extend_error'] ?? null) !== null) {
+            return true;
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from(self::OCCURRENCES)
-            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('blocked')))
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter((int)$template['id'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->eq('status', $q->createNamedParameter('blocked')),
+                $q->expr()->eq('auto_issue_state', $q->createNamedParameter('failed')),
+            ))
             ->setMaxResults(1);
         return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /** A failed automatic issue is tried again, as the re-approving user, after a resume. */
+    private function retryFailedIssues(int $templateId, int $now): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update(self::OCCURRENCES)
+            ->set('auto_issue_state', $q->createNamedParameter('pending'))
+            ->set('issue_error', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+            ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('auto_issue_state', $q->createNamedParameter('failed')))
+            // An edited draft is for a person to review and issue, never retried automatically.
+            ->andWhere($q->expr()->neq('issue_error', $q->createNamedParameter('draft_changed')))
+            ->executeStatement();
     }
 
     /** @param list<string> $from */
@@ -280,11 +315,10 @@ class RecurringInvoiceTemplateService {
             $day = $today !== '' ? $today : $this->clock->today((int)$spaceId);
             $this->extendWindows($day, $spaceId);
             $left = $limit - $summary['processed'];
-            if ($left < 1) {
-                break;
-            }
-            foreach ($this->generateDueIn($day, $left, $spaceId) as $key => $value) {
-                $summary[$key] += $value;
+            if ($left >= 1) {
+                foreach ($this->generateDueIn($day, $left, $spaceId) as $key => $value) {
+                    $summary[$key] += $value;
+                }
             }
             $this->issueDue($day, $spaceId);
         }
@@ -310,11 +344,12 @@ class RecurringInvoiceTemplateService {
         $q->select('*')->from(self::TEMPLATES)
             ->where($q->expr()->eq('status', $q->createNamedParameter('active')))
             ->andWhere($q->expr()->gt('next_index', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNull('extend_error'))
             ->andWhere($q->expr()->orX(
                 $q->expr()->isNull('materialized_through'),
                 $q->expr()->lt('materialized_through', $q->createNamedParameter($horizon)),
             ))
-            ->orderBy('id', 'ASC')->setMaxResults(20);
+            ->orderBy('materialized_through', 'ASC')->addOrderBy('id', 'ASC')->setMaxResults(20);
         if ($spaceId !== null) {
             $q->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         }
@@ -328,13 +363,22 @@ class RecurringInvoiceTemplateService {
                 $this->session->setUser($actor);
                 $this->extendTemplate($tpl, $horizon);
             } catch (\Throwable $e) {
+                $reason = $e instanceof DomainException ? $e->getMessage() : 'generation_failed';
+                $this->markExtendFailed((int)$tpl['id'], $reason);
                 $this->alerts->notify('recurrence_extend_failed', 'document', (int)$tpl['space_id'], (int)$tpl['id'], 0,
-                    '', $e instanceof DomainException ? $e->getMessage() : 'generation_failed',
-                    self::label($tpl), [(string)$tpl['approved_by']]);
+                    '', $reason, self::label($tpl), [(string)$tpl['approved_by']]);
             } finally {
                 $this->session->setUser($previous);
             }
         }
+    }
+
+    private function markExtendFailed(int $templateId, string $reason): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update(self::TEMPLATES)
+            ->set('extend_error', $q->createNamedParameter(substr($reason, 0, 64)))
+            ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
     }
 
     /** @param array<string,mixed> $tpl */
@@ -434,7 +478,13 @@ class RecurringInvoiceTemplateService {
         $q->select('o.id')->from(self::OCCURRENCES, 'o')
             ->innerJoin('o', self::TEMPLATES, 't', 't.id = o.template_id')
             ->where($q->expr()->eq('o.status', $q->createNamedParameter('created')))
-            ->andWhere($q->expr()->eq('o.auto_issue_state', $q->createNamedParameter('pending')))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->eq('o.auto_issue_state', $q->createNamedParameter('pending')),
+                $q->expr()->andX(
+                    $q->expr()->eq('o.auto_issue_state', $q->createNamedParameter('issuing')),
+                    $q->expr()->lt('o.updated_at', $q->createNamedParameter(time() - self::CLAIM_TTL, IQueryBuilder::PARAM_INT)),
+                ),
+            ))
             ->andWhere($q->expr()->lte('o.issue_on', $q->createNamedParameter($today)))
             ->andWhere($q->expr()->eq('t.status', $q->createNamedParameter('active')))
             ->orderBy('o.issue_on', 'ASC')->addOrderBy('o.id', 'ASC')
@@ -456,17 +506,38 @@ class RecurringInvoiceTemplateService {
         if ($occ === false || $tpl === null || $occ['invoice_id'] === null) {
             return;
         }
-        // Claim: only one worker moves the row out of pending.
+        // Claim: only one worker moves the row out of pending, or takes over a claim
+        // abandoned by a worker that died (issuing again is harmless: an issued draft is skipped).
+        $now = time();
         $q = $this->db->getQueryBuilder();
         $claimed = $q->update(self::OCCURRENCES)
             ->set('auto_issue_state', $q->createNamedParameter('issuing'))
-            ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
             ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('auto_issue_state', $q->createNamedParameter('pending')))
+            ->andWhere($q->expr()->eq('updated_at', $q->createNamedParameter((int)$occ['updated_at'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->eq('auto_issue_state', $q->createNamedParameter('pending')),
+                $q->expr()->andX(
+                    $q->expr()->eq('auto_issue_state', $q->createNamedParameter('issuing')),
+                    $q->expr()->lt('updated_at', $q->createNamedParameter($now - self::CLAIM_TTL, IQueryBuilder::PARAM_INT)),
+                ),
+            ))
             ->executeStatement();
         if ($claimed !== 1) {
             return;
         }
+        // A pause or stop that committed after the selection wins.
+        $live = $this->findTemplate((int)$tpl['id']);
+        if ($live === null || $live['status'] !== 'active') {
+            $q = $this->db->getQueryBuilder();
+            $q->update(self::OCCURRENCES)
+                ->set('auto_issue_state', $q->createNamedParameter($live !== null && $live['status'] === 'paused' ? 'pending' : 'skipped'))
+                ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+            return;
+        }
+        $tpl = $live;
         $state = 'issued';
         $error = null;
         $actor = $this->users->get((string)$tpl['approved_by']);
@@ -476,11 +547,16 @@ class RecurringInvoiceTemplateService {
                 throw new DomainException('approver_unavailable');
             }
             $this->session->setUser($actor);
-            $this->invoices->issue((int)$occ['space_id'], (int)$occ['invoice_id']);
+            $this->invoices->issue((int)$occ['space_id'], (int)$occ['invoice_id'],
+                $occ['draft_version'] === null ? null : (int)$occ['draft_version']);
         } catch (DomainException $e) {
             if (in_array($e->getMessage(), ['invoice_not_draft', 'invoice_not_found'], true)) {
                 // A person issued, cancelled or removed the draft meanwhile: nothing to do.
                 $state = 'skipped';
+            } elseif ($e->getMessage() === 'invoice_concurrent_change') {
+                // Someone edited the draft after it was generated: a person must review and issue it.
+                $state = 'failed';
+                $error = 'draft_changed';
             } else {
                 $state = 'failed';
                 $error = $e->getMessage();
@@ -627,8 +703,13 @@ class RecurringInvoiceTemplateService {
                 ->set('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT))
                 ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT));
             if ((int)($tpl['auto_issue'] ?? 0) === 1) {
-                // Issued by issueDue() on (or after) the issue date, never before it.
-                $q->set('auto_issue_state', $q->createNamedParameter('pending'));
+                // Issued by issueDue() on (or after) the issue date, never before it, and only
+                // while the draft is still the version generated here.
+                $v = $this->db->getQueryBuilder();
+                $v->select('version')->from('lfi_invoices')
+                    ->where($v->expr()->eq('id', $v->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
+                $q->set('auto_issue_state', $q->createNamedParameter('pending'))
+                    ->set('draft_version', $q->createNamedParameter((int)$v->executeQuery()->fetchOne(), IQueryBuilder::PARAM_INT));
             }
             $done = $q->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('claimed')))
@@ -920,6 +1001,7 @@ class RecurringInvoiceTemplateService {
             'endOfMonth' => (string)$r['end_of_month'], 'dueDays' => (int)$r['due_days'],
             'rule' => RecurrenceRule::fromRow($r)->describe(), 'autoIssue' => (int)($r['auto_issue'] ?? 0) === 1,
             'scheduledThrough' => $r['materialized_through'] === null ? null : (string)$r['materialized_through'],
+            'extendError' => ($r['extend_error'] ?? null) === null ? null : (string)$r['extend_error'],
             'status' => (string)$r['status'], 'approvedBy' => (string)$r['approved_by'],
             'approvedAt' => (int)$r['approved_at'], 'version' => (int)$r['version'],
             'occurrences' => $occurrences];

@@ -40,6 +40,8 @@ final class Version007300Date20261221040000 extends SimpleMigrationStep {
                 // First occurrence index not stored yet; 0 = every occurrence is stored.
                 'next_index' => ['integer', ['notnull' => true, 'default' => 0]],
                 'materialized_through' => ['string', ['notnull' => false, 'length' => 10]],
+                // Why the window could not be extended; set until a resume or revision retries it.
+                'extend_error' => ['string', ['notnull' => false, 'length' => 64]],
             ];
             if ($name === 'lfi_rec_templates') {
                 $columns['auto_issue'] = ['smallint', ['notnull' => true, 'default' => 0]];
@@ -72,6 +74,11 @@ final class Version007300Date20261221040000 extends SimpleMigrationStep {
                 }
                 if (!$t->hasColumn('issue_error')) {
                     $t->addColumn('issue_error', 'string', ['notnull' => false, 'length' => 64]);
+                    $changed = true;
+                }
+                if (!$t->hasColumn('draft_version')) {
+                    // Version of the generated draft: automatic issue refuses a draft changed since.
+                    $t->addColumn('draft_version', 'integer', ['notnull' => false]);
                     $changed = true;
                 }
             }
