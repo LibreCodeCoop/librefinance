@@ -149,7 +149,8 @@ async function call(method, path, data) {
   // Lifecycle actions on the management list use their own target and ACL.
   // Only workspace subresources are tied to the active financial selection.
   const scoped = /^\/api\/spaces\/(\d+)\/([^/?]+)/.exec(path)
-  if (scoped && !['archive', 'restore'].includes(scoped[2])) {
+  // The per-person calendar choice is listed for every workspace at once.
+  if (scoped && !['archive', 'restore', 'calendar-feed'].includes(scoped[2])) {
     return requestFinancialWorkspace(scoped[1], url, method, data)
   }
   const response = await axios({ method, url, data, headers: { Accept: 'application/json' } })

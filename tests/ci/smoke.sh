@@ -384,8 +384,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 53 ]; then
-  echo "FAIL: Expected 53 core tables including the ledger query budget; found $count" >&2
+if [ "$count" -ne 54 ]; then
+  echo "FAIL: Expected 54 core tables including the ledger query budget and calendar copies; found $count" >&2
   exit 1
 fi
 
@@ -470,7 +470,7 @@ lf_integration_finance() {
 }
 
 lf_integration_reports_import() {
-  for domain_test in reports-ageing reports-cash-flow reports-projected-cash-flow reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved production-read-api module-tax-rules-read module-bill-write module-journal-write import; do
+  for domain_test in reports-ageing reports-cash-flow reports-projected-cash-flow calendar-feeds reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved production-read-api module-tax-rules-read module-bill-write module-journal-write import; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/reports-cutover-reconciliation.php"

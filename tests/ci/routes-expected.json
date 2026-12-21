@@ -886,6 +886,16 @@
       "route": "librefinance.report.projectedcashflow"
     },
     {
+      "path": "/apps/librefinance/api/calendar-feeds",
+      "request": "GET",
+      "route": "librefinance.calendar.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/calendar-feed",
+      "request": "PUT",
+      "route": "librefinance.calendar.update"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/general-ledger",
       "request": "GET",
       "route": "librefinance.report.generalledger"

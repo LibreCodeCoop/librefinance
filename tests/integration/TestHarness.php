@@ -118,6 +118,20 @@ final class TestHarness {
     }
 
     /**
+     * CalDAV request in the synthetic user's own calendar home ($path relative to it).
+     *
+     * @param list<string> $headers
+     * @return array{code:int,body:string}
+     */
+    public function calDav(string $user, string $method, string $path, ?string $body = null, array $headers = []): array {
+        if (preg_match('#^[A-Za-z0-9._-]*(/[A-Za-z0-9._-]+)*/?$#D', $path) !== 1) {
+            throw new \InvalidArgumentException('Invalid synthetic calendar path');
+        }
+        $r = $this->nativeFiles($user, $method, '/remote.php/dav/calendars/' . $user . '/' . $path, $body, false, $headers);
+        return ['code' => $r['code'], 'body' => $r['body']];
+    }
+
+    /**
      * Native Nextcloud Files/Sharing request (WebDAV or OCS) for synthetic evidence tests.
      * Only loopback and synthetic identities; paths are restricted to plain names.
      *
