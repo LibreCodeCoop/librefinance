@@ -2438,6 +2438,23 @@ class FinanceApi {
     }
 
     /**
+     * Read-only fiscal documents of ONE registered source (for example the NFS-e app's authorized notes)
+     * whose competence is in [from, to] (at most 366 days), by key keyset (FiscalDocumentService::PAGE_SIZE
+     * per page, keys ascending; pass nextAfterKey as afterKey). The same validation as the REST listing
+     * applies: a misbehaving source fails closed (`fiscal_source_invalid`, `fiscal_source_unavailable`).
+     * Authorized by reports.read on the calling module.
+     *
+     * @return array{source:string,from:string,to:string,documents:list<array<string,mixed>>,nextAfterKey:?string}
+     */
+    public function fiscalDocuments(int $spaceId, string $moduleId, string $sourceId, string $from, string $to,
+        string $afterKey = ''): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'reports.read');
+        \OCA\LibreFinance\Service\FiscalDocumentService::assertRange($from, $to);
+        return \OCP\Server::get(\OCA\LibreFinance\Service\FiscalDocumentService::class)
+            ->documents($spaceId, $sourceId, $from, $to, $afterKey);
+    }
+
+    /**
      * Read-only contacts of ONE space by id (at most DOCUMENTS_MAX_IDS); unknown or foreign ids are
      * silently absent. Contacts are a list ordered by id, like the other module readers. Authorized by
      * contacts.read.
