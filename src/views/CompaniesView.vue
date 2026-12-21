@@ -14,6 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline } from '@mdi/js'
+import LfLogoField from '../components/LfLogoField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -24,6 +25,7 @@ import { financeApi, financeError } from '../services/api.js'
 import { generateUrl } from '@nextcloud/router'
 import { countryOptions } from '../countries.js'
 import { ledgerLocale } from '../money.js'
+import { readLogoFile } from '../recordLogo.js'
 const w = inject('lfWorkspace')
 const { companies, companyNextAfterId, manager, busy, companyEditId,
   companyName, companyTradeName, companyCountry, companyTaxId,
@@ -81,35 +83,17 @@ function scheduleSearch() {
 watch([searchTerm, () => w.activeId.value], () => loadSearch())
 onMounted(() => { if (searchTerm.value) loadSearch() })
 onBeforeUnmount(() => { ++searchSequence; if (searchTimer) clearTimeout(searchTimer) })
-const invalidImageMessage = () => t('librefinance', 'Invalid image.')
 const logoBusy = ref(false)
 const logoError = ref('')
 const logoVersion = ref(null)
-const logoUrl = computed(() => companyEditId.value && logoVersion.value
-  ? generateUrl('/apps/librefinance/api/spaces/' + Number(w.activeId.value)
-    + '/companies/' + companyEditId.value + '/logo?v=' + logoVersion.value)
-  : '')
-async function updateLogo(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file || !companyEditId.value || logoBusy.value) return
+async function updateLogo(file) {
+  if (!companyEditId.value || logoBusy.value) return
   logoError.value = ''
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 524288) {
-    logoError.value = t('librefinance', 'Choose a PNG, JPG or WebP image up to 512 KB.')
-    return
-  }
   logoBusy.value = true
   try {
-    const contents = await new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onerror = () => reject(new Error(t('librefinance', 'Failed to read image.')))
-      reader.onload = () => resolve(reader.result)
-      reader.readAsDataURL(file)
-    })
-    const match = /^data:image\/(?:png|jpeg|webp);base64,([a-zA-Z0-9+/=]+)$/.exec(String(contents))
-    if (!match) throw new Error(invalidImageMessage())
+    const imageBase64 = await readLogoFile(file)
     const response = await financeApi('librefinance', Number(w.activeId.value),
-      '/companies/' + companyEditId.value + '/logo', 'POST', { imageBase64: match[1] })
+      '/companies/' + companyEditId.value + '/logo', 'POST', { imageBase64 })
     logoVersion.value = response.logoVersion
     const company = companies.value.find(row => row.id === companyEditId.value)
     if (company) company.logo_version = logoVersion.value
@@ -299,19 +283,11 @@ async function save() {
             </NcColorPicker>
           </div>
           <div class="lf-company-logo-settings">
-            <label class="lf-field-label" for="lf-company-logo-file">{{ t('librefinance', 'Company logo') }}</label>
-            <template v-if="companyEditId">
-              <img v-if="logoVersion" class="lf-company-preview-logo"
-                :src="logoUrl" :alt="t('librefinance', 'Current company logo')" />
-              <input id="lf-company-logo-file" type="file" accept="image/png,image/jpeg,image/webp"
-                :disabled="logoBusy" :aria-label="t('librefinance', 'Select company logo')"
-                @change="updateLogo" />
-              <small class="lf-muted">{{ t('librefinance', 'PNG, JPG or WebP, up to 512 KB. Stored privately, without automatic publication.') }}</small>
-              <NcButton v-if="logoVersion" variant="tertiary" :disabled="logoBusy"
-                @click.prevent="removeLogo">{{ t('librefinance', 'Remove logo') }}</NcButton>
-            </template>
+            <LfLogoField v-if="companyEditId" id="lf-company-logo-file" kind="companies" freeform
+              :label="t('librefinance', 'Company logo')" :record="{ id: companyEditId, logo_version: logoVersion }"
+              :removable="Boolean(logoVersion)" :disabled="logoBusy" :problem="logoError"
+              @select="updateLogo" @remove="removeLogo" />
             <p v-else class="lf-muted">{{ t('librefinance', 'Save the company to add its logo.') }}</p>
-            <NcNoteCard v-if="logoError" type="error" role="alert">{{ logoError }}</NcNoteCard>
           </div>
         </fieldset>
 

@@ -3,16 +3,17 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-// Form field to choose, preview and remove the image of an account or a contact.
-// The parent owns the file, uploads it when the form is saved and handles removal.
+// Form field to choose, crop, preview and remove the image of an account, a contact or a company.
+// The parent receives the cropped image, uploads it and handles removal.
 import { ref } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import { mdiUpload } from '@mdi/js'
+import LfImageCropDialog from './LfImageCropDialog.vue'
 import LfRecordLogo from './LfRecordLogo.vue'
-import { LOGO_TYPES, logoPreviewUrl } from '../recordLogo.js'
+import { LOGO_TYPES, acceptedLogoFile, logoPreviewUrl } from '../recordLogo.js'
 
 defineProps({
   id: { type: String, required: true },
@@ -24,14 +25,33 @@ defineProps({
   removable: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   problem: { type: String, default: '' },
+  // Free proportions instead of a square, for wide logos.
+  freeform: { type: Boolean, default: false },
 })
 const emit = defineEmits(['select', 'remove'])
 const input = ref(null)
+const source = ref(null)
+const sourceProblem = ref('')
 function select(event) {
   const file = event.target.files?.[0]
   // The same file can be chosen again after an error or a removal.
   event.target.value = ''
-  if (file) emit('select', file)
+  if (!file) return
+  sourceProblem.value = ''
+  if (acceptedLogoFile(file)) source.value = file
+  else sourceProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 20 MB.')
+}
+function cropped(image) {
+  source.value = null
+  emit('select', image)
+}
+function unreadable() {
+  source.value = null
+  sourceProblem.value = t('librefinance', 'Invalid image.')
+}
+function remove() {
+  sourceProblem.value = ''
+  emit('remove')
 }
 </script>
 <template>
@@ -48,14 +68,16 @@ function select(event) {
           {{ record?.logo_version || staged ? t('librefinance', 'Change image') : t('librefinance', 'Upload image') }}
         </NcButton>
         <NcButton v-if="removable" variant="tertiary" :disabled="disabled"
-          @click.prevent="emit('remove')">{{ t('librefinance', 'Remove image') }}</NcButton>
+          @click.prevent="remove">{{ t('librefinance', 'Remove image') }}</NcButton>
       </div>
       <input :id="id" ref="input" type="file" :accept="LOGO_TYPES" class="hidden-visually" tabindex="-1"
         :aria-labelledby="id + '-label'" @change="select" />
       <small class="lf-muted" role="status">{{ staged ? t('librefinance', 'Image selected for saving.') : '' }}</small>
-      <small class="lf-muted">{{ t('librefinance', 'PNG, JPG or WebP, up to 512 KB and 2048 pixels per side.') }}</small>
-      <NcNoteCard v-if="problem" type="error">{{ problem }}</NcNoteCard>
+      <small class="lf-muted">{{ t('librefinance', 'PNG, JPG or WebP. You can crop the image after choosing it.') }}</small>
+      <NcNoteCard v-if="sourceProblem || problem" type="error">{{ sourceProblem || problem }}</NcNoteCard>
     </div>
+    <LfImageCropDialog v-if="source" :file="source" :freeform="freeform"
+      @crop="cropped" @cancel="source = null" @error="unreadable" />
   </div>
 </template>
 <style scoped>

@@ -20,7 +20,8 @@
     "@nextcloud/password-confirmation": "6.2.1",
     "@nextcloud/router": "^3.2.0",
     "@nextcloud/vue": "9.14.1",
-    "vue": "^3.5.0"
+    "vue": "^3.5.0",
+    "vue-advanced-cropper": "2.8.9"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^13.1.0",

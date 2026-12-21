@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, selectFinanceSpace } from './helpers.mjs'
+import { login, makeSpace, goToView, selectFinanceSpace, useWholeImage } from './helpers.mjs'
 
 test('native contact profiles keep billing and shipping distinct and preserve legacy fields', async ({ page }) => {
   test.setTimeout(120_000)
@@ -240,6 +240,7 @@ test('a contact logo or photo is uploaded with the form, shown with the contact 
   const chooser = page.waitForEvent('filechooser')
   await dialog.getByRole('button', { name: 'Enviar imagem' }).click()
   await (await chooser).setFiles(fixture)
+  await useWholeImage(page)
   await expect.poll(() => loaded(dialog.getByRole('img', { name: 'Imagem selecionada' }))).toBe(true)
   // The first image upload fails: the contact stays saved and a retry does not create another one.
   const route = '**/api/spaces/*/contacts/*/logo'
@@ -263,4 +264,82 @@ test('a contact logo or photo is uploaded with the form, shown with the contact 
   await expect(dialog).toHaveCount(0)
   await expect(row).toHaveCount(1)
   await expect(image).toHaveCount(0)
+})
+
+test('a chosen image is cropped to the selected part and always fits the size limit', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page)
+  await goToView(page, 'Clientes e fornecedores')
+  // A 2400x1200 picture, larger than what the server accepts: left half red, right half blue.
+  const picture = Buffer.from(await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 2400, height: 1200 })
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#f00'
+    context.fillRect(0, 0, 1200, 1200)
+    context.fillStyle = '#00f'
+    context.fillRect(1200, 0, 1200, 1200)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  const pixels = image => image.evaluate(async element => {
+    await element.decode()
+    const { naturalWidth: width, naturalHeight: height } = element
+    const canvas = Object.assign(document.createElement('canvas'), { width, height })
+    const context = canvas.getContext('2d')
+    context.drawImage(element, 0, 0)
+    const at = (x, y) => [...context.getImageData(Math.floor(width * x), Math.floor(height * y), 1, 1).data]
+    return { width, height, top: at(0.5, 0.05)[3], left: at(0.1, 0.5), right: at(0.9, 0.5) }
+  })
+  await page.getByRole('button', { name: 'Novo contato' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Novo contato' })
+  await dialog.getByRole('textbox', { name: 'Nome', exact: true }).fill('Synthetic cropped contact')
+  const input = dialog.locator('input[type="file"]')
+  const crop = page.getByRole('dialog', { name: 'Recortar imagem' })
+  const preview = dialog.getByRole('img', { name: 'Imagem selecionada' })
+  const file = { name: 'wide.png', mimeType: 'image/png', buffer: picture }
+
+  // Cancelling, also with the keyboard, keeps the form open and chooses nothing.
+  await input.setInputFiles(file)
+  await crop.getByRole('button', { name: 'Cancelar' }).click()
+  await expect(crop).toHaveCount(0)
+  await input.setInputFiles(file)
+  await expect(crop.getByRole('button', { name: 'Usar imagem' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(crop).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  await expect(preview).toHaveCount(0)
+
+  // Confirming at once keeps the whole image in a square with transparent bands.
+  await input.setInputFiles(file)
+  await crop.getByRole('button', { name: 'Usar imagem' }).click()
+  await expect(preview).toBeVisible()
+  expect(await pixels(preview)).toEqual({ width: 512, height: 512, top: 0, left: [255, 0, 0, 255], right: [0, 0, 255, 255] })
+
+  // Dragging a corner inwards and moving the frame keeps only the blue part.
+  await input.setInputFiles(file)
+  await expect(crop.getByRole('button', { name: 'Usar imagem' })).toBeEnabled()
+  const picked = async () => (await crop.locator('.vue-rectangle-stencil').boundingBox())
+  const drag = async (from, to) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 8 })
+    await page.mouse.up()
+  }
+  const whole = await picked()
+  await drag({ x: whole.x, y: whole.y }, { x: whole.x + whole.width * 0.7, y: whole.y + whole.height * 0.7 })
+  await page.waitForTimeout(600)
+  const small = await picked()
+  const area = await crop.locator('.vue-advanced-cropper').boundingBox()
+  await drag({ x: small.x + small.width / 2, y: small.y + small.height / 2 },
+    { x: area.x + area.width * 0.62, y: area.y + area.height / 2 })
+  await crop.getByRole('button', { name: 'Usar imagem' }).click()
+  await expect(crop).toHaveCount(0)
+  const blue = await pixels(preview)
+  expect(blue.left).toEqual([0, 0, 255, 255])
+  expect(blue.right).toEqual([0, 0, 255, 255])
+
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toHaveCount(0)
+  const stored = page.getByRole('row', { name: /Synthetic cropped contact/ }).locator('img.lf-record-logo')
+  expect((await pixels(stored)).left).toEqual([0, 0, 255, 255])
 })

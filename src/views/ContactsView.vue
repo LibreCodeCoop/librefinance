@@ -25,7 +25,7 @@ import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { acceptedLogoFile, readLogoFile } from '../recordLogo.js'
+import { readLogoFile } from '../recordLogo.js'
 
 const props = defineProps({ section: { type: String, default: 'contacts' } })
 const w = inject('lfWorkspace')
@@ -96,10 +96,6 @@ function resetLogo(version = null) {
 }
 async function selectLogo(file) {
   logoProblem.value = ''
-  if (!acceptedLogoFile(file)) {
-    logoProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 512 KB.')
-    return
-  }
   const token = ++logoToken
   logoReading.value = true
   try {

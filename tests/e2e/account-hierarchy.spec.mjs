@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, useWholeImage } from './helpers.mjs'
 
 // Synthetic fixtures only: a new workspace, built-in template codes and
 // fictitious amounts. Assert both stable row identities and translated labels.
@@ -630,6 +630,7 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
     : route.fallback())
   await page.evaluate(() => { window.__holdNextRead = true })
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Remover imagem' }).click()
   await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toBeEnabled()
@@ -643,6 +644,7 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   dialog = await openEditor()
   await page.evaluate(() => { window.__holdNextRead = true })
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await dialog.getByRole('button', { name: 'Remover imagem' }).click()
   await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toHaveCount(0)
   await page.evaluate(() => window.__releaseRead())
@@ -668,6 +670,7 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   })
   await dialog.getByRole('button', { name: 'Remover imagem' }).click()
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await expect(selected()).toBeVisible()
   releaseDelete()
   await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toHaveCount(0)
@@ -707,6 +710,7 @@ test('a lagging null logo version after an upload is not treated as confirmation
   await page.getByRole('button', { name: 'Editar Synthetic lagging logo account' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await expect(page.getByText('Imagem selecionada para salvar.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
 
@@ -762,6 +766,7 @@ test('a lagging read with the earlier upload version is not confirmation of a la
   await page.getByRole('button', { name: 'Editar Synthetic second upload account' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
   await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
 
@@ -774,6 +779,7 @@ test('a lagging read with the earlier upload version is not confirmation of a la
   // precedes the latest upload, so the refresh error stays.
   staleVersion = firstVersion
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   // Wait for the second upload and the intercepted stale refresh before asserting, so the
   // earlier error text cannot satisfy the assertion and the mode switch cannot race the read.
   const secondUpload = page.waitForResponse(r => r.request().method() === 'POST'
@@ -836,6 +842,7 @@ for (const scenario of ['later upload', 'later removal']) {
     })
 
     await dialog.locator('input[type="file"]').setInputFiles(fixture)
+    await useWholeImage(page)
     await dialog.getByRole('button', { name: 'Salvar conta' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
@@ -885,6 +892,7 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toBeVisible()
   mode = 'null'
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
   await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
   expect(uploads).toBe(1)
@@ -905,6 +913,7 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   await page.getByRole('button', { name: 'Editar Synthetic removed logo renamed' }).click()
   const again = page.getByRole('dialog')
   await again.locator('input[type="file"]').setInputFiles(fixture)
+  await useWholeImage(page)
   await again.getByRole('button', { name: 'Salvar conta' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(uploads).toBe(2)
@@ -991,6 +1000,7 @@ test('a bank account icon can be uploaded and is shown wherever the account appe
   const chooser = page.waitForEvent('filechooser')
   await dialog.getByRole('button', { name: 'Enviar imagem' }).click()
   await (await chooser).setFiles(fixture)
+  await useWholeImage(page)
   const preview = dialog.getByRole('img', { name: 'Imagem selecionada' })
   await expect(preview).toBeVisible()
   await expect.poll(() => loaded(preview)).toBe(true)

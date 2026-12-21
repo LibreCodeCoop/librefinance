@@ -341,3 +341,10 @@ export function listFilterChips(page, barId) {
 export async function removeListFilter(page, barId, text) {
   await listFilterChips(page, barId).getByRole('button', { name: new RegExp(': .*' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click()
 }
+
+/** Confirms the crop dialog that opens after an image is chosen, keeping the whole image. */
+export async function useWholeImage(page) {
+  const crop = page.getByRole('dialog', { name: 'Recortar imagem' })
+  await crop.getByRole('button', { name: 'Usar imagem' }).click()
+  await expect(crop).toHaveCount(0)
+}

@@ -25,7 +25,7 @@ import { useLoadedSort } from '../composables/useLoadedSort.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { oneOf, text } from '../urlFilters.js'
 import { financeApi, financeError } from '../services/api.js'
-import { acceptedLogoFile, readLogoFile } from '../recordLogo.js'
+import { readLogoFile } from '../recordLogo.js'
 
 // Actionable messages for fixed hierarchy codes; anything else keeps the generic mapping.
 function hierarchyError(e) {
@@ -159,10 +159,6 @@ let logoReadToken = 0
 let logoDataToken = 0
 async function selectBankLogo(file) {
   logoProblem.value = ''
-  if (!acceptedLogoFile(file)) {
-    logoProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 512 KB.')
-    return
-  }
   const readToken = ++logoReadToken
   logoReading.value = true
   try {
