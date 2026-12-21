@@ -73,3 +73,13 @@ test('module screens appear only where their module is enabled', () => {
   assert.equal(navigationSearch(sections(['librefinance_br_accounting']), 'darf')[0].id, 'brAccounting')
   assert.equal(navigationSearch(sections(['librefinance_br_accounting']), 'extra')[0].id, 'taxExtra')
 })
+
+test('a screen may declare a few other module apps, never the core or itself', () => {
+  const base = { id: 'coopProduction', module: 'librefinance_coop_production', label: 'Production', mount: () => {} }
+  assert.deepEqual(moduleScreen(base).apps, [])
+  assert.deepEqual(moduleScreen({ ...base, apps: ['librefinance_kimai', 'librefinance_kimai'] }).apps, ['librefinance_kimai'])
+  assert.equal(moduleScreen({ ...base, apps: ['librefinance'] }), null)
+  assert.equal(moduleScreen({ ...base, apps: ['librefinance_coop_production'] }), null)
+  assert.equal(moduleScreen({ ...base, apps: 'librefinance_kimai' }), null)
+  assert.equal(moduleScreen({ ...base, apps: ['a', 'b', 'c', 'd', 'e', 'f'].map(x => 'librefinance_' + x) }), null)
+})

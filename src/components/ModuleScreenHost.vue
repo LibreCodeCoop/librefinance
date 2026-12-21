@@ -21,6 +21,7 @@ const props = defineProps({
 
 const w = inject('lfWorkspace')
 const navigate = inject('lfNavigate', () => {})
+const paymentBatchFocus = inject('lfPaymentBatchFocus', ref(0))
 const host = ref(null)
 const failed = ref(false)
 let unmount = null
@@ -38,8 +39,18 @@ function context() {
     request: (route, method = 'GET', data) => financeApi(props.screen.module, spaceId, route, method, data),
     // Core routes, under /apps/librefinance/api/spaces/{spaceId}.
     coreRequest: (route, method = 'GET', data) => financeApi('librefinance', spaceId, route, method, data),
+    // Routes of another module app the screen declared in `apps` (a connector).
+    appRequest: (app, route, method = 'GET', data) => {
+      if (!props.screen.apps.includes(app)) throw new Error('LibreFinance: app not declared by the screen')
+      return financeApi(app, spaceId, route, method, data)
+    },
     errorMessage: financeError,
-    navigate: id => navigate(String(id)),
+    // Opens another screen; `payments` can open a draft payment batch the module prepared.
+    navigate: (id, params = {}) => {
+      const batch = Number(params?.paymentBatch)
+      if (String(id) === 'payments' && Number.isSafeInteger(batch) && batch > 0) paymentBatchFocus.value = batch
+      navigate(String(id))
+    },
     businessToday: () => businessToday(),
     formatMoney: (minor, currency = 'BRL') => formatLedgerMoney(minor, currency),
     formatDate: value => formatLedgerDate(value),

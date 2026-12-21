@@ -77,6 +77,7 @@ the returned function to unmount.
 | `request(route, method, data)` | calls `/apps/<module>/api/spaces/{spaceId}<route>`, with the request token and the selected financial context |
 | `coreRequest(route, method, data)` | the same for core routes (`/apps/librefinance/api/spaces/{spaceId}<route>`) |
 | `errorMessage(error)` | core's message for a failed call |
-| `navigate(id)` | opens another screen of the shell |
+| `appRequest(app, route, method, data)` | calls `/apps/<app>/api/spaces/{spaceId}<route>` of another module app listed in the screen's `apps` (a connector such as a time tracker); any other app throws |
+| `navigate(id, params)` | opens another screen of the shell; `navigate('payments', { paymentBatch: id })` opens a draft payment batch |
 | `businessToday()` | today (`YYYY-MM-DD`) in the workspace calendar |
 | `formatMoney(minor, currency)`, `formatDate(ymd)`, `formatInstant(seconds)` | core's formatting |

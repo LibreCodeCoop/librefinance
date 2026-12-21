@@ -5,7 +5,7 @@
 // each screen here, before or after this shell starts:
 //
 //   (window.OCA ??= {}).LibreFinance ??= {}
-//   ;(OCA.LibreFinance.moduleScreens ??= []).push({ id, module, label, mount })
+//   ;(OCA.LibreFinance.moduleScreens ??= []).push({ id, module, label, mount, apps })
 //
 // A screen mounts its own Vue app into the element the shell gives it and
 // returns a function that unmounts it. The shell lists a screen only where the
@@ -19,6 +19,7 @@ const MODULE = /^librefinance_[a-z0-9_]{1,48}$/
 const ICON = /^[a-z][a-zA-Z]{1,30}$/
 export const SCREEN_GROUPS = Object.freeze(['top', 'financeTax'])
 export const MAX_SCREENS = 40
+export const MAX_SCREEN_APPS = 5
 
 /**
  * The screen as the shell keeps it, or null when it is invalid. `owner(id)`
@@ -36,7 +37,14 @@ export function moduleScreen(entry, owner = () => undefined) {
   if (!SCREEN_GROUPS.includes(group)) return null
   const keywords = typeof entry.keywords === 'string' ? entry.keywords.slice(0, 300) : ''
   const icon = typeof entry.icon === 'string' && ICON.test(entry.icon) ? entry.icon : 'settings'
-  return Object.freeze({ id, module, label: label.trim(), mount, group, keywords, icon, managerOnly: entry.managerOnly === true })
+  // Other module apps whose routes the screen calls (its connectors), never the core.
+  const apps = entry.apps === undefined ? [] : entry.apps
+  if (!Array.isArray(apps) || apps.length > MAX_SCREEN_APPS
+    || apps.some(app => typeof app !== 'string' || !MODULE.test(app) || app === module)) return null
+  return Object.freeze({
+    id, module, label: label.trim(), mount, group, keywords, icon,
+    managerOnly: entry.managerOnly === true, apps: Object.freeze([...new Set(apps)]),
+  })
 }
 
 /**
