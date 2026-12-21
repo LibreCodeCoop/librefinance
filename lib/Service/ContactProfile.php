@@ -38,6 +38,17 @@ final class ContactProfile {
     }
 
     /**
+     * Columns of one address ('billingAddress' or 'shippingAddress').
+     *
+     * @return list<string>
+     */
+    public static function addressColumns(string $address): array {
+        $prefix = self::ADDRESSES[$address] ?? throw new DomainException('invalid_contact_profile');
+        return array_map(static fn(array $field): string => $prefix . $field[0],
+            array_values(self::ADDRESS_FIELDS));
+    }
+
+    /**
      * Omitted keys are not writes. Explicit null clears a field or all fields
      * of one address. No copying between billing and shipping, no inference.
      *
