@@ -1089,6 +1089,11 @@ final class ImportService {
                         && $this->fillMissingNotes($spaceId, (int)$prior['target_id'], (string)$row['notes'])) {
                         $item['notesFilled'] = true;
                     }
+                    if ($kind === 'contact' && isset($row['profile']['billingAddress'])
+                        && $this->fillMissingBillingAddress($spaceId, (int)$prior['target_id'],
+                            $row['profile']['billingAddress'])) {
+                        $item['addressFilled'] = true;
+                    }
                     $items[] = $item;
                     continue;
                 }
@@ -1215,7 +1220,7 @@ final class ImportService {
         }
         return $planRecord['state'] !== 'mapped'
             || $planRecord['destinationId'] !== (int)$prior['target_id']
-            || !hash_equals((string)$prior['payload_hash'], self::rowHash($row));
+            || !self::sameRow($prior['payload_hash'], $row);
     }
 
     /** Parents always precede children; the order is a pure function of the source. */
@@ -3393,10 +3398,9 @@ final class ImportService {
         foreach (['contact' => 'contacts', 'category' => 'categories'] as $kind => $field) {
             foreach ($batch[$field] as $row) {
                 $sourceId = $row['sourceId'];
-                $hash = self::rowHash($row);
                 $prior = $existing[$kind][$sourceId] ?? null;
                 $status = $prior === null ? 'new'
-                    : ($prior['payload_hash'] === $hash ? 'unchanged' : 'conflict');
+                    : (self::sameRow($prior['payload_hash'], $row) ? 'unchanged' : 'conflict');
                 if ($status === 'conflict') {
                     $issues[] = ['kind' => $kind, 'sourceId' => $sourceId,
                         'reason' => 'source_record_changed'];
@@ -3602,10 +3606,59 @@ final class ImportService {
     }
 
     private static function rowHash(array $row): string {
+        // A contact billing address is profile data, not identity: it stays out of the hash, so a source
+        // that starts sending addresses replays its contacts unchanged and fills the missing address.
+        // Without other profile data the row hashes exactly as a row that never had a profile.
+        if (isset($row['profile']['billingAddress'])) {
+            unset($row['profile']['billingAddress']);
+            if ($row['profile'] === []) {
+                unset($row['profile']);
+            }
+        }
+        return self::storedRowHash($row);
+    }
+
+    /** The row hash as stored before contact billing addresses left it (document notes already out). */
+    private static function storedRowHash(array $row): string {
         // Document notes are free-text evidence, not identity or amounts: they stay out of the hash, so a
         // source that starts sending them replays its documents unchanged and fills the missing notes.
         unset($row['notes']);
         return hash('sha256', json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * True when a stored mapping hash is this row: the current hash, or the hash a contact imported
+     * with its billing address got before addresses left the hash (so that contact stays unchanged).
+     */
+    private static function sameRow(mixed $stored, array $row): bool {
+        return hash_equals((string)$stored, self::rowHash($row))
+            || hash_equals((string)$stored, self::storedRowHash($row));
+    }
+
+    /**
+     * The billing address of a contact imported before its source sent one: written once, only while
+     * the contact has no billing address at all (never overwritten, no other field touched), on the
+     * contact of this workspace that the mapping points at.
+     *
+     * @param array<string,string> $address normalized ContactProfile billing address
+     */
+    private function fillMissingBillingAddress(int $spaceId, int $contactId, array $address): bool {
+        $columns = array_filter(ContactProfile::patch(['billingAddress' => $address]),
+            static fn(?string $v): bool => $v !== null);
+        if ($columns === []) {
+            return false;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->update('lf_contacts');
+        foreach ($columns as $column => $value) {
+            $q->set($column, $q->createNamedParameter($value));
+        }
+        $q->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        foreach (ContactProfile::addressColumns('billingAddress') as $column) {
+            $q->andWhere($q->expr()->isNull($column));
+        }
+        return $q->executeStatement() === 1;
     }
 
     private static function identifier(mixed $value, int $limit): bool {
