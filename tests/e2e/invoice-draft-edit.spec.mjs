@@ -332,3 +332,77 @@ test('invoice row menu edits a draft and duplicates a document into a new draft'
   // New dates, same payment term as the original (10 days).
   expect(Date.parse(created.due_on) - Date.parse(created.issue_on)).toBe(10 * 86400000)
 })
+
+test('one tax is chosen for the whole invoice, with an exception in one item', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const post = async (path, data) => {
+    const response = await page.request.post(api + path, { headers, data })
+    expect(response.status()).toBe(201)
+    return response.json()
+  }
+  await post('/contacts', { name: 'Synthetic taxed customer', kind: 'both' })
+  const rule = { code: 'ISS_ALL', label: 'Synthetic ISS', country: 'BR', kind: 'sales', rateBps: 500,
+    inclusive: false, validFrom: '2020-01-01', validThrough: '2030-12-31', sourceRef: 'synthetic:invoice-tax' }
+  const iss = await post('/tax-rules', rule)
+  const other = await post('/tax-rules', { ...rule, code: 'ISS_ITEM', label: 'Synthetic exception', rateBps: 200 })
+  await page.reload()
+  await goToView(page, 'Faturas')
+  const choose = async (field, name) => {
+    await field.click()
+    await page.getByRole('option').filter({ hasText: name }).first().click()
+  }
+  const ruleIds = request => request.postDataJSON().lines.map(line => line.taxRuleId)
+  const sent = method => page.waitForRequest(request => request.method() === method
+    && /\/invoices(\/\d+)?$/.test(new URL(request.url()).pathname))
+
+  await page.getByRole('button', { name: 'Nova fatura' }).click()
+  const create = page.getByRole('dialog', { name: 'Nova fatura' })
+  await create.getByRole('button', { name: /Venda Vou cobrar/ }).click()
+  await create.getByRole('textbox', { name: 'Número' }).fill('TAX-WHOLE')
+  await create.getByRole('textbox', { name: 'País (ISO 2, obrigatório)' }).fill('BR')
+  await choose(create.locator('#lf-invoice-contact'), 'Synthetic taxed customer')
+  await choose(create.locator('#lf-invoice-tax'), 'Synthetic ISS')
+  const fill = async (index, description, price) => {
+    await create.getByRole('textbox', { name: 'Descrição da linha ' + (index + 1) }).fill(description)
+    await create.getByRole('textbox', { name: 'Preço unitário' }).nth(index).fill(price)
+  }
+  await fill(0, 'Synthetic service A', '100,00')
+  await create.getByRole('button', { name: 'Adicionar linha' }).click()
+  await fill(1, 'Synthetic service B', '200,00')
+  // No tax is asked per item until the user wants an exception.
+  await expect(create.locator('#lf-invoice-tax-0')).toHaveCount(0)
+  const created = sent('POST')
+  await create.getByRole('button', { name: 'Salvar rascunho' }).click()
+  expect(ruleIds(await created)).toEqual([iss.id, iss.id])
+  const row = page.getByRole('row').filter({ hasText: 'TAX-WHOLE' })
+  await expect(row).toContainText('315,00')
+
+  const edit = page.getByRole('dialog', { name: 'Editar rascunho' })
+  const exception = edit.getByRole('switch', { name: 'Imposto diferente em alguns itens' })
+    .or(edit.getByRole('checkbox', { name: 'Imposto diferente em alguns itens' }))
+  await openRowAction(row, 'Editar')
+  await expect(exception).not.toBeChecked()
+  await exception.check({ force: true })
+  await choose(edit.locator('#lf-edit-tax-1'), 'Synthetic exception')
+  const updated = sent('PUT')
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  expect(ruleIds(await updated)).toEqual([iss.id, other.id])
+  await expect(edit).toHaveCount(0)
+  await closeDialog(page.getByRole('dialog', { name: 'Detalhes da fatura' }))
+  await expect(row).toContainText('309,00')
+
+  // The exception is kept on reload and the invoice tax only changes the other items.
+  await openRowAction(row, 'Editar')
+  await expect(exception).toBeChecked()
+  await choose(edit.locator('#lf-edit-tax'), 'Sem imposto')
+  const changed = sent('PUT')
+  await edit.getByRole('button', { name: 'Salvar alterações' }).click()
+  expect(ruleIds(await changed).map(id => id || null)).toEqual([null, other.id])
+  await expect(edit).toHaveCount(0)
+  await expect(row).toContainText('304,00')
+})

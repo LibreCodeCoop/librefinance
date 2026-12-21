@@ -1446,6 +1446,8 @@
     "Receipt or payment recorded without duplication. Journal entry #{id}." : "Recebimento ou pagamento registrado sem duplicidade. Lançamento #{id}.",
     "Entry" : "Lançamento",
     "No tax" : "Sem imposto",
+    "Invoice tax" : "Imposto da fatura",
+    "Different tax in some items" : "Imposto diferente em alguns itens",
     "Tax" : "Imposto",
     "VAT" : "IVA / VAT",
     "Sales tax" : "Imposto sobre venda",

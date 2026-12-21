@@ -17,6 +17,26 @@ export function invoiceLineAmount(line, { parsePrice, parseDiscount }) {
   } catch { return null }
 }
 
+const lineRule = line => Number(line.taxRuleId) || 0
+
+/**
+ * The tax of the whole invoice, read from its lines: the most used one, and whether some
+ * line differs from it. Lines with a discount or several taxes keep their own choice.
+ */
+export function invoiceTaxOf(lines) {
+  const counts = new Map()
+  for (const line of lines) if (!line.components) counts.set(lineRule(line), (counts.get(lineRule(line)) || 0) + 1)
+  const [rule = 0] = [...counts].sort((a, b) => b[1] - a[1])[0] || []
+  return { rule, perLine: counts.size > 1 }
+}
+
+/** Give the invoice tax to the lines that follow it; `previous` limits it to lines still using that tax. */
+export function applyInvoiceTax(lines, rule, previous = null) {
+  for (const line of lines) {
+    if (!line.components && (previous === null || lineRule(line) === previous)) line.taxRuleId = rule
+  }
+}
+
 /** Switch a line between one tax and discount with several tax rules, keeping a single chosen rule. */
 export function toggleLineComponents(line) {
   if (!line.components) {
