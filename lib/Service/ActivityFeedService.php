@@ -38,6 +38,10 @@ final class ActivityFeedService {
         string $search = '',
         string $from = '',
         string $through = '',
+        int $categoryId = 0,
+        int $contactId = 0,
+        int $amountMin = 0,
+        int $amountMax = 0,
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'workspace.read');
         if (!in_array($direction, ['all', 'in', 'out'], true)
@@ -45,9 +49,14 @@ final class ActivityFeedService {
             || $accountId < 0 || mb_strlen($search) > 120
             || ($from !== '' && (!preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $from) || !$this->dateValid($from)))
             || ($through !== '' && (!preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $through) || !$this->dateValid($through)))
-            || ($from !== '' && $through !== '' && $from > $through)) {
+            || ($from !== '' && $through !== '' && $from > $through)
+            || $categoryId < 0 || $contactId < 0 || $amountMin < 0 || $amountMax < 0
+            || ($amountMin > 0 && $amountMax > 0 && $amountMin > $amountMax)) {
             throw new DomainException('invalid_activity_filter');
         }
+        $filters = new ActivityFilters(
+            $categoryId > 0 ? $this->categoryTree($spaceId, $categoryId) : [],
+            $contactId, $amountMin, $amountMax);
         $marker = $this->cursor($cursor);
         $term = trim($search);
         $enabled = [];
@@ -57,17 +66,19 @@ final class ActivityFeedService {
 
         $items = [];
         if ($state === 'all' || $state === 'posted') {
-            $items = $this->journals($spaceId, $marker, $direction, $accountId, $term, $from, $through);
+            $items = $this->journals($spaceId, $marker, $direction, $accountId, $term, $from, $through, $filters);
         }
         if ($accountId === 0 && ($state === 'all' || $state === 'planned')
             && ($enabled['librefinance_obligations'] ?? false)) {
             $items = array_merge($items,
-                $this->obligations($spaceId, $marker, $direction, $term, $from, $through));
+                $this->obligations($spaceId, $marker, $direction, $term, $from, $through, $filters));
         }
+        // Statement lines carry no category or contact until they are matched.
         if (($state === 'all' || $state === 'pending')
-            && ($enabled['librefinance_banking'] ?? false)) {
+            && ($enabled['librefinance_banking'] ?? false)
+            && $filters->categoryIds === [] && $filters->contactId === 0) {
             $items = array_merge($items,
-                $this->evidence($spaceId, $marker, $direction, $accountId, $term, $from, $through));
+                $this->evidence($spaceId, $marker, $direction, $accountId, $term, $from, $through, $filters));
         }
         usort($items, static function (array $a, array $b): int {
             return strcmp($b['date'], $a['date'])
@@ -102,6 +113,49 @@ final class ActivityFeedService {
         }
         return ['date' => $matches[1], 'rank' => (int)$matches[2],
             'id' => (int)$matches[3]];
+    }
+
+    /**
+     * The chosen category and all its descendants in this workspace. A category
+     * of another workspace yields only its own id, which matches nothing here.
+     *
+     * @return list<int>
+     */
+    private function categoryTree(int $spaceId, int $categoryId): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'parent_id')->from('lf_categories')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $children = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            if ($row['parent_id'] !== null) {
+                $children[(int)$row['parent_id']][] = (int)$row['id'];
+            }
+        }
+        $ids = [$categoryId];
+        for ($i = 0; $i < count($ids); $i++) {
+            foreach ($children[$ids[$i]] ?? [] as $child) {
+                if (!in_array($child, $ids, true)) {
+                    $ids[] = $child;
+                }
+            }
+        }
+        return $ids;
+    }
+
+    /** Amount bounds compare magnitudes (minor units), so they work for inflows and outflows. */
+    private function applyAmountRange(IQueryBuilder $q, string $magnitude, ActivityFilters $filters, bool $having): void {
+        $bounds = [];
+        if ($filters->amountMin > 0) {
+            $bounds[] = $q->expr()->gte($q->createFunction($magnitude),
+                $q->createNamedParameter($filters->amountMin, IQueryBuilder::PARAM_INT));
+        }
+        if ($filters->amountMax > 0) {
+            $bounds[] = $q->expr()->lte($q->createFunction($magnitude),
+                $q->createNamedParameter($filters->amountMax, IQueryBuilder::PARAM_INT));
+        }
+        foreach ($bounds as $bound) {
+            $having ? $q->andHaving($bound) : $q->andWhere($bound);
+        }
     }
 
     private function dateValid(string $value): bool {
@@ -149,7 +203,8 @@ final class ActivityFeedService {
     /** @param ?array{date:string,rank:int,id:int} $cursor
      * @return list<array<string,mixed>> */
     private function journals(int $spaceId, ?array $cursor,
-        string $direction, int $accountId, string $term, string $from, string $through): array {
+        string $direction, int $accountId, string $term, string $from, string $through,
+        ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
         $sum = $q->createFunction('SUM(p.amount_minor)');
         $q->select('j.id', 'j.effective_on', 'j.memo', 'j.reversed_journal_id')
@@ -179,10 +234,29 @@ final class ActivityFeedService {
                 $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')));
         }
         if ($direction !== 'all') {
-            $q->having($direction === 'in'
+            $q->andHaving($direction === 'in'
                 ? $q->expr()->gt($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))
                 : $q->expr()->lt($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
         }
+        if ($filters->categoryIds !== []) {
+            $q->andWhere($q->expr()->in('j.category_id',
+                $q->createNamedParameter($filters->categoryIds, IQueryBuilder::PARAM_INT_ARRAY)));
+        }
+        if ($filters->contactId > 0) {
+            // A posted movement belongs to a contact through the invoice it pays.
+            $sub = $this->db->getQueryBuilder();
+            $sub->select('al.journal_id')->from('lfi_allocations', 'al')
+                ->innerJoin('al', 'lfi_invoices', 'ci', 'ci.id = al.invoice_id AND ci.space_id = al.space_id')
+                ->where($sub->expr()->eq('al.space_id',
+                    $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($sub->expr()->eq('ci.contact_id',
+                    $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT)));
+            $q->andWhere($q->expr()->in('j.id', $q->createFunction($sub->getSQL())));
+        }
+        // Same magnitude as the displayed amount: a transfer between own accounts
+        // nets to zero and shows the moved amount.
+        $this->applyAmountRange($q, 'CASE WHEN SUM(p.amount_minor) = 0 THEN MAX(ABS(p.amount_minor))'
+            . ' ELSE ABS(SUM(p.amount_minor)) END', $filters, true);
         $this->applyDateRange($q, 'j.effective_on', $from, $through);
         $this->after($q, 'j.effective_on', 'j.id', self::JOURNAL, $cursor);
         $rows = $q->executeQuery()->fetchAllAssociative();
@@ -212,7 +286,8 @@ final class ActivityFeedService {
     /** @param ?array{date:string,rank:int,id:int} $cursor
      * @return list<array<string,mixed>> */
     private function obligations(int $spaceId, ?array $cursor,
-        string $direction, string $term, string $from, string $through): array {
+        string $direction, string $term, string $from, string $through,
+        ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
         $q->select('o.id', 'o.kind', 'o.description', 'o.reference',
                 'o.due_on', 'o.amount_minor', 'o.paid_minor', 'o.status')
@@ -220,6 +295,7 @@ final class ActivityFeedService {
             ->from('lfob_obligations', 'o')
             ->leftJoin('o', 'lf_invoice_obligation_links', 'l',
                 'l.obligation_id = o.id AND l.space_id = o.space_id')
+            ->leftJoin('l', 'lfi_invoices', 'i', 'i.id = l.invoice_id AND i.space_id = l.space_id')
             ->where($q->expr()->eq('o.space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('o.status',
@@ -238,6 +314,19 @@ final class ActivityFeedService {
                     $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')),
             ));
         }
+        if ($filters->categoryIds !== []) {
+            // A planned item is classified by the invoice that created it.
+            $q->andWhere($q->expr()->in('i.category_id',
+                $q->createNamedParameter($filters->categoryIds, IQueryBuilder::PARAM_INT_ARRAY)));
+        }
+        if ($filters->contactId > 0) {
+            $contact = $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT);
+            $q->andWhere($q->expr()->orX(
+                $q->expr()->eq('o.contact_id', $contact),
+                $q->expr()->eq('i.contact_id', $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT)),
+            ));
+        }
+        $this->applyAmountRange($q, 'ABS(o.amount_minor - o.paid_minor)', $filters, false);
         $this->applyDateRange($q, 'o.due_on', $from, $through);
         $this->after($q, 'o.due_on', 'o.id', self::OBLIGATION, $cursor);
         $items = [];
@@ -266,7 +355,8 @@ final class ActivityFeedService {
     /** @param ?array{date:string,rank:int,id:int} $cursor
      * @return list<array<string,mixed>> */
     private function evidence(int $spaceId, ?array $cursor,
-        string $direction, int $accountId, string $term, string $from, string $through): array {
+        string $direction, int $accountId, string $term, string $from, string $through,
+        ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
         $q->select('b.id', 'b.booking_date', 'b.description',
                 'b.amount_minor', 'b.bank_account_id')
@@ -289,6 +379,7 @@ final class ActivityFeedService {
             $q->andWhere($q->expr()->iLike('b.description',
                 $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')));
         }
+        $this->applyAmountRange($q, 'ABS(b.amount_minor)', $filters, false);
         $this->applyDateRange($q, 'b.booking_date', $from, $through);
         $this->after($q, 'b.booking_date', 'b.id', self::EVIDENCE, $cursor);
         $items = [];
@@ -307,3 +398,4 @@ final class ActivityFeedService {
         return $items;
     }
 }
+

@@ -41,6 +41,10 @@ final class ActivityController extends Controller {
      * @param string $search Description or reference text, up to 120 characters
      * @param string $from Inclusive start date (YYYY-MM-DD), empty for none
      * @param string $through Inclusive end date (YYYY-MM-DD), empty for none
+     * @param int $categoryId Category filter including its subcategories, 0 for all
+     * @param int $contactId Contact filter (planned items and invoice payments), 0 for all
+     * @param int $amountMin Minimum amount magnitude in minor units, 0 for none
+     * @param int $amountMax Maximum amount magnitude in minor units, 0 for none
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceActivityList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of activity items
@@ -54,10 +58,12 @@ final class ActivityController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/activity')]
     public function index(int $spaceId, string $cursor = '',
         string $direction = 'all', string $state = 'all',
-        int $accountId = 0, string $search = '', string $from = '', string $through = ''): JSONResponse {
+        int $accountId = 0, string $search = '', string $from = '', string $through = '',
+        int $categoryId = 0, int $contactId = 0, int $amountMin = 0, int $amountMax = 0): JSONResponse {
         try {
             return new JSONResponse($this->feed->list($spaceId, $cursor,
-                $direction, $state, $accountId, $search, $from, $through));
+                $direction, $state, $accountId, $search, $from, $through,
+                $categoryId, $contactId, $amountMin, $amountMax));
         } catch (DomainException $e) {
             return new JSONResponse(['error' => $e->getMessage()], match ($e->getMessage()) {
                 'authentication_required' => 401,

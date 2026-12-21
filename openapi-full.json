@@ -22022,6 +22022,46 @@
                         }
                     },
                     {
+                        "name": "categoryId",
+                        "in": "query",
+                        "description": "Category filter including its subcategories, 0 for all",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Contact filter (planned items and invoice payments), 0 for all",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMin",
+                        "in": "query",
+                        "description": "Minimum amount magnitude in minor units, 0 for none",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "amountMax",
+                        "in": "query",
+                        "description": "Maximum amount magnitude in minor units, 0 for none",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
