@@ -696,6 +696,20 @@ $t->checkModule('reversed due period rejected', $a, $app, 'GET',
 $t->checkModule('outsider denied filtered invoices', $b, $app, 'GET',
     $periodBase . '/invoices?contactId=' . $periodClientDid, null, 404);
 
+// Latest due date first, ties by id; the cursor carries the last due date and id.
+$t->checkModule('recent order lists the latest due date first', $a, $app, 'GET',
+    $periodBase . '/invoices?order=recent&search=pinv', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id, $inv2Id, $inv1Id] && ($v['nextAfterDue'] ?? 'x') === null);
+$t->checkModule('recent order continues after the due date and id cursor', $a, $app, 'GET',
+    $periodBase . '/invoices?order=recent&search=pinv&afterId=' . $inv2Id . '&afterDue=2026-12-20', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv1Id]);
+$t->checkModule('recent order cursor needs its due date', $a, $app, 'GET',
+    $periodBase . '/invoices?order=recent&afterId=' . $inv2Id, null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cursor');
+$t->checkModule('unknown order rejected', $a, $app, 'GET',
+    $periodBase . '/invoices?order=total', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');
+
 
 // Commercial duplicate review is advisory and scoped before pagination.
 $dupSpace = $t->check('create duplicate review workspace', $a, 'POST', '/spaces',
