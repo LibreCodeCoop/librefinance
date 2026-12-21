@@ -11,6 +11,7 @@ import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
+import LfCategory from '../LfCategory.vue'
 import {
   coopProductionError, downloadText, formatSeconds, groupRunLines, lineDocument, runMembersCsv,
 } from '../../services/coopProductionApi.js'
@@ -20,7 +21,7 @@ import {
 
 const props = defineProps({ runId: { type: Number, required: true } })
 const emit = defineEmits(['close', 'statement'])
-const { api, contactName, categoryName, money, openDocument } = inject('lfCoop')
+const { api, contactName, money, openDocument } = inject('lfCoop')
 const detail = ref(null)
 const publications = ref([])
 const members = ref({})
@@ -160,7 +161,7 @@ onBeforeUnmount(() => { alive = false })
                 <span v-if="line.memberId" class="lf-muted"> · {{ memberName(line.memberId) }}</span>
               </td>
               <td>{{ line.contactId ? contactName(line.contactId) : '—' }}</td>
-              <td>{{ line.categoryId ? categoryName(line.categoryId) : '—' }}</td>
+              <td><LfCategory :category-id="line.categoryId" /></td>
               <td>{{ lineFacts(line) }}</td>
               <td class="lf-numeric">{{ money(line.amountCents) }}</td>
             </tr></tbody>

@@ -12,6 +12,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import LfSelect from '../LfSelect.vue'
+import { categoryOptions as buildCategoryOptions } from '../../categories.js'
 import CoopMultiSelect from './CoopMultiSelect.vue'
 import { coopProductionError } from '../../services/coopProductionApi.js'
 
@@ -28,9 +29,7 @@ const success = ref('')
 let alive = true
 
 const contactOptions = computed(() => w.contacts.value.map(c => ({ value: Number(c.id), label: c.name })))
-const categoryOptions = kind => w.categoryRecords.value
-  .filter(c => !kind || c.kind === kind)
-  .map(c => ({ value: Number(c.id), label: [c.code, c.name].filter(Boolean).join(' · ') }))
+const categoryOptions = kind => buildCategoryOptions(w.categoryRecords.value, c => !kind || c.kind === kind)
 const optional = options => [{ value: '', label: '—' }, ...options]
 const userFields = [
   { value: 'id', label: t('librefinance', 'Kimai user ID') },

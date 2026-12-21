@@ -54,11 +54,6 @@ function contactName(id) {
   if (id === null || id === undefined) return '—'
   return w.contacts.value.find(c => Number(c.id) === Number(id))?.name || '#' + id
 }
-function categoryName(id) {
-  if (id === null || id === undefined) return '—'
-  const category = w.categoryRecords.value.find(c => Number(c.id) === Number(id))
-  return category ? [category.code, category.name].filter(Boolean).join(' · ') : '#' + id
-}
 // Core documents open in the native documents screen, never by a URL.
 function openDocument(document) {
   if (!document) return
@@ -66,7 +61,7 @@ function openDocument(document) {
   focusedInvoice.value = { spaceId, id: Number(document.id), kind: document.kind }
   navigate('documents', { preserveDirection: true })
 }
-provide('lfCoop', { api, spaceId, routing, contactName, categoryName, money: w.money, openDocument })
+provide('lfCoop', { api, spaceId, routing, contactName, money: w.money, openDocument })
 </script>
 <template>
   <div class="lf-view lf-coop">

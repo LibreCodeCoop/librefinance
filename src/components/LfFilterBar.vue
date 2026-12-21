@@ -16,6 +16,7 @@ import NcPopover from '@nextcloud/vue/components/NcPopover'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { mdiFilterVariant } from '@mdi/js'
 import LfDateField from './LfDateField.vue'
+import LfColorDot from './LfColorDot.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { matchingPreset, periodPresets } from '../filterPresets.js'
 
@@ -197,7 +198,9 @@ onBeforeUnmount(() => {
                 <NcButton v-for="option in visibleOptions(filter)" :key="String(option.value)"
                   variant="tertiary" alignment="start" wide
                   :pressed="same(option.value, filter.value)" @click="choose(filter, option.value)">
-                  {{ option.label }}
+                  <span class="lf-select-colored">
+                    <LfColorDot v-if="option.color" :color="option.color" /><span>{{ option.label }}</span>
+                  </span>
                 </NcButton>
                 <p v-if="!visibleOptions(filter).length" class="lf-muted">{{ t('librefinance', 'No results') }}</p>
               </div>

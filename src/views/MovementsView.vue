@@ -39,6 +39,7 @@ import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
+import LfCategory from '../components/LfCategory.vue'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -1060,6 +1061,7 @@ const currency = row => w.money(row.amountMinor, row)
           <th>{{ t('librefinance', 'Date') }}</th>
           <th>{{ t('librefinance', 'Description') }}</th>
           <th>{{ t('librefinance', 'Type') }}</th>
+          <th>{{ t('librefinance', 'Category') }}</th>
           <th>{{ t('librefinance', 'Account') }}</th>
           <th>{{ t('librefinance', 'Status') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Amount') }}</th>
@@ -1079,6 +1081,7 @@ const currency = row => w.money(row.amountMinor, row)
               </span>
             </td>
             <td>{{directionLabel(row)}}</td>
+            <td><LfCategory :category-id="row.categoryId" /></td>
             <td>{{row.accountId?w.accountNameById(row.accountId):'—'}}</td>
             <td><span :class="['lf-state', row.state==='pending'?'lf-state-warning'
               :row.state==='posted'?'lf-state-good':'']">{{stateLabel(row)}}</span></td>

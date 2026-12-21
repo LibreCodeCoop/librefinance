@@ -12,6 +12,7 @@ test('category choices show the full path, sorted, after the "all" choice', () =
   ])
   assert.deepEqual(options.map(o => o.value), [0, 1, 2, 3])
   assert.equal(options[2].label, 'Dispêndio › Energia')
+  assert.equal(options[2].color, '#64748B')
   assert.deepEqual(categoryFilterOptions([], 'income').map(o => o.value), [0])
   assert.deepEqual(categoryFilterOptions([{ id: 3, name: 'S', parent_id: null, kind: 'income' },
     { id: 4, name: 'E', parent_id: null, kind: 'expense' }], 'income').map(o => o.value), [0, 3])

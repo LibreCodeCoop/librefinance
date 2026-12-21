@@ -20,6 +20,7 @@ import LfSelect from '../components/LfSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
+import { categoryFilterOptions } from '../listFilterOptions.js'
 import { formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 import { auditInconsistenciesCsv, cashFlowCsv, financialSummaryCsv } from '../reportCsv.js'
 import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError,
@@ -200,7 +201,8 @@ const summaryReport = ref('income')
 const summaryBasis = ref('accrual')
 const summarySource = ref('ledger')
 const summaryCurrency = ref('')
-const summaryCategoryId = ref('')
+const summaryCategoryId = ref(0)
+const summaryCategoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
 const summaryData = ref(null)
 const summaryRows = ref([])
 const summaryNext = ref(null)
@@ -242,12 +244,6 @@ function resetSummary() {
 async function applySummary() {
   if (summaryBusy.value) return
   resetSummary()
-  const categoryText = String(summaryCategoryId.value ?? '').trim()
-  const ledgerScope = summaryReport.value !== 'tax' && summarySource.value === 'ledger'
-  if (ledgerScope && categoryText !== '' && !/^[1-9][0-9]{0,14}$/.test(categoryText)) {
-    summaryError.value = t('librefinance', 'Enter a valid category number or leave it blank.')
-    return
-  }
   const token = summaryGeneration
   const spaceId = Number(activeId.value)
   const scope = summaryScope()
@@ -852,7 +848,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             <LfSelect id="lf-summary-basis" v-model="summaryBasis" :label="t('librefinance', 'Basis')" :options="summaryBasisOptions" />
             <LfSelect v-if="summaryReport !== 'tax'" id="lf-summary-source" v-model="summarySource" :label="t('librefinance', 'Source')" :options="summarySourceOptions" />
             <NcTextField id="lf-summary-currency" v-model="summaryCurrency" :label="t('librefinance', 'Currency (optional)')" maxlength="3" />
-            <NcTextField v-if="summaryReport !== 'tax' && summarySource === 'ledger'" id="lf-summary-category" v-model="summaryCategoryId" :label="t('librefinance', 'Category identifier (optional)')" />
+            <LfSelect v-if="summaryReport !== 'tax' && summarySource === 'ledger'" id="lf-summary-category" v-model="summaryCategoryId" :label="t('librefinance', 'Category')" :options="summaryCategoryOptions" />
             <NcButton variant="secondary" type="submit" :disabled="summaryBusy">{{ t('librefinance', 'Apply period') }}</NcButton>
           </form>
           <NcNoteCard type="info">
