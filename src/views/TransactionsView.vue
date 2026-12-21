@@ -42,7 +42,7 @@ const filtered = computed(() => journals.value.filter(row => (
   || (row.effective_on || '').includes(search.value.trim())
   || formatLedgerDate(row.effective_on).includes(search.value.trim())
 )))
-const bankChoices = computed(() => banks.value.map(a => ({ value: a.id, label: a.name })))
+const bankChoices = computed(() => banks.value.map(a => ({ value: a.id, label: a.name, account: a })))
 const counterpartChoices = computed(() => categories.value.map(a =>
   ({ value: a.id, label: a.name + ' · ' + a.code })))
 const categoryChoices = computed(() => [

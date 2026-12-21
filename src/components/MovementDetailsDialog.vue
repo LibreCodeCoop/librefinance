@@ -9,6 +9,8 @@ import { t } from '@nextcloud/l10n'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
+import LfAccountName from './LfAccountName.vue'
+import LfContactName from './LfContactName.vue'
 import { financeApi, financeError } from '../services/api.js'
 import LfCategory from './LfCategory.vue'
 import { formatLedgerDate } from '../date.js'
@@ -125,7 +127,7 @@ watch(() => w.activeId.value, () => emit('close'))
           <span>{{ t('librefinance', 'Status') }}</span>
           <strong>{{ stateLabel }}</strong>
           <span>{{ t('librefinance', 'Account') }}</span>
-          <strong>{{ row.accountId ? w.accountNameById(row.accountId) : '—' }}</strong>
+          <strong><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></strong>
           <span>{{ row.state === 'planned' ? t('librefinance', 'Remaining amount') : t('librefinance', 'Amount') }}</span>
           <strong data-testid="movement-details-amount">{{ money(row.amountMinor) }}</strong>
           <template v-if="row.reference">
@@ -197,7 +199,7 @@ watch(() => w.activeId.value, () => emit('close'))
 
       <div v-if="obligation" class="lf-reconciliation-details" data-testid="movement-details-obligation">
         <span>{{ t('librefinance', 'Contact') }}</span>
-        <strong>{{ obligation.contact_id ? contactName(obligation.contact_id) : '—' }}</strong>
+        <strong><LfContactName v-if="obligation.contact_id" :id="obligation.contact_id" :name="contactName(obligation.contact_id)" /><template v-else>—</template></strong>
         <span>{{ t('librefinance', 'Issue date') }}</span>
         <strong>{{ formatLedgerDate(obligation.issued_on) }}</strong>
         <span>{{ t('librefinance', 'Due date') }}</span>

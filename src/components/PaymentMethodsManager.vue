@@ -32,7 +32,7 @@ const kinds = [
 const bankAccounts = computed(() => [
   { value:0, label:t('librefinance', 'No mandatory link') },
   ...accounts.value.filter(a => a.active && a.is_bank)
-    .map(a => ({ value:a.id, label:a.name })),
+    .map(a => ({ value:a.id, label:a.name, account:a })),
 ])
 const methods = ref([])
 const sort = useLoadedSort('name')

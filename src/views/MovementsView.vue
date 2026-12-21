@@ -21,6 +21,7 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiRefresh, mdiBankOutline, mdiFileUploadOutline, mdiFileDelimitedOutline, mdiFileCodeOutline,
   mdiInformationOutline, mdiCashCheck, mdiCheckDecagramOutline, mdiFileDocumentOutline, mdiPaperclip, mdiRepeat,
   mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiShapeOutline, mdiAccountOutline, mdiCashMultiple } from '@mdi/js'
+import LfAccountName from '../components/LfAccountName.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
@@ -766,7 +767,7 @@ const timing = ref('planned')
 const today = () => businessToday()
 const form = ref({ description:'', amount:'', date:today(), dueOn:today(),
   accountId:0, categoryId:0, customFields:{} })
-const bankOptions = computed(() => banks.value.map(a => ({value:a.id,label:a.name})))
+const bankOptions = computed(() => banks.value.map(a => ({value:a.id,label:a.name,account:a})))
 const counterpartOptions = computed(() => w.accounts.value
   .filter(a => a.active && a.kind !== 'group' && !a.is_bank
     && a.class === (kind.value==='in' ? 'revenue' : 'expense'))
@@ -911,7 +912,7 @@ const filterDescriptors = computed(() => [
     options: stateOptions, value: statusFilter.value, defaultValue: 'all' },
   ...(banks.value.length ? [{ id: 'bank', label: t('librefinance', 'Account'), icon: mdiBankOutline, type: 'choice',
     options: [{ value: 0, label: t('librefinance', 'All accounts') },
-      ...banks.value.map(bank => ({ value: Number(bank.id), label: bank.name }))],
+      ...banks.value.map(bank => ({ value: Number(bank.id), label: bank.name, account: bank }))],
     value: Number(accountFilter.value) || 0, defaultValue: 0 }] : []),
   { id: 'period', label: t('librefinance', 'Period'), icon: mdiCalendarRange, type: 'period',
     value: { from: period.value.from, through: period.value.through }, defaultValue: { from: '', through: '' } },
@@ -1082,7 +1083,7 @@ const currency = row => w.money(row.amountMinor, row)
             </td>
             <td>{{directionLabel(row)}}</td>
             <td><LfCategory :category-id="row.categoryId" /></td>
-            <td>{{row.accountId?w.accountNameById(row.accountId):'—'}}</td>
+            <td><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></td>
             <td><span :class="['lf-state', row.state==='pending'?'lf-state-warning'
               :row.state==='posted'?'lf-state-good':'']">{{stateLabel(row)}}</span></td>
             <td class="lf-numeric"><strong
@@ -1213,7 +1214,7 @@ const currency = row => w.money(row.amountMinor, row)
             <span>{{ t('librefinance', 'Date') }}</span>
             <strong>{{ formatLedgerDate(reconcileRow.date) }}</strong>
             <span>{{ t('librefinance', 'Account') }}</span>
-            <strong>{{w.accountNameById(reconcileRow.accountId)}}</strong>
+            <strong><LfAccountName :id="reconcileRow.accountId" /></strong>
             <span>{{ t('librefinance', 'Amount') }}</span>
             <strong>{{currency(reconcileRow)}}</strong>
           </div>

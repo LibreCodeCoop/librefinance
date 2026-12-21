@@ -18,6 +18,8 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiRefresh, mdiLinkVariant, mdiBankOutline, mdiCheckCircleOutline, mdiSwapVertical,
   mdiCalendarRange, mdiCashMultiple } from '@mdi/js'
+import LfAccountName from '../components/LfAccountName.vue'
+import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -246,8 +248,8 @@ const journalCandidates=computed(()=>{
   return choices
 })
 const bankChoices=computed(()=>[{value:0,label:t('librefinance', 'All accounts')},
-  ...banks.value.map(a=>({value:a.id,label:a.name}))])
-const importChoices=computed(()=>banks.value.map(a=>({value:a.id,label:a.name})))
+  ...banks.value.map(a=>({value:a.id,label:a.name,account:a}))])
+const importChoices=computed(()=>banks.value.map(a=>({value:a.id,label:a.name,account:a})))
 const formatChoices=computed(()=>allowedFormats.value.map(value=>({
   value, label:value === 'ofx' ? t('librefinance', 'OFX (Open Financial Exchange)') : t('librefinance', 'CSV (comma-separated values)'),
 })))
@@ -1169,7 +1171,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
         class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Filter by financial account')">
         <NcButton v-for="choice in bankChoices.filter(option => Number(option.value) > 0)" :key="choice.value"
           variant="tertiary" :aria-pressed="Number(chosenAccount)===Number(choice.value)"
-          @click="chosenAccount=Number(choice.value)">{{choice.label}}</NcButton>
+          @click="chosenAccount=Number(choice.value)">
+          <template #icon><LfRecordLogo :record="choice.account" :size="20" /></template>
+          {{choice.label}}</NcButton>
       </div>
       <section v-if="Number(chosenAccount)>0" id="lf-bank-review" class="lf-finance-explanation"
         :aria-label="t('librefinance', 'Statement balance review')">
@@ -1321,7 +1325,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
           </tr></thead>
           <tbody><tr v-for="row in orderedRows" :key="row.id">
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
-            <td>{{bankName(row.bank_account_id)}}</td>
+            <td><LfAccountName :id="row.bank_account_id" :name="bankName(row.bank_account_id)" /></td>
             <td><strong>{{row.description}}</strong>
               <div v-if="row.pix" class="lf-muted" :data-pix-payer="row.id">{{ row.pix.payerName
                 ? t('librefinance', 'Pix from {payer}', {payer: row.pix.payerName}) : t('librefinance', 'Pix') }}</div></td>
@@ -1419,7 +1423,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
           </tr></thead>
           <tbody><tr v-for="connection in connections" :key="connection.id" :data-connection="connection.id">
             <td>{{ connection.providerId }}</td>
-            <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}
+            <td><LfAccountName :id="connection.bankAccountId" :name="bankName(connection.bankAccountId)" /> · {{ connection.currency }}
               <div class="lf-muted" :data-provider-account="connection.id">{{ connection.providerAccountBound
                 ? t('librefinance', 'Authorized provider account: {mask}', {mask:connection.providerAccountMask})
                 : t('librefinance', 'No provider account binding') }}</div>
@@ -1546,7 +1550,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(live
           <strong>{{ reconcile.description }}</strong>
           <div class="lf-reconciliation-details">
             <span>{{ t('librefinance', 'Date') }}</span><strong><time :datetime="reconcile.booking_date">{{ formatLedgerDate(reconcile.booking_date) }}</time></strong>
-            <span>{{ t('librefinance', 'Financial account') }}</span><strong>{{ bankName(reconcile.bank_account_id) }}</strong>
+            <span>{{ t('librefinance', 'Financial account') }}</span><strong><LfAccountName :id="reconcile.bank_account_id" :name="bankName(reconcile.bank_account_id)" /></strong>
             <span>{{ t('librefinance', 'Movement') }}</span><strong>{{ Number(reconcile.amount_minor) >= 0 ? t('librefinance', 'Inflow') : t('librefinance', 'Outflow') }}</strong>
             <span>{{ t('librefinance', 'Statement amount') }}</span><strong>{{ money(reconcile.amount_minor, reconcile) }}</strong>
           </div>

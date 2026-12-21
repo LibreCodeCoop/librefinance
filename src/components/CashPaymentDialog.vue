@@ -33,7 +33,7 @@ const date = ref('')
 const operationKey = ref('')
 const bankOptions = computed(() => w.accounts.value
   .filter(account => account.is_bank && account.active)
-  .map(account => ({ value: account.id, label: account.name })))
+  .map(account => ({ value: account.id, label: account.name, account })))
 const expectedClass = computed(() => props.kind === 'receivable' ? 'revenue' : 'expense')
 const counterOptions = computed(() => w.accounts.value.filter(account =>
   account.active && account.kind !== 'group' && !account.is_bank

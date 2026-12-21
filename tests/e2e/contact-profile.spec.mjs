@@ -226,3 +226,41 @@ test('contact save distinguishes record absence, manage denial and loss of read 
     await page.unroute(catalog)
   }
 })
+
+test('a contact logo or photo is uploaded with the form, shown with the contact and removed', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page)
+  const fixture = 'tests/e2e/fixtures/logo.png'
+  const loaded = image => image.evaluate(element => element.complete && element.naturalWidth > 0)
+  await goToView(page, 'Clientes e fornecedores')
+  await page.getByRole('button', { name: 'Novo contato' }).click()
+  let dialog = page.getByRole('dialog', { name: 'Novo contato' })
+  await dialog.getByRole('textbox', { name: 'Nome', exact: true }).fill('Synthetic photo contact')
+  const chooser = page.waitForEvent('filechooser')
+  await dialog.getByRole('button', { name: 'Enviar imagem' }).click()
+  await (await chooser).setFiles(fixture)
+  await expect.poll(() => loaded(dialog.getByRole('img', { name: 'Imagem selecionada' }))).toBe(true)
+  // The first image upload fails: the contact stays saved and a retry does not create another one.
+  const route = '**/api/spaces/*/contacts/*/logo'
+  await page.route(route, request => request.request().method() === 'POST'
+    ? request.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"invalid_contact_logo"}' })
+    : request.fallback())
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  dialog = page.getByRole('dialog')
+  await expect(dialog.getByText(/Contato salvo, mas a imagem não foi atualizada/)).toBeVisible()
+  await page.unroute(route)
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toHaveCount(0)
+  const row = page.getByRole('row', { name: /Synthetic photo contact/ })
+  await expect(row).toHaveCount(1)
+  const image = row.locator('img.lf-record-logo')
+  await expect.poll(() => loaded(image)).toBe(true)
+
+  await row.getByRole('button', { name: 'Editar Synthetic photo contact' }).click()
+  await dialog.getByRole('button', { name: 'Remover imagem' }).click()
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row).toHaveCount(1)
+  await expect(image).toHaveCount(0)
+})

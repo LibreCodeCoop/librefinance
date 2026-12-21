@@ -17,6 +17,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { mdiFilterVariant } from '@mdi/js'
 import LfDateField from './LfDateField.vue'
 import LfColorDot from './LfColorDot.vue'
+import LfRecordLogo from './LfRecordLogo.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { matchingPreset, periodPresets } from '../filterPresets.js'
 
@@ -26,7 +27,7 @@ const props = defineProps({
   searchLabel: { type: String, required: true },
   placeholder: { type: String, default: '' },
   // [{ id, label, icon, type: 'choice'|'period'|'amount', value, defaultValue,
-  //    options?: [{ value, label }], searchable?, searchLabel?,
+  //    options?: [{ value, label, color?, account?, contact? }], searchable?, searchLabel?,
   //    parse?(text) -> minor|null, format?(minor) -> text }]
   filters: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
@@ -199,7 +200,9 @@ onBeforeUnmount(() => {
                   variant="tertiary" alignment="start" wide
                   :pressed="same(option.value, filter.value)" @click="choose(filter, option.value)">
                   <span class="lf-select-colored">
-                    <LfColorDot v-if="option.color" :color="option.color" /><span>{{ option.label }}</span>
+                    <LfColorDot v-if="option.color" :color="option.color" />
+                    <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
+                    <LfRecordLogo v-else-if="option.contact?.logo_version" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
                   </span>
                 </NcButton>
                 <p v-if="!visibleOptions(filter).length" class="lf-muted">{{ t('librefinance', 'No results') }}</p>

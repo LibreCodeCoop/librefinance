@@ -16,6 +16,7 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import LfContactName from '../components/LfContactName.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import PaymentBatchEditor from '../components/PaymentBatchEditor.vue'
 import PaymentApprovalRules from '../components/PaymentApprovalRules.vue'
@@ -369,7 +370,7 @@ onBeforeUnmount(() => clearTimeout(poll))
                 <tr v-for="item in detail.items" :key="item.id" :data-payment-item="item.id">
                   <td>{{ item.position }}</td>
                   <td>
-                    {{ contactName(item.contactId) || item.destination.holderName || '—' }}
+                    <LfContactName :id="item.contactId || 0" :name="contactName(item.contactId) || item.destination.holderName || '—'" />
                     <div class="lf-muted">{{ item.description }}</div>
                   </td>
                   <td>{{ methodLabel(item.destination.method) }}<div class="lf-muted">{{ item.destinationMasked }}</div></td>

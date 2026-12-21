@@ -31,6 +31,7 @@ import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
 import LfCategory from '../components/LfCategory.vue'
+import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
@@ -281,9 +282,9 @@ watch([()=>allocation.value.bankAccountId,()=>allocation.value.amount],()=>{
   }
 })
 const bankChoices=computed(()=>accounts.value.filter(a=>a.is_bank&&a.active)
-  .map(a=>({value:a.id,label:a.name})))
+  .map(a=>({value:a.id,label:a.name,account:a})))
 const contactsChoices=computed(()=>contacts.value.filter(c=>c.active)
-  .map(c=>({value:c.id,label:c.name})))
+  .map(c=>({value:c.id,label:c.name,contact:c})))
 // Keep the draft's current contact selectable even when it is beyond the loaded page.
 const editContactChoices=computed(()=>{
   const id=Number(editForm.value?.contactId)||0
@@ -1299,7 +1300,7 @@ function openLinkedObligation() {
           </template>
         </NcNoteCard>
         <dl class="lf-invoice-view-grid" data-testid="invoice-detail-draft">
-          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd>{{chosenContactLabel}}</dd></div>
+          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd><LfContactName :id="chosen.contact_id" :name="chosenContactLabel" /></dd></div>
           <div><dt>{{ t('librefinance', 'Country') }}</dt><dd>{{chosen.country||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Region') }}</dt><dd>{{chosen.region||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>

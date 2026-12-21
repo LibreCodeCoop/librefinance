@@ -5,7 +5,6 @@ import { businessToday } from '../date.js'
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { ledgerLocale, resolveMoneyContext, parseContextMoney } from '../money.js'
-import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcPopover from '@nextcloud/vue/components/NcPopover'
@@ -14,8 +13,10 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant, mdiBankOutline, mdiCash,
+import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant,
   mdiFolderOutline, mdiChevronRight, mdiChevronDown, mdiFileTreeOutline } from '@mdi/js'
+import LfLogoField from '../components/LfLogoField.vue'
+import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfSelect from '../components/LfSelect.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
@@ -24,6 +25,7 @@ import { useLoadedSort } from '../composables/useLoadedSort.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { oneOf, text } from '../urlFilters.js'
 import { financeApi, financeError } from '../services/api.js'
+import { acceptedLogoFile, readLogoFile } from '../recordLogo.js'
 
 // Actionable messages for fixed hierarchy codes; anything else keeps the generic mapping.
 function hierarchyError(e) {
@@ -155,35 +157,17 @@ const logoReading = ref(false)
 let logoReadToken = 0
 // Token of the read whose bytes are currently held in logoData (separate from the pending read).
 let logoDataToken = 0
-function bankLogoUrl(account) {
-  return account?.logo_version && activeId.value
-    ? generateUrl('/apps/librefinance/api/spaces/' + Number(activeId.value)
-      + '/accounts/' + Number(account.id) + '/logo?v=' + Number(account.logo_version))
-    : ''
-}
-const invalidImageFormat = () => t('librefinance', 'Invalid format.')
-async function selectBankLogo(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file) return
+async function selectBankLogo(file) {
   logoProblem.value = ''
-  if (!['image/png','image/jpeg','image/webp'].includes(file.type)
-      || file.size > 524288 || !file.size) {
+  if (!acceptedLogoFile(file)) {
     logoProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 512 KB.')
     return
   }
   const readToken = ++logoReadToken
   logoReading.value = true
   try {
-    const data = await new Promise((resolve,reject)=>{
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result))
-      reader.onerror = () => reject(new Error(t('librefinance', 'Failed to read the image.')))
-      reader.readAsDataURL(file)
-    })
-    const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(data)
-    if (!match) throw new Error(invalidImageFormat())
-    if (readToken === logoReadToken) { logoData.value = match[1]; logoDataToken = readToken }
+    const data = await readLogoFile(file)
+    if (readToken === logoReadToken) { logoData.value = data; logoDataToken = readToken }
   } catch(e) { if (readToken === logoReadToken) logoProblem.value = e.message }
   finally { if (readToken === logoReadToken) logoReading.value = false }
 }
@@ -1118,11 +1102,7 @@ async function submit() {
               </NcButton>
               <NcIconSvgWrapper v-else-if="isGroup(account)" :path="mdiFolderOutline" :size="24" />
               <NcIconSvgWrapper v-if="isGroup(account) && treeMode && hasChildren(account)" :path="mdiFolderOutline" :size="24" />
-              <img v-if="account.is_bank && account.logo_version"
-                :src="bankLogoUrl(account)" :alt="t('librefinance', 'Logo of {name}', { name: account.institution_name || account.name }, { escape: false, sanitize: false })"
-                class="lf-bank-account-logo" />
-              <NcIconSvgWrapper v-else-if="account.is_bank"
-                :path="account.institution_name ? mdiBankOutline : mdiCash" :size="24" />
+              <LfRecordLogo v-if="account.is_bank" :record="account" :size="account.logo_version ? 36 : 24" />
               <div><strong>{{ account.name }}</strong>
                 <small v-if="treeMode && account.parent_id && accountsById.get(account.parent_id)"
                   class="lf-visually-hidden" data-testid="account-parent-label">
@@ -1184,6 +1164,11 @@ async function submit() {
         <NcButton v-if="form.tokenConsumed" variant="secondary" data-testid="account-new-request"
           @click.prevent="startNewRequest">{{ t('librefinance', 'Start a new request') }}</NcButton>
         <NcTextField v-model="form.name" :label="t('librefinance', 'Account name')" maxlength="150" required />
+        <LfLogoField v-if="!form.group && (props.bankOnly || (form.class==='asset' && form.isBank))"
+          id="lf-bank-account-logo-file" kind="accounts" :label="t('librefinance', 'Account icon (optional)')"
+          :record="{ ...form, institution_name: form.bankDetails.institutionName }" :staged="logoData"
+          :removable="Boolean(form.id && form.logo_version)" :disabled="logoBusy || working" :problem="logoProblem"
+          @select="selectBankLogo" @remove="removeBankLogo" />
         <NcTextField v-if="!props.bankOnly" v-model="form.code"
           :label="t('librefinance', 'Accounting code')" maxlength="32"
           :disabled="Boolean(form.id) || working || Boolean(form.pendingCreate)" required :placeholder="t('librefinance', 'E.g. BANK-001')" />
@@ -1210,18 +1195,6 @@ async function submit() {
           <p class="lf-muted">{{ t('librefinance', 'Enter the information provided by the institution. Do not enter passwords, tokens, credentials or card numbers. These details do not connect your bank.') }}</p>
           <NcTextField v-for="[key, label, max] in bankFields" :key="key"
             v-model="form.bankDetails[key]" :label="label" :maxlength="max" />
-          <div class="lf-bank-logo-form">
-            <label for="lf-bank-account-logo-file">{{ t('librefinance', 'Institution logo (optional)') }}</label>
-            <img v-if="form.id && form.logo_version" class="lf-bank-account-logo"
-              :src="bankLogoUrl(form)" :alt="t('librefinance', 'Current logo')" />
-            <input id="lf-bank-account-logo-file" type="file" accept="image/png,image/jpeg,image/webp"
-              :aria-label="t('librefinance', 'Select bank logo')" @change="selectBankLogo" />
-            <small v-if="logoData" class="lf-muted">{{ t('librefinance', 'Image selected for saving.') }}</small>
-            <small class="lf-muted">{{ t('librefinance', 'PNG, JPG or WebP, up to 512 KB. Private profile image.') }}</small>
-            <NcButton v-if="form.id && form.logo_version" variant="tertiary"
-              :disabled="logoBusy || working" @click.prevent="removeBankLogo">{{ t('librefinance', 'Remove logo') }}</NcButton>
-            <NcNoteCard v-if="logoProblem" type="error">{{logoProblem}}</NcNoteCard>
-          </div>
         </fieldset>
         <NcCheckboxRadioSwitch v-if="form.id" v-model="form.active" type="checkbox">
           {{ form.group
@@ -1377,8 +1350,6 @@ async function submit() {
 <style scoped>
 .lf-bank-account-identity { display:flex;align-items:center;gap:10px }
 .lf-bank-account-identity>div { display:flex;flex-direction:column;gap:2px }
-.lf-bank-account-logo { width:36px;height:36px;object-fit:contain;border-radius:var(--border-radius-element) }
 .lf-bank-account-fields { display:grid;gap:10px;border:1px solid var(--color-border);border-radius:var(--border-radius-large);padding:14px;min-width:0 }
 .lf-bank-account-fields legend { font-weight:600;padding:0 6px }
-.lf-bank-logo-form { display:flex;flex-direction:column;gap:8px }
 </style>

@@ -17,6 +17,7 @@ import {
   mdiBankOutline, mdiReceiptTextOutline, mdiCashClock, mdiArrowRight,
   mdiCalendarMonthOutline, mdiSwapHorizontal,
 } from '@mdi/js'
+import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { journalDebitTotal, ledgerLocale } from '../money.js'
@@ -409,7 +410,7 @@ function go(view) { navigate(view) }
         </div>
         <ul v-if="namedAccounts.length" class="lf-account-preview">
           <li v-for="bank in namedAccounts" :key="bank.id">
-            <span class="lf-bank-account-symbol" aria-hidden="true"><NcIconSvgWrapper :path="mdiBankOutline" :size="20" /></span>
+            <span class="lf-bank-account-symbol" aria-hidden="true"><LfRecordLogo :record="bank" :size="bank.logo_version ? 28 : 20" /></span>
             <span class="lf-account-identity"><strong>{{ bank.name }}</strong><small>{{ t('librefinance', 'Account {code}', { code: bank.code }, { escape: false, sanitize: false }) }}</small></span>
             <strong>{{ naturalBalance(bank) }}</strong>
           </li>
