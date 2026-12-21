@@ -1551,8 +1551,18 @@ $t->check('a portal set takes only portal widgets', $a, 'PUT', $profiles.'/porta
     static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_dashboard_layout');
 $t->check('an unknown profile is refused', $a, 'PUT', $profiles.'/admin', ['widgets' => $ownerSet], 422,
     static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_dashboard_profile');
-$portalSet = [['id' => 'portalOpen', 'width' => 2, 'visible' => true], ['id' => 'portalSummary', 'width' => 1, 'visible' => true],
+$legacyPortalSet = [['id' => 'portalOpen', 'width' => 2, 'visible' => true], ['id' => 'portalSummary', 'width' => 1, 'visible' => true],
     ['id' => 'portalHistory', 'width' => 1, 'visible' => false]];
+$t->check('a portal set must place every portal widget', $a, 'PUT', $profiles.'/portal', ['widgets' => $legacyPortalSet], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_dashboard_layout');
+// A set saved before the payment details widget existed keeps its arrangement and gains the new widget.
+\OC::$server->get(\OCP\IAppConfig::class)->setValueString('librefinance', 'dashboard_profile_v1_'.$id.'_portal',
+    json_encode($legacyPortalSet, JSON_THROW_ON_ERROR), lazy: true);
+$t->check('an older portal set gains the payment details widget', $a, 'GET', $profiles, null, 200,
+    static fn(array $r): bool => ($r['profiles'][5]['widgets'] ?? null)
+        === [...$legacyPortalSet, ['id' => 'portalPayment', 'width' => 2, 'visible' => true]]);
+$portalSet = [['id' => 'portalOpen', 'width' => 2, 'visible' => true], ['id' => 'portalSummary', 'width' => 1, 'visible' => true],
+    ['id' => 'portalPayment', 'width' => 1, 'visible' => true], ['id' => 'portalHistory', 'width' => 1, 'visible' => false]];
 $t->check('save the portal set', $a, 'PUT', $profiles.'/portal', ['widgets' => $portalSet], 200);
 $t->check('a non-member cannot read the sets', $b, 'GET', $profiles, null, 404);
 $t->check('a non-member cannot change a set', $b, 'PUT', $profiles.'/portal', ['widgets' => $portalSet], 404);
