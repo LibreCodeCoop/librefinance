@@ -18583,6 +18583,182 @@
                         "type": "string"
                     }
                 }
+            },
+            "YearEndClosingLine": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "name",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "YearEndClosingPreview": {
+                "type": "object",
+                "required": [
+                    "yearId",
+                    "yearLabel",
+                    "endsOn",
+                    "currency",
+                    "netResultMinor",
+                    "lines",
+                    "shares",
+                    "remainder",
+                    "remainingAccounts",
+                    "finalStep",
+                    "unresolved",
+                    "canConfirm",
+                    "previewHash"
+                ],
+                "properties": {
+                    "yearId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "yearLabel": {
+                        "type": "string"
+                    },
+                    "endsOn": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "netResultMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingLine"
+                        }
+                    },
+                    "shares": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingShare"
+                        }
+                    },
+                    "remainder": {
+                        "$ref": "#/components/schemas/YearEndClosingLine"
+                    },
+                    "remainingAccounts": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "finalStep": {
+                        "type": "boolean"
+                    },
+                    "unresolved": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingUnresolved"
+                        }
+                    },
+                    "canConfirm": {
+                        "type": "boolean"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    }
+                }
+            },
+            "YearEndClosingResult": {
+                "type": "object",
+                "required": [
+                    "journalId",
+                    "replayed",
+                    "previewHash"
+                ],
+                "properties": {
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "boolean"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    }
+                }
+            },
+            "YearEndClosingShare": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "name",
+                    "amountMinor",
+                    "basisPoints",
+                    "targetMinor",
+                    "postedMinor"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "basisPoints": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "targetMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "postedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "YearEndClosingUnresolved": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "reason"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                }
             }
         }
     },
@@ -64153,6 +64329,349 @@
                     }
                 }
             }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview": {
+            "post": {
+                "operationId": "year_end_closing-preview",
+                "summary": "Preview the year-end result closing; nothing is written",
+                "tags": [
+                    "year_end_closing"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "remainderAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Equity leaf account that receives the result (or what the rules leave)"
+                                    },
+                                    "rules": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Up to 10 allocation rules of a surplus to other equity accounts, in basis points (10000 = 100%)",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "accountId",
+                                                "basisPoints"
+                                            ],
+                                            "properties": {
+                                                "accountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "basisPoints": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "yearId",
+                        "in": "path",
+                        "description": "Fiscal year identifier (must be ready for closure)",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing plan with its preview hash",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/YearEndClosingPreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, fiscal year or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Fiscal year not ready for closure",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid rule or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/confirm": {
+            "post": {
+                "operationId": "year_end_closing-confirm",
+                "summary": "Post exactly the previewed year-end closing step",
+                "tags": [
+                    "year_end_closing"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "remainderAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Same remainder account as the preview"
+                                    },
+                                    "rules": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Same rules as the preview",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "accountId",
+                                                "basisPoints"
+                                            ],
+                                            "properties": {
+                                                "accountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "basisPoints": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "previewHash": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Hash returned by the preview"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Must be the JSON literal true"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "yearId",
+                        "in": "path",
+                        "description": "Fiscal year identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Closing journal posted, or the same step replayed (replayed true)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/YearEndClosingResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, fiscal year or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Fiscal year not ready for closure or the closing date is in a closed period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stale preview, nothing to close, unresolved accounts or confirmation missing",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "tags": [
@@ -64231,6 +64750,10 @@
         {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
+        },
+        {
+            "name": "year_end_closing",
+            "description": "Year-end result closing of a prepared fiscal year: preview and confirm. Needs ledger.post and accounts.read."
         }
     ]
 }
