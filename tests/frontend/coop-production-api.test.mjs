@@ -54,6 +54,8 @@ test('the client calls the module routes of the selected workspace with the fina
   await api.importHoursKimai('2026-03', false)
   await api.saveContracted('2026-03', [{ contactId: 3, seconds: 7200 }])
   await api.linkKimai(4, '')
+  await api.linkMemberUser(4, ' ana ')
+  await api.linkMemberUser(4, '')
   await api.customerMappings('kimai')
   await api.deleteOverride(9)
   const base = '/index.php/apps/librefinance_coop_production/api/spaces/7'
@@ -68,6 +70,8 @@ test('the client calls the module routes of the selected workspace with the fina
     ['POST', '/hours/2026-03/kimai', { contracted: false }],
     ['PUT', '/hours/2026-03/contracted', { contracts: [{ contactId: 3, seconds: 7200 }] }],
     ['PUT', '/members/4/kimai', { kimaiUser: null }],
+    ['PUT', '/members/4/user', { userId: 'ana' }],
+    ['PUT', '/members/4/user', { userId: null }],
     ['GET', '/customer-mappings?source=kimai', undefined],
     ['DELETE', '/overrides/9', undefined],
   ])
@@ -95,6 +99,8 @@ test('module error codes have closed messages; bodies are never echoed', () => {
   const error = (status, data) => ({ response: { status, data } })
   assert.match(coopProductionError(error(409, { error: 'inputs_changed' })), /Calculate the competence again/)
   assert.match(coopProductionError(error(409, { error: 'competence_already_published' })), /Withdraw/)
+  assert.match(coopProductionError(error(409, { error: 'member_user_conflict' })), /already linked to another member/)
+  assert.match(coopProductionError(error(404, { error: 'user_not_found' })), /Nextcloud account not found/)
   assert.match(coopProductionError(error(422, { error: 'invalid_weight' })), /invalid_weight/)
   assert.doesNotMatch(coopProductionError(error(422, { error: '<b>x</b>' })), /<b>/)
   assert.deepEqual(importErrorRows(error(422, { error: 'invalid_import', errors: [
