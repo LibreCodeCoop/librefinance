@@ -1483,6 +1483,132 @@
                     }
                 }
             },
+            "BalanceSheet": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "date",
+                    "sections",
+                    "unclosedResultMinor",
+                    "liabilitiesAndEquityMinor",
+                    "differenceMinor",
+                    "balanced"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "sections": {
+                        "type": "object",
+                        "required": [
+                            "asset",
+                            "liability",
+                            "equity",
+                            "memorandum",
+                            "other"
+                        ],
+                        "properties": {
+                            "asset": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "liability": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "equity": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "memorandum": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "other": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            }
+                        }
+                    },
+                    "unclosedResultMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "liabilitiesAndEquityMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanced": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "BalanceSheetAccount": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "code",
+                    "name",
+                    "kind",
+                    "parentId",
+                    "depth",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parentId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "BalanceSheetSection": {
+                "type": "object",
+                "required": [
+                    "totalMinor",
+                    "accounts"
+                ],
+                "properties": {
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BalanceSheetAccount"
+                        }
+                    }
+                }
+            },
             "BankAccountLogo": {
                 "type": "object",
                 "required": [
@@ -7313,6 +7439,51 @@
                     },
                     "selectable": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "IncomeStatement": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "from",
+                    "to",
+                    "sections",
+                    "netResultMinor"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    },
+                    "sections": {
+                        "type": "object",
+                        "required": [
+                            "revenue",
+                            "expense"
+                        ],
+                        "properties": {
+                            "revenue": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            },
+                            "expense": {
+                                "$ref": "#/components/schemas/BalanceSheetSection"
+                            }
+                        }
+                    },
+                    "netResultMinor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -33049,6 +33220,247 @@
                     },
                     "422": {
                         "description": "Invalid kind, subject, description, empty or too large file",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/balance-sheet": {
+            "get": {
+                "operationId": "financial_statement-balance-sheet",
+                "summary": "Get the statement of financial position at a date",
+                "description": "Read-only, in exact functional minor units with natural signs (assets as debit balances, liabilities and equity as credit balances). The result of a year not yet closed is a computed equity line; memorandum and other accounts are listed apart and never enter the totals.",
+                "tags": [
+                    "financial_statement"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "date",
+                        "in": "query",
+                        "description": "Inclusive date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Statement with sections by account nature",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BalanceSheet"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/income-statement": {
+            "get": {
+                "operationId": "financial_statement-income-statement",
+                "summary": "Get the income statement of a period",
+                "description": "Read-only movement of result accounts by hierarchy, revenue as credit and expenses as debit movement. Year-end closing journals and their reversals are left out, so a closed year still shows its result.",
+                "tags": [
+                    "financial_statement"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD; at most ten years)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Revenue and expense sections and the net result",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IncomeStatement"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date or period",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -64702,6 +65114,10 @@
         {
             "name": "file_store",
             "description": "Upload a receipt or supplier document: it is saved in Nextcloud where the workspace's file layout says and linked to its record as evidence."
+        },
+        {
+            "name": "financial_statement",
+            "description": "Financial statements (reports module, reports.read)."
         },
         {
             "name": "fiscal_document",
