@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, openMovementAction, openRowAction } from './helpers.mjs'
+import { login, makeSpace, goToView, openMovementAction, openRowAction, openListFilter, listFilterChips, removeListFilter } from './helpers.mjs'
 
 test('simple movement flow: planned and posted in the same activity, no double posting', async ({page}) => {
   await login(page)
@@ -18,7 +18,7 @@ test('simple movement flow: planned and posted in the same activity, no double p
   }
   await expect(page.getByRole('button',{name:'Registrar',exact:true})).toBeVisible()
   await expect(page.getByRole('note',{name:'Nenhuma movimentação registrada'})).toBeVisible()
-  await expect(page.locator('#lf-activity-status')).toHaveCount(0)
+  await expect(page.locator('#lf-activity-search')).toHaveCount(0)
   await page.getByRole('button',{name:'Registrar',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'Registrar movimentação'})
   await expect(dialog.getByRole('button',{name:/Saída Dinheiro que pago/})).toHaveAttribute('aria-pressed','true')
@@ -47,16 +47,18 @@ test('simple movement flow: planned and posted in the same activity, no double p
   await expect(expected).toContainText('R$ 60,00')
   await expect(paid).toHaveCount(1)
   await expect(page.getByRole('row',{name:/Synthetic promised rental/})).toHaveCount(1)
-  await page.locator('#lf-activity-status').click()
-  await page.getByRole('group',{name:'Filtrar situação financeira'})
-    .getByRole('button',{name:'Realizadas'}).click()
+  const status = await openListFilter(page,'lf-activity','status','Situação')
+  await status.getByRole('button',{name:'Realizadas'}).click()
   await expect(paid).toBeVisible()
   await expect(expected).toHaveCount(0)
-  await page.getByRole('button',{name:'Limpar filtros'}).click()
+  await expect(listFilterChips(page,'lf-activity')).toContainText('Realizadas')
+  await removeListFilter(page,'lf-activity','Realizadas')
   await expect(expected).toBeVisible()
-  const from = page.locator('#lf-activity-from')
-  const through = page.locator('#lf-activity-through')
-  const apply = page.getByRole('button',{name:'Aplicar período',exact:true})
+  await expect(listFilterChips(page,'lf-activity')).toHaveCount(0)
+  let period = await openListFilter(page,'lf-activity','period','Período')
+  const from = page.locator('#lf-activity-period-from')
+  const through = page.locator('#lf-activity-period-through')
+  const apply = period.getByRole('button',{name:'Aplicar período',exact:true})
   await from.fill(laterDate)
   await through.fill(postedDate)
   await expect(apply).toBeDisabled()
@@ -65,9 +67,11 @@ test('simple movement flow: planned and posted in the same activity, no double p
   await apply.click()
   await expect(paid).toBeVisible()
   await expect(expected).toHaveCount(0)
+  // A draft period is only a draft: nothing changes until it is applied.
+  period = await openListFilter(page,'lf-activity','period','Período')
   await through.fill(laterDate)
   await expect(expected).toHaveCount(0)
-  await page.getByRole('button',{name:'Limpar filtros'}).click()
+  await period.getByRole('button',{name:'Remover filtro',exact:true}).click()
   await expect(expected).toBeVisible()
   await expect(paid).toBeVisible()
 })
@@ -120,13 +124,12 @@ test('bank account is a filter, and transfers are contextual actions', async ({p
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('Transferência')
   await expect(row).toContainText('R$ 12,34')
-  await page.locator('#lf-activity-bank').click()
-  await page.getByRole('group',{name:'Filtrar por conta'})
+  await (await openListFilter(page,'lf-activity','bank','Conta'))
     .getByRole('button',{name:bankName}).click()
   await expect(row).toContainText('Entrada')
   await expect(row).toContainText('R$ 12,34')
-  await page.locator('#lf-activity-bank').click()
-  await page.getByRole('group',{name:'Filtrar por conta'})
+  await expect(listFilterChips(page,'lf-activity')).toContainText(bankName)
+  await (await openListFilter(page,'lf-activity','bank','Conta'))
     .getByRole('button',{name:'Todas as contas'}).click()
   await expect(row).toContainText('Transferência')
 })

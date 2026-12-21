@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, openFinanceAction, selectFinanceSpace } from './helpers.mjs'
+import { login, makeSpace, goToView, openFinanceAction, selectFinanceSpace, openListFilter, listFilterChips } from './helpers.mjs'
 
 for (const viewport of ['desktop', 'mobile']) {
   test(`Escape clears a menu search and keeps keyboard focus on ${viewport}`, async ({ page }) => {
@@ -1048,16 +1048,15 @@ test('applied movement filters and the workspace persist across navigation and r
   })
   await goToView(page, 'Movimentações')
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
-  await page.locator('#lf-activity-direction').click()
-  await page.getByRole('button', { name: 'Entradas', exact: true }).click()
-  await page.keyboard.press('Escape')
-  await page.locator('#lf-activity-status').click()
-  await page.getByRole('button', { name: 'Realizadas', exact: true }).click()
-  await page.keyboard.press('Escape')
+  await (await openListFilter(page, 'lf-activity', 'direction', 'Tipo'))
+    .getByRole('button', { name: 'Entradas', exact: true }).click()
+  await (await openListFilter(page, 'lf-activity', 'status', 'Situação'))
+    .getByRole('button', { name: 'Realizadas', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Pesquisar movimentações' }).fill('alfa')
-  await page.locator('#lf-activity-from').fill('2026-01-01')
-  await page.locator('#lf-activity-through').fill('2026-01-31')
-  await page.getByRole('button', { name: 'Aplicar período' }).click()
+  const period = await openListFilter(page, 'lf-activity', 'period', 'Período')
+  await page.locator('#lf-activity-period-from').fill('2026-01-01')
+  await page.locator('#lf-activity-period-through').fill('2026-01-31')
+  await period.getByRole('button', { name: 'Aplicar período' }).click()
   await expect.poll(() => {
     const last = requests.at(-1)
     return last && [last.get('direction'), last.get('state'), last.get('search'),
@@ -1070,10 +1069,12 @@ test('applied movement filters and the workspace persist across navigation and r
   await goToView(page, 'Movimentações')
   await expect(page.locator('.lf-context-identity')).toContainText(name)
   await expect(page.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('alfa')
-  await expect(page.locator('#lf-activity-direction')).toContainText('Entradas')
-  await expect(page.locator('#lf-activity-status')).toContainText('Realizadas')
-  await expect(page.locator('#lf-activity-from')).toHaveValue('2026-01-01')
-  await expect(page.locator('#lf-activity-through')).toHaveValue('2026-01-31')
+  await expect(listFilterChips(page, 'lf-activity')).toContainText('Entradas')
+  await expect(listFilterChips(page, 'lf-activity')).toContainText('Realizadas')
+  await openListFilter(page, 'lf-activity', 'period', 'Período')
+  await expect(page.locator('#lf-activity-period-from')).toHaveValue('2026-01-01')
+  await expect(page.locator('#lf-activity-period-through')).toHaveValue('2026-01-31')
+  await page.keyboard.press('Escape')
   await expect.poll(() => requests.length).toBeGreaterThan(beforeReturn)
   await expect.poll(() => {
     const last = requests.at(-1)
@@ -1088,10 +1089,7 @@ test('applied movement filters and the workspace persist across navigation and r
   await expect.poll(() => requests.length).toBeGreaterThan(before)
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
   await expect(page.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('')
-  await expect(page.locator('#lf-activity-direction')).not.toContainText('Entradas')
-  await expect(page.locator('#lf-activity-status')).not.toContainText('Realizadas')
-  await expect(page.locator('#lf-activity-from')).toHaveValue('')
-  await expect(page.locator('#lf-activity-through')).toHaveValue('')
+  await expect(listFilterChips(page, 'lf-activity')).toHaveCount(0)
   const last = requests.at(-1)
   expect([last.get('direction'), last.get('state'), last.get('search')]).toEqual(['all', 'all', ''])
   expect([last.get('from') || '', last.get('through') || '']).toEqual(['', ''])
@@ -1108,12 +1106,12 @@ test('applied movement filters live in the URL: reload and a shared link keep th
   await page.route(activityRoute, fulfill)
   await goToView(page, 'Movimentações')
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
-  await page.locator('#lf-activity-status').click()
-  await page.getByRole('button', { name: 'Realizadas', exact: true }).click()
-  await page.keyboard.press('Escape')
+  await (await openListFilter(page, 'lf-activity', 'status', 'Situação'))
+    .getByRole('button', { name: 'Realizadas', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Pesquisar movimentações' }).fill('alfa')
-  await page.locator('#lf-activity-from').fill('2026-01-01')
-  await page.getByRole('button', { name: 'Aplicar período' }).click()
+  const period = await openListFilter(page, 'lf-activity', 'period', 'Período')
+  await page.locator('#lf-activity-period-from').fill('2026-01-01')
+  await period.getByRole('button', { name: 'Aplicar período' }).click()
   await expect(page).toHaveURL(/[?&]state=posted(&|$)/)
   await expect(page).toHaveURL(/[?&]search=alfa(&|$)/)
   await expect(page).toHaveURL(/[?&]from=2026-01-01(&|$)/)
@@ -1122,8 +1120,10 @@ test('applied movement filters live in the URL: reload and a shared link keep th
 
   const expectFiltered = async target => {
     await expect(target.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('alfa')
-    await expect(target.locator('#lf-activity-status')).toContainText('Realizadas')
-    await expect(target.locator('#lf-activity-from')).toHaveValue('2026-01-01')
+    await expect(listFilterChips(target, 'lf-activity')).toContainText('Realizadas')
+    await openListFilter(target, 'lf-activity', 'period', 'Período')
+    await expect(target.locator('#lf-activity-period-from')).toHaveValue('2026-01-01')
+    await target.keyboard.press('Escape')
   }
   const beforeReload = requests.length
   await page.reload()
@@ -1177,9 +1177,8 @@ test('an applied account filter is cleared when no active bank remains and no lo
 
   await goToView(page, 'Movimentações')
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
-  await page.locator('#lf-activity-bank').click()
-  await page.getByRole('button', { name: bankName, exact: true }).click()
-  await page.keyboard.press('Escape')
+  await (await openListFilter(page, 'lf-activity', 'bank', 'Conta'))
+    .getByRole('button', { name: bankName, exact: true }).click()
   await expect.poll(() => requests.at(-1)?.get('accountId')).not.toBe('0')
 
   // The last active bank disappears on the next accounts load.
@@ -1194,6 +1193,9 @@ test('an applied account filter is cleared when no active bank remains and no lo
   await goToView(page, 'Movimentações')
   await expect.poll(() => requests.at(-1)?.get('accountId')).toBe('0')
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await expect(listFilterChips(page, 'lf-activity')).toHaveCount(0)
+  await page.locator('#lf-activity-toggle').click()
+  await expect(page.locator('#lf-activity-panel')).toBeVisible()
   await expect(page.locator('#lf-activity-bank')).toHaveCount(0)
 })
 

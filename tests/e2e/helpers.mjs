@@ -321,3 +321,23 @@ export const openRowAction = openMovementAction
 export async function closeDialog(dialog) {
   await dialog.getByRole('button', { name: 'Fechar', exact: true }).first().click()
 }
+
+// List filter bar: filters live in a panel that opens from the search field.
+// Opens the panel when needed, then the filter, and returns the filter's group.
+export async function openListFilter(page, barId, filterId, label) {
+  const trigger = page.locator(`#${barId}-${filterId}`)
+  if (!(await trigger.isVisible())) await page.locator(`#${barId}-toggle`).click()
+  await trigger.click()
+  const group = page.getByRole('group', { name: label, exact: true })
+  await expect(group).toBeVisible()
+  return group
+}
+
+// Applied filters are chips under the search field.
+export function listFilterChips(page, barId) {
+  return page.locator(`#${barId}-chips`)
+}
+
+export async function removeListFilter(page, barId, text) {
+  await listFilterChips(page, barId).getByRole('button', { name: new RegExp(': ' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') }).click()
+}

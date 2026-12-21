@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { login, makeSpace, openRowAction } from './helpers.mjs'
+import { login, makeSpace, openRowAction, openListFilter, removeListFilter } from './helpers.mjs'
 
 test('native language selection localizes shell without changing workspace or route identities', async ({ page }) => {
   await login(page)
@@ -431,10 +431,10 @@ test('movement register localizes forms, filters and statement review without ch
   await expect(row.locator('time')).toHaveAttribute('datetime', payload.date)
   const amount = await row.locator('.lf-numeric').innerText()
   await expect(view.getByRole('columnheader', { name: 'Date', exact: true })).toBeVisible()
-  await view.locator('#lf-activity-status').click()
-  await page.getByRole('group', { name: 'Filter financial status' }).getByRole('button', { name: 'Planned movements' }).click()
+  await (await openListFilter(page, 'lf-activity', 'status', 'Status'))
+    .getByRole('button', { name: 'Planned movements' }).click()
   await expect(row).toHaveCount(0)
-  await view.getByRole('button', { name: 'Clear filters' }).click()
+  await removeListFilter(page, 'lf-activity', 'Planned movements')
   await expect(row).toHaveCount(1)
   await view.getByRole('button', { name: 'Import statement', exact: true }).click()
   await page.getByRole('menu', { name: 'Import statement' }).getByRole('menuitem', { name: 'CSV file' }).click()
