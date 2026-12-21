@@ -9,7 +9,7 @@ import Parser from '@apidevtools/swagger-parser'
 
 // Existing domain contract checks share the full extracted application.
 const group187Controllers = ['Category', 'Company', 'CompanyLogo', 'BankAccountLogo',
-  'Contact', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item',
+  'Contact', 'ContactLogo', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item',
   'Module', 'SaasExternalInvitation', 'SaasPolicyAudit', 'SaasPolicy',
   'SaasWorkspace', 'Search', 'Space', 'Evidence']
 const group187Prefixes = group187Controllers.map(name => 'librefinance.' + name.toLowerCase() + '.')
@@ -1648,7 +1648,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 101)
+  assert.equal(routes.length, 104)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -1691,6 +1691,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.bankaccountlogo.upload': ['200', std, 'accountId,logoVersion', 'spaceId,accountId', 'imageBase64'],
     'librefinance.bankaccountlogo.delete': ['200', std, 'accountId,logoVersion', 'spaceId,accountId', null],
     'librefinance.bankaccountlogo.image': ['200', std, null, 'spaceId,accountId', null],
+    'librefinance.contactlogo.upload': ['200', std, 'contactId,logoVersion', 'spaceId,contactId', 'imageBase64'],
+    'librefinance.contactlogo.delete': ['200', std, 'contactId,logoVersion', 'spaceId,contactId', null],
+    'librefinance.contactlogo.image': ['200', std, null, 'spaceId,contactId', null],
     'librefinance.contact.index': ['200', std, 'contacts,nextAfterId', 'spaceId,afterId?,search?', null],
     'librefinance.contact.create': ['201', std, contactFields, 'spaceId', 'name,kind?,email?,taxId?,customFields?,profile?'],
     'librefinance.contact.update': ['200', std, contactFields, 'spaceId,contactId', 'name,kind,email?,taxId?,active?,customFields?,profile?'],

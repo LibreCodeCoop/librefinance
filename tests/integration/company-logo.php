@@ -35,6 +35,28 @@ $t->check('logo version absent from company listing',$a,'GET',$base.'/companies'
     static fn(array $v):bool=>($v['companies'][0]['logo_version']??'none')==='none');
 $t->check('logo returns explicit 404 after deletion',$a,'GET',$api,null,404);
 
+// ---- Contact logo or photo: same private storage, contact capabilities ----
+$contact=$t->check('contact without logo',$a,'POST',$base.'/contacts',
+    ['name'=>'Synthetic logo contact','kind'=>'customer'],201,
+    static fn(array $v):bool=>array_key_exists('logo_version',$v)&&$v['logo_version']===null);
+$contactApi=$base.'/contacts/'.(int)$contact['id'].'/logo';
+$t->check('contact without logo answers 404',$a,'GET',$contactApi,null,404);
+$t->check('viewer cannot upload a contact logo',$b,'POST',$contactApi,['imageBase64'=>$png],403);
+$t->check('reject SVG contact logo',$a,'POST',$contactApi,
+    ['imageBase64'=>base64_encode('<svg onload=alert(1)>x</svg>')],422);
+$t->check('reject wrong contact ID',$a,'POST',$base.'/contacts/999991/logo',['imageBase64'=>$png],404);
+$contactLogo=$t->check('upload contact logo',$a,'POST',$contactApi,['imageBase64'=>$png],200,
+    static fn(array $v):bool=>is_int($v['logoVersion']??null));
+$t->check('contact list reveals logo version only',$a,'GET',$base.'/contacts',null,200,
+    static fn(array $v):bool=>$v['contacts'][0]['logo_version']===$contactLogo['logoVersion']);
+$t->check('editing the contact keeps its logo',$a,'PUT',$base.'/contacts/'.(int)$contact['id'],
+    ['name'=>'Synthetic logo contact 2','kind'=>'customer'],200,
+    static fn(array $v):bool=>$v['logo_version']===$contactLogo['logoVersion']);
+$t->check('viewer cannot remove contact logo',$b,'DELETE',$contactApi,null,403);
+$t->check('owner removes contact logo',$a,'DELETE',$contactApi,null,200,
+    static fn(array $v):bool=>array_key_exists('logoVersion',$v)&&$v['logoVersion']===null);
+$t->check('contact logo returns 404 after deletion',$a,'GET',$contactApi,null,404);
+
 // ---- Financial evidence (issue #189): real Nextcloud Files, synthetic bytes ----
 // The same shape serves commercial, statement, import and reporting consumers:
 // each only supplies its own subject type and ID; no file provider is mandatory.

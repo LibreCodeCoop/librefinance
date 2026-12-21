@@ -2966,8 +2966,14 @@ namespace OCA\LibreFinance;
  *     email: ?string,
  *     tax_id: ?string,
  *     active: bool,
+ *     logo_version: ?int,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,
+ * }
+ *
+ * @psalm-type LibreFinanceContactLogo = array{
+ *     contactId: int,
+ *     logoVersion: ?int,
  * }
  *
  * @psalm-type LibreFinanceContactListEntry = array{
@@ -2977,6 +2983,7 @@ namespace OCA\LibreFinance;
  *     email: ?string,
  *     tax_id: ?string,
  *     active: bool,
+ *     logo_version: ?int,
  *     created_at: int|string,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,
