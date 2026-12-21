@@ -57,6 +57,7 @@ import PortalView from './views/PortalView.vue'
 import PaymentsView from './views/PaymentsView.vue'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
+import { withoutScreenFilters } from './urlFilters.js'
 
 /**
  * ONE application shell. Back-end modules expose authorized REST capabilities,
@@ -232,9 +233,10 @@ function searchKeydown(event) {
 // browser history. The core only accepts known, currently authorized views.
 function viewHref(view) {
   const url = new URL(window.location.href)
+  // Another screen starts unfiltered; the current one keeps its filters.
+  if (view !== readyView.value) withoutScreenFilters(url)
   url.searchParams.set('view', view)
   url.searchParams.delete('section')
-  if (view !== readyView.value) url.searchParams.delete('search')
   if (view === 'fields') url.searchParams.set('entity', fieldStudioEntity.value)
   else url.searchParams.delete('entity')
   if (activeId.value) url.searchParams.set('spaceId', String(activeId.value))
@@ -327,10 +329,9 @@ function navigate(view, options = {}) {
   message.value = ''
   if (view === activeTab.value) return
   activeTab.value = view
-  const url = new URL(window.location.href)
+  const url = withoutScreenFilters(new URL(window.location.href))
   url.searchParams.set('view', view)
   url.searchParams.delete('section')
-  url.searchParams.delete('search')
   urlSearchTerm.value = ''
   if (view === 'fields') url.searchParams.set('entity', fieldStudioEntity.value)
   else url.searchParams.delete('entity')
@@ -359,10 +360,9 @@ function selectSpace(id) {
   openGroups.value = {}
   pendingInitialView = null
   activeTab.value = 'dashboard'
-  const url = new URL(window.location.href)
+  const url = withoutScreenFilters(new URL(window.location.href))
   url.searchParams.set('spaceId', String(Number(id)))
   url.searchParams.set('view', 'dashboard')
-  url.searchParams.delete('search')
   urlSearchTerm.value = ''
   window.history.pushState(null, '', url.pathname + url.search)
 }

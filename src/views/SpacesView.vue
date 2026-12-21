@@ -25,6 +25,8 @@ import SaasInvitationsPanel from '../components/SaasInvitationsPanel.vue'
 import CalendarFeedsPanel from '../components/CalendarFeedsPanel.vue'
 import { financeError } from '../services/api.js'
 import { ledgerLocale } from '../money.js'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { text, withoutScreenFilters } from '../urlFilters.js'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 
@@ -84,6 +86,8 @@ const roleLabels = {
   viewer: t('librefinance', 'Viewer'),
 }
 const search = ref('')
+// The workspace search stays in the URL (reload and shared links keep it).
+useUrlFilters({ search: { default: '', parse: text } }, { search })
 const needle = computed(() => search.value.toLocaleLowerCase(ledgerLocale()).trim())
 const matches = item => !needle.value
   || item.name.toLocaleLowerCase(ledgerLocale()).includes(needle.value)
@@ -94,7 +98,7 @@ const archivedFiltered = computed(() => archived.value.filter(matches))
 const typeIcon = type => ({ personal: mdiHomeOutline, collective: mdiAccountGroupOutline,
   organization: mdiDomain })[type] || mdiFolderAccountOutline
 function href(space) {
-  const url = new URL(window.location.href)
+  const url = withoutScreenFilters(new URL(window.location.href))
   url.searchParams.set('spaceId', String(Number(space.id)))
   url.searchParams.set('view', 'dashboard')
   url.searchParams.delete('section')
