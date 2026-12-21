@@ -321,7 +321,7 @@ test('journal localization preserves posted amount, calendar date and user text'
   await expect(row).toContainText('Notas em Markdown anexadas')
   await expect(row.locator('time')).toHaveAttribute('datetime', payload.date)
   await expect(row.locator('time')).toHaveText(presented)
-  await expect(row.locator('.lf-numeric')).toHaveText(amount)
+  await expect(row.locator('.lf-numeric strong')).toHaveText(amount)
   const filter = view.getByRole('searchbox', { name: 'Filtrar lançamentos carregados' })
   await filter.fill(presented)
   await expect(row).toBeVisible()
@@ -446,7 +446,7 @@ test('movement register localizes forms, filters and statement review without ch
   await expect(view.getByRole('heading', { name: 'Movimentações', exact: true })).toBeVisible()
   await expect(row).toContainText('Realizada')
   await expect(row.locator('time')).toHaveAttribute('datetime', payload.date)
-  await expect(row.locator('.lf-numeric')).toHaveText(amount)
+  await expect(row.locator('.lf-numeric strong')).toHaveText(amount)
   await expect(row).toHaveCount(1)
 })
 
@@ -507,6 +507,8 @@ test('purchase payment stays payable after language change and reopening the inv
   await expect(row).toContainText('Pagamento parcial')
   await page.goto(url + '&view=documents&forceLanguage=en')
   await expect(row).toContainText('Partial payment')
+  // The settled amount is a column of wider screens.
+  await page.setViewportSize({ width: 1600, height: 900 })
   const cells = row.getByRole('cell')
   await expect(cells.nth(4)).toHaveText(/125[,.]75/)
   await expect(cells.nth(5)).toHaveText(/25[,.]75/)

@@ -273,7 +273,7 @@ test('4K and mobile financial history use full Nextcloud content width without p
     tableVisible:document.querySelector('.lf-table-scroll')?.clientWidth,
   }))
   expect(mobile.doc).toBeLessThanOrEqual(mobile.viewport+2)
-  expect(mobile.tableWidth).toBeGreaterThan(mobile.tableVisible)
+  expect(mobile.tableWidth).toBeLessThanOrEqual(mobile.tableVisible+1)
 })
 
 test('all sales and purchases share one invoice list with a server-side type filter', async ({page})=>{

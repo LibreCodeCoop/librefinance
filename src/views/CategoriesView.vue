@@ -446,6 +446,8 @@ const toggleDimensionArchive = value => dimRun(async () => {
     { archived: value.status !== 'archived', expectedRevision: value.revision })
   if (workspace === dimWorkspaceGeneration) await dimReload()
 })
+// List columns that leave first when space is short (see style.css).
+const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
 </script>
 <template>
   <div class="lf-view">
@@ -480,6 +482,7 @@ const toggleDimensionArchive = value => dimRun(async () => {
               {key:'name',label:t('librefinance', 'Category')},
               {key:'kind',label:t('librefinance', 'Type')}, {key:'parent',label:t('librefinance', 'Parent category')},
               {key:'account',label:t('librefinance', 'Linked account')}]" :key="col.key"
+              :class="columnClass[col.key]"
               :aria-sort="localSort.ariaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
@@ -488,9 +491,9 @@ const toggleDimensionArchive = value => dimRun(async () => {
             <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
           <tbody><tr v-for="cat in categories" :key="cat.id">
             <td><strong><LfCategory :category-id="cat.id" /></strong></td>
-            <td>{{cat.kind==='income'?t('librefinance', 'Revenue'):t('librefinance', 'Expense')}}</td>
+            <td :class="columnClass.kind">{{cat.kind==='income'?t('librefinance', 'Revenue'):t('librefinance', 'Expense')}}</td>
             <td><LfCategory :category-id="cat.parent_id" :empty="t('librefinance', 'Root')" /></td>
-            <td>{{cat.effective_account_id ?
+            <td :class="columnClass.account">{{cat.effective_account_id ?
               (accounts.find(a=>a.id===cat.effective_account_id)?.name||'#'+cat.effective_account_id)
               :t('librefinance', 'Not defined')}}</td>
             <td v-if="manager"><NcButton variant="tertiary" :aria-label="t('librefinance', 'Edit {name}', { name: cat.name }, { escape: false, sanitize: false })"

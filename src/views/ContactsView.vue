@@ -356,6 +356,8 @@ async function save() {
     }
   } finally { if (token === dialogGeneration) working.value = false }
 }
+// List columns that leave first when space is short (see style.css).
+const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', email: 'lf-col-detail', tax_id: 'lf-col-detail' }
 </script>
 <template>
   <div class="lf-view">
@@ -395,6 +397,7 @@ async function save() {
               {key:'name',label:t('librefinance', 'Contact')}, {key:'kind',label:t('librefinance', 'Type')},
               {key:'email',label:t('librefinance', 'Email')}, {key:'tax_id',label:t('librefinance', 'Identification')},
               {key:'active',label:t('librefinance', 'Status')}]" :key="col.key"
+              :class="columnClass[col.key]"
               :aria-sort="localSort.ariaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
@@ -416,9 +419,9 @@ async function save() {
           <tbody v-if="active==='contacts'"><tr v-for="c in shownContacts" :key="c.id">
             <td><span class="lf-contact-identity"><LfRecordLogo kind="contacts" :record="c" :size="c.logo_version ? 32 : 24" />
               <strong>{{ c.name }}</strong></span></td>
-            <td>{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</td>
-            <td>{{ c.email||'—' }}</td><td>{{ c.tax_id||'—' }}</td>
-            <td>{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</td>
+            <td :class="columnClass.kind">{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</td>
+            <td class="lf-col-wrap" :class="columnClass.email">{{ c.email||'—' }}</td><td :class="columnClass.tax_id">{{ c.tax_id||'—' }}</td>
+            <td :class="columnClass.active">{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</td>
             <td><NcButton variant="tertiary"
               :aria-label="manager ? t('librefinance', 'Edit {name}', { name: c.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: c.name }, { escape: false, sanitize: false })"
               @click="editContact(c, $event)">

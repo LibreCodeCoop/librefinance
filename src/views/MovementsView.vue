@@ -983,6 +983,7 @@ const stateLabel = row => ({
 const directionLabel = row => row.kind==='transfer'?t('librefinance', 'Transfer'):
   row.kind==='in'?t('librefinance', 'Inflow'):t('librefinance', 'Outflow')
 const currency = row => w.money(row.amountMinor, row)
+const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good' })[row.state] || ''
 </script>
 
 <template>
@@ -1060,19 +1061,19 @@ const currency = row => w.money(row.amountMinor, row)
       <table class="lf-data-table lf-activity-table">
         <thead><tr>
           <th>{{ t('librefinance', 'Date') }}</th>
-          <th>{{ t('librefinance', 'Description') }}</th>
-          <th>{{ t('librefinance', 'Type') }}</th>
-          <th>{{ t('librefinance', 'Category') }}</th>
-          <th>{{ t('librefinance', 'Account') }}</th>
-          <th>{{ t('librefinance', 'Status') }}</th>
+          <th class="lf-col-clip lf-col-main">{{ t('librefinance', 'Description') }}</th>
+          <th class="lf-col-extra">{{ t('librefinance', 'Type') }}</th>
+          <th class="lf-col-clip lf-col-category lf-col-detail">{{ t('librefinance', 'Category') }}</th>
+          <th class="lf-col-clip lf-col-account lf-col-secondary">{{ t('librefinance', 'Account') }}</th>
+          <th class="lf-col-secondary">{{ t('librefinance', 'Status') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Amount') }}</th>
           <th>{{ t('librefinance', 'Actions') }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="row.source+':'+row.sourceId">
             <td><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
-            <td><a href="#" class="lf-activity-description" data-testid="movement-description"
-              @click.prevent="openDetails(row)"><strong>{{row.description}}</strong></a>
+            <td class="lf-col-clip lf-col-main"><a href="#" class="lf-activity-description" data-testid="movement-description"
+              :title="row.description" @click.prevent="openDetails(row)"><strong class="lf-clamp">{{row.description}}</strong></a>
               <span v-if="row.source==='statement'" class="lf-muted lf-activity-sub">
                 {{ t('librefinance', 'Statement not yet reviewed; does not change the balance.') }}
               </span>
@@ -1081,15 +1082,15 @@ const currency = row => w.money(row.amountMinor, row)
                 {{ t('librefinance', 'Between own accounts · neither income nor expense') }}
               </span>
             </td>
-            <td>{{directionLabel(row)}}</td>
-            <td><LfCategory :category-id="row.categoryId" /></td>
-            <td><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></td>
-            <td><span :class="['lf-state', row.state==='pending'?'lf-state-warning'
-              :row.state==='posted'?'lf-state-good':'']">{{stateLabel(row)}}</span></td>
+            <td class="lf-col-extra">{{directionLabel(row)}}</td>
+            <td class="lf-col-clip lf-col-category lf-col-detail"><LfCategory :category-id="row.categoryId" /></td>
+            <td class="lf-col-clip lf-col-account lf-col-secondary" :title="row.accountId?w.accountNameById(row.accountId):null">
+              <LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></td>
+            <td class="lf-col-secondary"><span :class="['lf-state', stateClass(row)]">{{stateLabel(row)}}</span></td>
             <td class="lf-numeric"><strong
               :class="row.kind==='in'?'lf-amount-in':row.kind==='out'?'lf-amount-out':''">
               {{currency(row)}}
-            </strong></td>
+            </strong><span class="lf-narrow-only"><span :class="['lf-state', stateClass(row)]">{{stateLabel(row)}}</span></span></td>
             <td class="lf-row-actions" :data-actions-for="row.source+':'+row.sourceId">
               <NcActions force-menu :aria-label="t('librefinance', 'Actions for {movement}', { movement: row.description }, { escape: false, sanitize: false })"
                 data-testid="movement-actions">

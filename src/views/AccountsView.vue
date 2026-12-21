@@ -1002,6 +1002,8 @@ async function submit() {
     }
   } finally { working.value = false }
 }
+// List columns that leave first when space is short (see style.css).
+const columnClass = { class: 'lf-col-secondary', active: 'lf-col-secondary', code: 'lf-col-detail' }
 </script>
 <template>
   <div class="lf-view">
@@ -1070,7 +1072,7 @@ async function submit() {
             ...(!props.bankOnly ? [{key:'class',label:t('librefinance', 'Account nature')}] : []),
             {key:'active',label:t('librefinance', 'Status')},
             {key:'balance',label:t('librefinance', 'Balance')}]" :key="col.key"
-            :class="{ 'lf-numeric': col.key==='balance' }" :aria-sort="headerAriaSort(col.key)">
+            :class="[{ 'lf-numeric': col.key==='balance' }, columnClass[col.key]]" :aria-sort="headerAriaSort(col.key)">
             <LfSortableHeader :label="col.label" :column="col.key"
               :active-column="headerActiveColumn" :direction="localSort.direction.value"
               scope="loaded" @sort="localSort.sort" />
@@ -1084,7 +1086,7 @@ async function submit() {
         <tbody><tr v-for="{ account, depth } in rows" :key="account.id"
           :data-testid="'account-row-' + account.code" :data-kind="account.kind || 'leaf'"
           :data-depth="depth">
-          <td v-if="!props.bankOnly" class="lf-code">{{ account.code }}</td>
+          <td v-if="!props.bankOnly" class="lf-code" :class="columnClass.code">{{ account.code }}</td>
           <td>
             <div class="lf-bank-account-identity" :style="treeMode ? { paddingInlineStart: (depth * 20) + 'px' } : null">
               <NcButton v-if="treeMode && isGroup(account) && hasChildren(account)" variant="tertiary"
@@ -1114,8 +1116,8 @@ async function submit() {
               </div>
             </div>
           </td>
-          <td v-if="!props.bankOnly">{{ filters.find(f=>f.value===account.class)?.label || account.class }}</td>
-          <td><span :class="account.active ? 'lf-state lf-state-good' : 'lf-state'">
+          <td v-if="!props.bankOnly" :class="columnClass.class">{{ filters.find(f=>f.value===account.class)?.label || account.class }}</td>
+          <td :class="columnClass.active"><span :class="account.active ? 'lf-state lf-state-good' : 'lf-state'">
             {{ account.active ? t('librefinance', 'Enabled account') : t('librefinance', 'Disabled account') }}</span></td>
           <td class="lf-numeric" :data-testid="'account-balance-' + account.code">
             <strong>{{ accountBalance(account) }}</strong>
