@@ -16,5 +16,5 @@ final class AdminSection implements IIconSection {
     public function getID(): string { return 'librefinance'; }
     public function getName(): string { return 'LibreFinance'; }
     public function getPriority(): int { return 70; }
-    public function getIcon(): string { return $this->urls->imagePath('librefinance', 'app.svg'); }
+    public function getIcon(): string { return $this->urls->imagePath('librefinance', 'app-dark.svg'); }
 }

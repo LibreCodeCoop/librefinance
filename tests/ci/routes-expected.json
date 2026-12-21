@@ -356,6 +356,21 @@
       "route": "librefinance.contact.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/logo",
+      "request": "POST",
+      "route": "librefinance.contactlogo.upload"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/logo",
+      "request": "GET",
+      "route": "librefinance.contactlogo.image"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/logo",
+      "request": "DELETE",
+      "route": "librefinance.contactlogo.delete"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/items",
       "request": "GET",
       "route": "librefinance.item.index"

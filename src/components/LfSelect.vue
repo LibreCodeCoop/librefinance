@@ -7,9 +7,11 @@ import { computed } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import LfColorDot from './LfColorDot.vue'
+import LfRecordLogo from './LfRecordLogo.vue'
 
 const props = defineProps({
   modelValue: { type: [String, Number], default: '' },
+  // [{ value, label, color?, account?, contact? }]
   options: { type: Array, default: () => [] },
   label: { type: String, required: true },
   id: { type: String, required: true },
@@ -18,8 +20,8 @@ const props = defineProps({
   // The label stays available to assistive technology only (table-like forms).
   hideLabel: { type: Boolean, default: false },
 })
-// Options with a colour (categories) show it beside the name.
-const colored = computed(() => props.options.some(option => option.color))
+// Options with a colour (categories) an account or a contact (its image) show it beside the name.
+const decorated = computed(() => props.options.some(option => option.color || option.account || option.contact?.logo_version))
 const emit = defineEmits(['update:modelValue'])
 const selected = computed(() => props.options.find(option =>
   String(option.value) === String(props.modelValue)) ?? null)
@@ -35,14 +37,18 @@ function choose(item) {
       :clearable="false" :disabled="disabled" :placeholder="placeholder ?? t('librefinance', 'Select…')"
       :aria-label="label"
       @update:model-value="choose">
-      <template v-if="colored" #option="option">
+      <template v-if="decorated" #option="option">
         <span class="lf-select-colored" :title="option.label">
-          <LfColorDot v-if="option.color" :color="option.color" /><span>{{ option.label }}</span>
+          <LfColorDot v-if="option.color" :color="option.color" />
+          <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
+          <LfRecordLogo v-else-if="option.contact?.logo_version" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
         </span>
       </template>
-      <template v-if="colored" #selected-option="option">
+      <template v-if="decorated" #selected-option="option">
         <span class="lf-select-colored" :title="option.label">
-          <LfColorDot v-if="option.color" :color="option.color" /><span>{{ option.label }}</span>
+          <LfColorDot v-if="option.color" :color="option.color" />
+          <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
+          <LfRecordLogo v-else-if="option.contact?.logo_version" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
         </span>
       </template>
     </NcSelect>

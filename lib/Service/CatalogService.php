@@ -26,7 +26,7 @@ final class CatalogService {
     public function contacts(int $spaceId, int $afterId = 0, string $search = ''): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.read');
         $qb = $this->db->getQueryBuilder();
-        $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'created_at')
+        $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'created_at')
             ->addSelect(...ContactProfile::columns())
             ->from('lf_contacts')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -45,6 +45,7 @@ final class CatalogService {
         foreach ($rows as &$row) {
             $row['id'] = (int)$row['id'];
             $row['active'] = (bool)$row['active'];
+            $row['logo_version'] = $row['logo_version'] === null ? null : (int)$row['logo_version'];
             $row['profile'] = ContactProfile::fromRow($row);
             foreach (ContactProfile::columns() as $column) {
                 unset($row[$column]);
@@ -86,7 +87,7 @@ final class CatalogService {
             return $id;
         });
         return ['id' => $id, 'name' => $name, 'kind' => $kind,
-            'email' => $email, 'tax_id' => $taxId, 'active' => $active,
+            'email' => $email, 'tax_id' => $taxId, 'active' => $active, 'logo_version' => null,
             'profile' => ContactProfile::fromRow($profileColumns),
             'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$id])[$id] ?? []];
     }
@@ -123,6 +124,7 @@ final class CatalogService {
             $this->db->commit();
             return ['id' => $contactId, 'name' => $name, 'kind' => $kind,
                 'email' => $email, 'tax_id' => $taxId, 'active' => (bool)$saved['active'],
+                'logo_version' => ($saved['logo_version'] ?? null) === null ? null : (int)$saved['logo_version'],
                 'profile' => ContactProfile::fromRow($saved ?? []),
                 'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$contactId])[$contactId] ?? []];
         } catch (\Throwable $e) {

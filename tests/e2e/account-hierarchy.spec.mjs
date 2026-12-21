@@ -616,7 +616,7 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
     await goToView(page, 'Plano de contas')
     await page.getByRole('button', { name: 'Editar Synthetic logo account' }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toBeVisible()
     return dialog
   }
   const logoRoute = '**/api/spaces/*/accounts/*/logo'
@@ -631,8 +631,8 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   await page.evaluate(() => { window.__holdNextRead = true })
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
   await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeDisabled()
-  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
-  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Remover imagem' }).click()
+  await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toBeEnabled()
   await page.evaluate(() => window.__releaseRead())
   await expect(selected()).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
@@ -643,8 +643,8 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   dialog = await openEditor()
   await page.evaluate(() => { window.__holdNextRead = true })
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
-  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
-  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Remover imagem' }).click()
+  await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toHaveCount(0)
   await page.evaluate(() => window.__releaseRead())
   // Wait for the held read to finish and the UI to render before asserting it was ignored.
   await page.waitForFunction(() => window.__readDone === true)
@@ -666,11 +666,11 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
     await gate
     return route.continue()
   })
-  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
+  await dialog.getByRole('button', { name: 'Remover imagem' }).click()
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
   await expect(selected()).toBeVisible()
   releaseDelete()
-  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toHaveCount(0)
   // Save stays disabled while the delete refresh is busy; wait for it before the final check.
   await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
   await expect(selected()).toBeVisible()
@@ -821,7 +821,7 @@ for (const scenario of ['later upload', 'later removal']) {
     await goToView(page, 'Plano de contas')
     await page.getByRole('button', { name: 'Editar Synthetic later change account' }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toBeVisible()
 
     // Synthetic fresh read after the editor loaded: a changed version, or null.
     const laterVersion = scenario === 'later removal' ? null : Number(preUploadVersion) + 1000
@@ -882,7 +882,7 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   await goToView(page, 'Plano de contas')
   await page.getByRole('button', { name: 'Editar Synthetic removed logo account' }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toBeVisible()
   mode = 'null'
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
@@ -892,7 +892,7 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   // Remove the unconfirmed upload, then save an unrelated edit: the dialog must close.
   // Real reads resume so the refresh after DELETE reports the removed logo.
   mode = 'passthrough'
-  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
+  await dialog.getByRole('button', { name: 'Remover imagem' }).click()
   // Save stays disabled while the delete refresh is busy; wait for it to finish.
   await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
   await dialog.getByLabel('Nome').first().fill('Synthetic removed logo renamed')
@@ -973,4 +973,35 @@ test('account hierarchy: combined edit is atomic and failures leave the original
   expect((await stored('ATM-LEAF')).parent_id).toBe(groupB.id)
   expect((await put(leaf.id, { parentId: null })).status()).toBe(200)
   expect((await stored('ATM-LEAF')).parent_id ?? null).toBeNull()
+})
+
+test('a bank account icon can be uploaded and is shown wherever the account appears', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page)
+  const fixture = 'tests/e2e/fixtures/logo.png'
+  const loaded = image => image.evaluate(element => element.complete && element.naturalWidth > 0)
+
+  await goToView(page, 'Contas e bancos')
+  await page.getByRole('button', { name: 'Nova conta bancária ou caixa' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Nome da conta').fill('Synthetic icon account')
+  await expect(dialog.getByRole('button', { name: 'Remover imagem' })).toHaveCount(0)
+  // The button opens the file picker; the chosen image is previewed before saving.
+  const chooser = page.waitForEvent('filechooser')
+  await dialog.getByRole('button', { name: 'Enviar imagem' }).click()
+  await (await chooser).setFiles(fixture)
+  const preview = dialog.getByRole('img', { name: 'Imagem selecionada' })
+  await expect(preview).toBeVisible()
+  await expect.poll(() => loaded(preview)).toBe(true)
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  const icon = page.locator('tr', { hasText: 'Synthetic icon account' }).locator('img.lf-record-logo')
+  await expect(icon).toBeVisible()
+  await expect.poll(() => loaded(icon)).toBe(true)
+  await goToView(page, 'Visão geral')
+  const widgetIcon = page.locator('.lf-account-preview li', { hasText: 'Synthetic icon account' }).locator('img.lf-record-logo')
+  await expect(widgetIcon).toBeVisible()
+  await expect.poll(() => loaded(widgetIcon)).toBe(true)
 })

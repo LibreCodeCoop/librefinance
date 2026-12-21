@@ -407,7 +407,7 @@ watch([activeId, summaryReport, summaryBasis, summarySource, summaryCurrency, su
 const bankOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All accounts') },
   ...w.accounts.value.filter(account => account.is_bank).map(account => ({
-    value: Number(account.id), label: account.name,
+    value: Number(account.id), label: account.name, account,
   })),
 ])
 const result = ref(null)

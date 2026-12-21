@@ -168,7 +168,7 @@ const dueLabel = computed(() => t('librefinance', 'Due date: {range}', {
 }, { escape: false, sanitize: false }))
 const contactChoices=computed(()=>[
   {value:0,label:t('librefinance', 'No contact')},
-  ...contacts.value.map(c=>({value:c.id,label:c.name})),
+  ...contacts.value.map(c=>({value:c.id,label:c.name,contact:c})),
 ])
 const outstanding=row=>Number(row.amount_minor)-Number(row.paid_minor)
 const overdue=row=>['open','partial'].includes(row.status)&&row.due_on<businessToday()

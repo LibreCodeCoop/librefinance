@@ -17,7 +17,7 @@ export function categoryFilterOptions(records, kind = '') {
 export function contactFilterOptions(contacts, selected = 0) {
   return [{ value: 0, label: t('librefinance', 'All contacts') },
     ...(contacts || []).filter(c => c.active !== false || Number(c.id) === Number(selected))
-      .map(c => ({ value: Number(c.id), label: c.name }))
+      .map(c => ({ value: Number(c.id), label: c.name, contact: c }))
       .sort((a, b) => a.label.localeCompare(b.label))]
 }
 

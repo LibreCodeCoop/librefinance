@@ -346,7 +346,7 @@ function close() {
         </div>
         <div class="lf-form-grid">
           <LfSelect :id="'lf-pay-contact-' + row.id" :model-value="row.contactId"
-            :options="w.contacts.value.map(c => ({ value: c.id, label: c.name }))"
+            :options="w.contacts.value.map(c => ({ value: c.id, label: c.name, contact: c }))"
             :label="t('librefinance', 'Payee')" :disabled="busy" @update:model-value="setContact(row, $event)" />
           <NcTextField :model-value="row.amount" inputmode="decimal" :disabled="busy"
             :label="row.openCents ? t('librefinance', 'Amount (open: {amount})', { amount: money(row.openCents) }) : t('librefinance', 'Amount')"

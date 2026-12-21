@@ -15,6 +15,8 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
+import LfLogoField from '../components/LfLogoField.vue'
+import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -23,6 +25,7 @@ import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import { financeApi, financeError } from '../services/api.js'
+import { acceptedLogoFile, readLogoFile } from '../recordLogo.js'
 
 const props = defineProps({ section: { type: String, default: 'contacts' } })
 const w = inject('lfWorkspace')
@@ -75,6 +78,42 @@ function changedProfile() {
     if (Object.keys(changes).length) patch[key] = changes
   }
   return patch
+}
+// Logo or photo of the open contact: a chosen file or a removal is applied when the form is saved.
+const logoVersion = ref(null)
+const logoData = ref('')
+const logoRemoved = ref(false)
+const logoReading = ref(false)
+const logoProblem = ref('')
+let logoToken = 0
+function resetLogo(version = null) {
+  ++logoToken
+  logoVersion.value = version
+  logoData.value = ''
+  logoRemoved.value = false
+  logoReading.value = false
+  logoProblem.value = ''
+}
+async function selectLogo(file) {
+  logoProblem.value = ''
+  if (!acceptedLogoFile(file)) {
+    logoProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 512 KB.')
+    return
+  }
+  const token = ++logoToken
+  logoReading.value = true
+  try {
+    const data = await readLogoFile(file)
+    if (token === logoToken) { logoData.value = data; logoRemoved.value = false }
+  } catch (e) { if (token === logoToken) logoProblem.value = e.message }
+  finally { if (token === logoToken) logoReading.value = false }
+}
+function removeLogo() {
+  ++logoToken
+  logoReading.value = false
+  logoProblem.value = ''
+  logoData.value = ''
+  logoRemoved.value = true
 }
 const working = ref(false)
 const problem = ref('')
@@ -178,6 +217,7 @@ function newRecord(event) {
   form.value = { name:'',kind:active.value==='contacts'?'customer':'service',
     email:'',taxId:'',active:true,sku:'',description:'',price:'',customFields:{},profile:editProfile() }
   problem.value = ''
+  resetLogo()
   dialog.value = active.value
 }
 function editContact(row, event) {
@@ -192,6 +232,7 @@ function editContact(row, event) {
     email:row.email||'',taxId:row.tax_id||'',active:row.active,
     profile:editProfile(row.profile ?? {}),customFields:{...row.custom_fields} }
   problem.value = ''
+  resetLogo(row.logo_version ?? null)
   dialog.value = 'contacts'
 }
 function editItem(row, event) {
@@ -213,6 +254,7 @@ function closeDialog(restoreFocus = false) {
   dialog.value = ''
   working.value = false
   problem.value = ''
+  resetLogo()
   // The native focus trap is activated after the enter transition. A keyboard
   // dismissal during that transition still needs to restore the actual opener.
   if (restoreFocus && opener) {
@@ -244,7 +286,7 @@ watch([activeId, active], () => closeDialog(), { flush: 'sync' })
 watch(manager, allowed => { if (!allowed && dialog.value && !viewing.value) closeDialog() }, { flush: 'sync' })
 onBeforeUnmount(() => { ++dialogGeneration; dialogOpener = null })
 async function save() {
-  if (viewing.value || !manager.value || working.value || !form.value.name.trim()) return
+  if (viewing.value || !manager.value || working.value || logoReading.value || !form.value.name.trim()) return
   const token = ++dialogGeneration
   const spaceId = Number(activeId.value)
   working.value = true
@@ -255,9 +297,29 @@ async function save() {
         email:form.value.email.trim()||null,taxId:form.value.taxId.trim()||null,
         customFields:form.value.customFields,profile:changedProfile()}
       if (editId.value && form.value.active !== contactActiveBaseline.value) data.active = form.value.active
-      await financeApi('librefinance',spaceId,
+      const saved = await financeApi('librefinance',spaceId,
         '/contacts' + (editId.value ? '/' + editId.value : ''),
         editId.value ? 'PUT' : 'POST',data)
+      if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
+      if (logoData.value || (logoRemoved.value && logoVersion.value)) {
+        // The contact is stored: a retry after a failed image must update it, not create another.
+        if (!editId.value) {
+          editId.value = saved.id
+          contactActiveBaseline.value = saved.active
+        }
+        profileBaseline.value = editProfile(saved.profile ?? {})
+        try {
+          await financeApi('librefinance', spaceId, '/contacts/' + saved.id + '/logo',
+            logoData.value ? 'POST' : 'DELETE', logoData.value ? { imageBase64: logoData.value } : undefined)
+        } catch (e) {
+          if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
+          logoProblem.value = t('librefinance', 'Contact saved, but the image was not updated: {error}', { error: financeError(e) }, { escape: false, sanitize: false })
+          await refreshCurrent({ preserveView: true })
+          // The search results are a separate list: without this they keep the contact's old data.
+          if (token === dialogGeneration && spaceId === Number(activeId.value) && searchTerm.value) await loadSearch()
+          return
+        }
+      }
     } else {
       const data = {sku:form.value.sku.trim(),name:form.value.name.trim(),
         kind:form.value.kind,description:form.value.description.trim()||null,
@@ -356,7 +418,8 @@ async function save() {
             </th><th v-if="manager">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody v-if="active==='contacts'"><tr v-for="c in shownContacts" :key="c.id">
-            <td><strong>{{ c.name }}</strong></td>
+            <td><span class="lf-contact-identity"><LfRecordLogo kind="contacts" :record="c" :size="c.logo_version ? 32 : 24" />
+              <strong>{{ c.name }}</strong></span></td>
             <td>{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</td>
             <td>{{ c.email||'—' }}</td><td>{{ c.tax_id||'—' }}</td>
             <td>{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</td>
@@ -399,6 +462,13 @@ async function save() {
       <form class="lf-dialog-form" @submit.prevent="save" @keydown.esc.stop="handleDialogEscape">
         <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
         <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" :disabled="viewing" />
+        <LfLogoField v-if="dialog==='contacts' && !viewing" id="lf-contact-logo-file" kind="contacts"
+          :label="t('librefinance', 'Logo or photo (optional)')"
+          :record="{ id: editId, logo_version: logoRemoved ? null : logoVersion }" :staged="logoData"
+          :removable="Boolean(logoData || (logoVersion && !logoRemoved))" :disabled="working || logoReading"
+          :problem="logoProblem" @select="selectLogo" @remove="removeLogo" />
+        <LfRecordLogo v-else-if="dialog==='contacts' && logoVersion" kind="contacts" :size="64"
+          :record="{ id: editId, logo_version: logoVersion }" :alt="t('librefinance', 'Current image')" />
         <LfSelect v-if="dialog==='contacts'" id="lf-contact-kind" v-model="form.kind"
           :options="contactKinds" :label="t('librefinance', 'Contact type')" :disabled="viewing" />
         <template v-if="dialog==='contacts'">
@@ -420,7 +490,7 @@ async function save() {
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="closeDialog(true)">{{ viewing ? t('librefinance', 'Close') : t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton v-if="!viewing" variant="primary" type="submit" :disabled="working">
+          <NcButton v-if="!viewing" variant="primary" type="submit" :disabled="working || logoReading">
             {{ t('librefinance', 'Save record') }}
           </NcButton>
         </div>
@@ -430,3 +500,7 @@ async function save() {
     </NcDialog>
   </div>
 </template>
+
+<style scoped>
+.lf-contact-identity { display: inline-flex; align-items: center; gap: 10px; }
+</style>
