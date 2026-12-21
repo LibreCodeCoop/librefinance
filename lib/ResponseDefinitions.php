@@ -2859,6 +2859,16 @@ namespace OCA\LibreFinance;
  *     currency: string,
  *     currencyPrecision: ?int,
  *     currencyMetadataVersion: int,
+ *     timezone: string,
+ *     timezoneSource: 'space'|'owner'|'instance',
+ *     timezoneSetting: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceTimeZone = array{
+ *     id: int,
+ *     timezone: string,
+ *     timezoneSource: 'space'|'owner'|'instance',
+ *     timezoneSetting: ?string,
  * }
  *
  * @psalm-type LibreFinanceCreatableCurrency = array{

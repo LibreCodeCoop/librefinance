@@ -983,6 +983,7 @@ $t->check('revoke viewer after allocation access checks', $owner, 'DELETE', $bas
 
 // Native OpenAPI contract (#184): the remaining group suites share this
 // harness so their checks count in the single basic-suite completion marker.
+require __DIR__ . '/business-dates.php';
 require __DIR__ . '/activity-feed.php';
 require __DIR__ . '/account-deletion.php';
 require __DIR__ . '/account-deletion-race.php';

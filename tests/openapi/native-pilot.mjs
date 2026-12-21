@@ -1767,6 +1767,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.space.rename': ['200', conflict, 'id,name,accent_color,archived', 'spaceId', 'name,color?'],
     'librefinance.space.archive': ['200', conflict, 'id,name,archived', 'spaceId', null],
     'librefinance.space.restore': ['200', conflict, 'id,name,archived', 'spaceId', null],
+    'librefinance.space.timezone': ['200', conflict, 'id,timezone,timezoneSource,timezoneSetting', 'spaceId', 'timezone?'],
     'librefinance.space.members': ['200', conflict, 'members,grantRevision,canManageMembers', 'spaceId', null],
     'librefinance.space.share': ['200', conflict + ',428', 'ok', 'spaceId', 'uid,role?,expectedRevision?'],
     'librefinance.space.groups': ['200', std, 'groups', 'spaceId', null],

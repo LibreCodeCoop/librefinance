@@ -119,6 +119,27 @@ final class SpaceController extends ApiController {
     }
 
     /**
+     * Set the time zone of the workspace's business dates (today, entry, due and payment dates)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param ?string $timezone IANA time zone such as America/Sao_Paulo; null or empty returns to the default (the owner's Nextcloud time zone, then the instance's)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceTimeZone, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Time zone saved
+     * 401: Authentication required
+     * 403: Only the owner (or the instance administrator for governed workspaces) may change it
+     * 404: Workspace not found
+     * 409: Workspace is archived
+     * 422: Unknown time zone
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/timezone')]
+    public function timezone(int $spaceId, ?string $timezone = null): JSONResponse {
+        return $this->respond(fn() => $this->spaces->setTimeZone($spaceId, $timezone));
+    }
+
+    /**
      * Archive a workspace; financial entries are kept and the owner may restore it
      *
      * @param int $spaceId Workspace identifier
