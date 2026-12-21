@@ -62,7 +62,8 @@ rascunho -> aguardando aprovação -> aprovado -> em execução -> concluído
 3. **Aprovar** (`payments.approve`: gestor ou dono): quem aprova envia o hash
    do que viu; se o lote mudou no meio tempo a aprovação é recusada
    (`payment_batch_changed`). Quando a regra é cumprida o lote fica
-   **aprovado** e espera a hora marcada.
+   **aprovado** e espera a hora marcada. Aprovar move dinheiro: o Nextcloud
+   pede a senha de novo (veja [Confirmação de senha](#confirmação-de-senha)).
 4. **Execução** (tarefa de fundo, sem intervenção): na hora marcada cada item é
    enviado ao banco, um por vez.
 5. **Acompanhamento**: o LibreFinance pergunta ao banco o estado de cada item
@@ -109,6 +110,31 @@ ficou mais exigente ou um aprovador perdeu o papel, o lote volta a aguardar
 aprovação (`payment_approval_insufficient`); se o conteúdo gravado não confere
 com o hash, volta a rascunho (`payment_batch_changed`). Nada é enviado.
 
+Toda alteração de regra (criar, alterar ou remover, pela tela, pela API ou pelo
+`occ`) grava uma entrada em `lf_audit` (`entity` = `payment_approval_rule`,
+`entity_id` = conexão, 0 para a regra global; `action` =
+`payment_approval_rule.created`, `.updated` ou `.deleted`; `actor_uid` = quem
+alterou, ou `occ`).
+
+## Confirmação de senha
+
+**Aprovar** um lote (`POST .../payment-batches/{id}/approve`) e **alterar ou
+remover** uma regra de aprovação (`PUT`/`DELETE .../payment-approval-rules`)
+usam a confirmação de senha do Nextcloud (`#[PasswordConfirmationRequired]`):
+
+- Na tela, o Nextcloud pede a senha antes da requisição se ela não foi
+  confirmada nos últimos 30 minutos. Usuários de SSO (sem senha local) não são
+  perguntados, como no resto do Nextcloud.
+- Um cliente de API autenticado com a **senha de login** (HTTP Basic) confirma
+  a senha a cada requisição.
+- Um cliente autenticado com **senha de aplicativo** (token) não consegue
+  confirmar a senha e recebe **403** nesses três endpoints (leitura, preparo,
+  envio para aprovação e cancelamento continuam funcionando). É o
+  comportamento do Nextcloud 35/36: senhas de aplicativo não dispensam a
+  confirmação. O administrador pode liberar faixas de IP confiáveis com
+  `allowed_no_password_confirmation_ranges` no `config.php`, ou usar o `occ`
+  para as regras.
+
 ## Agendamento e precisão
 
 - A data/hora é guardada em UTC e mostrada no fuso do espaço/usuário.
@@ -121,8 +147,11 @@ com o hash, volta a rascunho (`payment_batch_changed`). Nada é enviado.
   a hoje, os itens são entregues ao banco já com a data; o banco guarda e paga
   no dia. O banco agenda por **data**, a hora do dia não é respeitada. No mesmo
   dia, ou sem a capacidade, vale o agendamento pelo LibreFinance.
-- Uma execução envia por no máximo 4 minutos; a seguinte continua. Lotes
-  grandes (centenas de itens) levam algumas execuções.
+- Uma execução trabalha por no máximo 4 minutos, tanto nos envios quanto nas
+  consultas de situação ao banco; a seguinte continua, começando pelos itens
+  consultados há mais tempo. Lotes grandes (centenas de itens) levam algumas
+  execuções, e uma execução nunca ultrapassa o arrendamento de 15 minutos. O
+  botão **Verificar situação com o banco** consulta por no máximo 1 minuto.
 
 ## Segurança do envio
 

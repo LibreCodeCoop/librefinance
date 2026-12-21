@@ -16,6 +16,7 @@ use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
+use OCP\AppFramework\Http\Attribute\PasswordConfirmationRequired;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
@@ -166,12 +167,13 @@ final class PaymentBatchController extends Controller {
      *
      * 200: Batch with the new approval
      * 401: Authentication required
-     * 403: Capability payments.approve denied, module disabled, or the preparer may not approve
+     * 403: Capability payments.approve denied, module disabled, the preparer may not approve, or the password was not confirmed recently
      * 404: Workspace, module or batch not found
      * 409: Batch changed since it was reviewed, not waiting for approval, or already approved by this user
      * 422: Invalid request
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[PasswordConfirmationRequired]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/payment-batches/{batchId}/approve')]
     public function approve(int $spaceId, int $batchId, string $contentHash): JSONResponse {
@@ -275,11 +277,12 @@ final class PaymentBatchController extends Controller {
      *
      * 200: Stored rule
      * 401: Authentication required
-     * 403: Capability payments.rules.manage denied or module disabled
+     * 403: Capability payments.rules.manage denied, module disabled, or the password was not confirmed recently
      * 404: Workspace, module or connection not found
      * 422: Invalid rule or an exempt user who is not a member
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[PasswordConfirmationRequired]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/payment-approval-rules')]
     public function setRule(int $spaceId, int $connectionId, int $requiredApprovals, ?int $twoApprovalsFromCents = null,
@@ -297,11 +300,12 @@ final class PaymentBatchController extends Controller {
      *
      * 200: Remaining rules
      * 401: Authentication required
-     * 403: Capability payments.rules.manage denied or module disabled
+     * 403: Capability payments.rules.manage denied, module disabled, or the password was not confirmed recently
      * 404: Workspace or module not found
      * 422: Invalid request
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[PasswordConfirmationRequired]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/payment-approval-rules/{connectionId}')]
     public function deleteRule(int $spaceId, int $connectionId): JSONResponse {

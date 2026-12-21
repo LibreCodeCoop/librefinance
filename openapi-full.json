@@ -46142,6 +46142,7 @@
             "post": {
                 "operationId": "payment_batch-approve",
                 "summary": "Approve a submitted batch. When the approval rule is satisfied the batch is approved and is paid at its scheduled time",
+                "description": "This endpoint requires password confirmation",
                 "tags": [
                     "payment_batch"
                 ],
@@ -46241,7 +46242,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability payments.approve denied, module disabled, or the preparer may not approve",
+                        "description": "Capability payments.approve denied, module disabled, the preparer may not approve, or the password was not confirmed recently",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -46809,6 +46810,7 @@
             "put": {
                 "operationId": "payment_batch-set-rule",
                 "summary": "Set the global approval rule (connectionId 0) or the override of one bank connection",
+                "description": "This endpoint requires password confirmation",
                 "tags": [
                     "payment_batch"
                 ],
@@ -46925,7 +46927,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability payments.rules.manage denied or module disabled",
+                        "description": "Capability payments.rules.manage denied, module disabled, or the password was not confirmed recently",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -46961,6 +46963,7 @@
             "delete": {
                 "operationId": "payment_batch-delete-rule",
                 "summary": "Remove a connection's override (it follows the global rule again) or, with 0, the global rule (the default applies)",
+                "description": "This endpoint requires password confirmation",
                 "tags": [
                     "payment_batch"
                 ],
@@ -47041,7 +47044,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability payments.rules.manage denied or module disabled",
+                        "description": "Capability payments.rules.manage denied, module disabled, or the password was not confirmed recently",
                         "content": {
                             "application/json": {
                                 "schema": {

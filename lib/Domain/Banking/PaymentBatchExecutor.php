@@ -216,10 +216,16 @@ class PaymentBatchExecutor {
         $actor ??= $this->settlementActor($batch);
         $code = null;
         $sent = 0;
-        // Ask the bank first about everything already handed to it.
-        foreach ($this->batches->itemRows($batchId) as $item) {
-            if (!in_array($item['status'], PaymentBatchPolicy::ITEM_POLLED, true)) {
-                continue;
+        // Ask the bank first about everything already handed to it, within the same deadline as the
+        // sends: a large batch is followed over several runs. Least recently updated first, so the
+        // items a run did not reach are asked first by the next one.
+        $polled = array_values(array_filter($this->batches->itemRows($batchId),
+            static fn (array $item): bool => in_array($item['status'], PaymentBatchPolicy::ITEM_POLLED, true)));
+        usort($polled, static fn (array $x, array $y): int =>
+            [(int)$x['updated_at'], (int)$x['position']] <=> [(int)$y['updated_at'], (int)$y['position']]);
+        foreach ($polled as $item) {
+            if ($this->time->getTime() >= $deadline) {
+                break;
             }
             $outcome = self::pollOne($provider, $context, (string)$item['request_key'],
                 $item['bank_reference'] === null ? null : (string)$item['bank_reference']);

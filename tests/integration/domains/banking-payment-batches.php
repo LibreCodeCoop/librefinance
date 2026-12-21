@@ -43,7 +43,17 @@ $pbStub = new class('lfsynthpay', $bcStubApp, $pbFake) implements
     public function outboundCapabilities(PbContext $context): array { return $this->bank->outboundCapabilities($context); }
     public function lookupPixKey(PbContext $context, string $keyType, string $key): PbOwner { return $this->bank->lookupPixKey($context, $keyType, $key); }
     public function sendPayment(PbContext $context, PbPayment $payment): PbResult { return $this->bank->sendPayment($context, $payment); }
-    public function paymentStatus(PbContext $context, string $requestKey, ?string $bankReference): PbResult { return $this->bank->paymentStatus($context, $requestKey, $bankReference); }
+    /** When set (slow bank test), each status read is recorded and takes 25 s of this clock. */
+    public ?object $slowClock = null;
+    /** @var list<string> */
+    public array $asked = [];
+    public function paymentStatus(PbContext $context, string $requestKey, ?string $bankReference): PbResult {
+        if ($this->slowClock !== null) {
+            $this->asked[] = $requestKey;
+            $this->slowClock->offset += 25;
+        }
+        return $this->bank->paymentStatus($context, $requestKey, $bankReference);
+    }
     public function receipt(PbContext $context, string $bankReference): ?\OCA\LibreFinance\Domain\Banking\Providers\PaymentReceipt { return $this->bank->receipt($context, $bankReference); }
 };
 \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
@@ -276,6 +286,38 @@ $pbConnections->resume($pbId, $pbConn, (int)$pbPaused['version']);
 $pbRun->runDue();
 $t->record('once resumed the batch is paid', $pbStatus($pbSvc->show($pbId, $pbP['id'])) === ['paid'], 'resumed');
 
+// A slow bank: following a large batch honours the run deadline (the lease is never outlived) and the next
+// run asks first about the items the previous one did not reach. Each status read takes 25 s of a clock
+// that only this executor sees; a refresh may run 60 s.
+$pbS = $pbAuto(array_map(static fn(int $n): array => ['destination' => $pbTed, 'amountCents' => 120 + $n], range(1, 5)));
+$pbRun->runDue();
+$pbS = $pbSvc->show($pbId, $pbS['id']);
+$pbSlowClock = new class extends \OC\AppFramework\Utility\TimeFactory {
+    public int $offset = 0;
+    public function getTime(): int { return parent::getTime() + $this->offset; }
+    public function now(): \DateTimeImmutable { return parent::now()->modify('+' . $this->offset . ' seconds'); }
+};
+$pbSlowRun = new PbExecutor($pbSvc, $pbConnections, $pbRegistry,
+    \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class),
+    \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $fxDb, $pbSession,
+    \OC::$server->get(\OCP\IUserManager::class), $pbSlowClock, \OC::$server->get(\OCP\Security\ISecureRandom::class));
+$pbStub->slowClock = $pbSlowClock;
+$pbKeys = array_column($pbS['items'], 'requestKey');
+$pbSlowRun->refresh($pbId, $pbS['id']);
+$t->record('a slow bank stops the status reads at the run deadline', $pbStub->asked === array_slice($pbKeys, 0, 3)
+    && $pbStatus($pbSvc->show($pbId, $pbS['id'])) === ['sent', 'sent', 'sent', 'sent', 'sent'], 'deadline', $pbStub->asked);
+$pbLease = $fxDb->executeQuery('SELECT lock_token, locked_until FROM *PREFIX*lf_payment_batches WHERE id = ?', [$pbS['id']])->fetchAssociative();
+$t->record('the lease is released when the deadline stops the run', $pbLease['lock_token'] === null && $pbLease['locked_until'] === null, 'released', $pbLease);
+$pbStub->asked = [];
+$pbSlowRun->refresh($pbId, $pbS['id']);
+$t->record('the next run asks first about the items not reached', $pbStub->asked === [$pbKeys[3], $pbKeys[4], $pbKeys[0]], 'rotation', $pbStub->asked);
+$pbStub->slowClock = null;
+foreach ($pbKeys as $pbK) {
+    $pbFake->settle($pbK);
+}
+$pbRun->runDue();
+$t->record('a normal run then closes the slow batch', $pbSvc->show($pbId, $pbS['id'])['status'] === 'completed', 'closed');
+
 // --- approval rules ---
 $bcExpect('an exempt user must be a workspace member', static fn() => $pbSvc->setRule($pbId, 0, 1, null, false, ['lfnotamember' . $pbTag]),
     'payment_rule_exempt_not_member');
@@ -299,6 +341,15 @@ $pbSvc->deleteRule($pbId, $pbConn);
 $t->record('removing the override brings back the global rule', $pbSvc->show($pbId, $pbStrict['id'])['rule']['scope'] === 'global', 'removed');
 $pbSvc->setRuleAsAdministrator($pbId, 0, 1, null, false, [], 'occ');
 $t->record('the administrator path stores the rule', $pbSvc->rules($pbId)['global']['updatedBy'] === 'occ', 'occ');
+$pbAudit = $fxDb->executeQuery('SELECT actor_uid, action, entity_id FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ? ORDER BY id',
+    [$pbId, 'payment_approval_rule'])->fetchAllAssociative();
+$pbAudit = array_map(static fn(array $r): string => $r['actor_uid'] . ' ' . $r['action'] . ' ' . (int)$r['entity_id'], $pbAudit);
+$t->record('every approval rule change is audited with its actor, the occ path included', $pbAudit === [
+    $a . ' payment_approval_rule.created 0', $a . ' payment_approval_rule.created ' . $pbConn,
+    $a . ' payment_approval_rule.deleted ' . $pbConn, 'occ payment_approval_rule.updated 0'], 'rule audit', $pbAudit);
+$pbSvc->deleteRule($pbId, $pbConn);
+$t->record('removing a rule that does not exist writes no audit entry', (int)$fxDb->executeQuery(
+    'SELECT COUNT(*) FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ?', [$pbId, 'payment_approval_rule'])->fetchOne() === 4, 'no-op');
 
 // An approver who loses the right to approve before execution: back to pending approval, nothing sent.
 $pbLost = $pbAuto([['destination' => $pbKey, 'amountCents' => 109]]);
@@ -316,6 +367,33 @@ $t->checkModule('a batch is shown over HTTP with its items', $a, $app, 'GET', $p
     static fn(array $v): bool => $v['status'] === 'completed_with_failures' && count($v['items']) === 3);
 $t->checkModule('an operator cannot change the rules over HTTP', $b, $app, 'PUT', $pbBase . '/payment-approval-rules',
     ['connectionId' => 0, 'requiredApprovals' => 1], 403);
+// Password confirmation (#[PasswordConfirmationRequired]): a login-password request confirms the password at
+// login, an app-password request cannot confirm it and is refused before the controller runs.
+$t->checkModule('the owner sets a rule over HTTP with the login password (confirmed at login)', $a, $app, 'PUT',
+    $pbBase . '/payment-approval-rules', ['connectionId' => 0, 'requiredApprovals' => 1, 'preparerMayApprove' => true], 200,
+    static fn(array $v): bool => $v['preparerMayApprove'] === true && $v['updatedBy'] === $a);
+$pbAppPassword = \OC::$server->get(\OCP\Security\ISecureRandom::class)->generate(72, \OCP\Security\ISecureRandom::CHAR_ALPHANUMERIC);
+\OC::$server->get(\OC\Authentication\Token\IProvider::class)->generateToken($pbAppPassword, $a, $a, null,
+    'payment batches synthetic client', \OCP\Authentication\Token\IToken::PERMANENT_TOKEN);
+$pbAuditBefore = (int)$fxDb->executeQuery('SELECT COUNT(*) FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ?',
+    [$pbId, 'payment_approval_rule'])->fetchOne();
+$pbAppCall = static function (string $method, string $route, ?array $body) use ($a, $pbAppPassword): int {
+    $h = curl_init(rtrim((string)getenv('LF_BASE_URL'), '/') . $route);
+    curl_setopt_array($h, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
+        CURLOPT_USERPWD => $a . ':' . $pbAppPassword, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+        CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => ['OCS-APIREQUEST: true', 'Accept: application/json', 'Content-Type: application/json'],
+        CURLOPT_POSTFIELDS => $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR)]);
+    curl_exec($h);
+    return (int)curl_getinfo($h, CURLINFO_RESPONSE_CODE);
+};
+$t->record('an app password reads the rules', $pbAppCall('GET', $pbBase . '/payment-approval-rules', null) === 200, 'app read');
+$t->record('an app password cannot change a rule or approve: the password cannot be confirmed',
+    $pbAppCall('PUT', $pbBase . '/payment-approval-rules', ['connectionId' => 0, 'requiredApprovals' => 2]) === 403
+    && $pbAppCall('DELETE', $pbBase . '/payment-approval-rules/0', null) === 403
+    && $pbAppCall('POST', $pbBase . '/payment-batches/' . $pbBatch['id'] . '/approve', ['contentHash' => str_repeat('0', 64)]) === 403
+    && $pbSvc->rules($pbId)['global']['requiredApprovals'] === 1
+    && (int)$fxDb->executeQuery('SELECT COUNT(*) FROM *PREFIX*lf_audit WHERE space_id = ? AND entity = ?',
+        [$pbId, 'payment_approval_rule'])->fetchOne() === $pbAuditBefore, 'app write');
 $t->checkModule('an unknown batch is 404 over HTTP', $a, $app, 'GET', $pbBase . '/payment-batches/999999999', null, 404);
 $t->check('demote B to viewer', $a, 'POST', $pbBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->checkModule('a viewer cannot read payment batches over HTTP', $b, $app, 'GET', $pbBase . '/payment-batches', null, 403);

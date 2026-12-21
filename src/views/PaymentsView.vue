@@ -8,6 +8,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // follow the role so nobody is offered an action that would be refused.
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
+import { PasswordConfirmationCancelledError, confirmPassword } from '@nextcloud/password-confirmation'
+import '@nextcloud/password-confirmation/style.css'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
@@ -159,6 +161,7 @@ async function act(run, success) {
     notice.value = success
     confirmApprove.value = false
   } catch (cause) {
+    if (cause instanceof PasswordConfirmationCancelledError) return
     actionError.value = paymentError(cause)
     if (cause?.response?.status === 409) await open(detail.value.id, true)
   } finally {
@@ -168,7 +171,11 @@ async function act(run, success) {
 }
 const submit = () => act(b => changePaymentBatch(spaceId, b.id, 'submit', b.version),
   t('librefinance', 'Batch sent for approval.'))
-const approve = () => act(b => approvePaymentBatch(spaceId, b.id, b.contentHash),
+// Approving moves money: Nextcloud asks for the password again (the server refuses without a recent confirmation).
+const approve = () => act(async b => {
+  await confirmPassword()
+  return approvePaymentBatch(spaceId, b.id, b.contentHash)
+},
   t('librefinance', 'Approval recorded.'))
 const toDraft = () => act(b => changePaymentBatch(spaceId, b.id, 'return-to-draft', b.version),
   t('librefinance', 'Batch returned to draft.'))
