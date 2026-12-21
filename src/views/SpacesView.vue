@@ -58,6 +58,18 @@ watch(currencyOptions, options => {
   }
 }, { immediate: true })
 const editColor = ref('#64748B')
+const editTimeZone = ref('')
+// Business dates (today, entry, due and payment dates) follow this calendar (docs/DATES.md).
+const timeZoneOptions = computed(() => {
+  const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+  const current = editing.value?.timezoneSetting
+  const all = current && !zones.includes(current) ? [current, ...zones] : zones
+  const inherited = editing.value?.timezoneSource === 'space' ? '' : (editing.value?.timezone || '')
+  return [{ value: '', label: inherited
+    ? t('librefinance', 'Default: owner\'s Nextcloud time zone ({zone})', { zone: inherited })
+    : t('librefinance', 'Default: owner\'s Nextcloud time zone') },
+  ...all.map(zone => ({ value: zone, label: zone.replaceAll('_', ' ') }))]
+})
 const kinds = [
   { value: 'personal', label: t('librefinance', 'Personal or household') },
   { value: 'collective', label: t('librefinance', 'Group or collective') },
@@ -116,6 +128,7 @@ function startEdit(space) {
   editing.value = space
   name.value = space.name
   editColor.value = space.accent_color || '#64748B'
+  editTimeZone.value = space.timezoneSetting || ''
 }
 async function rename() {
   if (!editing.value || !name.value.trim() || loading.value) return
@@ -127,6 +140,9 @@ async function rename() {
       name: name.value.trim(),
       ...(target.kind === 'organization' ? {} : { color: editColor.value }),
     })
+    if ((target.timezoneSetting || '') !== editTimeZone.value) {
+      await w.call('PUT', '/api/spaces/' + Number(target.id) + '/timezone', { timezone: editTimeZone.value || null })
+    }
     editing.value = null
     await w.refreshSpaces()
     notice.value = t('librefinance', 'Workspace name updated.')
@@ -399,11 +415,14 @@ async function create() {
             </NcButton>
           </NcColorPicker>
         </div>
+        <LfSelect id="lf-space-timezone-edit" v-model="editTimeZone"
+          :label="t('librefinance', 'Time zone of business dates')" :options="timeZoneOptions" />
+        <p class="lf-muted">{{ t('librefinance', '"Today", entry dates, due dates, reversals and bank payment dates of this workspace are counted in this time zone.') }}</p>
         <NcNoteCard v-if="problem" type="error" role="alert">{{problem}}</NcNoteCard>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="editing=null">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton type="submit" variant="primary"
-            :disabled="loading || !name.trim()">{{ t('librefinance', 'Save name') }}</NcButton>
+            :disabled="loading || !name.trim()">{{ t('librefinance', 'Save') }}</NcButton>
         </div>
       </form>
     </NcDialog>

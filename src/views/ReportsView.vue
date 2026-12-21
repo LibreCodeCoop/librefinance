@@ -19,14 +19,14 @@ import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 import { formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 import { auditInconsistenciesCsv, cashFlowCsv, financialSummaryCsv } from '../reportCsv.js'
 import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError,
   financialSummary, financialSummaryDetail, financialSummaryExportPage } from '../services/api.js'
 const w = inject('lfWorkspace')
 const { activeId, money, manager, contacts, contactNextAfterId, loadMoreCatalog } = w
-const today = new Date().toLocaleDateString('sv-SE')
+const today = businessToday()
 const startYear = today.slice(0, 4) + '-01-01'
 const reportKinds = [
   { value: 'profit_loss', label: t('librefinance', 'Profit and loss for the period'), help: t('librefinance', 'Income, expenses and result by period'), icon: mdiChartLine },

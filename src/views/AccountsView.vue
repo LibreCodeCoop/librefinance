@@ -1,6 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
+import { businessToday } from '../date.js'
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { ledgerLocale, resolveMoneyContext, parseContextMoney } from '../money.js'
@@ -525,9 +526,7 @@ function obMessage(e) {
 watch([obDate, obCounterpart, obAmounts, obFields], () => { obPreview.value = null; obConfirm.value = false; obDone.value = null }, { deep: true })
 function openOpeningBalances() {
   obOpen.value = true
-  const now = new Date()
-  obDate.value = String(now.getFullYear()).padStart(4, '0') + '-' + String(now.getMonth() + 1).padStart(2, '0')
-    + '-' + String(now.getDate()).padStart(2, '0')
+  obDate.value = businessToday()
   obCounterpart.value = obCounterpartOptions.value[0]?.value ?? ''
   obAmounts.value = {}
   obFields.value = {}

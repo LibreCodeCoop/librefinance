@@ -63,3 +63,35 @@ test('missing and invalid dates are never silently normalized', () => {
   assert.equal(formatLedgerDate('2026-13-01', 'pt_BR'), '2026-13-01')
   assert.equal(formatLedgerDate('2026-01-01T23:00:00Z', 'pt_BR'), '2026-01-01T23:00:00Z')
 })
+
+test('business dates follow the workspace calendar, not the browser', async () => {
+  const { businessDateOf, businessTimeZone, businessToday, setBusinessTimeZone, zonedDateTimeToSeconds } = await import(dateModule)
+  // 2026-12-20 01:30 UTC: still the 19th in Brasília, already the 20th in UTC.
+  const lateEvening = Date.UTC(2026, 11, 20, 1, 30) / 1000
+  assert.equal(businessDateOf(lateEvening, 'America/Sao_Paulo'), '2026-12-19')
+  assert.equal(businessDateOf(lateEvening, 'UTC'), '2026-12-20')
+  setBusinessTimeZone('America/Sao_Paulo')
+  assert.equal(businessTimeZone(), 'America/Sao_Paulo')
+  assert.equal(businessDateOf(lateEvening), '2026-12-19')
+  assert.equal(businessToday(), businessDateOf(Math.floor(Date.now() / 1000), 'America/Sao_Paulo'))
+  const tomorrow = new Date(businessToday() + 'T00:00:00Z')
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+  assert.equal(businessToday(1), tomorrow.toISOString().slice(0, 10))
+  // An unknown zone is ignored: the browser calendar applies until the server sends one.
+  setBusinessTimeZone('Mars/Olympus')
+  assert.equal(businessTimeZone(), Intl.DateTimeFormat().resolvedOptions().timeZone)
+  setBusinessTimeZone('')
+  // Wall clock to instant across a summer-time change (Lisbon, 2026-03-29 01:00 -> 02:00).
+  assert.equal(zonedDateTimeToSeconds('2026-03-28', '12:00', 'Europe/Lisbon'), Date.UTC(2026, 2, 28, 12, 0) / 1000)
+  assert.equal(zonedDateTimeToSeconds('2026-03-30', '12:00', 'Europe/Lisbon'), Date.UTC(2026, 2, 30, 11, 0) / 1000)
+  assert.equal(zonedDateTimeToSeconds('2026-02-30', '12:00', 'UTC'), 0)
+})
+
+test('instants are shown in the user\'s own time zone', async () => {
+  const { formatInstant, formatInstantDate } = await import(dateModule)
+  assert.equal(formatInstant(0), '')
+  assert.equal(formatInstant('x'), '')
+  const at = Date.UTC(2026, 11, 20, 1, 30) / 1000
+  const expected = new Intl.DateTimeFormat('pt-BR', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at * 1000))
+  assert.equal(formatInstantDate(at, 'pt_BR'), expected)
+})

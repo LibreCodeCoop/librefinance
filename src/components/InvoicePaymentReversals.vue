@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { formatInstantDate } from '../date.js'
 import { inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -35,7 +36,7 @@ const errors = () => ({
   invalid_reason: t('librefinance', 'Give a reason of up to 255 characters.'),
 })
 const purchase = () => props.record?.kind === 'bill'
-const when = seconds => new Date(Number(seconds) * 1000).toLocaleDateString()
+const when = seconds => formatInstantDate(seconds)
 
 watch(() => props.record?.id, () => close())
 function begin(allocation) {

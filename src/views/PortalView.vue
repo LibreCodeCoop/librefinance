@@ -13,7 +13,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from '../components/LfSelect.vue'
 import { formatLedgerMoney } from '../money.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatInstantDate, formatLedgerDate } from '../date.js'
 import { portalDefaultWidgets, portalWidgetLabels } from '../portalWidgets.js'
 
 const props = defineProps({
@@ -64,11 +64,8 @@ const precisionOf = currency => documents.value.find(d => d.currency === currenc
 function money(minor, currency, precision) {
   return Number.isInteger(precision) ? formatLedgerMoney(minor, currency, undefined, precision) : minor + ' ' + currency
 }
-function localDay(date) {
-  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0')
-}
 function localToday() {
-  return localDay(new Date())
+  return businessToday()
 }
 
 function documentBase(grant, documentId) {
@@ -241,7 +238,7 @@ watch(() => props.grants, () => {
                           {{ file.name || t('librefinance', 'File') }}
                         </a>
                         <span v-else>{{ file.name || t('librefinance', 'File') }}</span>
-                        <span class="lf-muted"> · {{ formatLedgerDate(localDay(new Date(file.createdAt * 1000))) }}</span>
+                        <span class="lf-muted"> · {{ formatInstantDate(file.createdAt) }}</span>
                         <span v-if="file.review" class="lf-muted"> · {{ reviewLabels[file.review] || file.review }}</span>
                       </li>
                     </ul>

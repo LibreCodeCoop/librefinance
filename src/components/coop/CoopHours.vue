@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // Worked hours of a competence (legacy "Horas por cooperado" and
 // "Apontamentos detalhados"): CSV and Kimai imports, contracted hours per
 // customer and the mapping of external customers to LibreFinance contacts.
+import { formatInstant } from '../../date.js'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -183,7 +184,7 @@ onBeforeUnmount(() => { ++generation })
         <ul v-if="summary.batches.length">
           <li v-for="b in summary.batches" :key="b.id">
             {{ hoursSourceLabel(b.source) }} · {{ t('librefinance', '{entries} entries, {skipped} skipped, {hours} hours', { entries: b.entryCount, skipped: b.skippedCount, hours: formatSeconds(b.totalSeconds) }) }}
-            · {{ b.createdBy }} · {{ new Date(b.createdAt * 1000).toLocaleString() }}
+            · {{ b.createdBy }} · {{ formatInstant(b.createdAt) }}
           </li>
         </ul>
       </section>

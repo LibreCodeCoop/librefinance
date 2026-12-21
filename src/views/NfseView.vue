@@ -17,12 +17,12 @@ import LfSelect from '../components/LfSelect.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { financeApi, financeError, nfseIssuerProfile, nfseIssuerReadiness } from '../services/api.js'
 import { ledgerLocale, toMinorUnits } from '../money.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 const amountPlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 
 const w = inject('lfWorkspace')
 const { activeId, companies, writable, money } = w
-const today = new Date().toLocaleDateString('sv-SE')
+const today = businessToday()
 const drafts = ref([])
 const next = ref(null)
 const busy = ref(false)

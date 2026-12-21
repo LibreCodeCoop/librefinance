@@ -14,11 +14,11 @@ import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError, memberCapitalPositions, memberEquityExportPage, memberEquityPostings, memberEquitySummary } from '../services/api.js'
 import { memberEquityCsv } from '../reportCsv.js'
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 import { createGeneralLedgerExport, formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 
 const w = inject('lfWorkspace')
-const today = new Date().toLocaleDateString('sv-SE')
+const today = businessToday()
 const from = ref(today.slice(0, 4) + '-01-01')
 const through = ref(today)
 const accountId = ref(0)

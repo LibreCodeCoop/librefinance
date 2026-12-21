@@ -3,8 +3,9 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { formatInstant } from '../date.js'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { getLocale, t } from '@nextcloud/l10n'
+import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -53,7 +54,7 @@ const auditNextBeforeId = ref(null)
 const auditLoading = ref(false)
 const auditError = ref('')
 let auditRequestSeq = 0
-const auditTimestamp = seconds => new Date(Number(seconds) * 1000).toLocaleString(getLocale()?.replaceAll('_', '-'))
+const auditTimestamp = seconds => formatInstant(seconds, { dateStyle: 'medium', timeStyle: 'medium' })
 const kind = ref('organization')
 const busy = ref(false)
 const error = ref('')

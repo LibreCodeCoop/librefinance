@@ -3154,6 +3154,11 @@ OC.L10N.register(
     "Confirm reversal" : "Confirmar estorno",
     "Reversed payments" : "Pagamentos estornados",
     "Journal entry #{id} reversed by #{reversal}" : "Lançamento #{id} estornado pelo #{reversal}",
-    "Payment reversed. Journal entry #{id} posts the inverse movement and the document is open again." : "Pagamento estornado. O lançamento #{id} registra a movimentação inversa e o documento voltou a ficar em aberto."
+    "Payment reversed. Journal entry #{id} posts the inverse movement and the document is open again." : "Pagamento estornado. O lançamento #{id} registra a movimentação inversa e o documento voltou a ficar em aberto.",
+    "Default: owner's Nextcloud time zone ({zone})" : "Padrão: fuso horário do dono no Nextcloud ({zone})",
+    "Default: owner's Nextcloud time zone" : "Padrão: fuso horário do dono no Nextcloud",
+    "Time zone of business dates" : "Fuso horário das datas do espaço",
+    "\"Today\", entry dates, due dates, reversals and bank payment dates of this workspace are counted in this time zone." : "\"Hoje\", datas de lançamento, vencimentos, estornos e datas de pagamento no banco deste espaço são contados neste fuso horário.",
+    "Unknown time zone. Choose one from the list." : "Fuso horário desconhecido. Escolha um da lista."
 },
 "nplurals=2; plural=(n > 1);");

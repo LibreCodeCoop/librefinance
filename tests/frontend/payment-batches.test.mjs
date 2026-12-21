@@ -101,12 +101,16 @@ test('items pay the open amount of a payable unless an amount is typed', () => {
   })
 })
 
-test('schedules are typed and shown in Brasília time', () => {
-  const seconds = scheduleSeconds('2027-01-15', '09:30')
+test('schedules are typed and shown in the workspace calendar (Brasília here)', () => {
+  const zone = 'America/Sao_Paulo'
+  const seconds = scheduleSeconds('2027-01-15', '09:30', zone)
   assert.equal(seconds, Date.UTC(2027, 0, 15, 12, 30) / 1000)
-  assert.deepEqual(scheduleParts(seconds), { date: '2027-01-15', time: '09:30' })
-  assert.equal(scheduleSeconds('2027-01-15', ''), 0)
-  assert.equal(scheduleSeconds('15/01/2027', '09:30'), 0)
+  assert.deepEqual(scheduleParts(seconds, zone), { date: '2027-01-15', time: '09:30' })
+  assert.equal(scheduleSeconds('2027-01-15', '', zone), 0)
+  assert.equal(scheduleSeconds('15/01/2027', '09:30', zone), 0)
+  // Another workspace calendar, with summer time: the same wall clock is another instant.
+  assert.equal(scheduleSeconds('2027-07-15', '09:30', 'Europe/Lisbon'), Date.UTC(2027, 6, 15, 8, 30) / 1000)
+  assert.deepEqual(scheduleParts(Date.UTC(2027, 6, 15, 8, 30) / 1000, 'Europe/Lisbon'), { date: '2027-07-15', time: '09:30' })
 })
 
 test('item counts and known error codes', () => {

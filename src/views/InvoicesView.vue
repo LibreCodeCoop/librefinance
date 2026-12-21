@@ -46,7 +46,7 @@ const linePayloadOptions = {
     }
   },
 }
-import { formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
 const props = defineProps({
@@ -82,7 +82,7 @@ const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.active
   &&w.modules.value.some(item=>item.id==='librefinance_obligations'&&item.enabled))
 const { activeId, contacts, contactNextAfterId, loadMoreCatalog, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
 const current='librefinance_invoicing'
-const today=new Date().toLocaleDateString('sv-SE')
+const today=businessToday()
 const tab=computed(() => props.section === 'taxes' ? 'taxes' : 'invoices')
 const invoices=ref([])
 const invoiceStatus=ref('')

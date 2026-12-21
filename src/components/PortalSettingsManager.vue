@@ -10,7 +10,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from './LfSelect.vue'
 import { generateUrl } from '@nextcloud/router'
 import { financeApi, financeError } from '../services/api.js'
-import { formatLedgerDate } from '../date.js'
+import { formatInstantDate } from '../date.js'
 import { portalWidgetLabels, memberWidgetLabels } from '../portalWidgets.js'
 
 const w = inject('lfWorkspace')
@@ -127,11 +127,6 @@ function uploadUrl(upload) {
     + encodeURIComponent(upload.evidenceId) + '/download?subjectType=document&subjectId=invoice:' + Number(upload.documentId))
 }
 
-function localDay(seconds) {
-  const date = new Date(seconds * 1000)
-  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0')
-}
-
 function revoke(grant) {
   run(async () => {
     const r = await financeApi('librefinance', Number(activeId.value), '/portal-grants/' + Number(grant.id), 'DELETE')
@@ -233,7 +228,7 @@ function resetSet() {
             <td><a :href="uploadUrl(upload)" download>{{ upload.documentNumber }}</a></td>
             <td>{{ upload.contactName }}</td>
             <td>{{ upload.displayName }}</td>
-            <td>{{ formatLedgerDate(localDay(upload.createdAt)) }}</td>
+            <td>{{ formatInstantDate(upload.createdAt) }}</td>
             <td>
               <NcButton variant="primary" :disabled="busy" @click="review(upload, 'accept')">{{ t('librefinance', 'Accept') }}</NcButton>
               <NcButton variant="tertiary" :disabled="busy" @click="review(upload, 'reject')">{{ t('librefinance', 'Reject') }}</NcButton>

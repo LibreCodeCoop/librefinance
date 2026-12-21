@@ -5,6 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <script setup>
 // Monthly closing (legacy "Fechamento"): runs of a competence and their
 // calculate, approve, supersede, publish and unpublish actions.
+import { formatInstant } from '../../date.js'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -41,7 +42,7 @@ function actions(run) {
   })
 }
 function when(seconds) {
-  return seconds ? new Date(seconds * 1000).toLocaleString() : '—'
+  return seconds ? formatInstant(seconds) : '—'
 }
 
 async function load() {

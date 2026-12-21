@@ -917,6 +917,9 @@ export function financeError(error) {
   if (code === 'grant_revision_required') {
     return t('librefinance', 'Load the current permissions before changing access.')
   }
+  if (code === 'invalid_timezone') {
+    return t('librefinance', 'Unknown time zone. Choose one from the list.')
+  }
   // Closed vocabulary of fixed server codes that identify the failed action.
   // Membership is an exact match, so a body that merely contains one of them
   // (or any identifier) never reaches the screen.
