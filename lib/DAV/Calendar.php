@@ -130,9 +130,18 @@ class Calendar extends ExternalCalendar {
             $this->logger->info('LibreFinance calendar of workspace {space} hidden: {reason}',
                 ['space' => $this->space['id'], 'reason' => $e->getMessage()]);
             return $this->children;
+        } catch (\Throwable $e) {
+            $this->logger->warning('LibreFinance calendar of workspace {space} unavailable: {reason}',
+                ['space' => $this->space['id'], 'reason' => $e->getMessage(), 'exception' => $e]);
+            return $this->children;
         }
         foreach ($events as $event) {
-            $this->children[$event['name']] = new CalendarObject($this, $event['name'], CalendarFeedService::ics($event));
+            try {
+                $this->children[$event['name']] = new CalendarObject($this, $event['name'], CalendarFeedService::ics($event));
+            } catch (\Throwable $e) {
+                // One unreadable row never hides the rest of the calendar.
+                $this->logger->warning('LibreFinance calendar event skipped: ' . $e->getMessage(), ['exception' => $e]);
+            }
         }
         return $this->children;
     }

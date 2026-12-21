@@ -22,8 +22,8 @@ use Psr\Log\LoggerInterface;
  */
 class CalendarPlugin implements ICalendarProvider {
     private const USER_PRINCIPAL_PREFIX = 'principals/users/';
-    /** @var array<int,array{id:int,name:string,color:string}>|null */
-    private ?array $spaces = null;
+    /** @var array<string,array<int,array{id:int,name:string,color:string}>> by user */
+    private array $spaces = [];
 
     public function __construct(
         private CalendarFeedService $feeds,
@@ -66,24 +66,24 @@ class CalendarPlugin implements ICalendarProvider {
 
     /** @return array<int,array{id:int,name:string,color:string}> */
     private function spaces(): array {
-        if ($this->spaces !== null) {
-            return $this->spaces;
-        }
-        $this->spaces = [];
         $uid = $this->session->getUser()?->getUID();
         if ($uid === null || $uid === '') {
-            return $this->spaces;
+            return [];
         }
+        if (isset($this->spaces[$uid])) {
+            return $this->spaces[$uid];
+        }
+        $found = [];
         try {
             foreach ($this->feeds->enabledSpaces($uid) as $space) {
-                $this->spaces[$space['id']] = $space;
+                $found[$space['id']] = $space;
             }
         } catch (\Throwable $e) {
             // A broken workspace must never break the person's whole calendar home.
             $this->logger->warning('LibreFinance calendars unavailable: ' . $e->getMessage(), ['exception' => $e]);
-            $this->spaces = [];
+            $found = [];
         }
-        return $this->spaces;
+        return $this->spaces[$uid] = $found;
     }
 
     private function isOwnCalendarHome(string $principalUri): bool {

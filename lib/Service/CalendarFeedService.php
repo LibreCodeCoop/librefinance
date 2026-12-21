@@ -138,7 +138,13 @@ class CalendarFeedService {
                 $this->scheduledDocuments($spaceId, $from, $through));
         }
         usort($rows, static fn(array $a, array $b): int => [$a['date'], $a['key']] <=> [$b['date'], $b['key']]);
-        $rows = array_slice($rows, 0, self::MAX_EVENTS);
+        if (count($rows) > self::MAX_EVENTS) {
+            // Over the cap, upcoming dates win over old overdue ones.
+            $upcoming = array_values(array_filter($rows, static fn(array $r): bool => $r['date'] >= $today));
+            $past = array_values(array_filter($rows, static fn(array $r): bool => $r['date'] < $today));
+            $keepPast = max(0, self::MAX_EVENTS - count($upcoming));
+            $rows = array_merge($keepPast > 0 ? array_slice($past, -$keepPast) : [], array_slice($upcoming, 0, self::MAX_EVENTS));
+        }
         $events = [];
         foreach ($rows as $r) {
             $direction = $r['direction'] === 'payable' ? $l->t('To pay') : $l->t('To receive');

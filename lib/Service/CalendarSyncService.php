@@ -10,8 +10,10 @@ namespace OCA\LibreFinance\Service;
 use DomainException;
 use OCA\DAV\CalDAV\CalDavBackend;
 use OCP\IDBConnection;
+use OCP\IL10N;
 use OCP\IUserManager;
 use OCP\IUserSession;
+use OCP\L10N\IFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -40,6 +42,7 @@ class CalendarSyncService {
         private IUserSession $session,
         private ContainerInterface $container,
         private LoggerInterface $logger,
+        private IFactory $l10nFactory,
     ) {}
 
     public function available(): bool {
@@ -67,10 +70,23 @@ class CalendarSyncService {
                 || (string)$c['uri'] === 'contact_birthdays') {
                 continue;
             }
+            if ($this->isShared((int)$c['id'])) {
+                // Shared with people or groups, or published by link: financial data would reach others.
+                continue;
+            }
             $out[] = ['id' => (int)$c['id'], 'name' => (string)($c['{DAV:}displayname'] ?? $c['uri']),
                 'color' => (string)($c['{http://apple.com/ns/ical/}calendar-color'] ?? '')];
         }
         return $out;
+    }
+
+    private function isShared(int $calendarId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('dav_shares')
+            ->where($q->expr()->eq('resourceid', $q->createNamedParameter($calendarId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('type', $q->createNamedParameter('calendar')))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     /** @return array<int,array<string,mixed>> sync rows of $uid by workspace */
@@ -105,18 +121,28 @@ class CalendarSyncService {
         }
         $previous = $this->syncsOf($uid)[$spaceId] ?? null;
         if ($previous !== null && (int)$previous['calendar_id'] !== $calendarId) {
-            $this->clear((int)$previous['calendar_id'], $spaceId);
+            $this->clear($uid, (int)$previous['calendar_id'], $spaceId);
         }
         $now = time();
         $q = $this->db->getQueryBuilder();
         if ($previous === null) {
-            $q->insert(self::TABLE)->values([
-                'uid' => $q->createNamedParameter($uid), 'space_id' => $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT),
-                'calendar_id' => $q->createNamedParameter($calendarId, IQueryBuilder::PARAM_INT),
-                'created_at' => $q->createNamedParameter($now, IQueryBuilder::PARAM_INT),
-                'updated_at' => $q->createNamedParameter($now, IQueryBuilder::PARAM_INT),
-            ])->executeStatement();
-        } else {
+            try {
+                $q->insert(self::TABLE)->values([
+                    'uid' => $q->createNamedParameter($uid), 'space_id' => $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT),
+                    'calendar_id' => $q->createNamedParameter($calendarId, IQueryBuilder::PARAM_INT),
+                    'created_at' => $q->createNamedParameter($now, IQueryBuilder::PARAM_INT),
+                    'updated_at' => $q->createNamedParameter($now, IQueryBuilder::PARAM_INT),
+                ])->executeStatement();
+            } catch (\OCP\DB\Exception $e) {
+                if ($e->getReason() !== \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                    throw $e;
+                }
+                // A concurrent request created it: the last choice wins below.
+                $previous = $this->syncsOf($uid)[$spaceId];
+            }
+        }
+        if ($previous !== null) {
+            $q = $this->db->getQueryBuilder();
             $q->update(self::TABLE)
                 ->set('calendar_id', $q->createNamedParameter($calendarId, IQueryBuilder::PARAM_INT))
                 ->set('last_error', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
@@ -138,7 +164,7 @@ class CalendarSyncService {
             return;
         }
         if ($this->available()) {
-            $this->clear((int)$row['calendar_id'], $spaceId);
+            $this->clear($uid, (int)$row['calendar_id'], $spaceId);
         }
         $q = $this->db->getQueryBuilder();
         $q->delete(self::TABLE)
@@ -160,12 +186,15 @@ class CalendarSyncService {
             $previous = $this->session->getUser();
             try {
                 if ($user === null || !$user->isEnabled()) {
+                    $this->clear((string)$row['uid'], (int)$row['calendar_id'], (int)$row['space_id']);
                     $this->mark((int)$row['id'], 'user_unavailable');
                     continue;
                 }
                 $this->session->setUser($user);
-                $this->syncRow($row);
+                $this->syncRow($row, $this->l10nFactory->get('librefinance', $this->l10nFactory->getUserLanguage($user)));
                 $done++;
+            } catch (\Throwable $e) {
+                $this->logger->warning('LibreFinance calendar copy failed: ' . $e->getMessage(), ['exception' => $e]);
             } finally {
                 $this->session->setUser($previous);
             }
@@ -180,17 +209,20 @@ class CalendarSyncService {
      *
      * @param array<string,mixed> $row
      */
-    private function syncRow(array $row): void {
+    private function syncRow(array $row, ?IL10N $l = null): void {
         $calendarId = (int)$row['calendar_id'];
         $spaceId = (int)$row['space_id'];
+        $uid = (string)$row['uid'];
         try {
-            if (!in_array($calendarId, array_column($this->calendars((string)$row['uid']), 'id'), true)) {
+            if (!in_array($calendarId, array_column($this->calendars($uid), 'id'), true)) {
+                // Gone, no longer the person's, or now shared: remove the copies, never write there.
+                $this->clear($uid, $calendarId, $spaceId);
                 throw new DomainException('calendar_not_found');
             }
             try {
-                $events = $this->feeds->events($spaceId);
+                $events = $this->feeds->events($spaceId, $l);
             } catch (DomainException $e) {
-                $this->clear($calendarId, $spaceId);
+                $this->clear($uid, $calendarId, $spaceId);
                 throw $e;
             }
             $backend = $this->backend();
@@ -230,9 +262,17 @@ class CalendarSyncService {
         return $out;
     }
 
-    private function clear(int $calendarId, int $spaceId): void {
+    /** Remove every copied event of the workspace, including those a client moved to the trash bin. */
+    private function clear(string $uid, int $calendarId, int $spaceId): void {
+        $backend = $this->backend();
         foreach (array_keys($this->ours($calendarId, $spaceId)) as $name) {
-            $this->backend()->deleteCalendarObject($calendarId, $name, CalDavBackend::CALENDAR_TYPE_CALENDAR, true);
+            $backend->deleteCalendarObject($calendarId, $name, CalDavBackend::CALENDAR_TYPE_CALENDAR, true);
+        }
+        $prefix = 'librefinance-' . $spaceId . '-';
+        foreach ($backend->getDeletedCalendarObjectsByPrincipal(self::PRINCIPAL . $uid) as $o) {
+            if ((int)$o['calendarid'] === $calendarId && str_starts_with((string)$o['uri'], $prefix)) {
+                $backend->deleteCalendarObject($calendarId, (string)$o['uri'], CalDavBackend::CALENDAR_TYPE_CALENDAR, true);
+            }
         }
     }
 

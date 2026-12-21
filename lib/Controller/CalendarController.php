@@ -77,7 +77,7 @@ final class CalendarController extends Controller {
             $uid = $this->access->uid();
             // The modes are exclusive, so an event never shows twice in the person's calendars.
             if ($mode === 'copy') {
-                $space = $this->access->accessibleSpaces()[$spaceId] ?? null;
+                $space = array_column($this->access->accessibleSpaces(), null, 'id')[$spaceId] ?? null;
                 $this->sync->enable($spaceId, $calendarId, (string)($space['name'] ?? ''));
                 $this->feeds->setEnabled($spaceId, false);
             } else {

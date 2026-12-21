@@ -139,6 +139,9 @@ $thirdObject = 'librefinance-' . $spaceId . '-title-' . (int)$third['id'] . '.ic
 $created = $t->check('copy into a new calendar created for the workspace', $a, 'PUT', $base . '/calendar-feed',
     ['mode' => 'copy', 'calendarId' => 0], 200,
     static fn(array $v): bool => $v['mode'] === 'copy' && $v['calendarId'] !== $personalId && $v['lastError'] === null);
+$r = $home($a);
+$t->record('the new calendar is named after its workspace', preg_match('#librefinance-' . $spaceId
+    . '/</d:href>.*?LibreFinance: Synthetic calendar ' . $tag . '<#s', $r['body']) === 1, 'HTTP ' . $r['code'], []);
 $r = $t->calDav($a, 'GET', $personalUri . '/' . $thirdObject);
 $t->record('moving the copy empties the previous calendar', $r['code'] === 404, 'HTTP ' . $r['code'], []);
 $r = $t->calDav($a, 'GET', 'librefinance-' . $spaceId . '/' . $thirdObject);
