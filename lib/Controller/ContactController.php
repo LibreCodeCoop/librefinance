@@ -41,7 +41,7 @@ final class ContactController extends ApiController {
      * @param string $address Billing address filter: all, complete (street, city, state and postal code) or incomplete
      * @param string $document Tax identifier filter: all, cpf, cnpj or none
      * @param string $exclude Comma-separated filters to invert (is not): kind
-     * @param string $order Page order: id (the default), name_asc, name_desc, kind_asc or kind_desc
+     * @param string $order Page order: id (the default), name_asc, name_desc, kind_asc, kind_desc, email_asc, email_desc, tax_id_asc, tax_id_desc, city_asc, city_desc (billing address), active_asc or active_desc
      * @param string $afterKey Cursor for the name and kind orders: nextAfterKey of the previous page, sent with afterId
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceContactList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *

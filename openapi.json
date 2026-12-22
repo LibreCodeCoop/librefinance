@@ -28399,7 +28399,7 @@
                     {
                         "name": "order",
                         "in": "query",
-                        "description": "Page order: id (the default), name_asc, name_desc, kind_asc or kind_desc",
+                        "description": "Page order: id (the default), name_asc, name_desc, kind_asc, kind_desc, email_asc, email_desc, tax_id_asc, tax_id_desc, city_asc, city_desc (billing address), active_asc or active_desc",
                         "schema": {
                             "type": "string",
                             "default": "id"
@@ -40615,7 +40615,7 @@
                     {
                         "name": "order",
                         "in": "query",
-                        "description": "Page order: id (oldest identifier first, the default), or a key and direction: number_asc, number_desc, issue_asc, issue_desc, due_asc, due_desc, total_asc, total_desc, paid_asc, paid_desc; recent is due_desc",
+                        "description": "Page order: id (oldest identifier first, the default), or a key and direction: number_asc, number_desc, kind_asc, kind_desc, status_asc, status_desc (workflow order), contact_asc, contact_desc, category_asc, category_desc (by name), issue_asc, issue_desc, due_asc, due_desc, total_asc, total_desc, paid_asc, paid_desc; recent is due_desc",
                         "schema": {
                             "type": "string",
                             "default": "id"

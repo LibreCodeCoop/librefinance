@@ -58,7 +58,7 @@ final class InvoiceController extends Controller {
      * @param string $dueThrough Optional inclusive last due date (YYYY-MM-DD)
      * @param int $amountMin Optional minimum total in minor units; 0 for no minimum
      * @param int $amountMax Optional maximum total in minor units; 0 for no maximum
-     * @param string $order Page order: id (oldest identifier first, the default), or a key and direction: number_asc, number_desc, issue_asc, issue_desc, due_asc, due_desc, total_asc, total_desc, paid_asc, paid_desc; recent is due_desc
+     * @param string $order Page order: id (oldest identifier first, the default), or a key and direction: number_asc, number_desc, kind_asc, kind_desc, status_asc, status_desc (workflow order), contact_asc, contact_desc, category_asc, category_desc (by name), issue_asc, issue_desc, due_asc, due_desc, total_asc, total_desc, paid_asc, paid_desc; recent is due_desc
      * @param string $afterDue Cursor for the due date orders: due date of the last document of the previous page, sent with afterId
      * @param string $afterKey Cursor for the other orders: nextAfterKey of the previous page, sent with afterId
      * @param string $exclude Comma-separated filters to invert (is not, not between): contact, category, amount

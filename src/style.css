@@ -283,8 +283,10 @@
 #librefinance-app .lf-data-table :is(td.lf-numeric, td time, td button, td .lf-state) { white-space: nowrap; }
 #librefinance-app .lf-data-table :is(th.lf-numeric, td.lf-numeric small, .lf-bank-original .lf-state) { white-space: normal; }
 #librefinance-app .lf-data-table .lf-col-clip { max-width: 0; }
-#librefinance-app .lf-data-table td.lf-col-clip { overflow: hidden; text-overflow: ellipsis; }
+#librefinance-app .lf-data-table .lf-col-clip { overflow: hidden; text-overflow: ellipsis; }
+/* A clipped column has no width of its own, so each one says how much it takes. */
 #librefinance-app .lf-data-table .lf-col-main { width: 36%; }
+#librefinance-app .lf-data-table .lf-col-contact { width: 18%; }
 #librefinance-app .lf-data-table .lf-col-category { width: 24%; }
 #librefinance-app .lf-data-table .lf-col-account { width: 16%; }
 #librefinance-app :is(.lf-clamp, .lf-col-account .lf-account-name > span:last-child) {
