@@ -60,21 +60,22 @@ final class ContactController extends ApiController {
      * @param ?string $taxId Optional tax identifier
      * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
      * @param array<string, (?string)|array<string, ?string>> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
+     * @param ?string $userId Optional Nextcloud account of the contact, whose photo represents it
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceContact, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Contact created
      * 401: Authentication required
      * 403: Capability contacts.manage denied
-     * 404: Workspace not found
+     * 404: Workspace or Nextcloud account not found
      * 422: Invalid name, kind, e-mail, tax identifier, profile or custom-field value
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/contacts')]
     public function create(int $spaceId, string $name, string $kind = 'customer',
-        ?string $email = null, ?string $taxId = null, array $customFields = [], array $profile = []): JSONResponse {
+        ?string $email = null, ?string $taxId = null, array $customFields = [], array $profile = [], ?string $userId = null): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->createContact(
-            $spaceId, $name, $kind, $email, $taxId, $customFields, $profile,
+            $spaceId, $name, $kind, $email, $taxId, $customFields, $profile, true, $userId,
         ), 201);
     }
 
@@ -90,21 +91,22 @@ final class ContactController extends ApiController {
      * @param ?bool $active Optional lifecycle flag
      * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
      * @param array<string, (?string)|array<string, ?string>> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
+     * @param ?string $userId Nextcloud account of the contact; omitted leaves it unchanged, empty removes it
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceContact, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Contact updated
      * 401: Authentication required
      * 403: Capability contacts.manage denied
-     * 404: Workspace or contact not found
+     * 404: Workspace, contact or Nextcloud account not found
      * 422: Invalid name, kind, e-mail, tax identifier, profile or custom-field value
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/contacts/{contactId}')]
     public function update(int $spaceId, int $contactId, string $name, string $kind,
-        ?string $email = null, ?string $taxId = null, ?bool $active = null, array $customFields = [], array $profile = []): JSONResponse {
+        ?string $email = null, ?string $taxId = null, ?bool $active = null, array $customFields = [], array $profile = [], ?string $userId = null): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->updateContact(
-            $spaceId, $contactId, $name, $kind, $email, $taxId, $active, $customFields, $profile,
+            $spaceId, $contactId, $name, $kind, $email, $taxId, $active, $customFields, $profile, $userId,
         ));
     }
 }

@@ -32,7 +32,6 @@ const error = ref('')
 let generation = 0
 
 const money = minor => w.money(Number(minor), props.row)
-const contactName = id => (w.contacts?.value || []).find(c => Number(c.id) === Number(id))?.name || '#' + id
 const obligationStatus = status => ({
   open: t('librefinance', 'Open'),
   partial: t('librefinance', 'Partially paid'),
@@ -199,7 +198,7 @@ watch(() => w.activeId.value, () => emit('close'))
 
       <div v-if="obligation" class="lf-reconciliation-details" data-testid="movement-details-obligation">
         <span>{{ t('librefinance', 'Contact') }}</span>
-        <strong><LfContactName v-if="obligation.contact_id" :id="obligation.contact_id" :name="contactName(obligation.contact_id)" /><template v-else>—</template></strong>
+        <strong><LfContactName v-if="obligation.contact_id" :id="obligation.contact_id" /><template v-else>—</template></strong>
         <span>{{ t('librefinance', 'Issue date') }}</span>
         <strong>{{ formatLedgerDate(obligation.issued_on) }}</strong>
         <span>{{ t('librefinance', 'Due date') }}</span>

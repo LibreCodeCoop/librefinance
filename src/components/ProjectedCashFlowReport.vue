@@ -10,6 +10,7 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
+import LfContactName from './LfContactName.vue'
 import LfSelect from './LfSelect.vue'
 import { formatLedgerDate } from '../date.js'
 import { financeError, projectedCashFlow } from '../services/api.js'
@@ -143,7 +144,7 @@ onBeforeUnmount(() => { generation++ })
               <small v-if="item.source === 'draft'" class="lf-state lf-state-warning">{{ t('librefinance', 'Draft') }}</small>
             </td>
             <td><strong>{{ item.reference }}</strong><small v-if="item.description"> {{ item.description }}</small></td>
-            <td>{{ item.contactName ?? '—' }}</td>
+            <td><LfContactName :id="item.contactId ?? 0" :name="item.contactName ?? ''" /></td>
             <td class="lf-numeric">{{ amount(item.direction === 'payable' ? -item.openMinor : item.openMinor) }}</td>
           </tr></tbody>
         </table></div>

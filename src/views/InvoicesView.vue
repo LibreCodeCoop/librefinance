@@ -93,7 +93,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
   &&w.modules.value.some(item=>item.id==='librefinance_obligations'&&item.enabled))
-const { activeId, contacts, contactNextAfterId, loadMoreCatalog, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
+const { activeId, contacts, contactNextAfterId, otherContacts, otherContactsRound, loadOtherContacts, loadMoreCatalog, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
 const current='librefinance_invoicing'
 const today=businessToday()
 // Which list columns are cut or leave first when space is short (see style.css).
@@ -292,12 +292,12 @@ const contactsChoices=computed(()=>contacts.value.filter(c=>c.active)
 const editContactChoices=computed(()=>{
   const id=Number(editForm.value?.contactId)||0
   if(!id||contactsChoices.value.some(option=>Number(option.value)===id))return contactsChoices.value
-  return [...contactsChoices.value,{value:id,label:t('librefinance', 'Contact')+' #'+id}]
+  const contact=otherContacts.value.find(c=>Number(c.id)===id)
+  return [...contactsChoices.value,{value:id,label:contact?.name||t('librefinance', 'Contact')+' #'+id,contact}]
 })
-const chosenContactLabel=computed(()=>{
-  const id=Number(chosen.value?.contact_id)||0
-  const match=contacts.value.find(c=>Number(c.id)===id)
-  return match?match.name:t('librefinance', 'Contact')+' #'+id
+watch(()=>editForm.value&&contactNextAfterId.value&&otherContactsRound.value+':'+editForm.value.contactId,needed=>{
+  const id=Number(editForm.value?.contactId)||0
+  if(needed&&id&&!contacts.value.some(c=>Number(c.id)===id))loadOtherContacts()
 })
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
@@ -1303,7 +1303,7 @@ function openLinkedObligation() {
           </template>
         </NcNoteCard>
         <dl class="lf-invoice-view-grid" data-testid="invoice-detail-draft">
-          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd><LfContactName :id="chosen.contact_id" :name="chosenContactLabel" /></dd></div>
+          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd><LfContactName :id="chosen.contact_id" /></dd></div>
           <div><dt>{{ t('librefinance', 'Country') }}</dt><dd>{{chosen.country||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Region') }}</dt><dd>{{chosen.region||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>

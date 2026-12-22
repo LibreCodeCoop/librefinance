@@ -81,7 +81,7 @@ const ageingDirectionOptions = [
 ]
 const ageingPartyOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All parties') },
-  ...(contacts?.value ?? []).map(contact => ({ value: Number(contact.id), label: contact.name })),
+  ...(contacts?.value ?? []).map(contact => ({ value: Number(contact.id), label: contact.name, contact })),
 ])
 const ageingAmount = (minor, currency) => money(minor, { currency })
 function ageingScope() {

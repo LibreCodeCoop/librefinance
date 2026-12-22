@@ -3111,6 +3111,9 @@
     "Subtotal before taxes" : "Subtotal antes dos impostos",
     "Line {index}" : "Linha {index}",
     "{count} selected" : "{count} selecionados",
-    "Tax and discount details" : "Detalhes de impostos e desconto"
+    "Tax and discount details" : "Detalhes de impostos e desconto",
+    "Nextcloud account (optional)" : "Conta do Nextcloud (opcional)",
+    "Search by name or email" : "Buscar por nome ou e-mail",
+    "The photo of this account represents the contact, unless you upload an image above. This person can also see the contact’s own documents in the portal, and nothing else." : "A foto desta conta representa o contato, a menos que você envie uma imagem acima. Essa pessoa também passa a ver no portal os documentos do próprio contato, e só eles."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }

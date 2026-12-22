@@ -17,6 +17,7 @@ import { mdiPlus, mdiPencilOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
+import LfUserField from '../components/LfUserField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -54,6 +55,7 @@ function returnDialogFocus() {
 const emptyAddress = () => ({ line1:'', line2:'', city:'', region:'', postalCode:'', country:'' })
 const profileBaseline = ref(null)
 const contactActiveBaseline = ref(null)
+const contactUserBaseline = ref('')
 const editProfile = (profile = {}) => ({
   contactPerson:profile.contactPerson ?? '', phone:profile.phone ?? '', website:profile.website ?? '',
   billingAddress:{...emptyAddress(), ...profile.billingAddress},
@@ -114,7 +116,7 @@ function removeLogo() {
 const working = ref(false)
 const problem = ref('')
 const form = ref({
-  name:'', kind:'customer', email:'', taxId:'', active:true,
+  name:'', kind:'customer', email:'', taxId:'', userId:'', active:true,
   sku:'', description:'', price:'', customFields:{}, profile:editProfile(),
 })
 // Existing customer/vendor/both enum is unchanged; only the labels change.
@@ -208,10 +210,11 @@ function newRecord(event) {
   viewing.value = false
   profileBaseline.value = null
   contactActiveBaseline.value = null
+  contactUserBaseline.value = ''
   editId.value = null
   editingItem.value = null
   form.value = { name:'',kind:active.value==='contacts'?'customer':'service',
-    email:'',taxId:'',active:true,sku:'',description:'',price:'',customFields:{},profile:editProfile() }
+    email:'',taxId:'',userId:'',active:true,sku:'',description:'',price:'',customFields:{},profile:editProfile() }
   problem.value = ''
   resetLogo()
   dialog.value = active.value
@@ -222,10 +225,11 @@ function editContact(row, event) {
   viewing.value = !manager.value
   profileBaseline.value = editProfile(row.profile ?? {})
   contactActiveBaseline.value = row.active
+  contactUserBaseline.value = row.user_id || ''
   editId.value = row.id
   editingItem.value = null
   form.value = { ...form.value,name:row.name,kind:row.kind,
-    email:row.email||'',taxId:row.tax_id||'',active:row.active,
+    email:row.email||'',taxId:row.tax_id||'',userId:row.user_id||'',active:row.active,
     profile:editProfile(row.profile ?? {}),customFields:{...row.custom_fields} }
   problem.value = ''
   resetLogo(row.logo_version ?? null)
@@ -275,7 +279,8 @@ watch(contactAccessEpoch, () => {
   editId.value = null
   profileBaseline.value = null
   contactActiveBaseline.value = null
-  form.value = { name:'', kind:'customer', email:'', taxId:'', active:true,
+  contactUserBaseline.value = ''
+  form.value = { name:'', kind:'customer', email:'', taxId:'', userId:'', active:true,
     sku:'', description:'', price:'', customFields:{}, profile:editProfile() }
 }, { flush: 'sync' })
 watch([activeId, active], () => closeDialog(), { flush: 'sync' })
@@ -293,6 +298,7 @@ async function save() {
         email:form.value.email.trim()||null,taxId:form.value.taxId.trim()||null,
         customFields:form.value.customFields,profile:changedProfile()}
       if (editId.value && form.value.active !== contactActiveBaseline.value) data.active = form.value.active
+      if (form.value.userId !== contactUserBaseline.value) data.userId = form.value.userId
       const saved = await financeApi('librefinance',spaceId,
         '/contacts' + (editId.value ? '/' + editId.value : ''),
         editId.value ? 'PUT' : 'POST',data)
@@ -303,6 +309,7 @@ async function save() {
           editId.value = saved.id
           contactActiveBaseline.value = saved.active
         }
+        contactUserBaseline.value = saved.user_id || ''
         profileBaseline.value = editProfile(saved.profile ?? {})
         try {
           await financeApi('librefinance', spaceId, '/contacts/' + saved.id + '/logo',
@@ -417,7 +424,7 @@ const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', emai
             </th><th v-if="manager">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody v-if="active==='contacts'"><tr v-for="c in shownContacts" :key="c.id">
-            <td><span class="lf-contact-identity"><LfRecordLogo kind="contacts" :record="c" :size="c.logo_version ? 32 : 24" />
+            <td><span class="lf-contact-identity"><LfRecordLogo kind="contacts" :record="c" :size="32" />
               <strong>{{ c.name }}</strong></span></td>
             <td :class="columnClass.kind">{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</td>
             <td class="lf-col-wrap" :class="columnClass.email">{{ c.email||'—' }}</td><td :class="columnClass.tax_id">{{ c.tax_id||'—' }}</td>
@@ -463,16 +470,19 @@ const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', emai
         <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" :disabled="viewing" />
         <LfLogoField v-if="dialog==='contacts' && !viewing" id="lf-contact-logo-file" kind="contacts"
           :label="t('librefinance', 'Logo or photo (optional)')"
-          :record="{ id: editId, logo_version: logoRemoved ? null : logoVersion }" :staged="logoData"
+          :record="{ id: editId, logo_version: logoRemoved ? null : logoVersion, user_id: form.userId, name: form.name }" :staged="logoData"
           :removable="Boolean(logoData || (logoVersion && !logoRemoved))" :disabled="working || logoReading"
           :problem="logoProblem" @select="selectLogo" @remove="removeLogo" />
-        <LfRecordLogo v-else-if="dialog==='contacts' && logoVersion" kind="contacts" :size="64"
-          :record="{ id: editId, logo_version: logoVersion }" :alt="t('librefinance', 'Current image')" />
+        <LfRecordLogo v-else-if="dialog==='contacts'" kind="contacts" :size="64"
+          :record="{ id: editId, logo_version: logoVersion, user_id: form.userId, name: form.name }" :alt="t('librefinance', 'Current image')" />
         <LfSelect v-if="dialog==='contacts'" id="lf-contact-kind" v-model="form.kind"
           :options="contactKinds" :label="t('librefinance', 'Contact type')" :disabled="viewing" />
         <template v-if="dialog==='contacts'">
           <NcTextField v-model="form.email" :label="t('librefinance', 'Email (optional)')" type="email" maxlength="190" :disabled="viewing" />
           <NcTextField v-model="form.taxId" :label="t('librefinance', 'CPF/CNPJ or identification (optional)')" maxlength="40" :disabled="viewing" />
+          <LfUserField :key="'user' + activeId + ':' + editId" id="lf-contact-user" v-model="form.userId" :suggestion="form.email"
+            :label="t('librefinance', 'Nextcloud account (optional)')" :disabled="viewing"
+            :help="t('librefinance', 'The photo of this account represents the contact, unless you upload an image above. This person can also see the contact’s own documents in the portal, and nothing else.')" />
           <ContactProfileFields :key="activeId + ':' + editId" v-model="form.profile" :read-only="viewing" />
         </template>
         <template v-else>

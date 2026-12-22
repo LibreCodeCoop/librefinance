@@ -7,6 +7,7 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import LfContactName from './LfContactName.vue'
 import LfSelect from './LfSelect.vue'
 import PayeeConfirmationQueue from './PayeeConfirmationQueue.vue'
 import { generateUrl } from '@nextcloud/router'
@@ -44,7 +45,7 @@ let searchTimer = null
 const contactOptions = computed(() => {
   const seen = new Set()
   return [...found.value, ...contacts.value].filter(c => c.active !== false && !seen.has(Number(c.id)) && seen.add(Number(c.id)))
-    .map(c => ({ value: Number(c.id), label: c.name }))
+    .map(c => ({ value: Number(c.id), label: c.name, contact: c }))
 })
 watch(contactSearch, value => {
   clearTimeout(searchTimer)
@@ -188,7 +189,7 @@ function resetSet() {
         <tbody>
           <tr v-for="grant in grants" :key="grant.id">
             <td>{{ grant.displayName }} <span class="lf-muted">({{ grant.uid }})</span></td>
-            <td>{{ grant.contactName }}</td>
+            <td><LfContactName :id="grant.contactId" :name="grant.contactName" /></td>
             <td>
               <NcButton variant="tertiary" :disabled="busy" @click="revoke(grant)">
                 {{ t('librefinance', 'Revoke') }}
@@ -227,7 +228,7 @@ function resetSet() {
         <tbody>
           <tr v-for="upload in uploads" :key="upload.id">
             <td><a :href="uploadUrl(upload)" download>{{ upload.documentNumber }}</a></td>
-            <td>{{ upload.contactName }}</td>
+            <td><LfContactName :id="upload.contactId" :name="upload.contactName" /></td>
             <td>{{ upload.displayName }}</td>
             <td>{{ formatInstantDate(upload.createdAt) }}</td>
             <td>
