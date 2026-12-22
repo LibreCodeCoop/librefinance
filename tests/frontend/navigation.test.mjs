@@ -10,7 +10,7 @@ setLanguage('pt-BR')
 register('librefinance', catalog.translations)
 const {
   PAGE_NAMES, MENU_STRUCTURE, availableSections, menuEntries, canOpenView, defaultGroupOpen,
-  canonicalView, financeDirectionForView, navigationSearch, parentOfView,
+  canonicalView, financeDirectionForView, navigationSearch, parentOfView, breadcrumbTrail,
   normalizeNavigationText, pageNameForSpace, fieldEntityKind,
 } = await import('../../src/navigation.js')
 
@@ -169,4 +169,21 @@ test('Brazilian accounting has no core screen: its app brings it', () => {
   const br = { id: 'librefinance_br_accounting', enabled: true }
   assert.equal(canOpenView(getSections([...enabled, br]), 'brAccounting'), false)
   assert.equal(PAGE_NAMES.brAccounting, undefined)
+})
+
+test('breadcrumb links each level above the screen back to a real screen',()=>{
+  const sections=getSections()
+  const trail=view=>breadcrumbTrail(sections,view,PAGE_NAMES).map(({id,name})=>[id,name])
+  assert.deepEqual(trail('dashboard'),[['dashboard','Visão geral']])
+  // Finance has no page of its own: it leads to its first screen.
+  assert.deepEqual(trail('documents'),[['dashboard','Visão geral'],['finance','Financeiro'],['documents','Faturas']])
+  // Manage > Records > Categories: area and group lead to their first screens.
+  const categories=trail('categories')
+  assert.deepEqual(categories.map(([,name])=>name),['Visão geral','Gerenciar','Cadastros','Categorias'])
+  assert.equal(categories[1][0],'spaces')
+  assert.equal(categories[2][0],'companies')
+  // A hidden screen still shows where it lives, without linking to itself as an area.
+  assert.deepEqual(trail('banking').map(([id])=>id),['dashboard','finance','banking'])
+  // A top-level screen has only home above it.
+  assert.deepEqual(trail('reports').map(([id])=>id),['dashboard','reports'])
 })

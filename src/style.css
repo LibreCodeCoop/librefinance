@@ -1220,3 +1220,5 @@
   justify-content: flex-end;
   gap: 8px;
 }
+/* The location bar: Nextcloud breadcrumbs (as in Files), each level a link back up. */
+#librefinance-app .lf-context-identity .lf-breadcrumbs { flex: none; min-width: 0; max-width: 100%; margin-inline-start: 4px; }

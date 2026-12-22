@@ -253,6 +253,26 @@ export function navigationSearch(sections, query,
     .map(found => found.item)
 }
 
+/**
+ * Where a screen sits in the menu, as links back to each level above it: home,
+ * the menu area (Finance, Manage), its group (Records…) and the screen itself.
+ * A level without a page of its own leads to its first visible screen.
+ */
+export function breadcrumbTrail(sections, view, labels = {}) {
+  const crumbs = [{ key: 'home', id: 'dashboard', name: labels.dashboard || PAGE_NAMES.dashboard }]
+  if (view === 'dashboard') return crumbs
+  const entries = menuEntries(sections)
+  const entry = entries.find(item => item.id === view)
+  if (entry?.parentId) {
+    const siblings = entries.filter(item => item.parentId === entry.parentId && !item.hidden)
+    if (siblings.length) crumbs.push({ key: 'area:' + entry.parentId, id: siblings[0].id, name: entry.parent })
+    const group = entry.group ? siblings.find(item => item.group === entry.group) : null
+    if (group) crumbs.push({ key: 'group:' + entry.group, id: group.id, name: entry.groupLabel })
+  }
+  crumbs.push({ key: 'view:' + view, id: view, name: labels[view] || entry?.title || PAGE_NAMES[view] || view })
+  return crumbs
+}
+
 export function parentOfView(sections, id) {
   return menuEntries(sections).find(item => item.id === id)?.parentId ?? null
 }

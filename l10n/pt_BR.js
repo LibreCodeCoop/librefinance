@@ -3083,6 +3083,7 @@ OC.L10N.register(
     "Already paid" : "Já pago",
     "Field #{id}" : "Campo #{id}",
     "Ledger entries" : "Lançamentos contábeis",
+    "Location in LibreFinance" : "Localização no LibreFinance",
     "Loading details…" : "Carregando detalhes…",
     "Movement details" : "Detalhes da movimentação",
     "Notes" : "Observações",
