@@ -22125,6 +22125,15 @@
                         }
                     },
                     {
+                        "name": "exclude",
+                        "in": "query",
+                        "description": "Comma-separated filters to invert (is not, not between): category, contact, amount",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -23316,6 +23325,15 @@
                             "type": "integer",
                             "format": "int64",
                             "default": 0
+                        }
+                    },
+                    {
+                        "name": "exclude",
+                        "in": "query",
+                        "description": "Comma-separated filters to invert (not between, different from): amount",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
                         }
                     },
                     {
@@ -28397,6 +28415,60 @@
                         }
                     },
                     {
+                        "name": "kind",
+                        "in": "query",
+                        "description": "Kind filter: all, customer (also customer and supplier), vendor (also customer and supplier), both or payee",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Status filter: all, active or archived",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "account",
+                        "in": "query",
+                        "description": "Nextcloud account filter: all, linked or unlinked",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "address",
+                        "in": "query",
+                        "description": "Billing address filter: all, complete (street, city, state and postal code) or incomplete",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "document",
+                        "in": "query",
+                        "description": "Tax identifier filter: all, cpf, cnpj or none",
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "exclude",
+                        "in": "query",
+                        "description": "Comma-separated filters to invert (is not): kind",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -28464,7 +28536,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid search",
+                        "description": "Invalid search or filter",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -40607,6 +40679,15 @@
                         "name": "afterDue",
                         "in": "query",
                         "description": "Cursor for order=recent: due date of the last document of the previous page, sent with afterId",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "exclude",
+                        "in": "query",
+                        "description": "Comma-separated filters to invert (is not, not between): contact, category, amount",
                         "schema": {
                             "type": "string",
                             "default": ""
