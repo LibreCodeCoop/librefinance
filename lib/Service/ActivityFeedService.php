@@ -42,6 +42,7 @@ final class ActivityFeedService {
         int $contactId = 0,
         int $amountMin = 0,
         int $amountMax = 0,
+        string $exclude = '',
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'workspace.read');
         if (!in_array($direction, ['all', 'in', 'out'], true)
@@ -56,7 +57,8 @@ final class ActivityFeedService {
         }
         $filters = new ActivityFilters(
             $categoryId > 0 ? CategoryTree::withDescendants($this->db, $spaceId, $categoryId) : [],
-            $contactId, $amountMin, $amountMax);
+            $contactId, $amountMin, $amountMax,
+            ListExclusions::parse($exclude, ['category', 'contact', 'amount'], 'invalid_activity_filter'));
         $marker = $this->cursor($cursor);
         $term = trim($search);
         $enabled = [];
@@ -73,10 +75,11 @@ final class ActivityFeedService {
             $items = array_merge($items,
                 $this->obligations($spaceId, $marker, $direction, $term, $from, $through, $filters));
         }
-        // Statement lines carry no category or contact until they are matched.
+        // Statement lines carry no category or contact until they are matched,
+        // so they stay only under "is not" for those filters.
         if (($state === 'all' || $state === 'pending')
             && ($enabled['librefinance_banking'] ?? false)
-            && $filters->categoryIds === [] && $filters->contactId === 0) {
+            && !$filters->requires('category') && !$filters->requires('contact')) {
             $items = array_merge($items,
                 $this->evidence($spaceId, $marker, $direction, $accountId, $term, $from, $through, $filters));
         }
@@ -117,18 +120,22 @@ final class ActivityFeedService {
 
     /** Amount bounds compare magnitudes (minor units), so they work for inflows and outflows. */
     private function applyAmountRange(IQueryBuilder $q, string $magnitude, ActivityFilters $filters, bool $having): void {
-        $bounds = [];
-        if ($filters->amountMin > 0) {
-            $bounds[] = $q->expr()->gte($q->createFunction($magnitude),
-                $q->createNamedParameter($filters->amountMin, IQueryBuilder::PARAM_INT));
+        $range = ListExclusions::amountRange($q, $magnitude, $filters->amountMin, $filters->amountMax,
+            $filters->excludes('amount'));
+        if ($range !== null) {
+            $having ? $q->andHaving($range) : $q->andWhere($range);
         }
-        if ($filters->amountMax > 0) {
-            $bounds[] = $q->expr()->lte($q->createFunction($magnitude),
-                $q->createNamedParameter($filters->amountMax, IQueryBuilder::PARAM_INT));
+    }
+
+    private function applyCategories(IQueryBuilder $q, string $column, ActivityFilters $filters): void {
+        if ($filters->categoryIds === []) {
+            return;
         }
-        foreach ($bounds as $bound) {
-            $having ? $q->andHaving($bound) : $q->andWhere($bound);
-        }
+        $ids = $q->createNamedParameter($filters->categoryIds, IQueryBuilder::PARAM_INT_ARRAY);
+        // Uncategorized items are "not this category" too.
+        $q->andWhere($filters->excludes('category')
+            ? $q->expr()->orX($q->expr()->isNull($column), $q->expr()->notIn($column, $ids))
+            : $q->expr()->in($column, $ids));
     }
 
     private function dateValid(string $value): bool {
@@ -212,10 +219,7 @@ final class ActivityFeedService {
                 ? $q->expr()->gt($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))
                 : $q->expr()->lt($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
         }
-        if ($filters->categoryIds !== []) {
-            $q->andWhere($q->expr()->in('j.category_id',
-                $q->createNamedParameter($filters->categoryIds, IQueryBuilder::PARAM_INT_ARRAY)));
-        }
+        $this->applyCategories($q, 'j.category_id', $filters);
         if ($filters->contactId > 0) {
             // A posted movement belongs to a contact through the invoice it pays.
             $sub = $this->db->getQueryBuilder();
@@ -225,7 +229,9 @@ final class ActivityFeedService {
                     $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($sub->expr()->eq('ci.contact_id',
                     $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT)));
-            $q->andWhere($q->expr()->in('j.id', $q->createFunction($sub->getSQL())));
+            $q->andWhere($filters->excludes('contact')
+                ? $q->expr()->notIn('j.id', $q->createFunction($sub->getSQL()))
+                : $q->expr()->in('j.id', $q->createFunction($sub->getSQL())));
         }
         // Same magnitude as the displayed amount: a transfer between own accounts
         // nets to zero and shows the moved amount.
@@ -290,17 +296,22 @@ final class ActivityFeedService {
                     $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')),
             ));
         }
-        if ($filters->categoryIds !== []) {
-            // A planned item is classified by the invoice that created it.
-            $q->andWhere($q->expr()->in('i.category_id',
-                $q->createNamedParameter($filters->categoryIds, IQueryBuilder::PARAM_INT_ARRAY)));
-        }
+        // A planned item is classified by the invoice that created it.
+        $this->applyCategories($q, 'i.category_id', $filters);
         if ($filters->contactId > 0) {
-            $contact = $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT);
-            $q->andWhere($q->expr()->orX(
-                $q->expr()->eq('o.contact_id', $contact),
-                $q->expr()->eq('i.contact_id', $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT)),
-            ));
+            $contact = static fn() => $q->createNamedParameter($filters->contactId, IQueryBuilder::PARAM_INT);
+            if ($filters->excludes('contact')) {
+                // Items without a contact are "not this contact" too.
+                $q->andWhere(
+                    $q->expr()->orX($q->expr()->isNull('o.contact_id'), $q->expr()->neq('o.contact_id', $contact())),
+                    $q->expr()->orX($q->expr()->isNull('i.contact_id'), $q->expr()->neq('i.contact_id', $contact())),
+                );
+            } else {
+                $q->andWhere($q->expr()->orX(
+                    $q->expr()->eq('o.contact_id', $contact()),
+                    $q->expr()->eq('i.contact_id', $contact()),
+                ));
+            }
         }
         $this->applyAmountRange($q, 'ABS(o.amount_minor - o.paid_minor)', $filters, false);
         $this->applyDateRange($q, 'o.due_on', $from, $through);

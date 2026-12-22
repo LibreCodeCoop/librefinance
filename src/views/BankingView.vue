@@ -39,6 +39,7 @@ import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import LfFilterBar from '../components/LfFilterBar.vue'
 import { amountParser } from '../listFilterOptions.js'
+import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionParam } from '../filterOperators.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
 const navigate=inject('lfNavigate')
@@ -267,6 +268,8 @@ useUrlFilters({
   through:{default:'',parse:isoDate},
   search:{default:'',parse:text},
   direction:{default:'all',parse:oneOf(['all','in','out'])},
+  periodOp:{default:'between',parse:oneOf(PERIOD_OPERATORS)},
+  amountOp:{default:'between',parse:oneOf(AMOUNT_OPERATORS)},
   amountMin:{default:0,parse:positiveId},
   amountMax:{default:0,parse:positiveId},
 },{
@@ -276,6 +279,8 @@ useUrlFilters({
   through:{get:()=>period.value.through,set:value=>{period.value={...period.value,through:value}}},
   search,
   direction,
+  periodOp:{get:()=>period.value.op||'between',set:value=>{period.value={...period.value,op:value}}},
+  amountOp:{get:()=>amountRange.value.op||'between',set:value=>{amountRange.value={...amountRange.value,op:value}}},
   amountMin:{get:()=>amountRange.value.min,set:value=>{amountRange.value={...amountRange.value,min:value}}},
   amountMax:{get:()=>amountRange.value.max,set:value=>{amountRange.value={...amountRange.value,max:value}}},
 },{ranges:[['from','through'],['amountMin','amountMax']]})
@@ -300,7 +305,7 @@ function updateFilter(id,value){
   else if(id==='status')filter.value=value
   else if(id==='direction')direction.value=value
   else if(id==='period')period.value={...value}
-  else if(id==='amount')amountRange.value={min:value.min||0,max:value.max||0}
+  else if(id==='amount')amountRange.value={min:value.min||0,max:value.max||0,op:value.op||'between'}
 }
 function bankName(id) {
   return banks.value.find(a=>a.id===Number(id))?.name
@@ -380,6 +385,8 @@ function transactionQuery(afterId = 0) {
   if (direction.value !== 'all') params.set('direction', direction.value)
   if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
+  const exclude = exclusionParam({}, {}, amountRange.value)
+  if (exclude) params.set('exclude', exclude)
   if (afterId) params.set('afterId', String(afterId))
   return '/transactions?' + params.toString()
 }
@@ -431,8 +438,8 @@ function clearFilters() {
   filter.value='all'
   search.value=''
   direction.value='all'
-  if (period.value.from || period.value.through) period.value={from:'',through:''}
-  if (amountRange.value.min || amountRange.value.max) amountRange.value={min:0,max:0}
+  if (period.value.from || period.value.through || period.value.op) period.value={from:'',through:''}
+  if (amountRange.value.min || amountRange.value.max || amountRange.value.op) amountRange.value={min:0,max:0}
 }
 async function load() {
   const token=++generation

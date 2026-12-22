@@ -89,6 +89,7 @@ final class BankingController extends Controller {
      * @param string $direction Direction filter: all, in (credits) or out (debits)
      * @param int $amountMin Optional minimum amount magnitude in minor units; 0 for no minimum
      * @param int $amountMax Optional maximum amount magnitude in minor units; 0 for no maximum
+     * @param string $exclude Comma-separated filters to invert (not between, different from): amount
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankTransactionList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of transactions
@@ -102,9 +103,9 @@ final class BankingController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/transactions')]
     public function index(int $spaceId, int $bankAccountId = 0, string $status = 'all',
         int $afterId = 0, string $from = '', string $through = '', string $search = '',
-        string $direction = 'all', int $amountMin = 0, int $amountMax = 0): JSONResponse {
+        string $direction = 'all', int $amountMin = 0, int $amountMax = 0, string $exclude = ''): JSONResponse {
         return $this->respond(fn() => $this->service->list($spaceId, $bankAccountId, $status, $afterId, $from, $through,
-            $search, $direction, $amountMin, $amountMax));
+            $search, $direction, $amountMin, $amountMax, $exclude));
     }
 
     /**

@@ -11,11 +11,18 @@ const records = [
 
 test('category options show the path and the colour, never the code', () => {
   assert.deepEqual(categoryOptions(records), [
-    { value: 1, label: 'Dispêndio', color: '#AA0000' },
-    { value: 2, label: 'Dispêndio › Energia', color: '#64748B' },
+    { value: 1, label: 'Dispêndio', color: '#AA0000', name: 'Dispêndio', parents: '' },
+    { value: 2, label: 'Dispêndio › Energia', color: '#64748B', name: 'Energia', parents: 'Dispêndio' },
   ])
   assert.deepEqual(categoryOptions(records, c => c.parent_id).map(o => o.value), [2])
   assert.deepEqual(categoryOptions(undefined), [])
+})
+
+test('a name that shares only the start of the parents path does not repeat it', () => {
+  const index = categoryIndex([{ id: 1, name: 'Cooperado' }, { id: 2, name: 'Cooperado > Produção', parent_id: 1 },
+    { id: 3, name: 'Cooperado > Imposto', parent_id: 2 }])
+  assert.equal(categoryPath(index.get(3), index), 'Cooperado › Produção › Imposto')
+  assert.equal(categoryOwnName(index.get(3), index), 'Imposto')
 })
 
 test('parents written in the name are not repeated', () => {

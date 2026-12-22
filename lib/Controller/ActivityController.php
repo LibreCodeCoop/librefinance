@@ -45,6 +45,7 @@ final class ActivityController extends Controller {
      * @param int $contactId Contact filter (planned items and invoice payments), 0 for all
      * @param int $amountMin Minimum amount magnitude in minor units, 0 for none
      * @param int $amountMax Maximum amount magnitude in minor units, 0 for none
+     * @param string $exclude Comma-separated filters to invert (is not, not between): category, contact, amount
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceActivityList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of activity items
@@ -59,11 +60,12 @@ final class ActivityController extends Controller {
     public function index(int $spaceId, string $cursor = '',
         string $direction = 'all', string $state = 'all',
         int $accountId = 0, string $search = '', string $from = '', string $through = '',
-        int $categoryId = 0, int $contactId = 0, int $amountMin = 0, int $amountMax = 0): JSONResponse {
+        int $categoryId = 0, int $contactId = 0, int $amountMin = 0, int $amountMax = 0,
+        string $exclude = ''): JSONResponse {
         try {
             return new JSONResponse($this->feed->list($spaceId, $cursor,
                 $direction, $state, $accountId, $search, $from, $through,
-                $categoryId, $contactId, $amountMin, $amountMax));
+                $categoryId, $contactId, $amountMin, $amountMax, $exclude));
         } catch (DomainException $e) {
             return new JSONResponse(['error' => $e->getMessage()], match ($e->getMessage()) {
                 'authentication_required' => 401,
