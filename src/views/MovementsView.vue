@@ -40,6 +40,7 @@ import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
+import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionList, exclusionParam, negatedFromList } from '../filterOperators.js'
 import LfCategory from '../components/LfCategory.vue'
 
 const w = inject('lfWorkspace')
@@ -64,11 +65,16 @@ const restored = w.activityFilters?.value?.spaceId === Number(w.activeId.value)
 const directionFilter = ref(restored?.direction ?? 'all')
 const statusFilter = ref(restored?.state ?? 'all')
 const search = ref(restored?.search ?? '')
-const period = ref({ from: restored?.from ?? '', through: restored?.through ?? '' })
+const period = ref({ from: restored?.from ?? '', through: restored?.through ?? '', op: restored?.periodOp ?? 'between' })
 const categoryFilter = ref(restored?.categoryId ?? 0)
 const contactFilter = ref(restored?.contactId ?? 0)
-const amountRange = ref({ min: restored?.amountMin ?? 0, max: restored?.amountMax ?? 0 })
-watch([directionFilter, statusFilter, search, period, categoryFilter, contactFilter, amountRange], () => {
+const amountRange = ref({ min: restored?.amountMin ?? 0, max: restored?.amountMax ?? 0, op: restored?.amountOp ?? 'between' })
+// Choice filters inverted to "is not".
+const negatable = ['category', 'contact']
+const negated = ref(negatedFromList(restored?.exclude, negatable))
+const exclude = computed(() => exclusionParam(negated.value,
+  { category: categoryFilter.value, contact: contactFilter.value }, amountRange.value))
+watch([directionFilter, statusFilter, search, period, categoryFilter, contactFilter, amountRange, negated], () => {
   if (!w.activityFilters || !w.activeId.value) return
   w.activityFilters.value = {
     spaceId: Number(w.activeId.value), direction: directionFilter.value,
@@ -76,6 +82,8 @@ watch([directionFilter, statusFilter, search, period, categoryFilter, contactFil
     from: period.value.from, through: period.value.through,
     categoryId: categoryFilter.value, contactId: contactFilter.value,
     amountMin: amountRange.value.min, amountMax: amountRange.value.max,
+    periodOp: period.value.op, amountOp: amountRange.value.op,
+    exclude: negatable.filter(name => negated.value[name]).join(','),
   }
 })
 // Applied filters also live in the URL: a reload keeps them and a copied
@@ -91,6 +99,9 @@ useUrlFilters({
   contactId: { default: 0, parse: positiveId },
   amountMin: { default: 0, parse: positiveId },
   amountMax: { default: 0, parse: positiveId },
+  periodOp: { default: 'between', parse: oneOf(PERIOD_OPERATORS) },
+  amountOp: { default: 'between', parse: oneOf(AMOUNT_OPERATORS) },
+  not: { default: '', parse: exclusionList(negatable) },
 }, {
   direction: directionFilter,
   state: statusFilter,
@@ -105,6 +116,10 @@ useUrlFilters({
   contactId: contactFilter,
   amountMin: { get: () => amountRange.value.min, set: value => { amountRange.value = { ...amountRange.value, min: value } } },
   amountMax: { get: () => amountRange.value.max, set: value => { amountRange.value = { ...amountRange.value, max: value } } },
+  periodOp: { get: () => period.value.op, set: value => { period.value = { ...period.value, op: value } } },
+  amountOp: { get: () => amountRange.value.op, set: value => { amountRange.value = { ...amountRange.value, op: value } } },
+  not: { get: () => negatable.filter(name => negated.value[name]).join(','),
+    set: value => { negated.value = negatedFromList(value, negatable) } },
 }, { ranges: [['from', 'through'], ['amountMin', 'amountMax']] })
 const hasPeriod = computed(() => Boolean(period.value.from || period.value.through))
 let requestVersion = 0
@@ -145,6 +160,7 @@ function query(cursor = '') {
   if (contactFilter.value) query.set('contactId', String(contactFilter.value))
   if (amountRange.value.min) query.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) query.set('amountMax', String(amountRange.value.max))
+  if (exclude.value) query.set('exclude', exclude.value)
   if (cursor) query.set('cursor', cursor)
   return '/activity?' + query.toString()
 }
@@ -896,10 +912,13 @@ function clearFilters() {
   directionFilter.value = 'all'
   statusFilter.value = 'all'
   search.value = ''
-  if (hasPeriod.value) period.value = { from: '', through: '' }
+  if (hasPeriod.value || period.value.op !== 'between') period.value = { from: '', through: '', op: 'between' }
   categoryFilter.value = 0
   contactFilter.value = 0
-  if (amountRange.value.min || amountRange.value.max) amountRange.value = { min: 0, max: 0 }
+  if (amountRange.value.min || amountRange.value.max || amountRange.value.op !== 'between') {
+    amountRange.value = { min: 0, max: 0, op: 'between' }
+  }
+  if (negatable.some(name => negated.value[name])) negated.value = negatedFromList('', negatable)
 }
 // Filter bar: one search field that opens these filters, applied filters shown as chips.
 const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
@@ -915,15 +934,17 @@ const filterDescriptors = computed(() => [
       ...banks.value.map(bank => ({ value: Number(bank.id), label: bank.name, account: bank }))],
     value: Number(accountFilter.value) || 0, defaultValue: 0 }] : []),
   { id: 'period', label: t('librefinance', 'Period'), icon: mdiCalendarRange, type: 'period',
-    value: { from: period.value.from, through: period.value.through }, defaultValue: { from: '', through: '' } },
+    value: { ...period.value }, defaultValue: { from: '', through: '' } },
   { id: 'category', label: t('librefinance', 'Category'), icon: mdiShapeOutline, type: 'choice',
     searchable: true, searchLabel: t('librefinance', 'Search categories'),
-    options: categoryOptions.value, value: Number(categoryFilter.value) || 0, defaultValue: 0 },
+    options: categoryOptions.value, value: Number(categoryFilter.value) || 0, defaultValue: 0,
+    negatable: true, negated: negated.value.category },
   { id: 'contact', label: t('librefinance', 'Contact'), icon: mdiAccountOutline, type: 'choice',
     searchable: true, searchLabel: t('librefinance', 'Search contacts'),
-    options: contactOptions.value, value: Number(contactFilter.value) || 0, defaultValue: 0 },
+    options: contactOptions.value, value: Number(contactFilter.value) || 0, defaultValue: 0,
+    negatable: true, negated: negated.value.contact },
   { id: 'amount', label: t('librefinance', 'Amount'), icon: mdiCashMultiple, type: 'amount',
-    value: { min: amountRange.value.min, max: amountRange.value.max }, defaultValue: { min: 0, max: 0 },
+    value: { ...amountRange.value }, defaultValue: { min: 0, max: 0 },
     parse: parseAmount, format: minor => w.amountInput(minor) },
 ])
 function updateFilter(id, value) {
@@ -931,10 +952,14 @@ function updateFilter(id, value) {
   else if (id === 'status') statusFilter.value = value
   else if (id === 'bank') setAccount(value)
   else if (id === 'period') {
-    if (period.value.from !== value.from || period.value.through !== value.through) period.value = { ...value }
+    const next = { from: value.from || '', through: value.through || '', op: value.op || 'between' }
+    if (JSON.stringify(next) !== JSON.stringify(period.value)) period.value = next
   } else if (id === 'category') categoryFilter.value = Number(value) || 0
   else if (id === 'contact') contactFilter.value = Number(value) || 0
-  else if (id === 'amount') amountRange.value = { min: value.min || 0, max: value.max || 0 }
+  else if (id === 'amount') amountRange.value = { min: value.min || 0, max: value.max || 0, op: value.op || 'between' }
+}
+function negateFilter(id, value) {
+  negated.value = { ...negated.value, [id]: value }
 }
 watch([w.activeId,w.modulesLoadedFor], () => {
   bankActionVersion++
@@ -968,7 +993,7 @@ watch([banks, w.modulesLoadedFor, w.activeId], ([list]) => {
 watch(() => [Number(w.activeId.value), w.space.value?.saasManaged],
   loadAllowedBankFormats, { immediate: true })
 watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,search,period,
-  categoryFilter,contactFilter,amountRange], load,
+  categoryFilter,contactFilter,amountRange,exclude], load,
   {immediate:true})
 onBeforeUnmount(() => {
   closeRecurrence()
@@ -1043,7 +1068,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       :placeholder="t('librefinance', 'Search by description')"
       :filters="filterDescriptors" :disabled="loading && !rows.length"
       @update:search="value => { search = value }"
-      @update="updateFilter" @clear="clearFilters" />
+      @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
     <p v-if="showFilters && selectedBank && !error" class="lf-muted lf-activity-balance">
       {{ t('librefinance', 'Recorded balance in {account}:', { account: selectedBank.name }, { escape: false, sanitize: false }) }}
       <strong>{{w.money(selectedBank.balance_minor, selectedBank)}}</strong>

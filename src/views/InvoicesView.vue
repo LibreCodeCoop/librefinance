@@ -60,6 +60,7 @@ import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import LfFilterBar from '../components/LfFilterBar.vue'
 import { categoryOptions } from '../categories.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
+import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionList, exclusionParam, negatedFromList } from '../filterOperators.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
 const props = defineProps({
@@ -118,6 +119,11 @@ const invoiceSearch=ref('')
 const contactFilter=ref(0)
 const categoryFilter=ref(0)
 const amountRange=ref({min:0,max:0})
+// Choice filters inverted to "is not".
+const negatable=['contact','category']
+const negated=ref(negatedFromList('',negatable))
+const exclude=computed(()=>exclusionParam(negated.value,
+  {contact:contactFilter.value,category:categoryFilter.value},amountRange.value))
 const hasFilters=computed(() => !!invoiceStatus.value || !!invoiceSearch.value
   || !!issuePeriod.value.from || !!issuePeriod.value.through || !!duePeriod.value.from || !!duePeriod.value.through
   || !!contactFilter.value || !!categoryFilter.value || !!amountRange.value.min || !!amountRange.value.max)
@@ -360,6 +366,7 @@ function clearFilters() {
   contactFilter.value = 0
   categoryFilter.value = 0
   amountRange.value = {min:0,max:0}
+  if (negatable.some(name => negated.value[name])) negated.value = negatedFromList('',negatable)
 }
 function invoiceQuery(afterId = 0) {
   const params = new URLSearchParams()
@@ -374,6 +381,7 @@ function invoiceQuery(afterId = 0) {
   if (categoryFilter.value) params.set('categoryId', String(categoryFilter.value))
   if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
+  if (exclude.value) params.set('exclude', exclude.value)
   params.set('order', 'recent')
   if (afterId) {
     params.set('afterId', String(afterId))
@@ -912,6 +920,7 @@ watch(activeId, () => {
 // links keep them); embedded copies elsewhere do not sync.
 const urlFiltersOwner=inject('lfInvoiceUrlFilters',false)
 const rangeEnd=(target,key)=>({get:()=>target.value[key],set:value=>{target.value={...target.value,[key]:value}}})
+const rangeOp=target=>({get:()=>target.value.op||'between',set:value=>{target.value={...target.value,op:value}}})
 useUrlFilters({
   status:{default:'',parse:oneOf(invoiceStatuses.map(option=>option.value).filter(Boolean))},
   search:{default:'',parse:text},
@@ -923,6 +932,10 @@ useUrlFilters({
   categoryId:{default:0,parse:positiveId},
   amountMin:{default:0,parse:positiveId},
   amountMax:{default:0,parse:positiveId},
+  issueOp:{default:'between',parse:oneOf(PERIOD_OPERATORS)},
+  dueOp:{default:'between',parse:oneOf(PERIOD_OPERATORS)},
+  amountOp:{default:'between',parse:oneOf(AMOUNT_OPERATORS)},
+  not:{default:'',parse:exclusionList(negatable)},
 },{
   status:invoiceStatus,
   search:invoiceSearch,
@@ -934,6 +947,11 @@ useUrlFilters({
   categoryId:categoryFilter,
   amountMin:rangeEnd(amountRange,'min'),
   amountMax:rangeEnd(amountRange,'max'),
+  issueOp:rangeOp(issuePeriod),
+  dueOp:rangeOp(duePeriod),
+  amountOp:rangeOp(amountRange),
+  not:{get:()=>negatable.filter(name=>negated.value[name]).join(','),
+    set:value=>{negated.value=negatedFromList(value,negatable)}},
 },{enabled:()=>urlFiltersOwner&&tab.value==='invoices',
   ranges:[['issueFrom','issueThrough'],['dueFrom','dueThrough'],['amountMin','amountMax']]})
 // Filter bar: the type filter belongs to the Invoices page, which owns it.
@@ -953,10 +971,12 @@ const filterDescriptors=computed(()=>[
     value:{...duePeriod.value},defaultValue:{...noRange}},
   {id:'contact',label:t('librefinance', 'Contact'),icon:mdiAccountOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search contacts'),
-    options:contactFilterOptions(contacts.value,contactFilter.value),value:Number(contactFilter.value)||0,defaultValue:0},
+    options:contactFilterOptions(contacts.value,contactFilter.value),value:Number(contactFilter.value)||0,defaultValue:0,
+    negatable:true,negated:negated.value.contact},
   {id:'category',label:t('librefinance', 'Category'),icon:mdiShapeOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search categories'),
-    options:categoryFilterOptions(categoryRecords.value),value:Number(categoryFilter.value)||0,defaultValue:0},
+    options:categoryFilterOptions(categoryRecords.value),value:Number(categoryFilter.value)||0,defaultValue:0,
+    negatable:true,negated:negated.value.category},
   {id:'amount',label:t('librefinance', 'Total'),icon:mdiCashMultiple,type:'amount',
     value:{...amountRange.value},defaultValue:{min:0,max:0},
     parse:parseFilterAmount,format:minor=>w.amountInput(minor)},
@@ -968,9 +988,12 @@ function updateFilter(id,value){
   else if(id==='due')duePeriod.value={...value}
   else if(id==='contact')contactFilter.value=Number(value)||0
   else if(id==='category')categoryFilter.value=Number(value)||0
-  else if(id==='amount')amountRange.value={min:value.min||0,max:value.max||0}
+  else if(id==='amount')amountRange.value={min:value.min||0,max:value.max||0,op:value.op||'between'}
 }
-watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange],async()=>{
+function negateFilter(id,value){
+  negated.value={...negated.value,[id]:value}
+}
+watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude],async()=>{
   invoices.value=[]
   invoiceNext.value=null
   invoiceNextDue.value=null
@@ -1037,7 +1060,7 @@ function openLinkedObligation() {
         :placeholder="t('librefinance', 'Number or contact')"
         :filters="filterDescriptors" :disabled="busy && !invoices.length"
         @update:search="value => { invoiceSearch = value }"
-        @update="updateFilter" @clear="clearFilters" />
+        @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
       <div v-if="busy && !invoices.length" class="lf-loading" role="status">
         {{ t('librefinance', 'Loading invoices…') }}
       </div>

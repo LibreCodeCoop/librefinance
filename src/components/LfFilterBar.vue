@@ -20,6 +20,7 @@ import LfColorDot from './LfColorDot.vue'
 import LfRecordLogo from './LfRecordLogo.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { matchingPreset, periodPresets } from '../filterPresets.js'
+import { AMOUNT_OPERATORS, PERIOD_OPERATORS, amountFromInput, amountInput, periodFromInput, periodInput } from '../filterOperators.js'
 
 const props = defineProps({
   id: { type: String, required: true },
@@ -28,11 +29,15 @@ const props = defineProps({
   placeholder: { type: String, default: '' },
   // [{ id, label, icon, type: 'choice'|'period'|'amount', value, defaultValue,
   //    options?: [{ value, label, color?, account?, contact? }], searchable?, searchLabel?,
+  //    negatable?, negated? (choice: "is not"),
   //    parse?(text) -> minor|null, format?(minor) -> text }]
+  // Period values are { from, through, op? } and amounts { min, max, op? }: the
+  // range the server filters on plus the operator the user chose (filterOperators.js).
   filters: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
 })
-const emit = defineEmits(['update:search', 'update', 'clear'])
+// 'negate' (id, boolean) switches a choice filter between "is" and "is not".
+const emit = defineEmits(['update:search', 'update', 'negate', 'clear'])
 
 const root = ref(null)
 const open = ref(false)
@@ -53,10 +58,24 @@ function clearSearch() {
 
 const presets = computed(() => periodPresets(businessToday()))
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-const isActive = filter => !same(filter.value, filter.defaultValue)
+const isActive = filter => filter.type === 'period' ? Boolean(filter.value?.from || filter.value?.through)
+  : filter.type === 'amount' ? Boolean(filter.value?.min || filter.value?.max)
+    : !same(filter.value, filter.defaultValue)
 const activeCount = computed(() => props.filters.filter(isActive).length)
 
+const operatorLabels = {
+  between: t('librefinance', 'Between'), eq: t('librefinance', 'Equal to'), neq: t('librefinance', 'Different from'),
+  gt: t('librefinance', 'Greater than'), lt: t('librefinance', 'Less than'),
+}
+const dateOperatorLabels = {
+  between: t('librefinance', 'Between'), eq: t('librefinance', 'On'),
+  gt: t('librefinance', 'After'), lt: t('librefinance', 'Before'),
+}
+const symbols = { eq: '=', neq: '≠', gt: '>', lt: '<' }
 function periodText(value) {
+  const typed = periodInput(value)
+  if (typed.op === 'eq') return '= ' + formatLedgerDate(typed.first)
+  if (typed.op === 'gt' || typed.op === 'lt') return symbols[typed.op] + ' ' + formatLedgerDate(typed.first)
   const preset = matchingPreset(presets.value, value?.from, value?.through)
   if (preset) return preset.label
   if (value?.from && value?.through) return formatLedgerDate(value.from) + ' – ' + formatLedgerDate(value.through)
@@ -64,6 +83,8 @@ function periodText(value) {
   return t('librefinance', 'Until {date}', { date: formatLedgerDate(value?.through) })
 }
 function amountText(filter) {
+  const typed = amountInput(filter.value)
+  if (typed.op !== 'between') return symbols[typed.op] + ' ' + filter.format(typed.first)
   const { min, max } = filter.value || {}
   if (min && max) return filter.format(min) + ' – ' + filter.format(max)
   if (min) return t('librefinance', 'From {amount}', { amount: filter.format(min) }, { escape: false, sanitize: false })
@@ -72,7 +93,8 @@ function amountText(filter) {
 function valueText(filter) {
   if (filter.type === 'period') return periodText(filter.value)
   if (filter.type === 'amount') return amountText(filter)
-  return filter.options?.find(option => same(option.value, filter.value))?.label ?? String(filter.value)
+  const label = filter.options?.find(option => same(option.value, filter.value))?.label ?? String(filter.value)
+  return filter.negated ? '≠ ' + label : label
 }
 const chips = computed(() => props.filters.filter(isActive).map(filter => ({
   id: filter.id, icon: filter.icon, text: valueText(filter),
@@ -95,42 +117,43 @@ function visibleOptions(filter) {
   return needle ? options.filter(option => option.label.toLocaleLowerCase().includes(needle)) : options
 }
 
-// Period and amount edit a draft and apply it as a whole (a reversed range is never sent).
+// Period and amount edit a draft (operator and typed values) and apply it as a
+// whole, so a reversed or empty range is never sent.
 const drafts = reactive({})
 const valid = reactive({})
 function openDraft(filter) {
   if (filter.type === 'period') {
-    drafts[filter.id] = { from: filter.value?.from || '', through: filter.value?.through || '' }
+    const typed = isActive(filter) ? periodInput(filter.value) : { op: 'between', first: '', second: '' }
+    drafts[filter.id] = { op: typed.op, from: typed.first || '', through: typed.second || '' }
     valid[filter.id] = { from: true, through: true }
   } else if (filter.type === 'amount') {
-    drafts[filter.id] = {
-      min: filter.value?.min ? filter.format(filter.value.min) : '',
-      max: filter.value?.max ? filter.format(filter.value.max) : '',
-    }
+    const typed = isActive(filter) ? amountInput(filter.value) : { op: 'between', first: 0, second: 0 }
+    drafts[filter.id] = { op: typed.op,
+      min: typed.first ? filter.format(typed.first) : '', max: typed.second ? filter.format(typed.second) : '' }
   }
 }
-function periodInvalid(filter) {
+function periodValue(filter) {
   const draft = drafts[filter.id]
-  return !draft || !valid[filter.id]?.from || !valid[filter.id]?.through
-    || Boolean(draft.from && draft.through && draft.from > draft.through)
+  if (!draft || !valid[filter.id]?.from || (draft.op === 'between' && !valid[filter.id]?.through)) return null
+  return periodFromInput(draft.op, draft.from, draft.op === 'between' ? draft.through : '')
 }
+const periodInvalid = filter => periodValue(filter) === null
 function applyPeriod(filter) {
-  if (periodInvalid(filter)) return
-  choose(filter, { from: drafts[filter.id].from, through: drafts[filter.id].through })
+  const value = periodValue(filter)
+  if (value) choose(filter, value)
 }
-function amountValues(filter) {
+function amountValue(filter) {
   const draft = drafts[filter.id] || {}
-  const min = draft.min?.trim() ? filter.parse(draft.min) : 0
-  const max = draft.max?.trim() ? filter.parse(draft.max) : 0
-  return { min, max }
+  const parse = text => (text?.trim() ? filter.parse(text) : 0)
+  const first = parse(draft.min)
+  const second = draft.op === 'between' ? parse(draft.max) : 0
+  if (first === null || second === null) return null
+  return amountFromInput(draft.op, first, second)
 }
-function amountInvalid(filter) {
-  const { min, max } = amountValues(filter)
-  return min === null || max === null || min < 0 || max < 0 || Boolean(min && max && min > max)
-}
+const amountInvalid = filter => amountValue(filter) === null
 function applyAmount(filter) {
-  if (amountInvalid(filter)) return
-  choose(filter, amountValues(filter))
+  const value = amountValue(filter)
+  if (value) choose(filter, value)
 }
 function onShown(filter, value) {
   shown[filter.id] = value
@@ -193,6 +216,13 @@ onBeforeUnmount(() => {
           </template>
           <div class="lf-filter-bar__popover" role="group" :aria-label="filter.label">
             <template v-if="filter.type === 'choice'">
+              <div v-if="filter.negatable" class="lf-filter-bar__operators" role="group"
+                :aria-label="t('librefinance', 'Condition')">
+                <NcButton :id="id + '-' + filter.id + '-is'" variant="tertiary" :pressed="!filter.negated"
+                  @click="emit('negate', filter.id, false)">{{ t('librefinance', 'Is') }}</NcButton>
+                <NcButton :id="id + '-' + filter.id + '-not'" variant="tertiary" :pressed="!!filter.negated"
+                  @click="emit('negate', filter.id, true)">{{ t('librefinance', 'Is not') }}</NcButton>
+              </div>
               <NcTextField v-if="filter.searchable" v-model="optionSearch[filter.id]"
                 :label="filter.searchLabel || filter.label" type="search" class="lf-filter-bar__option-search" />
               <div class="lf-filter-bar__options">
@@ -211,13 +241,20 @@ onBeforeUnmount(() => {
             <template v-else-if="filter.type === 'period' && drafts[filter.id]">
               <NcButton v-for="preset in presets" :key="preset.id" variant="tertiary" alignment="start" wide
                 :pressed="filter.value?.from === preset.from && filter.value?.through === preset.through"
-                @click="choose(filter, { from: preset.from, through: preset.through })">
+                @click="choose(filter, { op: 'between', from: preset.from, through: preset.through })">
                 {{ preset.label }}
               </NcButton>
               <form class="lf-filter-bar__range" @submit.prevent="applyPeriod(filter)">
+                <div class="lf-filter-bar__operators" role="group" :aria-label="t('librefinance', 'Condition')">
+                  <NcButton v-for="op in PERIOD_OPERATORS" :id="id + '-' + filter.id + '-op-' + op" :key="op"
+                    variant="tertiary" :pressed="drafts[filter.id].op === op"
+                    @click="drafts[filter.id].op = op">{{ dateOperatorLabels[op] }}</NcButton>
+                </div>
                 <LfDateField :id="id + '-' + filter.id + '-from'" v-model="drafts[filter.id].from"
-                  :label="t('librefinance', 'From')" @validity-change="value => valid[filter.id].from = value" />
-                <LfDateField :id="id + '-' + filter.id + '-through'" v-model="drafts[filter.id].through"
+                  :label="drafts[filter.id].op === 'between' ? t('librefinance', 'From') : t('librefinance', 'Date')"
+                  @validity-change="value => valid[filter.id].from = value" />
+                <LfDateField v-if="drafts[filter.id].op === 'between'" :id="id + '-' + filter.id + '-through'"
+                  v-model="drafts[filter.id].through"
                   :label="t('librefinance', 'Through')" @validity-change="value => valid[filter.id].through = value" />
                 <p v-if="periodInvalid(filter) && (drafts[filter.id].from || drafts[filter.id].through
                   || !valid[filter.id].from || !valid[filter.id].through)" class="lf-error" role="alert">
@@ -230,10 +267,18 @@ onBeforeUnmount(() => {
             </template>
             <form v-else-if="filter.type === 'amount' && drafts[filter.id]" class="lf-filter-bar__range"
               @submit.prevent="applyAmount(filter)">
+              <div class="lf-filter-bar__operators" role="group" :aria-label="t('librefinance', 'Condition')">
+                <NcButton v-for="op in AMOUNT_OPERATORS" :id="id + '-' + filter.id + '-op-' + op" :key="op"
+                  variant="tertiary" :pressed="drafts[filter.id].op === op" :aria-label="operatorLabels[op]"
+                  :title="operatorLabels[op]" @click="drafts[filter.id].op = op">
+                  {{ op === 'between' ? operatorLabels.between : symbols[op] }}
+                </NcButton>
+              </div>
               <NcTextField :id="id + '-' + filter.id + '-min'" v-model="drafts[filter.id].min"
-                :label="t('librefinance', 'Minimum')" inputmode="decimal" />
-              <NcTextField :id="id + '-' + filter.id + '-max'" v-model="drafts[filter.id].max"
-                :label="t('librefinance', 'Maximum')" inputmode="decimal" />
+                :label="drafts[filter.id].op === 'between' ? t('librefinance', 'Minimum') : t('librefinance', 'Amount')"
+                inputmode="decimal" />
+              <NcTextField v-if="drafts[filter.id].op === 'between'" :id="id + '-' + filter.id + '-max'"
+                v-model="drafts[filter.id].max" :label="t('librefinance', 'Maximum')" inputmode="decimal" />
               <NcButton type="submit" variant="secondary" :disabled="amountInvalid(filter)">
                 {{ t('librefinance', 'Apply') }}
               </NcButton>
@@ -275,5 +320,6 @@ onBeforeUnmount(() => {
 }
 .lf-filter-bar__options { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; }
 .lf-filter-bar__range { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin-top: var(--default-grid-baseline); }
+.lf-filter-bar__operators { display: flex; flex-wrap: wrap; gap: 2px; }
 .lf-filter-bar__chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--default-grid-baseline); margin: 0; padding: 0; list-style: none; }
 </style>
