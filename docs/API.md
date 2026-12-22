@@ -268,7 +268,9 @@ convite externo. O portal também some quando o módulo de vendas e compras est�
 conta no Nextcloud apaga os acessos de portal dela.
 
 - `GET /spaces/1/portal-grants` (`contacts.manage`): `{"grants":[{"id":1,"uid":"conta","displayName":"...",
-  "contactId":7,"contactName":"...","createdBy":"gestor","createdAt":1766100000}]}`.
+  "accountEnabled":true,"contactId":7,"contactName":"...","contactKind":"vendor","contactActive":true,
+  "createdBy":"gestor","createdAt":1766100000}]}`. Uma conta tem um item por contato. Contato arquivado
+  (`contactActive` falso) não mostra nada no portal.
 - `POST /spaces/1/portal-grants` (`contacts.manage`) com `uid` e `contactId` (contato ativo do espaço). Repetir
   não duplica. Resposta 201 com todos os acessos do espaço. Conta inexistente: 404 `portal_user_not_found`;
   contato inexistente, de outro espaço ou inativo: 404 `contact_not_found` (verificado antes da conta).

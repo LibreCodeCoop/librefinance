@@ -88,7 +88,8 @@ $t->check('the linked account sees the contact in the portal', $b, 'GET', '/port
     static fn(array $v): bool => in_array($id, array_column($v['grants'], 'contactId'), true));
 $t->check('the linked account still cannot read the workspace', $b, 'GET', $base . '/contacts', null, 404);
 $grants = $t->check('the access is listed in the portal settings', $a, 'GET', $base . '/portal-grants', null, 200,
-    static fn(array $v): bool => array_column($v['grants'], 'uid') === [$b]);
+    static fn(array $v): bool => array_column($v['grants'], 'uid') === [$b] && $v['grants'][0]['accountEnabled'] === true
+        && $v['grants'][0]['contactActive'] === true && $v['grants'][0]['contactKind'] === $payload['kind']);
 $t->check('revoke the access only', $a, 'DELETE', $base . '/portal-grants/' . $grants['grants'][0]['id'], null, 200);
 $t->check('saving the same account keeps the access revoked', $a, 'PUT', $path, [...$payload, 'userId' => $b], 200);
 $t->check('no access came back', $a, 'GET', $base . '/portal-grants', null, 200,

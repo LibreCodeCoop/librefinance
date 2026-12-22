@@ -14561,8 +14561,11 @@
                     "id",
                     "uid",
                     "displayName",
+                    "accountEnabled",
                     "contactId",
                     "contactName",
+                    "contactKind",
+                    "contactActive",
                     "createdBy",
                     "createdAt"
                 ],
@@ -14577,12 +14580,21 @@
                     "displayName": {
                         "type": "string"
                     },
+                    "accountEnabled": {
+                        "type": "boolean"
+                    },
                     "contactId": {
                         "type": "integer",
                         "format": "int64"
                     },
                     "contactName": {
                         "type": "string"
+                    },
+                    "contactKind": {
+                        "type": "string"
+                    },
+                    "contactActive": {
+                        "type": "boolean"
                     },
                     "createdBy": {
                         "type": "string"

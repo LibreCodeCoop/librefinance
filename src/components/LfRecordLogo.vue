@@ -40,5 +40,5 @@ watch(url, () => { failed.value = false })
 </template>
 <style scoped>
 .lf-record-logo { flex: 0 0 auto; object-fit: contain; border-radius: var(--border-radius-small, 4px); }
-.lf-record-avatar { display: inline-flex; flex: 0 0 auto; }
+.lf-record-avatar { display: inline-flex; flex: 0 0 auto; user-select: none; }
 </style>

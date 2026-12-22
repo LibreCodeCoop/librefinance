@@ -4207,8 +4207,11 @@ namespace OCA\LibreFinance;
  *     id: int,
  *     uid: string,
  *     displayName: string,
+ *     accountEnabled: bool,
  *     contactId: int,
  *     contactName: string,
+ *     contactKind: string,
+ *     contactActive: bool,
  *     createdBy: string,
  *     createdAt: int,
  * }

@@ -52,13 +52,13 @@ final class PortalService {
         private FileStoreService $files,
     ) {}
 
-    /** @return array{grants:list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}>} */
+    /** @return array{grants:list<array{id:int,uid:string,displayName:string,accountEnabled:bool,contactId:int,contactName:string,contactKind:string,contactActive:bool,createdBy:string,createdAt:int}>} */
     public function grants(int $spaceId): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         return ['grants' => $this->grantRows($spaceId)];
     }
 
-    /** @return array{grants:list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}>} */
+    /** @return array{grants:list<array{id:int,uid:string,displayName:string,accountEnabled:bool,contactId:int,contactName:string,contactKind:string,contactActive:bool,createdBy:string,createdAt:int}>} */
     public function grant(int $spaceId, string $uid, int $contactId): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $by = $this->access->uid();
@@ -75,7 +75,7 @@ final class PortalService {
         return ['grants' => $this->grantRows($spaceId)];
     }
 
-    /** @return array{grants:list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}>} */
+    /** @return array{grants:list<array{id:int,uid:string,displayName:string,accountEnabled:bool,contactId:int,contactName:string,contactKind:string,contactActive:bool,createdBy:string,createdAt:int}>} */
     public function revoke(int $spaceId, int $grantId): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $q = $this->db->getQueryBuilder();
@@ -514,10 +514,11 @@ final class PortalService {
         $q->executeStatement();
     }
 
-    /** @return list<array{id:int,uid:string,displayName:string,contactId:int,contactName:string,createdBy:string,createdAt:int}> */
+    /** @return list<array{id:int,uid:string,displayName:string,accountEnabled:bool,contactId:int,contactName:string,contactKind:string,contactActive:bool,createdBy:string,createdAt:int}> */
     private function grantRows(int $spaceId): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('g.id', 'g.uid', 'g.contact_id', 'c.name AS contact_name', 'g.created_by', 'g.created_at')
+        $q->select('g.id', 'g.uid', 'g.contact_id', 'c.name AS contact_name', 'c.kind AS contact_kind',
+            'c.active AS contact_active', 'g.created_by', 'g.created_at')
             ->from('lf_portal_grants', 'g')
             ->innerJoin('g', 'lf_contacts', 'c', 'c.id = g.contact_id AND c.space_id = g.space_id')
             ->where($q->expr()->eq('g.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -527,7 +528,9 @@ final class PortalService {
             $uid = (string)$r['uid'];
             $out[] = ['id' => (int)$r['id'], 'uid' => $uid,
                 'displayName' => $this->users->getDisplayName($uid) ?? $uid,
+                'accountEnabled' => $this->users->get($uid)?->isEnabled() ?? false,
                 'contactId' => (int)$r['contact_id'], 'contactName' => (string)$r['contact_name'],
+                'contactKind' => (string)$r['contact_kind'], 'contactActive' => (bool)$r['contact_active'],
                 'createdBy' => (string)$r['created_by'], 'createdAt' => (int)$r['created_at']];
         }
         return $out;
