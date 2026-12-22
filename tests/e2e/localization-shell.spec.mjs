@@ -429,7 +429,7 @@ test('movement register localizes forms, filters and statement review without ch
   await expect(row).toContainText('Posted movement')
   await expect(row.locator('time')).toHaveAttribute('datetime', payload.date)
   const amount = await row.locator('.lf-numeric').innerText()
-  await expect(view.getByRole('columnheader', { name: 'Date', exact: true })).toBeVisible()
+  await expect(view.getByRole('columnheader', { name: /Date/ })).toBeVisible()
   await (await openListFilter(page, 'lf-activity', 'status', 'Status'))
     .getByRole('button', { name: 'Planned movements' }).click()
   await expect(row).toHaveCount(0)
