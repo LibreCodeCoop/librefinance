@@ -55,8 +55,10 @@ final class ContactController extends ApiController {
     public function index(int $spaceId, int $afterId = 0, string $search = '', string $kind = 'all',
         string $status = 'all', string $account = 'all', string $address = 'all',
         string $document = 'all', string $exclude = ''): JSONResponse {
-        return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search,
-            compact('kind', 'status', 'account', 'address', 'document'), $exclude));
+        // Named explicitly: an arrow function does not capture variables that compact() names.
+        $filters = ['kind' => $kind, 'status' => $status, 'account' => $account, 'address' => $address,
+            'document' => $document];
+        return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search, $filters, $exclude));
     }
 
     /**
