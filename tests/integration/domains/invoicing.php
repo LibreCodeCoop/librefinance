@@ -735,7 +735,7 @@ $t->checkModule('total order continues after the total and id cursor', $a, $app,
     static fn(array $v): bool => $listIds($v) === [$inv2Id, $inv3Id]);
 $t->checkModule('number order continues after the number cursor', $a, $app, 'GET',
     $periodBase . '/invoices?order=number_desc&search=pinv&afterId=' . $inv3Id . '&afterKey='
-        . rawurlencode('PINV3-' . $tag), null, 200,
+        . rawurlencode(strtoupper('PINV3-' . $tag)), null, 200,
     static fn(array $v): bool => $listIds($v) === [$inv2Id, $inv1Id]);
 $t->checkModule('a total cursor must be a number', $a, $app, 'GET',
     $periodBase . '/invoices?order=total_asc&afterId=' . $inv1Id . '&afterKey=ten', null, 422,
