@@ -2,6 +2,11 @@
 SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
+<script>
+import { shallowRef } from 'vue'
+// Saving reloads the workspace and mounts this view again: what the person opened stays open.
+const expanded = shallowRef(new Set())
+</script>
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
@@ -11,10 +16,12 @@ import NcPopover from '@nextcloud/vue/components/NcPopover'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiPencilOutline, mdiFilterVariant, mdiDeleteOutline } from '@mdi/js'
+import { mdiChevronDown, mdiChevronRight, mdiDeleteOutline, mdiFilterVariant, mdiPencilOutline, mdiPlus,
+  mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfCategory from '../components/LfCategory.vue'
-import { categoryIndex, categoryOptions, categoryPath, newCategoryCode } from '../categories.js'
+import { categoryIndex, categoryOptions, categoryOwnName, newCategoryCode } from '../categories.js'
+import { childrenByParent, treeRows } from '../tree.js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -72,9 +79,32 @@ const byId = computed(() => categoryIndex(categoryRecords.value))
 const categories = computed(() => localSort.order(
   filter.value === 'all' ? categoryRecords.value
     : categoryRecords.value.filter(c => c.kind === filter.value),
-  // Sorted by the full path, so subcategories follow their parent.
-  {name: row => categoryPath(row, byId.value), parent: row => categoryRecords.value.find(c => c.id===row.parent_id)?.name || '',
+  {name: row => categoryOwnName(row, byId.value),
     account: row => accounts.value.find(a => a.id===row.effective_account_id)?.name || ''}))
+// One list that opens in place: it starts with the topmost categories.
+const children = computed(() => childrenByParent(categories.value))
+const branches = computed(() => categories.value.filter(c => children.value.has(c.id)).map(c => c.id))
+const allExpanded = computed(() => branches.value.every(id => expanded.value.has(id)))
+const rows = computed(() => treeRows(categories.value, c => expanded.value.has(c.id)))
+// The order applies among the categories of one parent, not to the whole table.
+const headerAriaSort = column => {
+  const state = localSort.ariaSort(column)
+  return state !== 'none' && branches.value.length ? 'other' : state
+}
+function toggleBranch(category) {
+  if (!children.value.has(category.id)) return
+  const next = new Set(expanded.value)
+  if (!next.delete(category.id)) next.add(category.id)
+  expanded.value = next
+}
+function toggleAll() { expanded.value = new Set(allExpanded.value ? [] : branches.value) }
+/** Opens the parents of a category, so what was just saved is in sight. */
+function reveal(category) {
+  const records = categoryIndex(categoryRecords.value)
+  const above = new Set()
+  for (let parent = category?.parent_id; parent && !above.has(parent); parent = records.get(parent)?.parent_id) above.add(parent)
+  expanded.value = new Set([...expanded.value, ...above])
+}
 const parents = computed(() => [{value:0,label:t('librefinance', 'No parent category')},
   ...categoryOptions(categoryRecords.value, c => c.kind===categoryKind.value && c.active)])
 const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
@@ -116,6 +146,7 @@ async function saveEdit() {
         // 0 = root category / inherited account
         parentId: Number(editForm.value.parentId) || 0, accountId: Number(editForm.value.accountId) || 0 })
     await refreshCurrent()
+    reveal(categoryRecords.value.find(c => c.id === editForm.value.id))
     editDialog.value = false
   } catch (e) { editProblem.value = categoryError(e) }
   finally { editWorking.value = false }
@@ -145,8 +176,11 @@ async function save() {
   if (!accountsForKind.value.some(option => String(option.value) === String(categoryAccountId.value))) return
   // The code is an internal identifier: the person only names the category.
   categoryCode.value = newCategoryCode(categoryName.value)
+  const known = new Set(categoryRecords.value.map(c => c.id))
   await createCategory()
-  if (!w.error.value) dialog.value=false
+  if (w.error.value) return
+  dialog.value=false
+  categoryRecords.value.filter(c => !known.has(c.id)).forEach(reveal)
 }
 
 // ---- Organizational dimensions: stable IDs/codes are identity, labels are display only ----
@@ -462,6 +496,10 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
     </LfPageHeader>
     <section class="lf-surface">
       <div class="lf-list-filter-toolbar">
+        <NcButton v-if="branches.length" variant="tertiary" data-testid="category-expand-all" @click="toggleAll">
+          <template #icon><NcIconSvgWrapper :path="allExpanded ? mdiUnfoldLessHorizontal : mdiUnfoldMoreHorizontal" :size="20" /></template>
+          {{ allExpanded ? t('librefinance', 'Collapse all') : t('librefinance', 'Expand all') }}
+        </NcButton>
         <NcPopover popup-role="dialog">
           <template #trigger>
             <NcButton id="lf-categories-filter" variant="tertiary" :pressed="filter!=='all'">
@@ -480,19 +518,35 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
           <thead><tr>
             <th v-for="col in [
               {key:'name',label:t('librefinance', 'Category')},
-              {key:'kind',label:t('librefinance', 'Type')}, {key:'parent',label:t('librefinance', 'Parent category')},
+              {key:'kind',label:t('librefinance', 'Type')},
               {key:'account',label:t('librefinance', 'Linked account')}]" :key="col.key"
               :class="columnClass[col.key]"
-              :aria-sort="localSort.ariaSort(col.key)">
+              :aria-sort="headerAriaSort(col.key)">
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
                 scope="loaded" @sort="localSort.sort" />
             </th>
             <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
-          <tbody><tr v-for="cat in categories" :key="cat.id">
-            <td><strong><LfCategory :category-id="cat.id" name-only /></strong></td>
+          <tbody><tr v-for="{ item: cat, depth } in rows" :key="cat.id" :data-depth="depth">
+            <td class="lf-tree-cell" :class="{ 'lf-tree-branch': children.has(cat.id) }" :style="{ '--lf-tree-depth': depth }"
+              @click="toggleBranch(cat)">
+              <span v-for="level in depth" :key="level" class="lf-tree-guide" :style="{ '--lf-tree-level': level - 1 }" aria-hidden="true" />
+              <div class="lf-tree-node">
+                <NcButton v-if="children.has(cat.id)" variant="tertiary" size="small" data-testid="category-branch-toggle"
+                  :aria-expanded="String(expanded.has(cat.id))"
+                  :aria-label="expanded.has(cat.id)
+                    ? t('librefinance', 'Collapse {name}', { name: cat.name }, { escape: false, sanitize: false })
+                    : t('librefinance', 'Expand {name}', { name: cat.name }, { escape: false, sanitize: false })"
+                  @click.stop="toggleBranch(cat)">
+                  <template #icon><NcIconSvgWrapper :path="expanded.has(cat.id) ? mdiChevronDown : mdiChevronRight" :size="20" /></template>
+                </NcButton>
+                <span v-else class="lf-tree-leaf" aria-hidden="true" />
+                <LfCategory :category-id="cat.id" name-only />
+                <small v-if="children.has(cat.id)" class="lf-tree-count" aria-hidden="true">{{ children.get(cat.id).length }}</small>
+                <span v-if="depth" class="lf-visually-hidden">{{ t('librefinance', 'Inside {name}', { name: categoryOwnName(byId.get(cat.parent_id), byId) }, { escape: false, sanitize: false }) }}</span>
+              </div>
+            </td>
             <td :class="columnClass.kind">{{cat.kind==='income'?t('librefinance', 'Revenue'):t('librefinance', 'Expense')}}</td>
-            <td><LfCategory :category-id="cat.parent_id" :empty="t('librefinance', 'Root')" /></td>
             <td :class="columnClass.account">{{cat.effective_account_id ?
               (accounts.find(a=>a.id===cat.effective_account_id)?.name||'#'+cat.effective_account_id)
               :t('librefinance', 'Not defined')}}</td>

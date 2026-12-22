@@ -4,6 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 import { businessToday } from '../date.js'
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
+import { treeRows } from '../tree.js'
 import { ledgerLocale, resolveMoneyContext, parseContextMoney } from '../money.js'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -252,27 +253,8 @@ const treeMode = computed(() => !props.bankOnly && filter.value === 'all' && !se
 const rows = computed(() => {
   const items = listed.value
   if (!treeMode.value) return items.map(account => ({ account, depth: 0 }))
-  const present = new Set(items.map(account => account.id))
-  const children = new Map()
-  const roots = []
-  for (const account of items) {
-    if (account.parent_id && present.has(account.parent_id)) {
-      if (!children.has(account.parent_id)) children.set(account.parent_id, [])
-      children.get(account.parent_id).push(account)
-    } else roots.push(account)
-  }
-  const out = []
-  const seen = new Set()
-  const walk = (account, depth) => {
-    if (seen.has(account.id)) return
-    seen.add(account.id)
-    out.push({ account, depth })
-    if (!collapsed.value.includes(account.id)) {
-      for (const child of children.get(account.id) ?? []) walk(child, depth + 1)
-    }
-  }
-  roots.forEach(account => walk(account, 0))
-  return out
+  return treeRows(items, account => !collapsed.value.includes(account.id))
+    .map(({ item, depth }) => ({ account: item, depth }))
 })
 // A tree with visible descendants is ordered within sibling sets rather than globally.
 const siblingSort = computed(() => treeMode.value && rows.value.some(row => row.depth > 0))

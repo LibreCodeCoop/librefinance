@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { categoryIndex, categoryOptions, categoryPath, newCategoryCode } from '../../src/categories.js'
+import { categoryIndex, categoryOptions, categoryOwnName, categoryPath, newCategoryCode } from '../../src/categories.js'
 
 const records = [
   { id: 1, code: 'AKA_9F3C2B71', name: 'Dispêndio', parent_id: null, kind: 'expense', color: '#AA0000' },
@@ -26,6 +26,8 @@ test('parents written in the name are not repeated', () => {
   assert.equal(path(3), 'Cliente › Interno › Rendimento')
   assert.equal(path(4), 'Cliente › Interno › Juros')
   assert.equal(path(5), 'Cliente › Externo › Outros')
+  const own = id => categoryOwnName(index.get(id), index)
+  assert.deepEqual([1, 2, 3, 4, 5].map(own), ['Cliente', 'Interno', 'Rendimento', 'Juros', 'Externo › Outros'])
 })
 
 test('a parent loop in bad data does not hang the path', () => {

@@ -823,11 +823,14 @@ test('plan-bound catalog import applies, replays, rejects stale input and stays 
   await expect(page.getByRole('row').filter({ hasText: 'Synthetic XB vendor' })).toBeVisible()
   await page.screenshot({ path: 'test-results/catalog-import-contacts.png', animations: 'disabled' })
   await goToView(page, 'Categorias')
-  // The child row repeats the parent name in its parent cell; the internal codes never appear.
-  const categoryRow = name => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }).first() })
+  // The child opens below its parent in the same list; the internal codes never appear.
+  const categoryRow = name => page.locator('tr[data-depth]').filter({ has: page.locator('.lf-category').getByText(name, { exact: true }) })
+  await expect(categoryRow('Parent XA')).toHaveCount(1)
+  await expect(categoryRow('Child XA')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Expandir Parent XA', exact: true }).click()
   await expect(categoryRow('Child XA')).toHaveCount(1)
-  await expect(categoryRow('Child XA')).toContainText('Parent XA')
-  await expect(categoryRow('Parent XA')).toHaveCount(2)
+  await expect(categoryRow('Child XA')).toContainText('Dentro de Parent XA')
+  await expect(page.locator('tr[data-depth]').filter({ hasText: 'Parent XA' }).nth(1)).toHaveAttribute('data-depth', '1')
   await expect(page.getByText(new RegExp('XA(PA|CH)_' + tag))).toHaveCount(0)
   await page.screenshot({ path: 'test-results/catalog-import-categories.png', animations: 'disabled' })
 })

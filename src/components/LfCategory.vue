@@ -6,14 +6,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // A category as people know it: colour, its own name and, smaller, the parents above it.
 // Long names are cut with an ellipsis; the tooltip always has the full path.
 import { computed, inject } from 'vue'
-import { categoryColor, categoryIndex, categoryTrail } from '../categories.js'
+import { categoryColor, categoryIndex, categoryOwnName, categoryTrail } from '../categories.js'
 import LfColorDot from './LfColorDot.vue'
 
 const props = defineProps({
   categoryId: { type: [Number, String], default: null },
   // Shown when there is no category.
   empty: { type: String, default: '—' },
-  // Leaves the parents to the tooltip, for lists that have a column for them.
+  // Leaves the parents to the tooltip, for a list that shows the category below its parent.
   nameOnly: { type: Boolean, default: false },
 })
 const w = inject('lfWorkspace')
@@ -26,7 +26,7 @@ const trail = computed(() => category.value ? categoryTrail(category.value, inde
   <span v-if="category" class="lf-category" :title="trail.join(' › ')">
     <LfColorDot :color="categoryColor(category)" />
     <span class="lf-category__text">
-      <span class="lf-category__name">{{ trail.at(-1) }}</span>
+      <span class="lf-category__name">{{ nameOnly ? categoryOwnName(category, index) : trail.at(-1) }}</span>
       <small v-if="!nameOnly && trail.length > 1" class="lf-category__parents">{{ trail.slice(0, -1).join(' › ') }}</small>
     </span>
   </span>
