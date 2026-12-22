@@ -33,6 +33,15 @@ export function categoryTrail(category, index) {
   return names
 }
 
+/** The category's own name, for lists that already show it below its parent. */
+export function categoryOwnName(category, index) {
+  const parent = category.parent_id ? index.get(Number(category.parent_id)) : null
+  const above = parent ? categoryTrail(parent, index) : []
+  const names = nameParts(category)
+  const repeated = names.length > above.length && above.every((name, position) => names[position] === name)
+  return (repeated ? names.slice(above.length) : names).join(' › ')
+}
+
 /** "Parent › Child" for a category record. */
 export const categoryPath = (category, index) => categoryTrail(category, index).join(' › ')
 
