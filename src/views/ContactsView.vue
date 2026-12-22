@@ -13,7 +13,8 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiPencilOutline } from '@mdi/js'
+import { mdiAccountCircleOutline, mdiCardAccountDetailsOutline, mdiCheckCircleOutline, mdiMapMarkerOutline,
+  mdiPencilOutline, mdiPlus, mdiSwapVertical } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
@@ -25,6 +26,9 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
+import LfFilterBar from '../components/LfFilterBar.vue'
+import { useUrlFilters } from '../composables/useUrlFilters.js'
+import { oneOf } from '../urlFilters.js'
 import { financeApi, financeError } from '../services/api.js'
 import { readLogoFile } from '../recordLogo.js'
 
@@ -141,12 +145,27 @@ const searchProblem = ref('')
 let searchSequence = 0
 let searchTimer = null
 const localSort = useLoadedSort('')
-const shownContacts = computed(() => localSort.order(searchTerm.value ? (active.value === 'contacts' ? searchResults.value : []) : contacts.value))
-const shownItems = computed(() => localSort.order(searchTerm.value ? (active.value === 'items' ? searchResults.value : []) : items.value))
+// Contact filters are applied by the server, like the search, so they cover
+// every contact and never narrow the shared catalog used by the selectors.
+const contactFilters = ref({ kind: 'all', status: 'all', account: 'all', address: 'all', document: 'all' })
+const kindNegated = ref(false)
+const contactQuery = computed(() => {
+  if (active.value !== 'contacts') return ''
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(contactFilters.value)) {
+    if (value !== 'all') params.set(name, value)
+  }
+  if (kindNegated.value && contactFilters.value.kind !== 'all') params.set('exclude', 'kind')
+  return params.toString()
+})
+// A search or a filter lists the server's results instead of the loaded catalog.
+const querying = computed(() => Boolean(searchTerm.value || contactQuery.value))
+const shownContacts = computed(() => localSort.order(querying.value ? (active.value === 'contacts' ? searchResults.value : []) : contacts.value))
+const shownItems = computed(() => localSort.order(querying.value ? (active.value === 'items' ? searchResults.value : []) : items.value))
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
   const token = ++searchSequence
-  if (!term || !activeId.value) {
+  if (!querying.value || !activeId.value) {
     searchResults.value = []
     searchNext.value = null
     searchProblem.value = ''
@@ -160,6 +179,7 @@ async function loadSearch(append = false) {
     const afterId = append ? searchNext.value : null
     const url = '/' + entity + '?search=' + encodeURIComponent(term)
       + (afterId ? '&afterId=' + Number(afterId) : '')
+      + (entity === 'contacts' && contactQuery.value ? '&' + contactQuery.value : '')
     const result = await financeApi('librefinance', Number(activeId.value), url)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...result[entity]] : result[entity]
@@ -173,16 +193,70 @@ async function loadSearch(append = false) {
     if (token === searchSequence) searchLoading.value = false
   }
 }
+function applySearch() {
+  searchTerm.value = search.value.trim().slice(0,120)
+  const url = new URL(window.location.href)
+  if (searchTerm.value) url.searchParams.set('search', searchTerm.value)
+  else url.searchParams.delete('search')
+  window.history.replaceState(window.history.state,'',url.pathname+url.search)
+}
 function scheduleSearch() {
   if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    searchTerm.value = search.value.trim().slice(0,120)
-    const url = new URL(window.location.href)
-    if (searchTerm.value) url.searchParams.set('search', searchTerm.value)
-    else url.searchParams.delete('search')
-    window.history.replaceState(null,'',url.pathname+url.search)
-  }, 280)
+  searchTimer = setTimeout(applySearch, 280)
 }
+// The filter bar already waits for the user to stop typing.
+function setContactSearch(value) {
+  if (searchTimer) clearTimeout(searchTimer)
+  search.value = value
+  applySearch()
+}
+const filterDescriptors = computed(() => [
+  { id: 'kind', label: t('librefinance', 'Type'), icon: mdiSwapVertical, type: 'choice',
+    options: [{ value: 'all', label: t('librefinance', 'All') }, ...contactKinds.value], value: contactFilters.value.kind,
+    defaultValue: 'all', negatable: true, negated: kindNegated.value },
+  { id: 'status', label: t('librefinance', 'Status'), icon: mdiCheckCircleOutline, type: 'choice',
+    options: [{ value: 'all', label: t('librefinance', 'All') },
+      { value: 'active', label: t('librefinance', 'Active') },
+      { value: 'archived', label: t('librefinance', 'Inactive') }],
+    value: contactFilters.value.status, defaultValue: 'all' },
+  { id: 'account', label: t('librefinance', 'Nextcloud account'), icon: mdiAccountCircleOutline, type: 'choice',
+    options: [{ value: 'all', label: t('librefinance', 'All') },
+      { value: 'linked', label: t('librefinance', 'Linked to an account') },
+      { value: 'unlinked', label: t('librefinance', 'Without an account') }],
+    value: contactFilters.value.account, defaultValue: 'all' },
+  { id: 'address', label: t('librefinance', 'Address'), icon: mdiMapMarkerOutline, type: 'choice',
+    options: [{ value: 'all', label: t('librefinance', 'All') },
+      { value: 'complete', label: t('librefinance', 'Complete billing address') },
+      { value: 'incomplete', label: t('librefinance', 'Incomplete billing address') }],
+    value: contactFilters.value.address, defaultValue: 'all' },
+  { id: 'document', label: t('librefinance', 'Identification'), icon: mdiCardAccountDetailsOutline, type: 'choice',
+    options: [{ value: 'all', label: t('librefinance', 'All') },
+      { value: 'cpf', label: 'CPF' }, { value: 'cnpj', label: 'CNPJ' },
+      { value: 'none', label: t('librefinance', 'No identification') }],
+    value: contactFilters.value.document, defaultValue: 'all' },
+])
+function updateContactFilter(id, value) {
+  contactFilters.value = { ...contactFilters.value, [id]: value }
+}
+function clearContactFilters() {
+  contactFilters.value = { kind: 'all', status: 'all', account: 'all', address: 'all', document: 'all' }
+  kindNegated.value = false
+  setContactSearch('')
+}
+useUrlFilters({
+  kind: { default: 'all', parse: oneOf(['all', 'customer', 'vendor', 'both', 'payee']) },
+  status: { default: 'all', parse: oneOf(['all', 'active', 'archived']) },
+  account: { default: 'all', parse: oneOf(['all', 'linked', 'unlinked']) },
+  address: { default: 'all', parse: oneOf(['all', 'complete', 'incomplete']) },
+  document: { default: 'all', parse: oneOf(['all', 'cpf', 'cnpj', 'none']) },
+  not: { default: '', parse: oneOf(['kind']) },
+}, {
+  ...Object.fromEntries(['kind', 'status', 'account', 'address', 'document'].map(name => [name, {
+    get: () => contactFilters.value[name],
+    set: value => { contactFilters.value = { ...contactFilters.value, [name]: value } },
+  }])),
+  not: { get: () => (kindNegated.value ? 'kind' : ''), set: value => { kindNegated.value = value === 'kind' } },
+}, { enabled: () => active.value === 'contacts' })
 function clearSearchResults() {
   ++searchSequence
   searchResults.value = []
@@ -198,11 +272,11 @@ watch([activeId, active], () => {
   searchTerm.value = ''
 }, { flush: 'sync' })
 // A new query cannot retain selectable rows or a cursor from the old one.
-watch(searchTerm, () => {
+watch([searchTerm, contactQuery], () => {
   clearSearchResults()
   loadSearch()
 }, { flush: 'sync' })
-onMounted(() => { if (searchTerm.value) loadSearch() })
+onMounted(() => { if (querying.value) loadSearch() })
 onBeforeUnmount(() => { ++searchSequence; if (searchTimer) clearTimeout(searchTimer) })
 function newRecord(event) {
   rememberDialogOpener(event)
@@ -319,7 +393,7 @@ async function save() {
           logoProblem.value = t('librefinance', 'Contact saved, but the image was not updated: {error}', { error: financeError(e) }, { escape: false, sanitize: false })
           await refreshCurrent({ preserveView: true })
           // The search results are a separate list: without this they keep the contact's old data.
-          if (token === dialogGeneration && spaceId === Number(activeId.value) && searchTerm.value) await loadSearch()
+          if (token === dialogGeneration && spaceId === Number(activeId.value) && querying.value) await loadSearch()
           return
         }
       }
@@ -334,7 +408,7 @@ async function save() {
     if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
     await refreshCurrent()
     if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
-    if (searchTerm.value) await loadSearch()
+    if (querying.value) await loadSearch()
     if (token === dialogGeneration) closeDialog(true)
   } catch (e) {
     if (token !== dialogGeneration) return
@@ -390,11 +464,17 @@ const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', emai
         <h2>{{ active === 'contacts'
           ? (personal ? t('librefinance', 'Personal contacts') : t('librefinance', 'People and organizations'))
           : t('librefinance', 'Item catalog') }}</h2>
-        <NcTextField v-model="search"
-          :label="active==='contacts'?t('librefinance', 'Search contacts'):t('librefinance', 'Search products and services')"
+        <NcTextField v-if="active==='items'" v-model="search"
+          :label="t('librefinance', 'Search products and services')"
           type="search" :placeholder="t('librefinance', 'Search all records')" class="lf-search-field"
           maxlength="120" @update:model-value="scheduleSearch" />
       </div>
+      <LfFilterBar v-if="active==='contacts'" id="lf-contacts" :search="search"
+        :search-label="t('librefinance', 'Search contacts')"
+        :placeholder="t('librefinance', 'Search all records')"
+        :filters="filterDescriptors" @update:search="setContactSearch"
+        @update="updateContactFilter" @negate="(id, value) => { kindNegated = value }"
+        @clear="clearContactFilters" />
       <NcNoteCard v-if="searchProblem" type="error">{{searchProblem}}</NcNoteCard>
       <p v-if="searchLoading" class="lf-muted" role="status">{{ t('librefinance', 'Searching all records…') }}</p>
       <div v-if="active==='contacts' ? shownContacts.length : shownItems.length" class="lf-table-scroll">
@@ -450,13 +530,13 @@ const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', emai
       </div>
       <NcEmptyContent v-else-if="!searchLoading"
         :name="active==='contacts' ? t('librefinance', 'No contact found') : t('librefinance', 'No product or service found')"
-        :description="searchTerm ? t('librefinance', 'Change your search to see other results.') : t('librefinance', 'Records will appear here after they are created.')" />
+        :description="querying ? t('librefinance', 'Change your search or filters to see other results.') : t('librefinance', 'Records will appear here after they are created.')" />
       <div class="lf-table-footer">
-        <NcButton v-if="searchTerm && searchNext" variant="secondary"
+        <NcButton v-if="querying && searchNext" variant="secondary"
           :disabled="searchLoading" @click="loadSearch(true)">{{ t('librefinance', 'More results') }}</NcButton>
-        <NcButton v-else-if="!searchTerm && active==='contacts'&&contactNextAfterId"
+        <NcButton v-else-if="!querying && active==='contacts'&&contactNextAfterId"
           variant="secondary" @click="loadMoreCatalog('contacts')">{{ t('librefinance', 'More contacts') }}</NcButton>
-        <NcButton v-else-if="!searchTerm && active==='items'&&itemNextAfterId"
+        <NcButton v-else-if="!querying && active==='items'&&itemNextAfterId"
           variant="secondary" @click="loadMoreCatalog('items')">{{ t('librefinance', 'More products and services') }}</NcButton>
       </div>
     </section>

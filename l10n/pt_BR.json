@@ -3122,6 +3122,24 @@
     "Tax and discount details" : "Detalhes de impostos e desconto",
     "Nextcloud account (optional)" : "Conta do Nextcloud (opcional)",
     "Search by name or email" : "Buscar por nome ou e-mail",
-    "The photo of this account represents the contact, unless you upload an image above. This person can also see the contact’s own documents in the portal, and nothing else." : "A foto desta conta representa o contato, a menos que você envie uma imagem acima. Essa pessoa também passa a ver no portal os documentos do próprio contato, e só eles."
+    "The photo of this account represents the contact, unless you upload an image above. This person can also see the contact’s own documents in the portal, and nothing else." : "A foto desta conta representa o contato, a menos que você envie uma imagem acima. Essa pessoa também passa a ver no portal os documentos do próprio contato, e só eles.",
+    "Address" : "Endereço",
+    "Is" : "É",
+    "Is not" : "Não é",
+    "Condition" : "Condição",
+    "Between" : "Entre",
+    "Equal to" : "Igual a",
+    "Different from" : "Diferente de",
+    "Greater than" : "Maior que",
+    "Less than" : "Menor que",
+    "On" : "Em",
+    "After" : "Depois de",
+    "Before" : "Antes de",
+    "No identification" : "Sem identificação",
+    "Linked to an account" : "Com conta ligada",
+    "Without an account" : "Sem conta",
+    "Complete billing address" : "Endereço de cobrança completo",
+    "Incomplete billing address" : "Endereço de cobrança incompleto",
+    "Change your search or filters to see other results." : "Altere a busca ou os filtros para ver outros resultados."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }
