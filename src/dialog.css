@@ -109,3 +109,25 @@
   display: flex; align-items: center; gap: 8px; color: var(--color-text-maxcontrast);
 }
 .lf-finance-dialog-content .lf-invoice-view-grid dd small { font-weight: normal; }
+.lf-finance-dialog-content .lf-invoice-view-grid__full { grid-column: 1 / -1; }
+.lf-finance-dialog-content .lf-invoice-view-grid dd.lf-detail-notes { font-weight: normal; }
+.lf-finance-dialog-content .lf-invoice-linked {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  color: var(--color-text-maxcontrast); font-size: 13px; line-height: 1.5;
+}
+.lf-finance-dialog-content .lf-invoice-linked p { flex: 1 1 320px; margin: 0; }
+.lf-finance-dialog-content .lf-invoice-category-form {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px;
+}
+.lf-finance-dialog-content .lf-invoice-category-form > .lf-field { flex: 1 1 280px; min-width: 0; }
+.lf-finance-dialog-content .lf-invoice-category-form > .notecard { flex-basis: 100%; }
+.lf-finance-dialog-content .lf-invoice-category-form .lf-field-label {
+  color: var(--color-text-maxcontrast); font-size: 0.9em; font-weight: normal;
+}
+.lf-finance-dialog-content .lf-detail-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.lf-finance-dialog-content .lf-detail-list li {
+  display: flex; justify-content: space-between; gap: 16px;
+  padding-block: 6px; border-bottom: 1px solid var(--color-border);
+}
+.lf-finance-dialog-content .lf-detail-list strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lf-finance-dialog-content .lf-detail-section p { margin: 0; }
