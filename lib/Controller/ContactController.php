@@ -35,19 +35,28 @@ final class ContactController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param int $afterId Cursor: only contacts with a greater identifier
      * @param string $search Optional name substring, up to 120 characters
+     * @param string $kind Kind filter: all, customer (also customer and supplier), vendor (also customer and supplier), both or payee
+     * @param string $status Status filter: all, active or archived
+     * @param string $account Nextcloud account filter: all, linked or unlinked
+     * @param string $address Billing address filter: all, complete (street, city, state and postal code) or incomplete
+     * @param string $document Tax identifier filter: all, cpf, cnpj or none
+     * @param string $exclude Comma-separated filters to invert (is not): kind
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceContactList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of contacts
      * 401: Authentication required
      * 403: Capability contacts.read denied
      * 404: Workspace not found
-     * 422: Invalid search
+     * 422: Invalid search or filter
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/contacts')]
-    public function index(int $spaceId, int $afterId = 0, string $search = ''): JSONResponse {
-        return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search));
+    public function index(int $spaceId, int $afterId = 0, string $search = '', string $kind = 'all',
+        string $status = 'all', string $account = 'all', string $address = 'all',
+        string $document = 'all', string $exclude = ''): JSONResponse {
+        return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search,
+            compact('kind', 'status', 'account', 'address', 'document'), $exclude));
     }
 
     /**

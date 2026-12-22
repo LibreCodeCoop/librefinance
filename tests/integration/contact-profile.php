@@ -117,4 +117,46 @@ $t->check('restore and clear shipping explicitly', $a, 'PUT', $path,
         && count(array_filter($v['profile']['shippingAddress'], static fn($v) => $v !== null)) === 0);
 $t->check('revoke viewer', $a, 'DELETE', $base . '/members/' . $b, null, 200);
 $t->check('revoked viewer cannot read profiles', $b, 'GET', $base . '/contacts', null, 404);
+// List filters: kind, status, linked account, complete address and CPF/CNPJ.
+$filterSpace = $t->check('create isolated contact filter workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic contact filters ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$fBase = '/spaces/' . $filterSpace['id'] . '/contacts';
+$full = ['line1' => 'Rua Exemplo, 1', 'city' => 'Rio de Janeiro', 'region' => 'RJ', 'postalCode' => '20000-000'];
+$made = [];
+foreach ([
+    'customer-cpf' => ['kind' => 'customer', 'taxId' => '000.000.000-00', 'profile' => ['billingAddress' => $full]],
+    'vendor-cnpj' => ['kind' => 'vendor', 'taxId' => '00000000000000'],
+    'both-cnpj' => ['kind' => 'both', 'taxId' => '00.000.000/0000-00', 'userId' => $b],
+    'payee-cpf' => ['kind' => 'payee', 'taxId' => '00000000000', 'active' => false,
+        'profile' => ['billingAddress' => [...$full, 'postalCode' => null]]],
+    'customer-other' => ['kind' => 'customer', 'taxId' => 'PT-000000000'],
+] as $key => $fields) {
+    $made[$key] = (int)$t->check('create filter contact ' . $key, $a, 'POST', $fBase,
+        ['name' => 'Synthetic ' . $key . ' ' . $tag, ...$fields], 201)['id'];
+}
+$filtered = static function(string $label, string $query, array $expected) use ($t, $a, $fBase, $made): void {
+    $want = array_map(static fn(string $key): int => $made[$key], $expected);
+    sort($want);
+    $t->check('filter ' . $label, $a, 'GET', $fBase . '?' . $query, null, 200,
+        static function(array $v) use ($want): bool {
+            $ids = array_column($v['contacts'], 'id');
+            sort($ids);
+            return $ids === $want;
+        });
+};
+$filtered('without filters lists everyone', 'kind=all&status=all', array_keys($made));
+$filtered('customers include customer and supplier', 'kind=customer', ['customer-cpf', 'both-cnpj', 'customer-other']);
+$filtered('suppliers include customer and supplier', 'kind=vendor', ['vendor-cnpj', 'both-cnpj']);
+$filtered('payees', 'kind=payee', ['payee-cpf']);
+$filtered('archived', 'status=archived', ['payee-cpf']);
+$filtered('active', 'status=active', ['customer-cpf', 'vendor-cnpj', 'both-cnpj', 'customer-other']);
+$filtered('linked account', 'account=linked', ['both-cnpj']);
+$filtered('without account', 'account=unlinked', ['customer-cpf', 'vendor-cnpj', 'payee-cpf', 'customer-other']);
+$filtered('complete address', 'address=complete', ['customer-cpf']);
+$filtered('incomplete address', 'address=incomplete', ['vendor-cnpj', 'both-cnpj', 'payee-cpf', 'customer-other']);
+$filtered('CPF, plain or punctuated', 'document=cpf', ['customer-cpf', 'payee-cpf']);
+$filtered('CNPJ, plain or punctuated', 'document=cnpj', ['vendor-cnpj', 'both-cnpj']);
+$filtered('filters combine with each other and the search', 'kind=customer&document=cnpj&search=both', ['both-cnpj']);
+$t->check('an unknown filter value is refused', $a, 'GET', $fBase . '?document=passport', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
 $t->finish();

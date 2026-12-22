@@ -16,6 +16,18 @@ use OCP\IDBConnection;
 use OCP\IUserManager;
 
 final class CatalogService {
+    /**
+     * Contact list filters and their accepted values; 'all' (the default)
+     * leaves the list unfiltered on that criterion.
+     */
+    public const CONTACT_FILTERS = [
+        'kind' => ['all', 'customer', 'vendor', 'both', 'payee'],
+        'status' => ['all', 'active', 'archived'],
+        'account' => ['all', 'linked', 'unlinked'],
+        'address' => ['all', 'complete', 'incomplete'],
+        'document' => ['all', 'cpf', 'cnpj', 'none'],
+    ];
+
     public function __construct(
         private IDBConnection $db,
         private WriteService $writer,
@@ -24,9 +36,20 @@ final class CatalogService {
         private IUserManager $users,
     ) {}
 
-    /** @return array<string,mixed> */
-    public function contacts(int $spaceId, int $afterId = 0, string $search = ''): array {
+    /**
+     * @param array<string,string> $filters See CONTACT_FILTERS
+     * @param string $exclude 'kind' inverts the kind filter
+     * @return array<string,mixed>
+     */
+    public function contacts(int $spaceId, int $afterId = 0, string $search = '', array $filters = [],
+        string $exclude = ''): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.read');
+        foreach ($filters as $name => $value) {
+            if (!in_array($value, self::CONTACT_FILTERS[$name] ?? [], true)) {
+                throw new DomainException('invalid_contact_filter');
+            }
+        }
+        $excludeKind = ListExclusions::parse($exclude, ['kind'], 'invalid_contact_filter') !== [];
         $qb = $this->db->getQueryBuilder();
         $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'user_id', 'created_at')
             ->addSelect(...ContactProfile::columns())
@@ -41,6 +64,7 @@ final class CatalogService {
             $qb->andWhere($qb->expr()->iLike('name',
                 $qb->createNamedParameter('%' . $this->db->escapeLikeParameter($needle) . '%')));
         }
+        $this->filterContacts($qb, $filters, $excludeKind);
         $rows = $qb->executeQuery()->fetchAllAssociative();
         $more = count($rows) > 50;
         $rows = array_slice($rows, 0, 50);
@@ -441,6 +465,52 @@ final class CatalogService {
             throw new DomainException('invalid_email');
         }
         return $email;
+    }
+
+    /** @param array<string,string> $filters Already validated against CONTACT_FILTERS */
+    private function filterContacts(IQueryBuilder $qb, array $filters, bool $excludeKind): void {
+        $x = $qb->expr();
+        $filled = fn(string $column) => $x->andX($x->isNotNull($column),
+            $x->neq($column, $qb->createNamedParameter('')));
+        $blank = fn(string $column) => $x->orX($x->isNull($column),
+            $x->eq($column, $qb->createNamedParameter('')));
+        // A customer filter also shows contacts that are customer and supplier.
+        $kinds = ['customer' => ['customer', 'both'], 'vendor' => ['vendor', 'both'],
+            'both' => ['both'], 'payee' => ['payee']][$filters['kind'] ?? 'all'] ?? null;
+        if ($kinds !== null) {
+            $kinds = $qb->createNamedParameter($kinds, IQueryBuilder::PARAM_STR_ARRAY);
+            $qb->andWhere($excludeKind ? $x->notIn('kind', $kinds) : $x->in('kind', $kinds));
+        }
+        $status = $filters['status'] ?? 'all';
+        if ($status !== 'all') {
+            $qb->andWhere($x->eq('active',
+                $qb->createNamedParameter($status === 'active' ? 1 : 0, IQueryBuilder::PARAM_INT)));
+        }
+        $account = $filters['account'] ?? 'all';
+        if ($account !== 'all') {
+            $qb->andWhere($account === 'linked' ? $filled('user_id') : $blank('user_id'));
+        }
+        // Complete means what a fiscal document needs: street, city, state and postal code.
+        $address = $filters['address'] ?? 'all';
+        $parts = ['billing_line1', 'billing_city', 'billing_region', 'billing_postal_code'];
+        if ($address === 'complete') {
+            $qb->andWhere($x->andX(...array_map($filled, $parts)));
+        } elseif ($address === 'incomplete') {
+            $qb->andWhere($x->orX(...array_map($blank, $parts)));
+        }
+        // CPF and CNPJ by shape, plain digits or the usual punctuation. The
+        // identifier is display-only, so the verification digits are not checked.
+        $document = $filters['document'] ?? 'all';
+        if ($document === 'none') {
+            $qb->andWhere($blank('tax_id'));
+        } elseif ($document !== 'all') {
+            [$plain, $masked] = $document === 'cpf' ? [11, '___.___.___-__'] : [14, '__.___.___/____-__'];
+            $unpunctuated = $x->andX(
+                $x->like('tax_id', $qb->createNamedParameter(str_repeat('_', $plain))),
+                ...array_map(fn(string $mark) => $x->notLike('tax_id',
+                    $qb->createNamedParameter('%' . $mark . '%')), ['.', '-', '/']));
+            $qb->andWhere($x->orX($unpunctuated, $x->like('tax_id', $qb->createNamedParameter($masked))));
+        }
     }
 
     private function normalizeTaxId(?string $taxId): ?string {
