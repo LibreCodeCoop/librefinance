@@ -3,12 +3,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
+import NcAvatar from '@nextcloud/vue/components/NcAvatar'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfContactName from './LfContactName.vue'
 import LfSelect from './LfSelect.vue'
+import LfUserField from './LfUserField.vue'
 import PayeeConfirmationQueue from './PayeeConfirmationQueue.vue'
 import { generateUrl } from '@nextcloud/router'
 import { financeApi, financeError } from '../services/api.js'
@@ -25,7 +27,24 @@ const profileLabels = {
   owner: t('librefinance', 'Owner'),
   portal: t('librefinance', 'Portal (cooperative members and clients)'),
 }
+const kindLabels = {
+  customer: t('librefinance', 'Customer'),
+  vendor: t('librefinance', 'Supplier'),
+  both: t('librefinance', 'Customer and supplier'),
+  payee: t('librefinance', 'Payee (purchases only)'),
+}
 const grants = ref([])
+// One line per account: the same person may be registered as more than one contact.
+const accounts = computed(() => {
+  const byUid = new Map()
+  for (const grant of grants.value) {
+    if (!byUid.has(grant.uid)) byUid.set(grant.uid, { uid: grant.uid, name: grant.displayName, enabled: grant.accountEnabled, grants: [] })
+    byUid.get(grant.uid).grants.push(grant)
+  }
+  return [...byUid.values()].sort((a, b) => a.name.localeCompare(b.name))
+})
+const grantDetail = grant => (kindLabels[grant.contactKind] || grant.contactKind)
+  + (grant.contactActive ? '' : ' · ' + t('librefinance', 'archived, shows nothing in the portal'))
 const uploads = ref([])
 const uid = ref('')
 const contactId = ref('')
@@ -176,31 +195,51 @@ function resetSet() {
     <section class="lf-portal-settings__block">
       <div class="lf-section-heading">
         <h2>{{ t('librefinance', 'Portal access') }}</h2>
-        <p>{{ t('librefinance', 'A Nextcloud account (guest or regular) granted a contact sees only the documents of that contact in the portal. It does not become a member of this workspace.') }}</p>
       </div>
-      <table v-if="grants.length" class="lf-table">
+      <p class="lf-muted">{{ t('librefinance', 'People listed here can sign in and see only the invoices and bills of their own contact. This access alone shows nothing else of this workspace.') }}</p>
+      <p class="lf-muted">{{ t('librefinance', 'The access is created when you choose the Nextcloud account in the contact record. Someone registered twice, for example as customer and as supplier, has both contacts on the same line.') }}</p>
+      <table v-if="accounts.length" class="lf-table lf-portal-access">
         <thead>
           <tr>
-            <th>{{ t('librefinance', 'Account') }}</th>
-            <th>{{ t('librefinance', 'Contact') }}</th>
-            <th><span class="hidden-visually">{{ t('librefinance', 'Actions') }}</span></th>
+            <th>{{ t('librefinance', 'Who signs in') }}</th>
+            <th>{{ t('librefinance', 'Sees the documents of') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="grant in grants" :key="grant.id">
-            <td>{{ grant.displayName }} <span class="lf-muted">({{ grant.uid }})</span></td>
-            <td><LfContactName :id="grant.contactId" :name="grant.contactName" /></td>
+          <tr v-for="account in accounts" :key="account.uid">
             <td>
-              <NcButton variant="tertiary" :disabled="busy" @click="revoke(grant)">
-                {{ t('librefinance', 'Revoke') }}
-              </NcButton>
+              <span class="lf-portal-access__account">
+                <NcAvatar :user="account.uid" :display-name="account.name" :size="32" disable-menu disable-tooltip hide-status aria-hidden="true" />
+                <span>
+                  {{ account.name }}
+                  <small class="lf-muted">{{ account.uid }}</small>
+                  <small v-if="!account.enabled" class="lf-muted">{{ t('librefinance', 'Account disabled in Nextcloud: cannot sign in') }}</small>
+                </span>
+              </span>
+            </td>
+            <td>
+              <ul class="lf-portal-access__contacts">
+                <li v-for="grant in account.grants" :key="grant.id">
+                  <span>
+                    <LfContactName :id="grant.contactId" :name="grant.contactName" />
+                    <small class="lf-muted">{{ grantDetail(grant) }}</small>
+                  </span>
+                  <NcButton variant="tertiary" :disabled="busy"
+                    :aria-label="t('librefinance', 'Remove the access of {account} to {contact} ({detail})', { account: account.name, contact: grant.contactName, detail: grantDetail(grant) }, { escape: false, sanitize: false })"
+                    @click="revoke(grant)">
+                    {{ t('librefinance', 'Remove access') }}
+                  </NcButton>
+                </li>
+              </ul>
             </td>
           </tr>
         </tbody>
       </table>
       <p v-else class="lf-muted">{{ t('librefinance', 'No account has portal access yet.') }}</p>
+      <h3>{{ t('librefinance', 'Give access to another account') }}</h3>
+      <p class="lf-muted">{{ t('librefinance', 'For example, for the accountant of a customer to see that customer’s documents.') }}</p>
       <form class="lf-portal-settings__grant" @submit.prevent="addGrant">
-        <NcTextField v-model="uid" :label="t('librefinance', 'Nextcloud account (user ID)')" />
+        <LfUserField id="lf-portal-account" v-model="uid" :label="t('librefinance', 'Nextcloud account')" />
         <NcTextField v-model="contactSearch" :label="t('librefinance', 'Search contacts')" />
         <LfSelect id="lf-portal-contact" v-model="contactId" :options="contactOptions"
           :label="t('librefinance', 'Contact')" />
@@ -282,7 +321,14 @@ function resetSet() {
 .lf-portal-settings { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 6); }
 .lf-portal-settings__block { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 3); }
 .lf-portal-settings__grant { display: flex; flex-wrap: wrap; align-items: flex-end; gap: calc(var(--default-grid-baseline) * 3); }
-.lf-portal-settings__grant > * { min-width: 220px; }
+.lf-portal-settings__grant > * { width: auto; min-width: 220px; max-width: 320px; }
+.lf-portal-access { width: 100%; border-collapse: collapse; }
+.lf-portal-access th, .lf-portal-access td { padding: calc(var(--default-grid-baseline) * 2) var(--default-grid-baseline); border-bottom: 1px solid var(--color-border); vertical-align: top; }
+.lf-portal-access th { color: var(--color-text-maxcontrast); font-weight: 600; }
+.lf-portal-access small { display: block; }
+.lf-portal-access__account { display: inline-flex; align-items: center; gap: calc(var(--default-grid-baseline) * 2); }
+.lf-portal-access__contacts { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin: 0; padding: 0; list-style: none; }
+.lf-portal-access__contacts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: calc(var(--default-grid-baseline) * 2); }
 .lf-portal-settings__widgets { display: flex; flex-direction: column; gap: var(--default-grid-baseline); padding: 0; list-style: none; }
 .lf-portal-settings__widgets li { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--default-grid-baseline) * 3); }
 .lf-portal-settings__actions { display: flex; gap: calc(var(--default-grid-baseline) * 2); }

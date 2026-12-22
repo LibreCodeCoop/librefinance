@@ -311,6 +311,29 @@ test('a contact linked to a Nextcloud account shows its photo in lists, choices 
   await expect(photo(details.locator('.lf-contact-name'))).toBeVisible()
 })
 
+test('the portal settings show each account once, with all its contacts', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const uid = await page.evaluate(() => OC.getCurrentUser().uid)
+  const name = 'Synthetic person registered twice'
+  for (const kind of ['customer', 'vendor']) {
+    const response = await page.request.post('/index.php/apps/librefinance/api/spaces/' + spaceId + '/contacts',
+      { headers, data: { name, kind, userId: uid } })
+    expect(response.status()).toBe(201)
+  }
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=portalSettings')
+  const rows = page.locator('.lf-portal-access tbody tr')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.getByText(name)).toHaveCount(2)
+  await expect(rows.getByText('Fornecedor', { exact: true })).toBeVisible()
+  await rows.getByRole('button', { name: new RegExp(name + ' \\(Cliente\\)') }).click()
+  await expect(rows.getByText(name)).toHaveCount(1)
+  await expect(rows.getByText('Fornecedor', { exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Conta do Nextcloud', exact: true })).toBeVisible()
+})
+
 test('a chosen image is cropped to the selected part and always fits the size limit', async ({ page }) => {
   test.setTimeout(120_000)
   await login(page)
