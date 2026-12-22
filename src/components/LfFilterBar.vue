@@ -327,8 +327,9 @@ onBeforeUnmount(() => {
 /* Long names wrap: an option never hides the end of its name behind an ellipsis. */
 .lf-filter-bar__option { height: auto !important; min-height: var(--default-clickable-area); }
 .lf-filter-bar__option :deep(.button-vue__text) { white-space: normal; overflow: visible; text-overflow: clip; text-align: start; }
-.lf-filter-bar__option .lf-select-colored { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.lf-filter-bar__option .lf-select-colored > :not(.lf-filter-bar__option-text) { flex: none; margin-block-start: 6px; }
+/* The dot or logo sits in the middle of the name and its parents line. */
+.lf-filter-bar__option .lf-select-colored { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lf-filter-bar__option .lf-select-colored > :not(.lf-filter-bar__option-text) { flex: none; }
 /* Beats the shared ellipsis rule of .lf-select-colored's last span. */
 .lf-filter-bar__option .lf-select-colored > .lf-filter-bar__option-text { display: grid; min-width: 0; white-space: normal;
   overflow: visible; text-overflow: clip; overflow-wrap: anywhere; padding-block: 4px; }
