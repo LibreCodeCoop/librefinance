@@ -127,13 +127,17 @@ foreach ([
     'customer-cpf' => ['kind' => 'customer', 'taxId' => '000.000.000-00', 'profile' => ['billingAddress' => $full]],
     'vendor-cnpj' => ['kind' => 'vendor', 'taxId' => '00000000000000'],
     'both-cnpj' => ['kind' => 'both', 'taxId' => '00.000.000/0000-00', 'userId' => $b],
-    'payee-cpf' => ['kind' => 'payee', 'taxId' => '00000000000', 'active' => false,
+    'payee-cpf' => ['kind' => 'payee', 'taxId' => '00000000000',
         'profile' => ['billingAddress' => [...$full, 'postalCode' => null]]],
     'customer-other' => ['kind' => 'customer', 'taxId' => 'PT-000000000'],
 ] as $key => $fields) {
     $made[$key] = (int)$t->check('create filter contact ' . $key, $a, 'POST', $fBase,
         ['name' => 'Synthetic ' . $key . ' ' . $tag, ...$fields], 201)['id'];
 }
+// A new contact is always active; archiving is an edit.
+$t->check('archive filter contact payee-cpf', $a, 'PUT', $fBase . '/' . $made['payee-cpf'],
+    ['name' => 'Synthetic payee-cpf ' . $tag, 'kind' => 'payee', 'taxId' => '00000000000', 'active' => false], 200,
+    static fn(array $v): bool => $v['active'] === false);
 $filtered = static function(string $label, string $query, array $expected) use ($t, $a, $fBase, $made): void {
     $want = array_map(static fn(string $key): int => $made[$key], $expected);
     sort($want);
