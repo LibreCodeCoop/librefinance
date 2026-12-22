@@ -80,6 +80,13 @@ const navigate=inject('lfNavigate',()=>{})
 const focusedInvoice=inject('lfFocusedInvoice',ref(null))
 const focusedObligation=inject('lfFocusedObligation',ref(null))
 const isPurchase=computed(()=>(chosen.value?.kind || creationKind.value)==='bill')
+// Status words of the source system; unknown ones are shown as they came.
+const sourceStatusLabel = status => ({
+  paid: t('librefinance', 'Paid'),
+  partial: t('librefinance', 'Partially paid'),
+  cancelled: t('librefinance', 'Cancelled'),
+  draft: t('librefinance', 'Draft'),
+})[String(status).toLowerCase()] || status
 function commercialStatus(status, kind = chosen.value?.kind || creationKind.value) {
   const purchase = kind === 'bill'
   return ({
@@ -161,6 +168,8 @@ const chosenHasTaxes=computed(()=>chosenLines.value.some(line=>lineTaxLabel(line
 const chosenCategoryId=ref(0)
 const categorySaving=ref(false)
 const categoryProblem=ref('')
+// The category is shown once: as the editable field when the user may change it.
+const categoryEditable=computed(()=>Boolean(writable.value&&chosen.value&&!['removed','archived'].includes(chosen.value.status)))
 const chosenCategoryOptions=computed(()=>{
   if(!chosen.value)return []
   const kind=chosen.value.kind==='invoice'?'income':'expense'
@@ -1303,9 +1312,11 @@ function openLinkedObligation() {
         <p v-if="chosen.status==='draft'" class="lf-muted">
           {{ isPurchase ? t('librefinance', 'Confirming this document creates a planned outflow in Financial movements. It does not record a payment or issue a fiscal invoice.') : t('librefinance', 'Confirming this document creates a planned inflow in Financial movements. It does not record a receipt or issue a fiscal invoice.') }}
         </p>
-        <p v-if="chosenObligationId">{{ isPurchase ? t('librefinance', 'Linked payable #{id}. Associating payment requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) : t('librefinance', 'Linked receivable #{id}. Associating receipt requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) }}</p>
-        <NcButton v-if="chosenObligationId && canReadObligations" variant="tertiary"
+        <div v-if="chosenObligationId" class="lf-invoice-linked">
+        <p>{{ isPurchase ? t('librefinance', 'Linked payable #{id}. Associating payment requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) : t('librefinance', 'Linked receivable #{id}. Associating receipt requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) }}</p>
+        <NcButton v-if="canReadObligations" variant="secondary"
           @click="openLinkedObligation">{{ t('librefinance', 'View linked obligation') }}</NcButton>
+        </div>
         <NcNoteCard v-else-if="!['draft','removed','archived'].includes(chosen.status)" type="warning">
           {{ t('librefinance', 'Historical invoice without a reconciled obligation. Payment associations require explicit reconciliation before continuing.') }}
         </NcNoteCard>
@@ -1327,10 +1338,10 @@ function openLinkedObligation() {
           <div><dt>{{ t('librefinance', 'Region') }}</dt><dd>{{chosen.region||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>
           <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd><time :datetime="chosen.due_on">{{ formatLedgerDate(chosen.due_on) }}</time></dd></div>
-          <div><dt>{{ t('librefinance', 'Category') }}</dt>
+          <div v-if="!categoryEditable"><dt>{{ t('librefinance', 'Category') }}</dt>
             <dd data-testid="invoice-category"><LfCategory :category-id="chosen.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
         </dl>
-        <form v-if="writable&&!['removed','archived'].includes(chosen.status)" class="lf-category-form" data-testid="invoice-category-form"
+        <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form" data-testid="invoice-category-form"
           @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
           <NcNoteCard v-if="categoryProblem" type="error" role="alert">{{categoryProblem}}</NcNoteCard>
           <LfSelect id="lf-invoice-category" v-model="chosenCategoryId" :label="t('librefinance', 'Category')"
@@ -1340,19 +1351,19 @@ function openLinkedObligation() {
             {{ t('librefinance', 'Save category') }}
           </NcButton>
         </form>
-        <section v-if="chosenSourceEvidence" class="lf-muted" data-testid="invoice-source-evidence">
+        <section v-if="chosenSourceEvidence" class="lf-detail-section" data-testid="invoice-source-evidence">
           <h4>{{ t('librefinance', 'Original source evidence') }}</h4>
-          <dl>
-            <dt>{{ t('librefinance', 'Original document number') }}</dt>
-            <dd data-testid="invoice-source-number">{{chosenSourceEvidence.number||'—'}}</dd>
-            <dt>{{ t('librefinance', 'Original notes') }}</dt>
-            <dd data-testid="invoice-source-notes" style="white-space:pre-wrap">{{chosenSourceEvidence.notes||'—'}}</dd>
-            <dt>{{ t('librefinance', 'Verified order reference') }}</dt>
-            <dd data-testid="invoice-source-order">{{chosenSourceEvidence.orderReference||'—'}}</dd>
-            <dt>{{ t('librefinance', 'Original status') }}</dt>
-            <dd>{{chosenSourceEvidence.status}}</dd>
-            <dt>{{ t('librefinance', 'Source reference') }}</dt>
-            <dd>{{chosenSourceEvidence.reference||'—'}}</dd>
+          <dl class="lf-invoice-view-grid">
+            <div><dt>{{ t('librefinance', 'Original document number') }}</dt>
+              <dd data-testid="invoice-source-number">{{chosenSourceEvidence.number||'—'}}</dd></div>
+            <div v-if="chosenSourceEvidence.status"><dt>{{ t('librefinance', 'Original status') }}</dt>
+              <dd>{{ sourceStatusLabel(chosenSourceEvidence.status) }}</dd></div>
+            <div v-if="chosenSourceEvidence.orderReference"><dt>{{ t('librefinance', 'Verified order reference') }}</dt>
+              <dd data-testid="invoice-source-order">{{chosenSourceEvidence.orderReference}}</dd></div>
+            <div v-if="chosenSourceEvidence.reference"><dt>{{ t('librefinance', 'Source reference') }}</dt>
+              <dd>{{chosenSourceEvidence.reference}}</dd></div>
+            <div v-if="chosenSourceEvidence.notes" class="lf-invoice-view-grid__full"><dt>{{ t('librefinance', 'Original notes') }}</dt>
+              <dd data-testid="invoice-source-notes" class="lf-detail-notes">{{chosenSourceEvidence.notes}}</dd></div>
           </dl>
         </section>
         <section v-if="chosenLines.length" class="lf-invoice-items" data-testid="invoice-detail-lines">
@@ -1404,13 +1415,14 @@ function openLinkedObligation() {
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
         </p>
-        <section v-if="chosenHistoricalPayments.length" class="lf-muted" data-testid="invoice-historical-payments">
+        <section v-if="chosenHistoricalPayments.length" class="lf-detail-section" data-testid="invoice-historical-payments">
           <h4>{{ t('librefinance', 'Source payment history (imported)') }}</h4>
-          <p>{{ t('librefinance', 'Dated payments recorded in the original system. This is read-only history: it is not a payment made here, and it does not change the outstanding amount or any balance.') }}</p>
-          <ul>
+          <p class="lf-muted">{{ t('librefinance', 'Dated payments recorded in the original system. This is read-only history: it is not a payment made here, and it does not change the outstanding amount or any balance.') }}</p>
+          <ul class="lf-detail-list">
             <li v-for="p in chosenHistoricalPayments" :key="p.sourceId" data-testid="invoice-historical-payment">
-              {{p.bookingDate}} — {{p.direction==='out'?t('librefinance', 'Disbursement'):t('librefinance', 'Receipt')}}:
-              {{money(p.amountMinor, chosen)}}
+              <span><time :datetime="p.bookingDate">{{ formatLedgerDate(p.bookingDate) }}</time>
+                · {{p.direction==='out'?t('librefinance', 'Disbursement'):t('librefinance', 'Receipt')}}</span>
+              <strong>{{money(p.amountMinor, chosen)}}</strong>
             </li>
           </ul>
         </section>
