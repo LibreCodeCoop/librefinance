@@ -311,7 +311,8 @@ function expandParent(view) {
   if (target?.group) changeSubgroup(target.group, true)
 }
 function navigate(view, options = {}) {
-  if (!screens[view] || !visibleView(view)) return
+  // A module app's screen has no static component: its registration is what makes it navigable.
+  if ((!screens[view] && !moduleScreens.value.some(screen => screen.id === view)) || !visibleView(view)) return
   // An explicit entity identifies which existing form definition to edit;
   // no second editor or new writable endpoint is introduced.
   if (view === 'fields') {
