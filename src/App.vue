@@ -11,6 +11,8 @@ import NcAppNavigationList from '@nextcloud/vue/components/NcAppNavigationList'
 import NcAppNavigationItem from '@nextcloud/vue/components/NcAppNavigationItem'
 import NcAppContent from '@nextcloud/vue/components/NcAppContent'
 import NcButton from '@nextcloud/vue/components/NcButton'
+import NcBreadcrumb from '@nextcloud/vue/components/NcBreadcrumb'
+import NcBreadcrumbs from '@nextcloud/vue/components/NcBreadcrumbs'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
@@ -25,7 +27,7 @@ import {
 } from '@mdi/js'
 import {
   PAGE_NAMES, availableSections, canOpenView, navigationSearch,
-  menuEntries, parentOfView, defaultGroupOpen, canonicalView, financeDirectionForView,
+  menuEntries, parentOfView, breadcrumbTrail, defaultGroupOpen, canonicalView, financeDirectionForView,
 } from './navigation.js'
 import { useFinanceWorkspace } from './state/useFinanceWorkspace.js'
 import { contextKey, financialContexts } from './financialContexts.js'
@@ -293,13 +295,7 @@ const newDetailed = ref(false)
 provide('lfNewDetailed', newDetailed)
 const focusedObligation = ref(null)
 provide('lfFocusedObligation', focusedObligation)
-const activeLocation = computed(() => {
-  if (['finance','payables','receivables','sales','purchases','documents','banking',
-    'bankAccounts'].includes(readyView.value)) return t('librefinance', 'Finance')
-  if (readyView.value === 'settings' || readyView.value === 'spaces' || readyView.value === 'import') return t('librefinance', 'Manage')
-  const match = menuEntries(availableNav.value).find(item => item.id === readyView.value)
-  return match?.parent || match?.section || 'LibreFinance'
-})
+const breadcrumbs = computed(() => breadcrumbTrail(availableNav.value, readyView.value, labels.value))
 
 const initialQuery = new URLSearchParams(window.location.search)
 let pendingInitialView = canonicalView(initialQuery.get('view'), initialQuery.get('section'))
@@ -547,7 +543,11 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
         :data-modules-loaded="modulesLoadedFor === Number(activeId)">
         <div v-if="space" class="lf-context-bar">
           <div class="lf-context-identity">
-            <span class="lf-context-label">{{ activeLocation }} <span aria-hidden="true">/</span> {{ labels[readyView] }}</span>
+            <NcBreadcrumbs class="lf-breadcrumbs" :aria-label="t('librefinance', 'Location in LibreFinance')"
+              data-testid="lf-breadcrumbs">
+              <NcBreadcrumb v-for="crumb in breadcrumbs" :key="crumb.key" :name="crumb.name" :title="crumb.name"
+                :href="viewHref(crumb.id)" @click="onNavClick($event, crumb.id)" />
+            </NcBreadcrumbs>
             <span v-if="space.financialEnvironment" class="lf-context-label">{{ activeContextLabel }}</span>
             <strong>{{ selectedSpace }}</strong>
           </div>
