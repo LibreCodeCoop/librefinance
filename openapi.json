@@ -765,6 +765,7 @@
                     "source",
                     "sourceId",
                     "date",
+                    "occurredAt",
                     "description",
                     "amountMinor",
                     "kind",
@@ -785,6 +786,11 @@
                     },
                     "date": {
                         "type": "string"
+                    },
+                    "occurredAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "description": {
                         "type": "string"
