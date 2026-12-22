@@ -12,11 +12,12 @@ const props = defineProps({
   // Name the caller already has; without it, the contact's current name is shown.
   name: { type: String, default: '' },
 })
-const { contacts, contactNextAfterId, otherContacts, loadOtherContacts } = inject('lfWorkspace')
+const { contacts, contactNextAfterId, otherContacts, otherContactsRound, loadOtherContacts } = inject('lfWorkspace')
 const byId = record => Number(record.id) === Number(props.id)
 const contact = computed(() => contacts.value.find(byId) ?? otherContacts?.value.find(byId))
 // The contact may be beyond the page of contacts loaded with the workspace.
-watch(() => Number(props.id) > 0 && !contact.value && contactNextAfterId?.value,
+watch(() => Number(props.id) > 0 && !contact.value && contactNextAfterId?.value
+  && otherContactsRound.value + ':' + contactNextAfterId.value,
   missing => { if (missing) loadOtherContacts?.() }, { immediate: true })
 const label = computed(() => props.name || contact.value?.name || (Number(props.id) ? '#' + props.id : '—'))
 </script>

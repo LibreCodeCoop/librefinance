@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <script setup>
 // Choice of one Nextcloud account, with its photo. The people offered follow the server's
 // own rules for finding accounts.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCurrentUser } from '@nextcloud/auth'
 import axios from '@nextcloud/axios'
 import { t } from '@nextcloud/l10n'
@@ -28,8 +28,11 @@ const options = ref([])
 const loading = ref(false)
 let sequence = 0
 let timer = null
+let typed = ''
 
-const account = (id, displayName, subname) => ({ id, user: id, displayName: displayName || id, subname: subname || id })
+// The select filters by name and detail, so the detail has both the e-mail and the account id.
+const account = (id, displayName, email) => ({ id, user: id, displayName: displayName || id,
+  subname: [...new Set([email, id])].filter(Boolean).join(' · ') })
 // The server leaves out who is searching, who may be the contact too.
 const self = getCurrentUser()
 const myself = self ? account(self.uid, self.displayName) : null
@@ -60,8 +63,10 @@ async function offer(search) {
 }
 function search(text) {
   clearTimeout(timer)
-  timer = setTimeout(() => offer(text.trim()), 250)
+  typed = text.trim()
+  timer = setTimeout(() => offer(typed), 250)
 }
+watch(() => props.suggestion, () => { if (!props.disabled && !typed) search('') })
 onMounted(() => {
   if (!props.disabled) offer('')
   // The name of the account already chosen.

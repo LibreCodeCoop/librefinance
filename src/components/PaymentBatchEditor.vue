@@ -68,7 +68,7 @@ const visiblePayables = computed(() => {
   const term = search.value.trim().toLowerCase()
   const taken = new Set(rows.value.map(row => row.key))
   return payables.value.filter(p => !taken.has(p.key)
-    && (!term || (p.label + ' ' + p.contactName).toLowerCase().includes(term)))
+    && (!term || (p.label + ' ' + (contact(p.contactId)?.name ?? '')).toLowerCase().includes(term)))
 })
 const valid = computed(() => !busy.value && connectionId.value && scheduledAt.value > 0
   && description.value.trim() !== '' && description.value.trim().length <= 140
@@ -89,7 +89,8 @@ function money(cents) {
   return formatLedgerMoney(Math.max(0, Number(cents) || 0), 'BRL')
 }
 function contact(id) {
-  return w.contacts.value.find(c => Number(c.id) === Number(id)) || null
+  const byId = c => Number(c.id) === Number(id)
+  return w.contacts.value.find(byId) ?? w.otherContacts?.value.find(byId) ?? null
 }
 /** A payee CPF/CNPJ suggests the Pix key of the same number; the bank confirms it exists. */
 function suggestedDestination(taxId) {
@@ -167,7 +168,6 @@ async function loadPayables() {
         openCents: Number(i.total_minor) - Number(i.paid_minor) })
     }
     payables.value = list.filter(p => p.openCents > 0)
-      .map(p => ({ ...p, contactName: contact(p.contactId)?.name || '' }))
       .sort((a, b) => String(a.dueOn).localeCompare(String(b.dueOn)))
     if (results[0].status === 'rejected' && results[2].status === 'rejected') {
       payablesError.value = paymentError(results[0].reason)
@@ -325,7 +325,7 @@ function close() {
               <tr v-for="p in visiblePayables" :key="p.key" :data-payable="p.key">
                 <td><input v-model="chosen[p.key]" type="checkbox" :aria-label="p.label"></td>
                 <td>{{ p.dueOn }}</td><td>{{ p.label }}</td>
-                <td><LfContactName :id="p.contactId" :name="p.contactName" /></td><td>{{ money(p.openCents) }}</td>
+                <td><LfContactName :id="p.contactId" /></td><td>{{ money(p.openCents) }}</td>
               </tr>
             </tbody>
           </table>

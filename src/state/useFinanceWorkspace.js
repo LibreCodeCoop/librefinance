@@ -25,6 +25,8 @@ const accounts = ref([])
 const contacts = ref([])
 // Contacts beyond the loaded page, read only when a screen has to show one of them.
 const otherContacts = ref([])
+// Changes when they are discarded: what still needs them asks again.
+const otherContactsRound = ref(0)
 let otherContactsRequest = null
 const contactAccessEpoch = ref(0)
 const items = ref([])
@@ -206,6 +208,7 @@ function invalidateContacts() {
 function clearOtherContacts() {
   otherContacts.value = []
   otherContactsRequest = null
+  ++otherContactsRound.value
 }
 async function loadOtherContacts() {
   let afterId = contactNextAfterId.value
@@ -307,9 +310,7 @@ async function refreshCurrent(options = {}) {
   if (data.contacts && contactEpoch === contactAccessEpoch.value) {
     contacts.value = data.contacts.contacts
     contactNextAfterId.value = data.contacts.nextAfterId
-    const wanted = otherContactsRequest
     clearOtherContacts()
-    if (wanted) loadOtherContacts()
   }
   if (data.items) {
     items.value = data.items.items
@@ -797,6 +798,6 @@ async function loadInitialSpaces() {
 }
 onMounted(loadInitialSpaces)
   return {
-    spaces, creatableCurrencies, spacesStatus, loadInitialSpaces, activeId, activityFilters, accounts, contacts, otherContacts, loadOtherContacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
+    spaces, creatableCurrencies, spacesStatus, loadInitialSpaces, activeId, activityFilters, accounts, contacts, otherContacts, otherContactsRound, loadOtherContacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
   }
 }

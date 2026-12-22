@@ -185,11 +185,12 @@ let meApplied = null
 const meYearOptions = computed(() => Array.from({ length: 101 }, (_, i) => ({ value: 2100 - i, label: String(2100 - i) })))
 const meMemberOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All members') },
-  ...(w.contacts?.value ?? []).map(c => ({ value: Number(c.id), label: c.name })),
+  ...(w.contacts?.value ?? []).map(c => ({ value: Number(c.id), label: c.name, contact: c })),
 ])
 const meDrillMemberOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All members') },
-  ...(meSummary.value?.members ?? []).map(m => ({ value: m.contactId, label: m.name })),
+  ...(meSummary.value?.members ?? []).map(m => ({ value: m.contactId, label: m.name,
+    contact: w.contacts?.value.find(c => Number(c.id) === Number(m.contactId)) ?? { name: m.name } })),
 ])
 const meMonthOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All months') },

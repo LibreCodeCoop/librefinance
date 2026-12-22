@@ -112,7 +112,8 @@ final class CatalogService {
         $account = $this->contactAccount($userId);
         $this->db->beginTransaction();
         try {
-            $existing = $this->find($spaceId, 'lf_contacts', $contactId);
+            // Locked: two account changes at once must not leave the portal access of the first one behind.
+            $existing = $this->find($spaceId, 'lf_contacts', $contactId, $userId !== null);
             if ($existing === null) {
                 throw new DomainException('contact_not_found');
             }
