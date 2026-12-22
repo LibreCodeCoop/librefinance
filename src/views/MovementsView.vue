@@ -1243,7 +1243,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
     </NcDialog>
 
     <MovementDetailsDialog :row="detailsRow" :type-label="detailsRow ? directionLabel(detailsRow) : ''"
-      :state-label="detailsRow ? stateLabel(detailsRow) : ''" @close="detailsRow = null" />
+      :state-label="detailsRow ? stateLabel(detailsRow) : ''" :state-class="detailsRow ? stateClass(detailsRow) : ''" @close="detailsRow = null" />
 
     <NcDialog :open="Boolean(evidenceRow)" size="large" content-classes="lf-finance-dialog-content"
       :name="t('librefinance', 'Evidence files')" :close-on-click-outside="!evidenceBusy"
