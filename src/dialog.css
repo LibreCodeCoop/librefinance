@@ -72,3 +72,40 @@
   }
   .lf-finance-dialog-content .lf-reconciliation-details > strong { margin-bottom: 7px; }
 }
+/* Read-only details (movement, invoice): one look across detail dialogs. */
+.lf-finance-dialog-content .lf-invoice-detail-title h3 {
+  font-size: 18px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere;
+}
+.lf-finance-dialog-content .lf-dialog-form h4 {
+  margin: 4px 0 0; font-size: 15px; font-weight: 700; line-height: 1.4;
+}
+.lf-finance-dialog-content .lf-muted { color: var(--color-text-maxcontrast); }
+.lf-finance-dialog-content .lf-state {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  padding: 3px 9px; border: 1px solid var(--color-border); border-radius: 100px;
+  font-size: 12px; font-weight: 650;
+}
+.lf-finance-dialog-content .lf-state-good { color: var(--color-success-text, var(--color-success)); }
+.lf-finance-dialog-content .lf-state-warning { color: var(--color-warning-text, var(--color-warning)); }
+.lf-finance-dialog-content .lf-detail-amount { font-variant-numeric: tabular-nums; }
+.lf-finance-dialog-content .lf-detail-section { display: grid; gap: 8px; min-width: 0; }
+.lf-finance-dialog-content .lf-detail-table-scroll { overflow-x: auto; }
+.lf-finance-dialog-content .lf-detail-table { width: 100%; border-collapse: collapse; }
+.lf-finance-dialog-content .lf-detail-table :is(th, td) {
+  padding: 10px 8px; text-align: start; vertical-align: top;
+  border-bottom: 1px solid var(--color-border);
+}
+.lf-finance-dialog-content .lf-detail-table th {
+  color: var(--color-text-maxcontrast); font-size: 13px; font-weight: normal;
+}
+.lf-finance-dialog-content .lf-detail-table :is(th, td):first-child { padding-inline-start: 0; overflow-wrap: break-word; }
+.lf-finance-dialog-content .lf-detail-table :is(th, td):last-child { padding-inline-end: 0; }
+.lf-finance-dialog-content .lf-detail-table .lf-detail-number {
+  width: 1%; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.lf-finance-dialog-content .lf-detail-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lf-finance-dialog-content .lf-detail-totals { margin-inline-start: auto; }
+.lf-finance-dialog-content .lf-loading {
+  display: flex; align-items: center; gap: 8px; color: var(--color-text-maxcontrast);
+}
+.lf-finance-dialog-content .lf-invoice-view-grid dd small { font-weight: normal; }

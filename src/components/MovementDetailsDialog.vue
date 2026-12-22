@@ -13,19 +13,20 @@ import LfAccountName from './LfAccountName.vue'
 import LfContactName from './LfContactName.vue'
 import { financeApi, financeError } from '../services/api.js'
 import LfCategory from './LfCategory.vue'
-import { formatLedgerDate } from '../date.js'
+import { formatInstant, formatLedgerDate } from '../date.js'
+import LfCustomFieldValues from './LfCustomFieldValues.vue'
 
 const props = defineProps({
   row: { type: Object, default: null },
   typeLabel: { type: String, default: '' },
   stateLabel: { type: String, default: '' },
+  stateClass: { type: String, default: '' },
 })
 const emit = defineEmits(['close'])
 const w = inject('lfWorkspace')
 
 const journal = ref(null)
 const obligation = ref(null)
-const fieldLabels = ref({})
 const methodName = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -38,9 +39,11 @@ const obligationStatus = status => ({
   paid: t('librefinance', 'Paid'),
   cancelled: t('librefinance', 'Cancelled'),
 })[status] || status
-const createdAt = value => {
+// Instants follow the user's language and time zone, as everywhere else in Nextcloud.
+const createdAt = value => formatInstant(value)
+const createdIso = value => {
   const seconds = Number(value)
-  return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000).toLocaleString() : ''
+  return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000).toISOString() : ''
 }
 
 // A posting is a debit when positive and a credit when negative (double entry).
@@ -50,30 +53,11 @@ const postings = computed(() => (journal.value?.postings || []).map((posting, in
   debit: posting.amountMinor > 0 ? money(posting.amountMinor) : '',
   credit: posting.amountMinor < 0 ? money(-posting.amountMinor) : '',
 })))
-const customValues = computed(() => {
-  const values = journal.value?.custom_fields
-  if (!values || Array.isArray(values)) return []
-  return Object.entries(values)
-    .filter(([, value]) => value !== null && value !== '')
-    .map(([id, value]) => ({
-      id,
-      label: fieldLabels.value[id] || t('librefinance', 'Field #{id}', { id }, { escape: false, sanitize: false }),
-      value: value === true ? t('librefinance', 'Yes') : value === false ? t('librefinance', 'No') : String(value),
-    }))
-})
-
 async function loadJournal(spaceId, id, token) {
   const detail = await financeApi('librefinance', spaceId, '/journals/' + id)
   if (token !== generation) return
   journal.value = detail
-  // Labels and names are optional context: a failure never hides the movement.
-  if (detail.custom_fields && !Array.isArray(detail.custom_fields) && Object.keys(detail.custom_fields).length) {
-    financeApi('librefinance', spaceId, '/custom-fields/journal').then(response => {
-      if (token === generation) {
-        fieldLabels.value = Object.fromEntries((response.fields || []).map(field => [String(field.id), field.label]))
-      }
-    }).catch(() => {})
-  }
+  // The method name is optional context: a failure never hides the movement.
   if (detail.payment_method_id) {
     financeApi('librefinance', spaceId, '/payment-methods').then(response => {
       const method = (response.methods || response.paymentMethods || [])
@@ -87,7 +71,6 @@ async function load() {
   const token = ++generation
   journal.value = null
   obligation.value = null
-  fieldLabels.value = {}
   methodName.value = ''
   error.value = ''
   loading.value = false
@@ -116,24 +99,10 @@ watch(() => w.activeId.value, () => emit('close'))
     :name="t('librefinance', 'Movement details')" data-testid="movement-details"
     @update:open="!$event && emit('close')">
     <div v-if="row" class="lf-dialog-form">
-      <div class="lf-dialog-summary">
-        <strong>{{ row.description || '—' }}</strong>
-        <div class="lf-reconciliation-details">
-          <span>{{ t('librefinance', 'Date') }}</span>
-          <strong><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></strong>
-          <span>{{ t('librefinance', 'Type') }}</span>
-          <strong>{{ typeLabel }}</strong>
-          <span>{{ t('librefinance', 'Status') }}</span>
-          <strong>{{ stateLabel }}</strong>
-          <span>{{ t('librefinance', 'Account') }}</span>
-          <strong><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></strong>
-          <span>{{ row.state === 'planned' ? t('librefinance', 'Remaining amount') : t('librefinance', 'Amount') }}</span>
-          <strong data-testid="movement-details-amount">{{ money(row.amountMinor) }}</strong>
-          <template v-if="row.reference">
-            <span>{{ t('librefinance', 'Reference') }}</span>
-            <strong>{{ row.reference }}</strong>
-          </template>
-        </div>
+      <div class="lf-invoice-detail-title">
+        <h3>{{ row.description || '—' }}</h3>
+        <span :class="['lf-state', stateClass]">{{ stateLabel }}</span>
+        <span class="lf-muted">{{ typeLabel }}</span>
       </div>
 
       <NcNoteCard v-if="row.source === 'statement'" type="info">
@@ -143,77 +112,71 @@ watch(() => w.activeId.value, () => emit('close'))
         {{ t('librefinance', 'Between own accounts · neither income nor expense') }}
       </NcNoteCard>
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
+
+      <dl class="lf-invoice-view-grid" data-testid="movement-details-summary">
+        <div><dt>{{ t('librefinance', 'Date') }}</dt>
+          <dd><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></dd></div>
+        <div><dt>{{ t('librefinance', 'Account') }}</dt>
+          <dd><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></dd></div>
+        <div><dt>{{ row.state === 'planned' ? t('librefinance', 'Remaining amount') : t('librefinance', 'Amount') }}</dt>
+          <dd class="lf-detail-amount" data-testid="movement-details-amount">{{ money(row.amountMinor) }}</dd></div>
+        <div v-if="row.reference"><dt>{{ t('librefinance', 'Reference') }}</dt><dd>{{ row.reference }}</dd></div>
+        <template v-if="journal">
+          <div><dt>{{ t('librefinance', 'Category') }}</dt>
+            <dd data-testid="movement-details-category"><LfCategory :category-id="journal.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
+          <div v-if="journal.payment_method_id"><dt>{{ t('librefinance', 'Payment method') }}</dt>
+            <dd>{{ methodName || '…' }}</dd></div>
+          <div v-if="journal.reversed_journal_id"><dt>{{ t('librefinance', 'Reversal') }}</dt>
+            <dd>{{ t('librefinance', 'Reversal of #{id}', { id: journal.reversed_journal_id }) }}</dd></div>
+          <div><dt>{{ t('librefinance', 'Recorded by') }}</dt>
+            <dd data-testid="movement-details-recorded">{{ journal.created_by || '—' }}<template v-if="createdAt(journal.created_at)">
+              <br><small class="lf-muted"><time :datetime="createdIso(journal.created_at)">{{ createdAt(journal.created_at) }}</time></small></template></dd></div>
+          <div><dt>{{ t('librefinance', 'Journal') }}</dt><dd>#{{ journal.id }}</dd></div>
+        </template>
+        <template v-if="obligation">
+          <div><dt>{{ t('librefinance', 'Contact') }}</dt>
+            <dd><LfContactName v-if="obligation.contact_id" :id="obligation.contact_id" /><template v-else>—</template></dd></div>
+          <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd>{{ formatLedgerDate(obligation.issued_on) }}</dd></div>
+          <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd>{{ formatLedgerDate(obligation.due_on) }}</dd></div>
+          <div><dt>{{ t('librefinance', 'Obligation status') }}</dt><dd>{{ obligationStatus(obligation.status) }}</dd></div>
+          <div v-if="obligation.linkedInvoiceId"><dt>{{ t('librefinance', 'Document') }}</dt>
+            <dd>#{{ obligation.linkedInvoiceId }}</dd></div>
+        </template>
+      </dl>
+
       <div v-if="loading" role="status" class="lf-loading">
         <NcLoadingIcon :size="24" /> {{ t('librefinance', 'Loading details…') }}
       </div>
 
+      <dl v-if="obligation" class="lf-invoice-totals lf-detail-totals" data-testid="movement-details-obligation">
+        <div><dt>{{ t('librefinance', 'Total amount') }}</dt><dd>{{ money(obligation.amount_minor) }}</dd></div>
+        <div><dt>{{ t('librefinance', 'Already paid') }}</dt><dd>{{ money(obligation.paid_minor) }}</dd></div>
+      </dl>
+
       <template v-if="journal">
-        <div class="lf-reconciliation-details" data-testid="movement-details-journal">
-          <span>{{ t('librefinance', 'Category') }}</span>
-          <strong><LfCategory :category-id="journal.category_id" :empty="t('librefinance', 'No category')" /></strong>
-          <template v-if="journal.payment_method_id">
-            <span>{{ t('librefinance', 'Payment method') }}</span>
-            <strong>{{ methodName || '…' }}</strong>
-          </template>
-          <template v-if="journal.reversed_journal_id">
-            <span>{{ t('librefinance', 'Reversal') }}</span>
-            <strong>{{ t('librefinance', 'Reversal of #{id}', { id: journal.reversed_journal_id }) }}</strong>
-          </template>
-          <span>{{ t('librefinance', 'Recorded by') }}</span>
-          <strong>{{ journal.created_by || '—' }}<template v-if="createdAt(journal.created_at)"> · {{ createdAt(journal.created_at) }}</template></strong>
-          <span>{{ t('librefinance', 'Journal') }}</span>
-          <strong>#{{ journal.id }}</strong>
-        </div>
-        <section v-if="journal.notes_md" data-testid="movement-details-notes">
-          <h4>{{ t('librefinance', 'Notes') }}</h4>
-          <p style="white-space:pre-wrap">{{ journal.notes_md }}</p>
-        </section>
-        <section v-if="customValues.length">
-          <h4>{{ t('librefinance', 'Additional information') }}</h4>
-          <div class="lf-reconciliation-details">
-            <template v-for="field in customValues" :key="field.id">
-              <span>{{ field.label }}</span>
-              <strong>{{ field.value }}</strong>
-            </template>
-          </div>
-        </section>
-        <section v-if="postings.length">
+        <section v-if="postings.length" class="lf-detail-section">
           <h4>{{ t('librefinance', 'Ledger entries') }}</h4>
-          <div class="lf-table-scroll">
-            <table class="lf-data-table" data-testid="movement-details-postings">
+          <div class="lf-detail-table-scroll">
+            <table class="lf-detail-table" data-testid="movement-details-postings">
               <thead><tr>
-                <th>{{ t('librefinance', 'Account') }}</th>
-                <th class="lf-numeric">{{ t('librefinance', 'Debit') }}</th>
-                <th class="lf-numeric">{{ t('librefinance', 'Credit') }}</th>
+                <th scope="col">{{ t('librefinance', 'Account') }}</th>
+                <th scope="col" class="lf-detail-number">{{ t('librefinance', 'Debit') }}</th>
+                <th scope="col" class="lf-detail-number">{{ t('librefinance', 'Credit') }}</th>
               </tr></thead>
               <tbody><tr v-for="posting in postings" :key="posting.key">
                 <td>{{ posting.account }}</td>
-                <td class="lf-numeric">{{ posting.debit }}</td>
-                <td class="lf-numeric">{{ posting.credit }}</td>
+                <td class="lf-detail-number">{{ posting.debit }}</td>
+                <td class="lf-detail-number">{{ posting.credit }}</td>
               </tr></tbody>
             </table>
           </div>
         </section>
+        <section v-if="journal.notes_md" class="lf-detail-section" data-testid="movement-details-notes">
+          <h4>{{ t('librefinance', 'Notes') }}</h4>
+          <p class="lf-detail-notes">{{ journal.notes_md }}</p>
+        </section>
+        <LfCustomFieldValues class="lf-detail-section" entity-kind="journal" :values="journal.custom_fields" />
       </template>
-
-      <div v-if="obligation" class="lf-reconciliation-details" data-testid="movement-details-obligation">
-        <span>{{ t('librefinance', 'Contact') }}</span>
-        <strong><LfContactName v-if="obligation.contact_id" :id="obligation.contact_id" /><template v-else>—</template></strong>
-        <span>{{ t('librefinance', 'Issue date') }}</span>
-        <strong>{{ formatLedgerDate(obligation.issued_on) }}</strong>
-        <span>{{ t('librefinance', 'Due date') }}</span>
-        <strong>{{ formatLedgerDate(obligation.due_on) }}</strong>
-        <span>{{ t('librefinance', 'Total amount') }}</span>
-        <strong>{{ money(obligation.amount_minor) }}</strong>
-        <span>{{ t('librefinance', 'Already paid') }}</span>
-        <strong>{{ money(obligation.paid_minor) }}</strong>
-        <span>{{ t('librefinance', 'Obligation status') }}</span>
-        <strong>{{ obligationStatus(obligation.status) }}</strong>
-        <template v-if="obligation.linkedInvoiceId">
-          <span>{{ t('librefinance', 'Document') }}</span>
-          <strong>#{{ obligation.linkedInvoiceId }}</strong>
-        </template>
-      </div>
     </div>
   </NcDialog>
 </template>
