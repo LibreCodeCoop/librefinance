@@ -46,13 +46,14 @@ final class ActivityController extends Controller {
      * @param int $amountMin Minimum amount magnitude in minor units, 0 for none
      * @param int $amountMax Maximum amount magnitude in minor units, 0 for none
      * @param string $exclude Comma-separated filters to invert (is not, not between): category, contact, amount
+     * @param string $order Sort: date_desc (default), date_asc, amount_desc or amount_asc (signed amount shown); the cursor belongs to one order
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceActivityList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of activity items
      * 401: Authentication required
      * 403: Capability workspace.read denied or module disabled
      * 404: Workspace not found or not visible
-     * 422: Invalid filter or cursor
+     * 422: Invalid filter, order or cursor
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -61,11 +62,11 @@ final class ActivityController extends Controller {
         string $direction = 'all', string $state = 'all',
         int $accountId = 0, string $search = '', string $from = '', string $through = '',
         int $categoryId = 0, int $contactId = 0, int $amountMin = 0, int $amountMax = 0,
-        string $exclude = ''): JSONResponse {
+        string $exclude = '', string $order = 'date_desc'): JSONResponse {
         try {
             return new JSONResponse($this->feed->list($spaceId, $cursor,
                 $direction, $state, $accountId, $search, $from, $through,
-                $categoryId, $contactId, $amountMin, $amountMax, $exclude));
+                $categoryId, $contactId, $amountMin, $amountMax, $exclude, $order));
         } catch (DomainException $e) {
             return new JSONResponse(['error' => $e->getMessage()], match ($e->getMessage()) {
                 'authentication_required' => 401,

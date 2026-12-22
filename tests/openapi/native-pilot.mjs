@@ -9,7 +9,7 @@ import Parser from '@apidevtools/swagger-parser'
 
 // Existing domain contract checks share the full extracted application.
 const group187Controllers = ['Category', 'Company', 'CompanyLogo', 'BankAccountLogo',
-  'Contact', 'ContactLogo', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item',
+  'Contact', 'ContactLogo', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item', 'ListPreferences',
   'Module', 'SaasExternalInvitation', 'SaasPolicyAudit', 'SaasPolicy',
   'SaasWorkspace', 'Search', 'Space', 'Evidence']
 const group187Prefixes = group187Controllers.map(name => 'librefinance.' + name.toLowerCase() + '.')
@@ -1376,7 +1376,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.activity.index': ['200', importErrors, ['items', 'nextCursor'],
       [['spaceId', true], ['cursor', false], ['direction', false], ['state', false], ['accountId', false],
         ['search', false], ['from', false], ['through', false], ['categoryId', false],
-        ['contactId', false], ['amountMin', false], ['amountMax', false], ['exclude', false]], null],
+        ['contactId', false], ['amountMin', false], ['amountMax', false], ['exclude', false], ['order', false]], null],
     'librefinance.movement.preview': ['200', importErrors, movement, [['spaceId', true]], importBody],
     'librefinance.movement.apply': ['200', importApplyErrors,
       ['created', 'skipped', 'total', 'source', 'bankEntriesPending', 'ledgerEntriesPosted', 'transfersImported', 'sourceInventoryVerified'],
@@ -1648,7 +1648,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 104)
+  assert.equal(routes.length, 106)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -1694,7 +1694,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.contactlogo.upload': ['200', std, 'contactId,logoVersion', 'spaceId,contactId', 'imageBase64'],
     'librefinance.contactlogo.delete': ['200', std, 'contactId,logoVersion', 'spaceId,contactId', null],
     'librefinance.contactlogo.image': ['200', std, null, 'spaceId,contactId', null],
-    'librefinance.contact.index': ['200', std, 'contacts,nextAfterId', 'spaceId,afterId?,search?,kind?,status?,account?,address?,document?,exclude?', null],
+    'librefinance.contact.index': ['200', std, 'contacts,nextAfterId,nextAfterKey', 'spaceId,afterId?,search?,kind?,status?,account?,address?,document?,exclude?,order?,afterKey?', null],
     'librefinance.contact.create': ['201', std, contactFields, 'spaceId', 'name,kind?,email?,taxId?,customFields?,profile?,userId?'],
     'librefinance.contact.update': ['200', std, contactFields, 'spaceId,contactId', 'name,kind,email?,taxId?,active?,customFields?,profile?,userId?'],
     'librefinance.customfield.index': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId', null],
@@ -1704,6 +1704,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.customfield.createforentity': ['201', conflict, customField, 'spaceId,entityKind', fieldBody],
     'librefinance.customfield.updateforentity': ['200', std, customField, 'spaceId,entityKind,fieldId', fieldUpdate],
     'librefinance.dashboardlayout.index': ['200', std, 'widgets', 'spaceId', null],
+    'librefinance.listpreferences.index': ['200', '401', 'lists', '', null],
+    'librefinance.listpreferences.save': ['200', std, 'lists', 'list', 'columns?,sortKey?,sortDirection?,spaceId?,filters?'],
     'librefinance.dashboardlayout.save': ['200', std, 'widgets', 'spaceId', 'widgets'],
     'librefinance.dashboardlayout.reset': ['200', std, 'widgets', 'spaceId', null],
     'librefinance.dashboardlayout.profiles': ['200', std, 'profiles', 'spaceId', null],
@@ -2184,10 +2186,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['id', 'code', 'label', 'country', 'region', 'kind', 'rate_bps', 'inclusive', 'valid_from', 'valid_through', 'source_ref'],
       [['spaceId', true]], [['code', true], ['label', true], ['country', true], ['kind', true], ['rateBps', true],
         ['inclusive', true], ['validFrom', true], ['validThrough', false], ['region', false], ['sourceRef', false]]],
-    'librefinance.invoice.index': ['200', read, ['invoices', 'nextAfterId', 'nextAfterDue'],
+    'librefinance.invoice.index': ['200', read, ['invoices', 'nextAfterId', 'nextAfterDue', 'nextAfterKey'],
       [['spaceId', true], ['afterId', false], ['kind', false], ['status', false], ['issueFrom', false], ['issueThrough', false],
         ['search', false], ['contactId', false], ['categoryId', false], ['dueFrom', false], ['dueThrough', false],
-        ['amountMin', false], ['amountMax', false], ['order', false], ['afterDue', false], ['exclude', false]], null],
+        ['amountMin', false], ['amountMax', false], ['order', false], ['afterDue', false], ['exclude', false], ['afterKey', false]], null],
     'librefinance.invoice.duplicatecandidates': ['200', read,
       ['contractVersion', 'knownDocumentId', 'originIdentityStatus', 'evidence', 'status', 'candidates', 'nextAfterId'],
       [['spaceId', true], ['invoiceId', false], ['kind', false], ['contactId', false], ['reference', false],

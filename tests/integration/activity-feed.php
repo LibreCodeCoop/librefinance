@@ -214,6 +214,28 @@ $keys=array_map(static fn(array $r)=>$r['source'].':'.$r['sourceId'],
     array_merge($first['items'],$next['items']));
 $t->record('no duplicates and date-order complete',count(array_unique($keys))===58
     && count($keys)===58,'58 source identities on 2 pages');
+// Server-side order across all three sources, kept over pages.
+foreach (['amount_desc' => -1, 'amount_asc' => 1, 'date_asc' => 1] as $order => $sign) {
+    $field = str_starts_with($order, 'amount') ? 'amountMinor' : 'date';
+    $page = $t->check('order '.$order.' first page', $a, 'GET',
+        $base.'/activity?search='.$nonce.'&order='.$order, null, 200,
+        static fn(array $v): bool => count($v['items']) === 50 && is_string($v['nextCursor']));
+    $rest = $t->check('order '.$order.' next page', $a, 'GET',
+        $base.'/activity?search='.$nonce.'&order='.$order.'&cursor='.rawurlencode($page['nextCursor']), null, 200,
+        static fn(array $v): bool => count($v['items']) === 8 && $v['nextCursor'] === null);
+    $all = array_merge($page['items'], $rest['items']);
+    $values = array_column($all, $field);
+    $sorted = $values;
+    $sign < 0 ? rsort($sorted) : sort($sorted);
+    $t->record('order '.$order.' is complete and sorted', $values === $sorted
+        && count(array_unique(array_map(static fn(array $r) => $r['source'].':'.$r['sourceId'], $all))) === 58,
+        '58 items in order');
+}
+$t->check('largest amount first', $a, 'GET', $base.'/activity?search='.$nonce.'&order=amount_desc', null, 200,
+    static fn(array $v): bool => $v['items'][0]['amountMinor'] === 15000);
+foreach (['order=amount', 'order=name_asc', 'order=amount_desc&cursor=2026-11-20:3:1'] as $invalid) {
+    $t->check('invalid order rejected '.$invalid, $a, 'GET', $base.'/activity?'.$invalid, null, 422);
+}
 $t->check('disable optional obligation feature for this space', $a,'PUT',
     $base.'/modules/librefinance_obligations',['enabled'=>false],200);
 $t->check('core activity still available without obligations', $a,'GET',
