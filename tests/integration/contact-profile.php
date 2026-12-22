@@ -164,6 +164,20 @@ $filtered('filters combine with each other and the search', 'kind=customer&docum
 $filtered('type is not customer', 'kind=customer&exclude=kind', ['vendor-cnpj', 'payee-cpf']);
 $t->check('only the type filter can be inverted', $a, 'GET', $fBase . '?status=active&exclude=status', null, 422,
     static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
+// Server-side order: the whole list sorted, and a later page from (key, id).
+$ordered = static function(string $label, string $query, array $expected) use ($t, $a, $fBase, $made): void {
+    $want = array_map(static fn(string $key): int => $made[$key], $expected);
+    $t->check('order ' . $label, $a, 'GET', $fBase . '?' . $query, null, 200,
+        static fn(array $v): bool => array_column($v['contacts'], 'id') === $want);
+};
+$byName = ['both-cnpj', 'customer-cpf', 'customer-other', 'payee-cpf', 'vendor-cnpj'];
+$ordered('by name', 'order=name_asc', $byName);
+$ordered('by name, descending', 'order=name_desc', array_reverse($byName));
+$ordered('by name after a cursor', 'order=name_asc&afterId=' . $made['customer-cpf'] . '&afterKey='
+    . rawurlencode(strtolower('Synthetic customer-cpf ' . $tag)), ['customer-other', 'payee-cpf', 'vendor-cnpj']);
+$ordered('by type, then id', 'order=kind_asc', ['both-cnpj', 'customer-cpf', 'customer-other', 'payee-cpf', 'vendor-cnpj']);
+$t->check('an unknown order is refused', $a, 'GET', $fBase . '?order=email_asc', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
 $t->check('an unknown filter value is refused', $a, 'GET', $fBase . '?document=passport', null, 422,
     static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
 $t->finish();

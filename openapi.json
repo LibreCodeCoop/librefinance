@@ -3554,7 +3554,8 @@
                 "type": "object",
                 "required": [
                     "contacts",
-                    "nextAfterId"
+                    "nextAfterId",
+                    "nextAfterKey"
                 ],
                 "properties": {
                     "contacts": {
@@ -3566,6 +3567,10 @@
                     "nextAfterId": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "nextAfterKey": {
+                        "type": "string",
                         "nullable": true
                     }
                 }
@@ -8916,7 +8921,8 @@
                 "required": [
                     "invoices",
                     "nextAfterId",
-                    "nextAfterDue"
+                    "nextAfterDue",
+                    "nextAfterKey"
                 ],
                 "properties": {
                     "invoices": {
@@ -8931,6 +8937,10 @@
                         "nullable": true
                     },
                     "nextAfterDue": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "nextAfterKey": {
                         "type": "string",
                         "nullable": true
                     }
@@ -9794,6 +9804,64 @@
                     },
                     "runningMinor": {
                         "type": "string"
+                    }
+                }
+            },
+            "ListColumn": {
+                "type": "object",
+                "required": [
+                    "key",
+                    "visible"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "visible": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ListPreference": {
+                "type": "object",
+                "required": [
+                    "columns",
+                    "sortKey",
+                    "sortDirection",
+                    "filters"
+                ],
+                "properties": {
+                    "columns": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ListColumn"
+                        }
+                    },
+                    "sortKey": {
+                        "type": "string"
+                    },
+                    "sortDirection": {
+                        "type": "string"
+                    },
+                    "filters": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "ListPreferences": {
+                "type": "object",
+                "required": [
+                    "lists"
+                ],
+                "properties": {
+                    "lists": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/ListPreference"
+                        }
                     }
                 }
             },
@@ -21985,6 +22053,15 @@
                         }
                     },
                     {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Sort: date_desc (default), date_asc, amount_desc or amount_asc (signed amount shown); the cursor belongs to one order",
+                        "schema": {
+                            "type": "string",
+                            "default": "date_desc"
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -22052,7 +22129,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid filter or cursor",
+                        "description": "Invalid filter, order or cursor",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -28314,6 +28391,24 @@
                         "name": "exclude",
                         "in": "query",
                         "description": "Comma-separated filters to invert (is not): kind",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Page order: id (the default), name_asc, name_desc, kind_asc or kind_desc",
+                        "schema": {
+                            "type": "string",
+                            "default": "id"
+                        }
+                    },
+                    {
+                        "name": "afterKey",
+                        "in": "query",
+                        "description": "Cursor for the name and kind orders: nextAfterKey of the previous page, sent with afterId",
                         "schema": {
                             "type": "string",
                             "default": ""
@@ -40520,7 +40615,7 @@
                     {
                         "name": "order",
                         "in": "query",
-                        "description": "Page order: id (oldest identifier first, the default) or recent (latest due date first)",
+                        "description": "Page order: id (oldest identifier first, the default), or a key and direction: number_asc, number_desc, issue_asc, issue_desc, due_asc, due_desc, total_asc, total_desc, paid_asc, paid_desc; recent is due_desc",
                         "schema": {
                             "type": "string",
                             "default": "id"
@@ -40529,7 +40624,7 @@
                     {
                         "name": "afterDue",
                         "in": "query",
-                        "description": "Cursor for order=recent: due date of the last document of the previous page, sent with afterId",
+                        "description": "Cursor for the due date orders: due date of the last document of the previous page, sent with afterId",
                         "schema": {
                             "type": "string",
                             "default": ""
@@ -40539,6 +40634,15 @@
                         "name": "exclude",
                         "in": "query",
                         "description": "Comma-separated filters to invert (is not, not between): contact, category, amount",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterKey",
+                        "in": "query",
+                        "description": "Cursor for the other orders: nextAfterKey of the previous page, sent with afterId",
                         "schema": {
                             "type": "string",
                             "default": ""
@@ -44884,6 +44988,218 @@
                     },
                     "422": {
                         "description": "Original journal has invalid postings",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/list-preferences": {
+            "get": {
+                "operationId": "list_preferences-index",
+                "summary": "Read the caller's list preferences: columns, sort and the filters of each workspace",
+                "tags": [
+                    "list_preferences"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Preferences of every list (empty for lists never changed)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ListPreferences"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/list-preferences/{list}": {
+            "put": {
+                "operationId": "list_preferences-save",
+                "summary": "Save one list's columns and sort, and its filters in one workspace",
+                "tags": [
+                    "list_preferences"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "columns": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Columns in display order, each once, up to 40",
+                                        "items": {
+                                            "$ref": "#/components/schemas/ListColumn"
+                                        }
+                                    },
+                                    "sortKey": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Column sorted by, empty for the list's default order"
+                                    },
+                                    "sortDirection": {
+                                        "type": "string",
+                                        "default": "asc",
+                                        "description": "Sort direction: asc or desc"
+                                    },
+                                    "spaceId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Workspace whose filters are saved, 0 to keep the saved filters"
+                                    },
+                                    "filters": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "The list's filters as a query string (up to 2000 characters), empty to forget them"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "list",
+                        "in": "path",
+                        "description": "List: activity, invoices or contacts",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Preferences saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ListPreferences"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid list, columns, sort or filters",
                         "content": {
                             "application/json": {
                                 "schema": {

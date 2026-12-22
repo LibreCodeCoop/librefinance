@@ -14,14 +14,17 @@ use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCA\LibreFinance\PublicAPI\LoadModuleScreensEvent;
+use OCA\LibreFinance\Service\ListPreferencesService;
 use OCP\App\IAppManager;
+use OCP\AppFramework\Services\IInitialState;
 use OCP\IRequest;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Util;
 
 final class PageController extends Controller {
     public function __construct(string $appName, IRequest $request,
-        private IEventDispatcher $events, private IAppManager $apps) {
+        private IEventDispatcher $events, private IAppManager $apps,
+        private IInitialState $initialState, private ListPreferencesService $listPreferences) {
         parent::__construct($appName, $request);
     }
 
@@ -48,6 +51,8 @@ final class PageController extends Controller {
                 Util::addScript($appId, $file, 'librefinance');
             }
         }
+        // The lists open with the user's own columns, sort and filters, without waiting for a request.
+        $this->initialState->provideInitialState('list-preferences', $this->listPreferences->all());
         return new TemplateResponse($this->appName, 'index');
     }
 }

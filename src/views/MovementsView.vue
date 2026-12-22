@@ -42,6 +42,8 @@ import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
 import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionList, exclusionParam, negatedFromList } from '../filterOperators.js'
 import LfCategory from '../components/LfCategory.vue'
+import LfDataTable from '../components/LfDataTable.vue'
+import { useListTable } from '../composables/useListTable.js'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -52,6 +54,21 @@ const bankContext = inject('lfBankContext', ref(0))
 const moreActionsOpen = ref(false)
 const rows = ref([])
 const nextCursor = ref(null)
+// The paginated list sorts on the server: by date or by the amount shown.
+const tableColumns = [
+  { key: 'date', label: t('librefinance', 'Date'), sortable: true, firstDirection: 'desc' },
+  { key: 'description', label: t('librefinance', 'Description'), required: true, class: 'lf-col-clip lf-col-main' },
+  { key: 'type', label: t('librefinance', 'Type'), class: 'lf-col-extra' },
+  { key: 'category', label: t('librefinance', 'Category'), class: 'lf-col-clip lf-col-category lf-col-detail' },
+  { key: 'account', label: t('librefinance', 'Account'), class: 'lf-col-clip lf-col-account lf-col-secondary',
+    title: row => row.accountId ? w.accountNameById(row.accountId) : '' },
+  { key: 'status', label: t('librefinance', 'Status'), class: 'lf-col-secondary' },
+  { key: 'amount', label: t('librefinance', 'Amount'), sortable: true, firstDirection: 'desc', required: true,
+    class: 'lf-numeric' },
+]
+const table = useListTable('activity', tableColumns,
+  { sortKey: 'date', sortDirection: 'desc', spaceId: () => w.activeId.value })
+const order = computed(() => (table.sortKey.value || 'date') + '_' + table.sortDirection.value)
 const loading = ref(false)
 const error = ref('')
 const moreFailed = ref(false)
@@ -120,7 +137,9 @@ useUrlFilters({
   amountOp: { get: () => amountRange.value.op, set: value => { amountRange.value = { ...amountRange.value, op: value } } },
   not: { get: () => negatable.filter(name => negated.value[name]).join(','),
     set: value => { negated.value = negatedFromList(value, negatable) } },
-}, { ranges: [['from', 'through'], ['amountMin', 'amountMax']] })
+}, { ranges: [['from', 'through'], ['amountMin', 'amountMax']],
+  // Filters kept in this session win over the saved ones.
+  saved: restored ? '' : table.savedFilters(), onWrite: table.rememberFilters })
 const hasPeriod = computed(() => Boolean(period.value.from || period.value.through))
 let requestVersion = 0
 const selectedBank = computed(() => w.banks.value.find(a => Number(a.id) === Number(accountFilter.value)))
@@ -161,6 +180,7 @@ function query(cursor = '') {
   if (amountRange.value.min) query.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) query.set('amountMax', String(amountRange.value.max))
   if (exclude.value) query.set('exclude', exclude.value)
+  if (order.value !== 'date_desc') query.set('order', order.value)
   if (cursor) query.set('cursor', cursor)
   return '/activity?' + query.toString()
 }
@@ -993,7 +1013,7 @@ watch([banks, w.modulesLoadedFor, w.activeId], ([list]) => {
 watch(() => [Number(w.activeId.value), w.space.value?.saasManaged],
   loadAllowedBankFormats, { immediate: true })
 watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,search,period,
-  categoryFilter,contactFilter,amountRange,exclude], load,
+  categoryFilter,contactFilter,amountRange,exclude,order], load,
   {immediate:true})
 onBeforeUnmount(() => {
   closeRecurrence()
@@ -1082,81 +1102,69 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       :description="showFilters
         ? t('librefinance', 'Change the filters to view other movements.')
         : t('librefinance', 'Record your first actual or planned movement.')"/>
-    <div v-else-if="rows.length" class="lf-table-scroll">
-      <table class="lf-data-table lf-activity-table">
-        <thead><tr>
-          <th>{{ t('librefinance', 'Date') }}</th>
-          <th class="lf-col-clip lf-col-main">{{ t('librefinance', 'Description') }}</th>
-          <th class="lf-col-extra">{{ t('librefinance', 'Type') }}</th>
-          <th class="lf-col-clip lf-col-category lf-col-detail">{{ t('librefinance', 'Category') }}</th>
-          <th class="lf-col-clip lf-col-account lf-col-secondary">{{ t('librefinance', 'Account') }}</th>
-          <th class="lf-col-secondary">{{ t('librefinance', 'Status') }}</th>
-          <th class="lf-numeric">{{ t('librefinance', 'Amount') }}</th>
-          <th>{{ t('librefinance', 'Actions') }}</th>
-        </tr></thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row.source+':'+row.sourceId">
-            <td><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
-            <td class="lf-col-clip lf-col-main"><a href="#" class="lf-activity-description" data-testid="movement-description"
-              :title="row.description" @click.prevent="openDetails(row)"><strong class="lf-clamp">{{row.description}}</strong></a>
-              <span v-if="row.source==='statement'" class="lf-muted lf-activity-sub">
-                {{ t('librefinance', 'Statement not yet reviewed; does not change the balance.') }}
-              </span>
-              <span v-if="row.invoiceId" class="lf-muted lf-activity-sub">{{ t('librefinance', 'Linked to invoice') }}</span>
-              <span v-if="row.kind==='transfer'" class="lf-muted lf-activity-sub">
-                {{ t('librefinance', 'Between own accounts · neither income nor expense') }}
-              </span>
-            </td>
-            <td class="lf-col-extra">{{directionLabel(row)}}</td>
-            <td class="lf-col-clip lf-col-category lf-col-detail"><LfCategory :category-id="row.categoryId" /></td>
-            <td class="lf-col-clip lf-col-account lf-col-secondary" :title="row.accountId?w.accountNameById(row.accountId):null">
-              <LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></td>
-            <td class="lf-col-secondary"><span :class="['lf-state', stateClass(row)]">{{stateLabel(row)}}</span></td>
-            <td class="lf-numeric"><strong
-              :class="row.kind==='in'?'lf-amount-in':row.kind==='out'?'lf-amount-out':''">
-              {{currency(row)}}
-            </strong><span class="lf-narrow-only"><span :class="['lf-state', stateClass(row)]">{{stateLabel(row)}}</span></span></td>
-            <td class="lf-row-actions" :data-actions-for="row.source+':'+row.sourceId">
-              <NcActions force-menu :aria-label="t('librefinance', 'Actions for {movement}', { movement: row.description }, { escape: false, sanitize: false })"
-                data-testid="movement-actions">
-                <NcActionButton close-after-click data-testid="movement-details-open" @click="openDetails(row)">
-                  <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
-                  {{ t('librefinance', 'View details') }}
-                </NcActionButton>
-                <NcActionButton v-if="row.state==='planned' && w.writable.value" close-after-click @click="pay(row)">
-                  <template #icon><NcIconSvgWrapper :path="mdiCashCheck" :size="20" /></template>
-                  {{row.kind==='in'?t('librefinance', 'Receive'):t('librefinance', 'Pay')}}
-                </NcActionButton>
-                <NcActionButton v-if="row.state==='pending' && canReviewBank && w.writable.value" close-after-click
-                  @click="reviewStatement(row)">
-                  <template #icon><NcIconSvgWrapper :path="mdiCheckDecagramOutline" :size="20" /></template>
-                  {{ t('librefinance', 'Review') }}
-                </NcActionButton>
-                <NcActionButton v-if="row.invoiceId && canInvoice" close-after-click @click="viewInvoice(row)">
-                  <template #icon><NcIconSvgWrapper :path="mdiFileDocumentOutline" :size="20" /></template>
-                  {{ t('librefinance', 'Open invoice') }}
-                </NcActionButton>
-                <NcActionButton v-if="canOpenEvidence(row)" close-after-click data-testid="evidence-open"
-                  @click="openEvidence(row)">
-                  <template #icon><NcIconSvgWrapper :path="mdiPaperclip" :size="20" /></template>
-                  {{ t('librefinance', 'Evidence files') }}
-                </NcActionButton>
-                <NcActionButton v-if="canPreviewRecurrence(row)" close-after-click
-                  @click="openRecurrence(row, $event)">
-                  <template #icon><NcIconSvgWrapper :path="mdiRepeat" :size="20" /></template>
-                  {{ t('librefinance', 'Preview recurrence') }}
-                </NcActionButton>
-                <NcActionButton v-else-if="canManageRecurrence(row)" close-after-click
-                  data-testid="recurrence-manage" @click="openRecurrence(row, $event)">
-                  <template #icon><NcIconSvgWrapper :path="mdiRepeat" :size="20" /></template>
-                  {{ t('librefinance', 'Manage recurrence') }}
-                </NcActionButton>
-              </NcActions>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <LfDataTable v-else-if="rows.length" id="lf-activity-table" class="lf-activity-table"
+      :columns="tableColumns" :rows="rows" :row-key="row => row.source + ':' + row.sourceId"
+      :layout="table.layout.value" :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
+      :actions-attrs="row => ({ 'data-actions-for': row.source + ':' + row.sourceId })"
+      @update:layout="value => { table.layout.value = value }" @sort="table.sort">
+      <template #cell-date="{ row }"><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></template>
+      <template #cell-description="{ row }">
+        <a href="#" class="lf-activity-description" data-testid="movement-description"
+          :title="row.description" @click.prevent="openDetails(row)"><strong class="lf-clamp">{{row.description}}</strong></a>
+        <span v-if="row.source==='statement'" class="lf-muted lf-activity-sub">
+          {{ t('librefinance', 'Statement not yet reviewed; does not change the balance.') }}
+        </span>
+        <span v-if="row.invoiceId" class="lf-muted lf-activity-sub">{{ t('librefinance', 'Linked to invoice') }}</span>
+        <span v-if="row.kind==='transfer'" class="lf-muted lf-activity-sub">
+          {{ t('librefinance', 'Between own accounts · neither income nor expense') }}
+        </span>
+      </template>
+      <template #cell-type="{ row }">{{directionLabel(row)}}</template>
+      <template #cell-category="{ row }"><LfCategory :category-id="row.categoryId" /></template>
+      <template #cell-account="{ row }"><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></template>
+      <template #cell-status="{ row }"><span :class="['lf-state', stateClass(row)]">{{stateLabel(row)}}</span></template>
+      <template #cell-amount="{ row }"><strong
+        :class="row.kind==='in'?'lf-amount-in':row.kind==='out'?'lf-amount-out':''">
+        {{currency(row)}}
+      </strong><span class="lf-narrow-only"><span :class="['lf-state', stateClass(row)]">{{stateLabel(row)}}</span></span></template>
+      <template #actions="{ row }">
+          <NcActions force-menu :aria-label="t('librefinance', 'Actions for {movement}', { movement: row.description }, { escape: false, sanitize: false })"
+            data-testid="movement-actions">
+            <NcActionButton close-after-click data-testid="movement-details-open" @click="openDetails(row)">
+              <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
+              {{ t('librefinance', 'View details') }}
+            </NcActionButton>
+            <NcActionButton v-if="row.state==='planned' && w.writable.value" close-after-click @click="pay(row)">
+              <template #icon><NcIconSvgWrapper :path="mdiCashCheck" :size="20" /></template>
+              {{row.kind==='in'?t('librefinance', 'Receive'):t('librefinance', 'Pay')}}
+            </NcActionButton>
+            <NcActionButton v-if="row.state==='pending' && canReviewBank && w.writable.value" close-after-click
+              @click="reviewStatement(row)">
+              <template #icon><NcIconSvgWrapper :path="mdiCheckDecagramOutline" :size="20" /></template>
+              {{ t('librefinance', 'Review') }}
+            </NcActionButton>
+            <NcActionButton v-if="row.invoiceId && canInvoice" close-after-click @click="viewInvoice(row)">
+              <template #icon><NcIconSvgWrapper :path="mdiFileDocumentOutline" :size="20" /></template>
+              {{ t('librefinance', 'Open invoice') }}
+            </NcActionButton>
+            <NcActionButton v-if="canOpenEvidence(row)" close-after-click data-testid="evidence-open"
+              @click="openEvidence(row)">
+              <template #icon><NcIconSvgWrapper :path="mdiPaperclip" :size="20" /></template>
+              {{ t('librefinance', 'Evidence files') }}
+            </NcActionButton>
+            <NcActionButton v-if="canPreviewRecurrence(row)" close-after-click
+              @click="openRecurrence(row, $event)">
+              <template #icon><NcIconSvgWrapper :path="mdiRepeat" :size="20" /></template>
+              {{ t('librefinance', 'Preview recurrence') }}
+            </NcActionButton>
+            <NcActionButton v-else-if="canManageRecurrence(row)" close-after-click
+              data-testid="recurrence-manage" @click="openRecurrence(row, $event)">
+              <template #icon><NcIconSvgWrapper :path="mdiRepeat" :size="20" /></template>
+              {{ t('librefinance', 'Manage recurrence') }}
+            </NcActionButton>
+          </NcActions>
+      </template>
+    </LfDataTable>
     <div v-if="loading && rows.length" role="status" class="lf-loading lf-pagination-loading">
       <NcLoadingIcon :size="20" /> {{ t('librefinance', 'Loading movements…') }}
     </div>

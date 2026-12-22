@@ -11,6 +11,7 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
 use OCA\LibreFinance\Service\CategoryTree;
 use OCA\LibreFinance\Service\CustomFieldService;
+use OCA\LibreFinance\Service\KeysetOrder;
 use OCA\LibreFinance\Service\ListExclusions;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -19,6 +20,14 @@ use OCP\IUserSession;
 final class InvoiceService {
     /** Technical ceiling of lines per document against malformed or abusive payloads, not a business rule. */
     public const MAX_LINES = 1000;
+    /** Server-side list orders: SQL key, cursor shape, numeric key, row field. */
+    private const ORDER_KEYS=[
+        'number'=>["COALESCE(i.number, '')",'/^.{0,80}$/Dsu',false,'number'],
+        'issue'=>['i.issue_on','/^\d{4}-\d{2}-\d{2}$/D',false,'issue_on'],
+        'due'=>['i.due_on','/^\d{4}-\d{2}-\d{2}$/D',false,'due_on'],
+        'total'=>['i.total_minor','/^-?\d{1,18}$/D',true,'total_minor'],
+        'paid'=>['i.paid_minor','/^-?\d{1,18}$/D',true,'paid_minor'],
+    ];
     private const MODULE='librefinance_invoicing';
     /** Audited draft tombstone; excluded from the default worklist. */
     private const REMOVED='removed';
@@ -47,13 +56,22 @@ final class InvoiceService {
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
-        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude=''):array {
+        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude='',string $afterKey=''):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         if($afterId<0){throw new DomainException('invalid_cursor');}
-        if(!in_array($order,['id','recent'],true)){throw new DomainException('invalid_invoice_filter');}
-        $recent=$order==='recent';
-        // Most recent first pages on (due date, id): a later page needs both parts of the cursor.
-        if($recent && $afterId>0 && !preg_match('/^\d{4}-\d{2}-\d{2}$/D',$afterDue)){
+        // "recent" is the older name of due_desc.
+        $order=$order==='recent'?'due_desc':$order;
+        $sortKey=null;
+        $desc=false;
+        if($order!=='id'){
+            if(!preg_match('/^([a-z]+)_(asc|desc)$/D',$order,$match)||!isset(self::ORDER_KEYS[$match[1]])){
+                throw new DomainException('invalid_invoice_filter');
+            }
+            [$sortKey,$desc]=[$match[1],$match[2]==='desc'];
+        }
+        $afterKey=$afterKey===''&&$sortKey==='due'?$afterDue:$afterKey;
+        // A sorted list pages on (key, id): a later page needs both parts of the cursor.
+        if($sortKey!==null && $afterId>0 && !preg_match(self::ORDER_KEYS[$sortKey][1],$afterKey)){
             throw new DomainException('invalid_cursor');
         }
         if($kind!=='' && !in_array($kind,['invoice','bill'],true)){
@@ -101,16 +119,11 @@ final class InvoiceService {
         $q->select(...array_map(static fn(string $field):string=>'i.'.$field,$fields))
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)));
-        if(!$recent){
+        if($sortKey===null){
             $q->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
         }elseif($afterId>0){
-            $q->andWhere($q->expr()->orX(
-                $q->expr()->lt('i.due_on',$q->createNamedParameter($afterDue)),
-                $q->expr()->andX(
-                    $q->expr()->eq('i.due_on',$q->createNamedParameter($afterDue)),
-                    $q->expr()->lt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)),
-                ),
-            ));
+            $numeric=self::ORDER_KEYS[$sortKey][2];
+            KeysetOrder::after($q,self::ORDER_KEYS[$sortKey][0],'i.id',$desc,$numeric?(int)$afterKey:$afterKey,$afterId);
         }
         // Removed draft tombstones are never part of the active worklist; archived source history is
         // listed only when explicitly requested (status=archived), never with live documents.
@@ -180,8 +193,8 @@ final class InvoiceService {
         }elseif($status!==''){
             $q->andWhere($q->expr()->eq('i.status',$q->createNamedParameter($status)));
         }
-        if($recent){
-            $q->orderBy('i.due_on','DESC')->addOrderBy('i.id','DESC');
+        if($sortKey!==null){
+            KeysetOrder::order($q,self::ORDER_KEYS[$sortKey][0],'i.id',$desc);
         }else{
             $q->orderBy('i.id','ASC');
         }
@@ -206,8 +219,11 @@ final class InvoiceService {
         $origins=$this->origins->originFor($spaceId,array_map(static fn(array $row):int=>(int)$row['id'],$rows));
         foreach($rows as &$row){$row['origin']=$origins[(int)$row['id']];}
         unset($row);
-        return ['invoices'=>$rows,'nextAfterId'=>$more?(int)end($rows)['id']:null,
-            'nextAfterDue'=>$more&&$recent?(string)end($rows)['due_on']:null];
+        $last=$rows===[]?null:end($rows);
+        $nextKey=$more&&$sortKey!==null?(string)($last[self::ORDER_KEYS[$sortKey][3]]??''):null;
+        return ['invoices'=>$rows,'nextAfterId'=>$more?(int)$last['id']:null,
+            'nextAfterDue'=>$more&&$sortKey==='due'?(string)$last['due_on']:null,
+            'nextAfterKey'=>$nextKey];
     }
 
     /**

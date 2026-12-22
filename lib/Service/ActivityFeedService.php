@@ -21,6 +21,8 @@ final class ActivityFeedService {
     private const JOURNAL = 3;
     private const OBLIGATION = 2;
     private const EVIDENCE = 1;
+    /** List orders: by date or by the signed amount shown, each either way. */
+    public const ORDERS = ['date_desc', 'date_asc', 'amount_desc', 'amount_asc'];
 
     public function __construct(
         private AccessService $access,
@@ -43,6 +45,7 @@ final class ActivityFeedService {
         int $amountMin = 0,
         int $amountMax = 0,
         string $exclude = '',
+        string $order = 'date_desc',
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'workspace.read');
         if (!in_array($direction, ['all', 'in', 'out'], true)
@@ -55,11 +58,16 @@ final class ActivityFeedService {
             || ($amountMin > 0 && $amountMax > 0 && $amountMin > $amountMax)) {
             throw new DomainException('invalid_activity_filter');
         }
+        if (!in_array($order, self::ORDERS, true)) {
+            throw new DomainException('invalid_activity_order');
+        }
+        [$key, $dir] = explode('_', $order);
+        $sort = ['amount' => $key === 'amount', 'desc' => $dir === 'desc'];
         $filters = new ActivityFilters(
             $categoryId > 0 ? CategoryTree::withDescendants($this->db, $spaceId, $categoryId) : [],
             $contactId, $amountMin, $amountMax,
             ListExclusions::parse($exclude, ['category', 'contact', 'amount'], 'invalid_activity_filter'));
-        $marker = $this->cursor($cursor);
+        $marker = $this->cursor($cursor, $sort['amount']);
         $term = trim($search);
         $enabled = [];
         foreach ($this->modules->listForSpace($spaceId)['modules'] as $module) {
@@ -68,12 +76,12 @@ final class ActivityFeedService {
 
         $items = [];
         if ($state === 'all' || $state === 'posted') {
-            $items = $this->journals($spaceId, $marker, $direction, $accountId, $term, $from, $through, $filters);
+            $items = $this->journals($spaceId, $sort, $marker, $direction, $accountId, $term, $from, $through, $filters);
         }
         if ($accountId === 0 && ($state === 'all' || $state === 'planned')
             && ($enabled['librefinance_obligations'] ?? false)) {
             $items = array_merge($items,
-                $this->obligations($spaceId, $marker, $direction, $term, $from, $through, $filters));
+                $this->obligations($spaceId, $sort, $marker, $direction, $term, $from, $through, $filters));
         }
         // Statement lines carry no category or contact until they are matched,
         // so they stay only under "is not" for those filters.
@@ -81,13 +89,13 @@ final class ActivityFeedService {
             && ($enabled['librefinance_banking'] ?? false)
             && !$filters->requires('category') && !$filters->requires('contact')) {
             $items = array_merge($items,
-                $this->evidence($spaceId, $marker, $direction, $accountId, $term, $from, $through, $filters));
+                $this->evidence($spaceId, $sort, $marker, $direction, $accountId, $term, $from, $through, $filters));
         }
-        usort($items, static function (array $a, array $b): int {
-            return strcmp($b['date'], $a['date'])
-                ?: ($b['sourceRank'] <=> $a['sourceRank'])
-                ?: ($b['sourceId'] <=> $a['sourceId']);
-        });
+        $sign = $sort['desc'] ? -1 : 1;
+        $field = $sort['amount'] ? 'amountMinor' : 'date';
+        usort($items, static fn(array $a, array $b): int => $sign * (($a[$field] <=> $b[$field])
+            ?: ($a['sourceRank'] <=> $b['sourceRank'])
+            ?: ($a['sourceId'] <=> $b['sourceId'])));
         $more = count($items) > self::PAGE_SIZE;
         $items = array_slice($items, 0, self::PAGE_SIZE);
         $last = $items === [] ? null : end($items);
@@ -98,23 +106,24 @@ final class ActivityFeedService {
         return [
             'items' => $items,
             'nextCursor' => $more && $last !== null
-                ? $last['date'] . ':' . $last['sourceRank'] . ':' . $last['sourceId']
+                ? $last[$field] . ':' . $last['sourceRank'] . ':' . $last['sourceId']
                 : null,
         ];
     }
 
-    /** @return ?array{date:string,rank:int,id:int} */
-    private function cursor(string $value): ?array {
+    /** @return ?array{key:string|int,rank:int,id:int} */
+    private function cursor(string $value, bool $amount): ?array {
         if ($value === '') {
             return null;
         }
-        if (!preg_match('/^(\d{4}-\d{2}-\d{2}):([1-3]):([1-9]\d{0,17})$/D',
-            $value, $matches)
-            || !$this->dateValid($matches[1])
+        $pattern = $amount ? '/^(-?\d{1,18}):([1-3]):([1-9]\d{0,17})$/D'
+            : '/^(\d{4}-\d{2}-\d{2}):([1-3]):([1-9]\d{0,17})$/D';
+        if (!preg_match($pattern, $value, $matches)
+            || (!$amount && !$this->dateValid($matches[1]))
             || (float)$matches[3] > PHP_INT_MAX) {
             throw new DomainException('invalid_activity_cursor');
         }
-        return ['date' => $matches[1], 'rank' => (int)$matches[2],
+        return ['key' => $amount ? (int)$matches[1] : $matches[1], 'rank' => (int)$matches[2],
             'id' => (int)$matches[3]];
     }
 
@@ -152,37 +161,31 @@ final class ActivityFeedService {
         }
     }
 
-    /** @param ?array{date:string,rank:int,id:int} $cursor */
-    private function after(
-        IQueryBuilder $q,
-        string $dateField,
-        string $idField,
-        int $rank,
-        ?array $cursor,
-    ): void {
+    /**
+     * Orders one source by the chosen key and keeps only the rows after the
+     * cursor. All sources share one order: key, then source rank, then id.
+     *
+     * @param array{amount:bool,desc:bool} $sort
+     * @param ?array{key:string|int,rank:int,id:int} $cursor
+     */
+    private function sortSource(IQueryBuilder $q, array $sort, ?array $cursor, string $dateField,
+        string $amountKey, bool $amountIsAggregate, string $idField, int $rank): void {
+        $key = $sort['amount'] ? $amountKey : $dateField;
+        KeysetOrder::order($q, $key, $idField, $sort['desc']);
         if ($cursor === null) {
             return;
         }
-        $date = $q->createNamedParameter($cursor['date']);
-        if ($rank !== $cursor['rank']) {
-            $q->andWhere($rank < $cursor['rank']
-                ? $q->expr()->lte($dateField, $date)
-                : $q->expr()->lt($dateField, $date));
-            return;
-        }
-        $q->andWhere($q->expr()->orX(
-            $q->expr()->lt($dateField, $date),
-            $q->expr()->andX(
-                $q->expr()->eq($dateField, $q->createNamedParameter($cursor['date'])),
-                $q->expr()->lt($idField,
-                    $q->createNamedParameter($cursor['id'], IQueryBuilder::PARAM_INT)),
-            ),
-        ));
+        // Equal keys: a lower rank comes after a higher one when descending.
+        $ties = $rank === $cursor['rank'] ? KeysetOrder::TIES_BY_ID
+            : (($rank < $cursor['rank']) === $sort['desc'] ? KeysetOrder::TIES_AFTER : KeysetOrder::TIES_BEFORE);
+        KeysetOrder::after($q, $key, $idField, $sort['desc'], $cursor['key'], $cursor['id'],
+            $sort['amount'] && $amountIsAggregate, $ties);
     }
 
-    /** @param ?array{date:string,rank:int,id:int} $cursor
+    /** @param array{amount:bool,desc:bool} $sort
+     * @param ?array{key:string|int,rank:int,id:int} $cursor
      * @return list<array<string,mixed>> */
-    private function journals(int $spaceId, ?array $cursor,
+    private function journals(int $spaceId, array $sort, ?array $cursor,
         string $direction, int $accountId, string $term, string $from, string $through,
         ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
@@ -204,7 +207,6 @@ final class ActivityFeedService {
             ->groupBy('j.id')->addGroupBy('j.effective_on')
             ->addGroupBy('j.memo')->addGroupBy('j.reversed_journal_id')
             ->addGroupBy('j.category_id')
-            ->orderBy('j.effective_on', 'DESC')->addOrderBy('j.id', 'DESC')
             ->setMaxResults(self::PAGE_SIZE + 1);
         if ($accountId > 0) {
             $q->andWhere($q->expr()->eq('p.account_id',
@@ -238,7 +240,10 @@ final class ActivityFeedService {
         $this->applyAmountRange($q, 'CASE WHEN SUM(p.amount_minor) = 0 THEN MAX(ABS(p.amount_minor))'
             . ' ELSE ABS(SUM(p.amount_minor)) END', $filters, true);
         $this->applyDateRange($q, 'j.effective_on', $from, $through);
-        $this->after($q, 'j.effective_on', 'j.id', self::JOURNAL, $cursor);
+        // The signed amount the list shows: a transfer between own accounts shows the moved amount.
+        $this->sortSource($q, $sort, $cursor, 'j.effective_on',
+            'CASE WHEN SUM(p.amount_minor) = 0 AND COUNT(p.id) = 2 THEN MAX(ABS(p.amount_minor))'
+            . ' ELSE SUM(p.amount_minor) END', true, 'j.id', self::JOURNAL);
         $rows = $q->executeQuery()->fetchAllAssociative();
         $items = [];
         foreach ($rows as $row) {
@@ -264,9 +269,10 @@ final class ActivityFeedService {
         return $items;
     }
 
-    /** @param ?array{date:string,rank:int,id:int} $cursor
+    /** @param array{amount:bool,desc:bool} $sort
+     * @param ?array{key:string|int,rank:int,id:int} $cursor
      * @return list<array<string,mixed>> */
-    private function obligations(int $spaceId, ?array $cursor,
+    private function obligations(int $spaceId, array $sort, ?array $cursor,
         string $direction, string $term, string $from, string $through,
         ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
@@ -282,7 +288,6 @@ final class ActivityFeedService {
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('o.status',
                 $q->createNamedParameter(['open', 'partial'], IQueryBuilder::PARAM_STR_ARRAY)))
-            ->orderBy('o.due_on', 'DESC')->addOrderBy('o.id', 'DESC')
             ->setMaxResults(self::PAGE_SIZE + 1);
         if ($direction !== 'all') {
             $q->andWhere($q->expr()->eq('o.kind',
@@ -315,7 +320,9 @@ final class ActivityFeedService {
         }
         $this->applyAmountRange($q, 'ABS(o.amount_minor - o.paid_minor)', $filters, false);
         $this->applyDateRange($q, 'o.due_on', $from, $through);
-        $this->after($q, 'o.due_on', 'o.id', self::OBLIGATION, $cursor);
+        $this->sortSource($q, $sort, $cursor, 'o.due_on',
+            "CASE WHEN o.kind = 'receivable' THEN o.amount_minor - o.paid_minor"
+            . ' ELSE o.paid_minor - o.amount_minor END', false, 'o.id', self::OBLIGATION);
         $items = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $remaining = (int)$row['amount_minor'] - (int)$row['paid_minor'];
@@ -340,9 +347,10 @@ final class ActivityFeedService {
         return $items;
     }
 
-    /** @param ?array{date:string,rank:int,id:int} $cursor
+    /** @param array{amount:bool,desc:bool} $sort
+     * @param ?array{key:string|int,rank:int,id:int} $cursor
      * @return list<array<string,mixed>> */
-    private function evidence(int $spaceId, ?array $cursor,
+    private function evidence(int $spaceId, array $sort, ?array $cursor,
         string $direction, int $accountId, string $term, string $from, string $through,
         ActivityFilters $filters): array {
         $q = $this->db->getQueryBuilder();
@@ -352,7 +360,6 @@ final class ActivityFeedService {
             ->where($q->expr()->eq('b.space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('b.status', $q->createNamedParameter('pending')))
-            ->orderBy('b.booking_date', 'DESC')->addOrderBy('b.id', 'DESC')
             ->setMaxResults(self::PAGE_SIZE + 1);
         if ($accountId > 0) {
             $q->andWhere($q->expr()->eq('b.bank_account_id',
@@ -369,7 +376,7 @@ final class ActivityFeedService {
         }
         $this->applyAmountRange($q, 'ABS(b.amount_minor)', $filters, false);
         $this->applyDateRange($q, 'b.booking_date', $from, $through);
-        $this->after($q, 'b.booking_date', 'b.id', self::EVIDENCE, $cursor);
+        $this->sortSource($q, $sort, $cursor, 'b.booking_date', 'b.amount_minor', false, 'b.id', self::EVIDENCE);
         $items = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $minor = (int)$row['amount_minor'];

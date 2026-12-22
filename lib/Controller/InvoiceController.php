@@ -58,8 +58,9 @@ final class InvoiceController extends Controller {
      * @param string $dueThrough Optional inclusive last due date (YYYY-MM-DD)
      * @param int $amountMin Optional minimum total in minor units; 0 for no minimum
      * @param int $amountMax Optional maximum total in minor units; 0 for no maximum
-     * @param string $order Page order: id (oldest identifier first, the default) or recent (latest due date first)
-     * @param string $afterDue Cursor for order=recent: due date of the last document of the previous page, sent with afterId
+     * @param string $order Page order: id (oldest identifier first, the default), or a key and direction: number_asc, number_desc, issue_asc, issue_desc, due_asc, due_desc, total_asc, total_desc, paid_asc, paid_desc; recent is due_desc
+     * @param string $afterDue Cursor for the due date orders: due date of the last document of the previous page, sent with afterId
+     * @param string $afterKey Cursor for the other orders: nextAfterKey of the previous page, sent with afterId
      * @param string $exclude Comma-separated filters to invert (is not, not between): contact, category, amount
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
@@ -75,9 +76,9 @@ final class InvoiceController extends Controller {
     public function index(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
         int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',
-        string $exclude=''):JSONResponse {
+        string $exclude='',string $afterKey=''):JSONResponse {
         return $this->respond(fn()=>$this->service->list($spaceId,$afterId,$kind,$status,$issueFrom,$issueThrough,
-            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax,$order,$afterDue,$exclude));
+            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax,$order,$afterDue,$exclude,$afterKey));
     }
     /**
      * Read-only advisory duplicate candidates and exact origin match

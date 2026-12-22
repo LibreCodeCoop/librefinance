@@ -2994,6 +2994,7 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceContactList = array{
  *     contacts: list<LibreFinanceContactListEntry>,
  *     nextAfterId: ?int,
+ *     nextAfterKey: ?string,
  * }
  *
  * @psalm-type LibreFinanceItem = array{
@@ -3045,6 +3046,22 @@ namespace OCA\LibreFinance;
  *     id: string,
  *     width: int,
  *     visible: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceListColumn = array{
+ *     key: string,
+ *     visible: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceListPreference = array{
+ *     columns: list<LibreFinanceListColumn>,
+ *     sortKey: string,
+ *     sortDirection: string,
+ *     filters: array<string, string>,
+ * }
+ *
+ * @psalm-type LibreFinanceListPreferences = array{
+ *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
  * @psalm-type LibreFinanceDashboardLayout = array{
@@ -3519,6 +3536,7 @@ namespace OCA\LibreFinance;
  *     invoices: list<LibreFinanceInvoiceSummary>,
  *     nextAfterId: ?int,
  *     nextAfterDue: ?string,
+ *     nextAfterKey: ?string,
  * }
  *
  * @psalm-type LibreFinanceRecurrenceRule = array{

@@ -1724,6 +1724,16 @@
       "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download",
       "request": "GET",
       "route": "librefinance.evidence.download"
+    },
+    {
+      "path": "/apps/librefinance/api/list-preferences",
+      "request": "GET",
+      "route": "librefinance.listpreferences.index"
+    },
+    {
+      "path": "/apps/librefinance/api/list-preferences/{list}",
+      "request": "PUT",
+      "route": "librefinance.listpreferences.save"
     }
   ],
   "librefinance_nfse": [

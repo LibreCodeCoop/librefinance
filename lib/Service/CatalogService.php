@@ -42,7 +42,7 @@ final class CatalogService {
      * @return array<string,mixed>
      */
     public function contacts(int $spaceId, int $afterId = 0, string $search = '', array $filters = [],
-        string $exclude = ''): array {
+        string $exclude = '', string $order = 'id', string $afterKey = ''): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.read');
         foreach ($filters as $name => $value) {
             if (!in_array($value, self::CONTACT_FILTERS[$name] ?? [], true)) {
@@ -50,14 +50,36 @@ final class CatalogService {
             }
         }
         $excludeKind = ListExclusions::parse($exclude, ['kind'], 'invalid_contact_filter') !== [];
+        $sortKey = null;
+        $desc = false;
+        if ($order !== 'id') {
+            if (!preg_match('/^(name|kind)_(asc|desc)$/D', $order, $match)) {
+                throw new DomainException('invalid_contact_filter');
+            }
+            [$sortKey, $desc] = [$match[1], $match[2] === 'desc'];
+            if ($afterId > 0 && mb_strlen($afterKey) > 255) {
+                throw new DomainException('invalid_cursor');
+            }
+        }
+        // Names sort without regard to case; a kind sorts by its stored code.
+        $key = $sortKey === 'name' ? 'LOWER(name)' : 'kind';
         $qb = $this->db->getQueryBuilder();
         $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'user_id', 'created_at')
             ->addSelect(...ContactProfile::columns())
             ->from('lf_contacts')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'ASC')
             ->setMaxResults(51);
+        if ($sortKey === null) {
+            $qb->andWhere($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->orderBy('id', 'ASC');
+        } else {
+            // The cursor is the key as the database computes it (LOWER differs between engines).
+            $qb->selectAlias($qb->createFunction($key), 'sort_key');
+            KeysetOrder::order($qb, $key, 'id', $desc);
+            if ($afterId > 0) {
+                KeysetOrder::after($qb, $key, 'id', $desc, $afterKey, $afterId);
+            }
+        }
         if (mb_strlen($search) > 120) throw new DomainException('invalid_search');
         $needle = trim($search);
         if ($needle !== '') {
@@ -81,7 +103,13 @@ final class CatalogService {
         $values = $this->customFields->valuesForEntities($spaceId, 'contact', array_column($rows, 'id'));
         foreach ($rows as &$row) { $row['custom_fields'] = $values[$row['id']] ?? []; }
         unset($row);
-        return ['contacts' => $rows, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+        $last = $rows === [] ? null : end($rows);
+        $nextKey = $more && $sortKey !== null ? (string)$last['sort_key'] : null;
+        foreach ($rows as &$row) {
+            unset($row['sort_key']);
+        }
+        unset($row);
+        return ['contacts' => $rows, 'nextAfterId' => $more ? (int)$last['id'] : null, 'nextAfterKey' => $nextKey];
     }
 
     /** @return array<string,mixed> */

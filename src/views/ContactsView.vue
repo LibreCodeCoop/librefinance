@@ -22,6 +22,8 @@ import LfUserField from '../components/LfUserField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
+import { useListTable } from '../composables/useListTable.js'
+import LfDataTable from '../components/LfDataTable.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
@@ -144,7 +146,21 @@ const searchLoading = ref(false)
 const searchProblem = ref('')
 let searchSequence = 0
 let searchTimer = null
+// Products and services are a small catalog sorted in memory; contacts page
+// on the server, so their sort is a server order (name or type).
 const localSort = useLoadedSort('')
+const contactColumns = [
+  { key: 'name', label: t('librefinance', 'Contact'), sortable: true, required: true },
+  { key: 'kind', label: t('librefinance', 'Type'), sortable: true, class: 'lf-col-secondary' },
+  { key: 'email', label: t('librefinance', 'Email'), class: 'lf-col-wrap lf-col-detail' },
+  { key: 'tax_id', label: t('librefinance', 'Identification'), class: 'lf-col-detail' },
+  { key: 'city', label: t('librefinance', 'City'), hidden: true, class: 'lf-col-detail' },
+  { key: 'active', label: t('librefinance', 'Status'), class: 'lf-col-secondary' },
+]
+const contactTable = useListTable('contacts', contactColumns, { spaceId: () => activeId.value })
+const contactOrder = computed(() => active.value === 'contacts' && contactTable.sortKey.value
+  ? contactTable.sortKey.value + '_' + contactTable.sortDirection.value : '')
+const searchNextKey = ref(null)
 // Contact filters are applied by the server, like the search, so they cover
 // every contact and never narrow the shared catalog used by the selectors.
 const contactFilters = ref({ kind: 'all', status: 'all', account: 'all', address: 'all', document: 'all' })
@@ -158,9 +174,9 @@ const contactQuery = computed(() => {
   if (kindNegated.value && contactFilters.value.kind !== 'all') params.set('exclude', 'kind')
   return params.toString()
 })
-// A search or a filter lists the server's results instead of the loaded catalog.
-const querying = computed(() => Boolean(searchTerm.value || contactQuery.value))
-const shownContacts = computed(() => localSort.order(querying.value ? (active.value === 'contacts' ? searchResults.value : []) : contacts.value))
+// A search, a filter or a sort lists the server's results instead of the loaded catalog.
+const querying = computed(() => Boolean(searchTerm.value || contactQuery.value || contactOrder.value))
+const shownContacts = computed(() => querying.value ? (active.value === 'contacts' ? searchResults.value : []) : contacts.value)
 const shownItems = computed(() => localSort.order(querying.value ? (active.value === 'items' ? searchResults.value : []) : items.value))
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
@@ -168,6 +184,7 @@ async function loadSearch(append = false) {
   if (!querying.value || !activeId.value) {
     searchResults.value = []
     searchNext.value = null
+  searchNextKey.value = null
     searchProblem.value = ''
     searchLoading.value = false
     return
@@ -177,13 +194,17 @@ async function loadSearch(append = false) {
   try {
     const entity = active.value === 'contacts' ? 'contacts' : 'items'
     const afterId = append ? searchNext.value : null
+    const ordered = entity === 'contacts' && contactOrder.value
     const url = '/' + entity + '?search=' + encodeURIComponent(term)
       + (afterId ? '&afterId=' + Number(afterId) : '')
+      + (ordered ? '&order=' + contactOrder.value : '')
+      + (ordered && afterId ? '&afterKey=' + encodeURIComponent(searchNextKey.value ?? '') : '')
       + (entity === 'contacts' && contactQuery.value ? '&' + contactQuery.value : '')
     const result = await financeApi('librefinance', Number(activeId.value), url)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...result[entity]] : result[entity]
     searchNext.value = result.nextAfterId
+    searchNextKey.value = result.nextAfterKey ?? null
   } catch (error) {
     if (token === searchSequence) {
       if (active.value === 'contacts' && isContactAccessDenied(error)) invalidateContacts()
@@ -256,11 +277,14 @@ useUrlFilters({
     set: value => { contactFilters.value = { ...contactFilters.value, [name]: value } },
   }])),
   not: { get: () => (kindNegated.value ? 'kind' : ''), set: value => { kindNegated.value = value === 'kind' } },
-}, { enabled: () => active.value === 'contacts' })
+}, { enabled: () => active.value === 'contacts',
+  saved: active.value === 'contacts' ? contactTable.savedFilters() : '',
+  onWrite: query => { if (active.value === 'contacts') contactTable.rememberFilters(query) } })
 function clearSearchResults() {
   ++searchSequence
   searchResults.value = []
   searchNext.value = null
+  searchNextKey.value = null
   searchProblem.value = ''
   searchLoading.value = false
 }
@@ -272,7 +296,7 @@ watch([activeId, active], () => {
   searchTerm.value = ''
 }, { flush: 'sync' })
 // A new query cannot retain selectable rows or a cursor from the old one.
-watch([searchTerm, contactQuery], () => {
+watch([searchTerm, contactQuery, contactOrder], () => {
   clearSearchResults()
   loadSearch()
 }, { flush: 'sync' })
@@ -438,7 +462,6 @@ async function save() {
   } finally { if (token === dialogGeneration) working.value = false }
 }
 // List columns that leave first when space is short (see style.css).
-const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', email: 'lf-col-detail', tax_id: 'lf-col-detail' }
 </script>
 <template>
   <div class="lf-view">
@@ -477,21 +500,27 @@ const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', emai
         @clear="clearContactFilters" />
       <NcNoteCard v-if="searchProblem" type="error">{{searchProblem}}</NcNoteCard>
       <p v-if="searchLoading" class="lf-muted" role="status">{{ t('librefinance', 'Searching all records…') }}</p>
-      <div v-if="active==='contacts' ? shownContacts.length : shownItems.length" class="lf-table-scroll">
+      <LfDataTable v-if="active==='contacts' && shownContacts.length" id="lf-contacts-table" :columns="contactColumns"
+        :rows="shownContacts" :row-key="c => c.id" :layout="contactTable.layout.value"
+        :sort-key="contactTable.sortKey.value" :sort-direction="contactTable.sortDirection.value"
+        @update:layout="value => { contactTable.layout.value = value }" @sort="contactTable.sort">
+        <template #cell-name="{ row: c }"><span class="lf-contact-identity"><LfRecordLogo kind="contacts" :record="c" :size="32" />
+          <strong>{{ c.name }}</strong></span></template>
+        <template #cell-kind="{ row: c }">{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</template>
+        <template #cell-email="{ row: c }">{{ c.email||'—' }}</template>
+        <template #cell-tax_id="{ row: c }">{{ c.tax_id||'—' }}</template>
+        <template #cell-city="{ row: c }">{{ c.profile?.billingAddress?.city||'—' }}</template>
+        <template #cell-active="{ row: c }">{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</template>
+        <template #actions="{ row: c }"><NcButton variant="tertiary"
+              :aria-label="manager ? t('librefinance', 'Edit {name}', { name: c.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: c.name }, { escape: false, sanitize: false })"
+              @click="editContact(c, $event)">
+              <template v-if="manager" #icon><NcIconSvgWrapper :path="mdiPencilOutline" :size="20" /></template>
+              <template v-if="!manager">{{ t('librefinance', 'Details') }}</template>
+            </NcButton></template>
+      </LfDataTable>
+      <div v-else-if="active==='items' && shownItems.length" class="lf-table-scroll">
         <table class="lf-data-table">
-          <thead v-if="active==='contacts'"><tr>
-            <th v-for="col in [
-              {key:'name',label:t('librefinance', 'Contact')}, {key:'kind',label:t('librefinance', 'Type')},
-              {key:'email',label:t('librefinance', 'Email')}, {key:'tax_id',label:t('librefinance', 'Identification')},
-              {key:'active',label:t('librefinance', 'Status')}]" :key="col.key"
-              :class="columnClass[col.key]"
-              :aria-sort="localSort.ariaSort(col.key)">
-              <LfSortableHeader :label="col.label" :column="col.key"
-                :active-column="localSort.column.value" :direction="localSort.direction.value"
-                scope="loaded" @sort="localSort.sort" />
-            </th><th>{{ t('librefinance', 'Actions') }}</th>
-          </tr></thead>
-          <thead v-else><tr>
+          <thead><tr>
             <th v-for="col in [
               {key:'sku',label:t('librefinance', 'Code')}, {key:'name',label:t('librefinance', 'Name')},
               {key:'kind',label:t('librefinance', 'Type')}, {key:'unit_price_minor',label:t('librefinance', 'Price')},
@@ -503,20 +532,7 @@ const columnClass = { kind: 'lf-col-secondary', active: 'lf-col-secondary', emai
                 scope="loaded" @sort="localSort.sort" />
             </th><th v-if="manager">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
-          <tbody v-if="active==='contacts'"><tr v-for="c in shownContacts" :key="c.id">
-            <td><span class="lf-contact-identity"><LfRecordLogo kind="contacts" :record="c" :size="32" />
-              <strong>{{ c.name }}</strong></span></td>
-            <td :class="columnClass.kind">{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</td>
-            <td class="lf-col-wrap" :class="columnClass.email">{{ c.email||'—' }}</td><td :class="columnClass.tax_id">{{ c.tax_id||'—' }}</td>
-            <td :class="columnClass.active">{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</td>
-            <td><NcButton variant="tertiary"
-              :aria-label="manager ? t('librefinance', 'Edit {name}', { name: c.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: c.name }, { escape: false, sanitize: false })"
-              @click="editContact(c, $event)">
-              <template v-if="manager" #icon><NcIconSvgWrapper :path="mdiPencilOutline" :size="20" /></template>
-              <template v-if="!manager">{{ t('librefinance', 'Details') }}</template>
-            </NcButton></td>
-          </tr></tbody>
-          <tbody v-else><tr v-for="i in shownItems" :key="i.id">
+          <tbody><tr v-for="i in shownItems" :key="i.id">
             <td class="lf-code">{{ i.sku }}</td><td><strong>{{ i.name }}</strong></td>
             <td>{{ i.kind==='service'?t('librefinance', 'Service'):t('librefinance', 'Product') }}</td>
             <td class="lf-numeric">{{ money(i.unit_price_minor, i) }}</td>

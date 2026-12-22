@@ -41,6 +41,8 @@ final class ContactController extends ApiController {
      * @param string $address Billing address filter: all, complete (street, city, state and postal code) or incomplete
      * @param string $document Tax identifier filter: all, cpf, cnpj or none
      * @param string $exclude Comma-separated filters to invert (is not): kind
+     * @param string $order Page order: id (the default), name_asc, name_desc, kind_asc or kind_desc
+     * @param string $afterKey Cursor for the name and kind orders: nextAfterKey of the previous page, sent with afterId
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceContactList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of contacts
@@ -54,11 +56,12 @@ final class ContactController extends ApiController {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/contacts')]
     public function index(int $spaceId, int $afterId = 0, string $search = '', string $kind = 'all',
         string $status = 'all', string $account = 'all', string $address = 'all',
-        string $document = 'all', string $exclude = ''): JSONResponse {
+        string $document = 'all', string $exclude = '', string $order = 'id', string $afterKey = ''): JSONResponse {
         // Named explicitly: an arrow function does not capture variables that compact() names.
         $filters = ['kind' => $kind, 'status' => $status, 'account' => $account, 'address' => $address,
             'document' => $document];
-        return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search, $filters, $exclude));
+        return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search, $filters, $exclude,
+            $order, $afterKey));
     }
 
     /**

@@ -719,6 +719,27 @@ $t->checkModule('recent order continues after the due date and id cursor', $a, $
 $t->checkModule('recent order cursor needs its due date', $a, $app, 'GET',
     $periodBase . '/invoices?order=recent&afterId=' . $inv2Id, null, 422,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cursor');
+// Any listed column sorts on the server, either way; ties by id in the same direction.
+foreach ([
+    'total_desc' => [$inv3Id, $inv2Id, $inv1Id], 'total_asc' => [$inv1Id, $inv2Id, $inv3Id],
+    'issue_asc' => [$inv1Id, $inv2Id, $inv3Id], 'number_desc' => [$inv3Id, $inv2Id, $inv1Id],
+    'due_asc' => [$inv1Id, $inv2Id, $inv3Id], 'due_desc' => [$inv3Id, $inv2Id, $inv1Id],
+    'paid_asc' => [$inv1Id, $inv2Id, $inv3Id],
+] as $order => $expected) {
+    $t->checkModule('order ' . $order, $a, $app, 'GET',
+        $periodBase . '/invoices?order=' . $order . '&search=pinv', null, 200,
+        static fn(array $v): bool => $listIds($v) === $expected && $v['nextAfterKey'] === null);
+}
+$t->checkModule('total order continues after the total and id cursor', $a, $app, 'GET',
+    $periodBase . '/invoices?order=total_asc&search=pinv&afterId=' . $inv1Id . '&afterKey=10000', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv2Id, $inv3Id]);
+$t->checkModule('number order continues after the number cursor', $a, $app, 'GET',
+    $periodBase . '/invoices?order=number_desc&search=pinv&afterId=' . $inv3Id . '&afterKey='
+        . rawurlencode(strtoupper('PINV3-' . $tag)), null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv2Id, $inv1Id]);
+$t->checkModule('a total cursor must be a number', $a, $app, 'GET',
+    $periodBase . '/invoices?order=total_asc&afterId=' . $inv1Id . '&afterKey=ten', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cursor');
 $t->checkModule('unknown order rejected', $a, $app, 'GET',
     $periodBase . '/invoices?order=total', null, 422,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');
