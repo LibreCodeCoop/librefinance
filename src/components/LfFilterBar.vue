@@ -327,7 +327,11 @@ onBeforeUnmount(() => {
 /* Long names wrap: an option never hides the end of its name behind an ellipsis. */
 .lf-filter-bar__option { height: auto !important; min-height: var(--default-clickable-area); }
 .lf-filter-bar__option :deep(.button-vue__text) { white-space: normal; overflow: visible; text-overflow: clip; text-align: start; }
-.lf-filter-bar__option-text { display: grid; min-width: 0; white-space: normal; overflow-wrap: anywhere; padding-block: 4px; }
+.lf-filter-bar__option .lf-select-colored { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.lf-filter-bar__option .lf-select-colored > :not(.lf-filter-bar__option-text) { flex: none; margin-block-start: 6px; }
+/* Beats the shared ellipsis rule of .lf-select-colored's last span. */
+.lf-filter-bar__option .lf-select-colored > .lf-filter-bar__option-text { display: grid; min-width: 0; white-space: normal;
+  overflow: visible; text-overflow: clip; overflow-wrap: anywhere; padding-block: 4px; }
 .lf-filter-bar__option-parents { color: var(--color-text-maxcontrast); font-size: 11px; line-height: 1.35; }
 .lf-filter-bar__options { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; }
 .lf-filter-bar__range { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin-top: var(--default-grid-baseline); }
