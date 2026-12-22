@@ -2967,6 +2967,7 @@ namespace OCA\LibreFinance;
  *     tax_id: ?string,
  *     active: bool,
  *     logo_version: ?int,
+ *     user_id: ?string,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,
  * }
@@ -2984,6 +2985,7 @@ namespace OCA\LibreFinance;
  *     tax_id: ?string,
  *     active: bool,
  *     logo_version: ?int,
+ *     user_id: ?string,
  *     created_at: int|string,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,

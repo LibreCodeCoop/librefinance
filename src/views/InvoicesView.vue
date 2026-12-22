@@ -294,11 +294,6 @@ const editContactChoices=computed(()=>{
   if(!id||contactsChoices.value.some(option=>Number(option.value)===id))return contactsChoices.value
   return [...contactsChoices.value,{value:id,label:t('librefinance', 'Contact')+' #'+id}]
 })
-const chosenContactLabel=computed(()=>{
-  const id=Number(chosen.value?.contact_id)||0
-  const match=contacts.value.find(c=>Number(c.id)===id)
-  return match?match.name:t('librefinance', 'Contact')+' #'+id
-})
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
 // Keep each draft line's current rule selectable even when it is beyond the loaded page.
@@ -1303,7 +1298,7 @@ function openLinkedObligation() {
           </template>
         </NcNoteCard>
         <dl class="lf-invoice-view-grid" data-testid="invoice-detail-draft">
-          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd><LfContactName :id="chosen.contact_id" :name="chosenContactLabel" /></dd></div>
+          <div><dt>{{ t('librefinance', 'Customer or supplier') }}</dt><dd><LfContactName :id="chosen.contact_id" /></dd></div>
           <div><dt>{{ t('librefinance', 'Country') }}</dt><dd>{{chosen.country||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Region') }}</dt><dd>{{chosen.region||'—'}}</dd></div>
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>

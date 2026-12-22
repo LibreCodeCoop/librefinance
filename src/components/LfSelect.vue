@@ -20,8 +20,10 @@ const props = defineProps({
   // The label stays available to assistive technology only (table-like forms).
   hideLabel: { type: Boolean, default: false },
 })
-// Options with a colour (categories) an account or a contact (its image) show it beside the name.
-const decorated = computed(() => props.options.some(option => option.color || option.account || option.contact?.logo_version))
+// Options with a colour (categories), an account or a contact (its image) show it beside the name.
+const decorated = computed(() => props.options.some(option => option.color || option.account || option.contact))
+// What tells contacts with similar names apart.
+const contactDetail = contact => [contact?.email, contact?.tax_id].filter(Boolean).join(' · ')
 const emit = defineEmits(['update:modelValue'])
 const selected = computed(() => props.options.find(option =>
   String(option.value) === String(props.modelValue)) ?? null)
@@ -41,14 +43,15 @@ function choose(item) {
         <span class="lf-select-colored" :title="option.label">
           <LfColorDot v-if="option.color" :color="option.color" />
           <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
-          <LfRecordLogo v-else-if="option.contact?.logo_version" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
+          <LfRecordLogo v-else-if="option.contact" kind="contacts" :record="option.contact" :size="28" />
+          <span class="lf-select-text">{{ option.label }}<small v-if="contactDetail(option.contact)">{{ contactDetail(option.contact) }}</small></span>
         </span>
       </template>
       <template v-if="decorated" #selected-option="option">
         <span class="lf-select-colored" :title="option.label">
           <LfColorDot v-if="option.color" :color="option.color" />
           <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
-          <LfRecordLogo v-else-if="option.contact?.logo_version" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
+          <LfRecordLogo v-else-if="option.contact" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
         </span>
       </template>
     </NcSelect>
@@ -58,4 +61,5 @@ function choose(item) {
 <style>
 .lf-select-colored { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .lf-select-colored > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lf-select-text small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-maxcontrast); }
 </style>

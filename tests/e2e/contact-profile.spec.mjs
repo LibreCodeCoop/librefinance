@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, selectFinanceSpace, useWholeImage } from './helpers.mjs'
+import { login, makeSpace, goToView, openRowAction, selectFinanceSpace, useWholeImage } from './helpers.mjs'
 
 test('native contact profiles keep billing and shipping distinct and preserve legacy fields', async ({ page }) => {
   test.setTimeout(120_000)
@@ -264,6 +264,51 @@ test('a contact logo or photo is uploaded with the form, shown with the contact 
   await expect(dialog).toHaveCount(0)
   await expect(row).toHaveCount(1)
   await expect(image).toHaveCount(0)
+})
+
+test('a contact linked to a Nextcloud account shows its photo in lists, choices and documents', async ({ page }) => {
+  test.setTimeout(150_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const post = async (path, data) => {
+    const response = await page.request.post(api + path, { headers, data })
+    expect(response.status(), path).toBe(201)
+    return response.json()
+  }
+  // More contacts than one page brings: the linked one is not among those loaded first.
+  for (let i = 1; i <= 51; i++) await post('/contacts', { name: 'Synthetic contact ' + i })
+  const name = 'Synthetic member with account'
+  const contact = await post('/contacts', { name, email: 'member@example.invalid' })
+  await post('/invoices', { number: 'PHOTO-1', kind: 'invoice', contactId: contact.id,
+    issueOn: '2026-12-01', dueOn: '2026-12-20', country: 'BR',
+    lines: [{ description: 'Synthetic service', quantity: 1, unitPriceMinor: 1000 }] })
+  await page.reload()
+
+  await goToView(page, 'Clientes e fornecedores')
+  await page.getByRole('searchbox', { name: 'Buscar contatos' }).or(page.getByLabel('Buscar contatos')).first().fill(name)
+  const row = page.getByRole('row').filter({ hasText: name })
+  const photo = scope => scope.locator('.lf-record-avatar img[src*="/avatar/"]')
+  await expect(row.locator('.lf-record-avatar')).toBeVisible()
+  await expect(photo(row)).toHaveCount(0)
+  await row.getByRole('button', { name: 'Editar ' + name, exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Editar contato', exact: true })
+  const account = dialog.getByRole('combobox', { name: 'Conta do Nextcloud (opcional)' })
+  const uid = await page.evaluate(() => OC.getCurrentUser().uid)
+  await account.fill(uid)
+  await page.getByRole('option').filter({ hasText: uid }).first().click()
+  await expect(photo(dialog.locator('.lf-logo-field'))).toBeVisible()
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(photo(row)).toBeVisible()
+
+  await goToView(page, 'Faturas')
+  await openRowAction(page.getByRole('row').filter({ hasText: 'PHOTO-1' }), 'Ver detalhes')
+  const details = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await expect(details.locator('.lf-contact-name')).toContainText(name)
+  await expect(photo(details.locator('.lf-contact-name'))).toBeVisible()
 })
 
 test('a chosen image is cropped to the selected part and always fits the size limit', async ({ page }) => {

@@ -10,6 +10,7 @@ import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import LfContactName from './LfContactName.vue'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError, memberCapitalPositions, memberEquityExportPage, memberEquityPostings, memberEquitySummary } from '../services/api.js'
@@ -434,7 +435,7 @@ async function meExport() {
         </tr></thead>
         <tbody><tr v-for="row in meRows" :key="row.attributionId">
           <td><time v-if="row.date" :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
-          <td>{{ row.contactName }}</td><td>{{ String(row.month).padStart(2, '0') }}</td>
+          <td><LfContactName :id="row.contactId" :name="row.contactName" /></td><td>{{ String(row.month).padStart(2, '0') }}</td>
           <td>{{ meClassLabel(row.classification) }}</td>
           <td>#{{ row.journalId }}</td><td>#{{ row.postingId }}</td><td>{{ row.evidenceId }}</td>
           <td class="lf-numeric">{{ meMoney(row.equityMinor) }}</td>
@@ -464,7 +465,7 @@ async function meExport() {
           <th>{{ t('librefinance', 'Journal') }}</th>
         </tr></thead>
         <tbody><tr v-for="row in mcpRows" :key="row.id">
-          <td>{{ row.contactName ?? t('librefinance', 'Member contact unavailable') }}</td>
+          <td><LfContactName v-if="row.contactName" :id="row.contactId" :name="row.contactName" /><template v-else>{{ t('librefinance', 'Member contact unavailable') }}</template></td>
           <td><time :datetime="row.asOf">{{ formatLedgerDate(row.asOf) }}</time></td>
           <td class="lf-numeric">{{ mcpMoney(row.subscribedMinor) }}</td>
           <td class="lf-numeric">{{ mcpMoney(row.paidInMinor) }}</td>

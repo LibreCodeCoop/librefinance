@@ -80,10 +80,6 @@ function connectionName(id) {
   const c = connections.value.find(item => Number(item.id) === Number(id))
   return c ? w.accountNameById(c.bankAccountId) + ' · ' + c.providerId : '#' + id
 }
-function contactName(id) {
-  if (!id) return ''
-  return w.contacts.value.find(c => Number(c.id) === Number(id))?.name || '#' + id
-}
 
 async function loadConnections() {
   try {
@@ -370,7 +366,7 @@ onBeforeUnmount(() => clearTimeout(poll))
                 <tr v-for="item in detail.items" :key="item.id" :data-payment-item="item.id">
                   <td>{{ item.position }}</td>
                   <td>
-                    <LfContactName :id="item.contactId || 0" :name="contactName(item.contactId) || item.destination.holderName || '—'" />
+                    <LfContactName :id="item.contactId || 0" :name="item.contactId ? '' : item.destination.holderName" />
                     <div class="lf-muted">{{ item.description }}</div>
                   </td>
                   <td>{{ methodLabel(item.destination.method) }}<div class="lf-muted">{{ item.destinationMasked }}</div></td>

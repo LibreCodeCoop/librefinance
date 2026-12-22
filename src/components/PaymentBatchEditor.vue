@@ -14,6 +14,7 @@ import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
+import LfContactName from './LfContactName.vue'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { financeApi } from '../services/api.js'
@@ -324,7 +325,7 @@ function close() {
               <tr v-for="p in visiblePayables" :key="p.key" :data-payable="p.key">
                 <td><input v-model="chosen[p.key]" type="checkbox" :aria-label="p.label"></td>
                 <td>{{ p.dueOn }}</td><td>{{ p.label }}</td>
-                <td>{{ p.contactName || '—' }}</td><td>{{ money(p.openCents) }}</td>
+                <td><LfContactName :id="p.contactId" :name="p.contactName" /></td><td>{{ money(p.openCents) }}</td>
               </tr>
             </tbody>
           </table>

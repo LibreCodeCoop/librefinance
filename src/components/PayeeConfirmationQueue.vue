@@ -7,6 +7,7 @@ import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import LfContactName from './LfContactName.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
 import { REJECTION_REASON_MAX, rejectionReason } from '../payeeDestinations.js'
@@ -108,7 +109,7 @@ async function act(item, action) {
       </thead>
       <tbody>
         <tr v-for="item in items" :key="item.destination.id">
-          <td>{{ item.contactName }}</td>
+          <td><LfContactName :id="item.destination.contactId" :name="item.contactName" /></td>
           <td>{{ methodLabels[item.destination.method] || item.destination.method }}</td>
           <td class="lf-code">{{ shown(item.destination) }}</td>
           <td>{{ item.destination.holderName || '—' }}<span v-if="item.destination.holderTaxId" class="lf-muted"> · {{ item.destination.holderTaxId }}</span></td>

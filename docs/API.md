@@ -363,6 +363,7 @@ abrir o app. Arquivos dos documentos no portal vêm na próxima etapa.
 Resposta 201: objeto de contato com id, nome, tipo, email, tax_id e ativo.
 `PUT /spaces/1/contacts/{contactId}`: exige nome, kind e admite email, taxId e active.
 Omitir active mantém o estado atual; false arquiva e true restaura explicitamente.
+`userId` (criação e edição) liga o contato à própria conta do Nextcloud, cuja foto o representa quando ele não tem imagem enviada; omitir mantém a ligação, texto vazio remove, e uma conta inexistente retorna 404 `user_not_found`. As respostas trazem `user_id`. Excluir a conta desfaz a ligação. Ligar uma conta também dá a ela o acesso de portal a esse contato; trocar ou remover a conta retira esse acesso. Um acesso revogado nas configurações do portal continua revogado enquanto a conta não mudar.
 Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma verificação fiscal de CPF/CNPJ. IDs de outro espaço retornam 404.
 
 ### Dados de pagamento do favorecido

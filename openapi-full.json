@@ -3470,6 +3470,7 @@
                     "tax_id",
                     "active",
                     "logo_version",
+                    "user_id",
                     "profile",
                     "custom_fields"
                 ],
@@ -3498,6 +3499,10 @@
                     "logo_version": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "user_id": {
+                        "type": "string",
                         "nullable": true
                     },
                     "profile": {
@@ -3575,6 +3580,7 @@
                     "tax_id",
                     "active",
                     "logo_version",
+                    "user_id",
                     "created_at",
                     "profile",
                     "custom_fields"
@@ -3604,6 +3610,10 @@
                     "logo_version": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "user_id": {
+                        "type": "string",
                         "nullable": true
                     },
                     "created_at": {
@@ -28522,6 +28532,12 @@
                                                 }
                                             ]
                                         }
+                                    },
+                                    "userId": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional Nextcloud account of the contact, whose photo represents it"
                                     }
                                 }
                             }
@@ -28597,7 +28613,7 @@
                         }
                     },
                     "404": {
-                        "description": "Workspace not found",
+                        "description": "Workspace or Nextcloud account not found",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -28695,6 +28711,12 @@
                                                 }
                                             ]
                                         }
+                                    },
+                                    "userId": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Nextcloud account of the contact; omitted leaves it unchanged, empty removes it"
                                     }
                                 }
                             }
@@ -28780,7 +28802,7 @@
                         }
                     },
                     "404": {
-                        "description": "Workspace or contact not found",
+                        "description": "Workspace, contact or Nextcloud account not found",
                         "content": {
                             "application/json": {
                                 "schema": {

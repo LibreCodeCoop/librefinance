@@ -13,6 +13,7 @@ use DomainException;
 use OCA\LibreFinance\Domain\Invoicing\CatalogItemPricing;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use OCP\IUserManager;
 
 final class CatalogService {
     public function __construct(
@@ -20,13 +21,14 @@ final class CatalogService {
         private WriteService $writer,
         private AccessService $access,
         private CustomFieldService $customFields,
+        private IUserManager $users,
     ) {}
 
     /** @return array<string,mixed> */
     public function contacts(int $spaceId, int $afterId = 0, string $search = ''): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.read');
         $qb = $this->db->getQueryBuilder();
-        $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'created_at')
+        $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'user_id', 'created_at')
             ->addSelect(...ContactProfile::columns())
             ->from('lf_contacts')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -60,7 +62,7 @@ final class CatalogService {
 
     /** @return array<string,mixed> */
     public function createContact(int $spaceId, string $name, string $kind, ?string $email, ?string $taxId,
-        array $customFields = [], array $profile = [], bool $active = true): array {
+        array $customFields = [], array $profile = [], bool $active = true, ?string $userId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
         if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
@@ -69,32 +71,36 @@ final class CatalogService {
         $email = $this->normalizeEmail($email);
         $taxId = $this->normalizeTaxId($taxId);
         $profileColumns = ContactProfile::patch($profile);
+        $account = $this->contactAccount($userId);
         $uid = $this->access->uid();
         $id = $this->inRootTransaction(function () use ($spaceId, $customFields, $name, $kind,
-            $email, $taxId, $profileColumns, $uid, $active): int {
+            $email, $taxId, $profileColumns, $uid, $active, $account): int {
             // First statement is the workspace lock (inside validateValues), serialized
             // with required-definition creation.
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'contact', true);
             $this->writer->insert('lf_contacts', [
                 'space_id' => $spaceId, 'name' => $name, 'kind' => $kind,
                 'email' => $email, 'tax_id' => $taxId, 'active' => $active ? 1 : 0,
+                'user_id' => $account,
                 ...$profileColumns,
                 'created_by' => $uid, 'created_at' => time(),
             ]);
             $id = (int)$this->db->lastInsertId('*PREFIX*lf_contacts');
             $this->customFields->saveValues($spaceId, $id, $custom, 'contact');
+            $this->movePortalAccess($spaceId, $id, null, $account);
             $this->audit($spaceId, 'contact.created', 'contact', $id);
             return $id;
         });
         return ['id' => $id, 'name' => $name, 'kind' => $kind,
             'email' => $email, 'tax_id' => $taxId, 'active' => $active, 'logo_version' => null,
+            'user_id' => $account,
             'profile' => ContactProfile::fromRow($profileColumns),
             'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$id])[$id] ?? []];
     }
 
     /** @return array<string,mixed> */
     public function updateContact(int $spaceId, int $contactId, string $name, string $kind, ?string $email, ?string $taxId,
-        ?bool $active, array $customFields = [], array $profile = []): array {
+        ?bool $active, array $customFields = [], array $profile = [], ?string $userId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
         if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
@@ -103,6 +109,7 @@ final class CatalogService {
         $email = $this->normalizeEmail($email);
         $taxId = $this->normalizeTaxId($taxId);
         $profileColumns = ContactProfile::patch($profile);
+        $account = $this->contactAccount($userId);
         $this->db->beginTransaction();
         try {
             $existing = $this->find($spaceId, 'lf_contacts', $contactId);
@@ -116,21 +123,68 @@ final class CatalogService {
                 // Omission means no lifecycle change, even if another
                 // manager archived/restored the contact after it was loaded.
                 ...($active === null ? [] : ['active' => $active ? 1 : 0]),
+                ...($userId === null ? [] : ['user_id' => $account]),
                 ...$profileColumns,
             ], ['id' => $contactId, 'space_id' => $spaceId]);
             $this->customFields->saveValues($spaceId, $contactId, $custom, 'contact');
+            if ($userId !== null) {
+                $this->movePortalAccess($spaceId, $contactId, $existing['user_id'] ?? null, $account);
+            }
             $this->audit($spaceId, 'contact.updated', 'contact', $contactId);
             $saved = $this->find($spaceId, 'lf_contacts', $contactId);
             $this->db->commit();
             return ['id' => $contactId, 'name' => $name, 'kind' => $kind,
                 'email' => $email, 'tax_id' => $taxId, 'active' => (bool)$saved['active'],
                 'logo_version' => ($saved['logo_version'] ?? null) === null ? null : (int)$saved['logo_version'],
+                'user_id' => ($saved['user_id'] ?? null) === null ? null : (string)$saved['user_id'],
                 'profile' => ContactProfile::fromRow($saved ?? []),
                 'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$contactId])[$contactId] ?? []];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
+    }
+
+    /** Nextcloud account named by a request; empty means none. */
+    private function contactAccount(?string $userId): ?string {
+        $userId = trim((string)$userId);
+        if ($userId === '') {
+            return null;
+        }
+        // The account's own spelling: user ids are matched case-insensitively.
+        return $this->users->get($userId)?->getUID() ?? throw new DomainException('user_not_found');
+    }
+
+    /**
+     * The contact's own account sees the contact's documents in the portal, and stops seeing them when it is
+     * no longer the contact's. An unchanged account changes nothing, so an access revoked in the portal
+     * settings stays revoked.
+     */
+    private function movePortalAccess(int $spaceId, int $contactId, ?string $from, ?string $to): void {
+        if ($from === $to) {
+            return;
+        }
+        if ($from !== null) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->delete('lf_portal_grants')
+                ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($qb->expr()->eq('contact_id', $qb->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($qb->expr()->eq('uid', $qb->createNamedParameter($from)));
+            $qb->executeStatement();
+        }
+        // Workspaces of a SaaS environment have no portal.
+        if ($to !== null && !$this->access->isSaasWorkspace($spaceId)) {
+            $this->db->insertIgnoreConflict('lf_portal_grants', ['space_id' => $spaceId, 'uid' => $to,
+                'contact_id' => $contactId, 'created_by' => $this->access->uid(), 'created_at' => time()]);
+        }
+    }
+
+    /** A deleted account leaves its contacts, so a re-created one with the same id is not taken for them. */
+    public function forgetUser(string $uid): void {
+        $qb = $this->db->getQueryBuilder();
+        $qb->update('lf_contacts')->set('user_id', $qb->createNamedParameter(null))
+            ->where($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)));
+        $qb->executeStatement();
     }
 
     /** @return array<string,mixed> */

@@ -78,6 +78,33 @@ $t->check('profile edit without active does not restore archived record', $a, 'P
 $t->record('archive state persists in list after profile edit', $read()['active'] === false, 'unchanged lifecycle');
 $t->record('issued evidence and financial facts unchanged', $issued === $t->requestModule($a, $app, 'GET', $invoicePath),
     'exact issued invoice response');
+$t->check('a contact starts without a Nextcloud account', $a, 'GET', $base . '/contacts', null, 200,
+    static fn(array $v): bool => array_key_exists('user_id', $v['contacts'][0]) && $v['contacts'][0]['user_id'] === null);
+$t->check('an unknown Nextcloud account is refused', $a, 'PUT', $path, [...$payload, 'userId' => 'missing-' . $tag], 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'user_not_found');
+$t->check('link the contact to its Nextcloud account', $a, 'PUT', $path, [...$payload, 'userId' => $b, 'active' => true], 200,
+    static fn(array $v): bool => $v['user_id'] === $b);
+$t->check('the linked account sees the contact in the portal', $b, 'GET', '/portal', null, 200,
+    static fn(array $v): bool => in_array($id, array_column($v['grants'], 'contactId'), true));
+$t->check('the linked account still cannot read the workspace', $b, 'GET', $base . '/contacts', null, 404);
+$grants = $t->check('the access is listed in the portal settings', $a, 'GET', $base . '/portal-grants', null, 200,
+    static fn(array $v): bool => array_column($v['grants'], 'uid') === [$b]);
+$t->check('revoke the access only', $a, 'DELETE', $base . '/portal-grants/' . $grants['grants'][0]['id'], null, 200);
+$t->check('saving the same account keeps the access revoked', $a, 'PUT', $path, [...$payload, 'userId' => $b], 200);
+$t->check('no access came back', $a, 'GET', $base . '/portal-grants', null, 200,
+    static fn(array $v): bool => $v['grants'] === []);
+$t->check('change the account', $a, 'PUT', $path, [...$payload, 'userId' => $a], 200);
+$t->check('change the account back', $a, 'PUT', $path, [...$payload, 'userId' => $b], 200);
+$t->check('only the current account has access', $a, 'GET', $base . '/portal-grants', null, 200,
+    static fn(array $v): bool => array_column($v['grants'], 'uid') === [$b]);
+$t->check('an update without the account keeps the link', $a, 'PUT', $path, $payload, 200,
+    static fn(array $v): bool => $v['user_id'] === $b);
+$t->check('the list brings the linked account', $a, 'GET', $base . '/contacts', null, 200,
+    static fn(array $v): bool => $v['contacts'][0]['user_id'] === $b);
+$t->check('an empty account removes the link', $a, 'PUT', $path, [...$payload, 'userId' => '', 'active' => false], 200,
+    static fn(array $v): bool => $v['user_id'] === null);
+$t->check('the account without a contact leaves the portal', $b, 'GET', '/portal', null, 200,
+    static fn(array $v): bool => !in_array($id, array_column($v['grants'], 'contactId'), true));
 $t->check('viewer access', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('viewer reads archived profile', $b, 'GET', $base . '/contacts', null, 200,
     static fn(array $v): bool => $v['contacts'][0]['id'] === $id && !$v['contacts'][0]['active']

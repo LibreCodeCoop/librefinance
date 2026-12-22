@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
                   <span class="lf-select-colored">
                     <LfColorDot v-if="option.color" :color="option.color" />
                     <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
-                    <LfRecordLogo v-else-if="option.contact?.logo_version" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
+                    <LfRecordLogo v-else-if="option.contact" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
                   </span>
                 </NcButton>
                 <p v-if="!visibleOptions(filter).length" class="lf-muted">{{ t('librefinance', 'No results') }}</p>
