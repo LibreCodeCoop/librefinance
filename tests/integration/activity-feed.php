@@ -154,7 +154,18 @@ $t->check('minimum amount alone', $a, 'GET',
 $t->check('maximum amount alone', $a, 'GET',
     $base.'/activity?search='.$tag.'&amountMax=10000', null, 200,
     static fn(array $v): bool => array_column($v['items'], 'amountMinor') === [-9900]);
-foreach (['categoryId=-1', 'contactId=-1', 'amountMin=-1', 'amountMin=500&amountMax=100'] as $invalid) {
+$t->check('contact "is not" leaves out that contact and keeps the rest', $a, 'GET',
+    $base.'/activity?search='.$tag.'&exclude=contact&contactId='.(int)$supplier['id'], null, 200,
+    static fn(array $v): bool => !in_array('Rent to landlord '.$tag, array_column($v['items'], 'description'), true)
+        && in_array('Categorized power bill '.$tag, array_column($v['items'], 'description'), true));
+$t->check('category "is not" keeps uncategorized items', $a, 'GET',
+    $base.'/activity?search='.$tag.'&exclude=category&categoryId='.(int)$parentCategory['id'], null, 200,
+    static fn(array $v): bool => !in_array('Categorized power bill '.$tag, array_column($v['items'], 'description'), true)
+        && in_array('Rent to landlord '.$tag, array_column($v['items'], 'description'), true));
+$t->check('amount "different from" leaves out that exact amount', $a, 'GET',
+    $base.'/activity?search='.$nonce.'&exclude=amount&amountMin=2340&amountMax=2340', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'amountMinor') === [15000]);
+foreach (['categoryId=-1', 'contactId=-1', 'amountMin=-1', 'amountMin=500&amountMax=100', 'exclude=state'] as $invalid) {
     $t->check('invalid extra filter rejected '.$invalid, $a, 'GET',
         $base.'/activity?'.$invalid, null, 422);
 }

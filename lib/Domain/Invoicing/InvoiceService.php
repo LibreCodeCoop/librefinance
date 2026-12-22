@@ -11,6 +11,7 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
 use OCA\LibreFinance\Service\CategoryTree;
 use OCA\LibreFinance\Service\CustomFieldService;
+use OCA\LibreFinance\Service\ListExclusions;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IUserSession;
@@ -46,7 +47,7 @@ final class InvoiceService {
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
-        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue=''):array {
+        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude=''):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         if($afterId<0){throw new DomainException('invalid_cursor');}
         if(!in_array($order,['id','recent'],true)){throw new DomainException('invalid_invoice_filter');}
@@ -92,6 +93,7 @@ final class InvoiceService {
             || ($amountMin > 0 && $amountMax > 0 && $amountMin > $amountMax)) {
             throw new DomainException('invalid_invoice_filter');
         }
+        $excluded = ListExclusions::parse($exclude, ['contact', 'category', 'amount'], 'invalid_invoice_filter');
         $q=$this->db->getQueryBuilder();
         $fields=['id','number','kind','status','contact_id','currency',
             'issue_on','due_on','country','region','subtotal_minor','tax_minor','withheld_minor',
@@ -132,18 +134,23 @@ final class InvoiceService {
         if($dueThrough!==''){
             $q->andWhere($q->expr()->lte('i.due_on',$q->createNamedParameter($dueThrough)));
         }
+        // "Is not" keeps the documents without a contact or category too.
         if($contactId>0){
-            $q->andWhere($q->expr()->eq('i.contact_id',$q->createNamedParameter($contactId,IQueryBuilder::PARAM_INT)));
+            $contact=$q->createNamedParameter($contactId,IQueryBuilder::PARAM_INT);
+            $q->andWhere(in_array('contact',$excluded,true)
+                ? $q->expr()->orX($q->expr()->isNull('i.contact_id'),$q->expr()->neq('i.contact_id',$contact))
+                : $q->expr()->eq('i.contact_id',$contact));
         }
         if($categoryId>0){
-            $q->andWhere($q->expr()->in('i.category_id',$q->createNamedParameter(
-                CategoryTree::withDescendants($this->db,$spaceId,$categoryId),IQueryBuilder::PARAM_INT_ARRAY)));
+            $categories=$q->createNamedParameter(
+                CategoryTree::withDescendants($this->db,$spaceId,$categoryId),IQueryBuilder::PARAM_INT_ARRAY);
+            $q->andWhere(in_array('category',$excluded,true)
+                ? $q->expr()->orX($q->expr()->isNull('i.category_id'),$q->expr()->notIn('i.category_id',$categories))
+                : $q->expr()->in('i.category_id',$categories));
         }
-        if($amountMin>0){
-            $q->andWhere($q->expr()->gte('i.total_minor',$q->createNamedParameter($amountMin,IQueryBuilder::PARAM_INT)));
-        }
-        if($amountMax>0){
-            $q->andWhere($q->expr()->lte('i.total_minor',$q->createNamedParameter($amountMax,IQueryBuilder::PARAM_INT)));
+        $range=ListExclusions::amountRange($q,'i.total_minor',$amountMin,$amountMax,in_array('amount',$excluded,true));
+        if($range!==null){
+            $q->andWhere($range);
         }
         if($term!==''){
             // Number or contact name; the contact must belong to the same workspace.

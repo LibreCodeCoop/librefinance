@@ -13,6 +13,7 @@ use OCA\LibreFinance\Domain\Evidence\EvidenceReference;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCA\LibreFinance\Service\EvidenceService;
+use OCA\LibreFinance\Service\ListExclusions;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -39,7 +40,7 @@ class BankingService {
     /** @return array<string,mixed> */
     public function list(int $spaceId, int $bankAccountId = 0, string $status = 'all',
         int $afterId = 0, string $from = '', string $through = '', string $search = '',
-        string $direction = 'all', int $amountMin = 0, int $amountMax = 0): array {
+        string $direction = 'all', int $amountMin = 0, int $amountMax = 0, string $exclude = ''): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
         if ($afterId < 0) {
             throw new DomainException('invalid_cursor');
@@ -64,6 +65,7 @@ class BankingService {
             || $amountMin < 0 || $amountMax < 0 || ($amountMin > 0 && $amountMax > 0 && $amountMin > $amountMax)) {
             throw new DomainException('invalid_transaction_filter');
         }
+        $excludeAmount = ListExclusions::parse($exclude, ['amount'], 'invalid_transaction_filter') !== [];
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'bank_account_id', 'external_id', 'booking_date', 'amount_minor',
             'description', 'status', 'matched_journal_id', 'source_id')
@@ -93,13 +95,18 @@ class BankingService {
                 : $q->expr()->lt('amount_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
         }
         // Amount bounds compare magnitudes, so they apply to credits and debits alike.
-        if ($amountMin > 0) {
+        if ($excludeAmount) {
+            $range = ListExclusions::amountRange($q, 'ABS(amount_minor)', $amountMin, $amountMax, true);
+            if ($range !== null) {
+                $q->andWhere($range);
+            }
+        } elseif ($amountMin > 0) {
             $q->andWhere($q->expr()->orX(
                 $q->expr()->gte('amount_minor', $q->createNamedParameter($amountMin, IQueryBuilder::PARAM_INT)),
                 $q->expr()->lte('amount_minor', $q->createNamedParameter(-$amountMin, IQueryBuilder::PARAM_INT)),
             ));
         }
-        if ($amountMax > 0) {
+        if ($amountMax > 0 && !$excludeAmount) {
             $q->andWhere($q->expr()->gte('amount_minor', $q->createNamedParameter(-$amountMax, IQueryBuilder::PARAM_INT)));
             $q->andWhere($q->expr()->lte('amount_minor', $q->createNamedParameter($amountMax, IQueryBuilder::PARAM_INT)));
         }

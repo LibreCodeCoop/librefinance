@@ -681,6 +681,18 @@ $t->checkModule('minimum total', $a, $app, 'GET',
 $t->checkModule('maximum total composes with search and cursor', $a, $app, 'GET',
     $periodBase . '/invoices?amountMax=15000&search=pinv&afterId=' . $inv1Id, null, 200,
     static fn(array $v): bool => $listIds($v) === [$inv2Id]);
+$t->checkModule('contact "is not" keeps the other documents', $a, $app, 'GET',
+    $periodBase . '/invoices?exclude=contact&contactId=' . $periodClientDid, null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id]);
+$t->checkModule('total "not between" keeps the documents outside the range', $a, $app, 'GET',
+    $periodBase . '/invoices?exclude=amount&amountMin=20000', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv1Id, $inv2Id]);
+$t->checkModule('an exclusion without its filter changes nothing', $a, $app, 'GET',
+    $periodBase . '/invoices?exclude=category', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv1Id, $inv2Id, $inv3Id]);
+$t->checkModule('an unknown exclusion is rejected', $a, $app, 'GET',
+    $periodBase . '/invoices?exclude=status', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');
 $t->checkModule('reversed amount range rejected', $a, $app, 'GET',
     $periodBase . '/invoices?amountMin=30000&amountMax=1000', null, 422,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_filter');

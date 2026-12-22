@@ -664,7 +664,11 @@ $t->checkModule('statement maximum amount compares magnitudes', $a, $app, 'GET',
 $t->checkModule('statement amount range includes both bounds', $a, $app, 'GET',
     $dayPath . '&amountMin=200&amountMax=300', null, 200,
     static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag", "period-end-$tag"]);
-foreach (['direction=sideways', 'amountMin=300&amountMax=200', 'amountMin=-1', 'search=' . str_repeat('y', 121)] as $bad) {
+$t->checkModule('statement amount "not between" keeps the lines outside the range', $a, $app, 'GET',
+    $dayPath . '&exclude=amount&amountMin=250', null, 200,
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag"]);
+foreach (['direction=sideways', 'amountMin=300&amountMax=200', 'amountMin=-1', 'search=' . str_repeat('y', 121),
+    'exclude=direction'] as $bad) {
     $t->checkModule('invalid statement filter rejected: ' . substr($bad, 0, 24), $a, $app, 'GET',
         $dayPath . '&' . $bad, null, 422,
         static fn(array $v): bool => $v['error'] === 'invalid_transaction_filter');

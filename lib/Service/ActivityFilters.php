@@ -15,5 +15,17 @@ final class ActivityFilters {
         public readonly int $contactId = 0,
         public readonly int $amountMin = 0,
         public readonly int $amountMax = 0,
+        /** @var list<string> Inverted filters: category, contact or amount */
+        public readonly array $exclude = [],
     ) {}
+
+    public function excludes(string $filter): bool {
+        return in_array($filter, $this->exclude, true);
+    }
+
+    /** True when the filter keeps only items that carry this category or contact. */
+    public function requires(string $filter): bool {
+        $set = $filter === 'category' ? $this->categoryIds !== [] : $this->contactId > 0;
+        return $set && !$this->excludes($filter);
+    }
 }

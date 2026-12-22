@@ -60,6 +60,7 @@ final class InvoiceController extends Controller {
      * @param int $amountMax Optional maximum total in minor units; 0 for no maximum
      * @param string $order Page order: id (oldest identifier first, the default) or recent (latest due date first)
      * @param string $afterDue Cursor for order=recent: due date of the last document of the previous page, sent with afterId
+     * @param string $exclude Comma-separated filters to invert (is not, not between): contact, category, amount
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of invoices
@@ -73,9 +74,10 @@ final class InvoiceController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/invoices')]
     public function index(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
-        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue=''):JSONResponse {
+        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',
+        string $exclude=''):JSONResponse {
         return $this->respond(fn()=>$this->service->list($spaceId,$afterId,$kind,$status,$issueFrom,$issueThrough,
-            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax,$order,$afterDue));
+            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax,$order,$afterDue,$exclude));
     }
     /**
      * Read-only advisory duplicate candidates and exact origin match
