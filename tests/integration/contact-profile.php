@@ -161,6 +161,9 @@ $filtered('incomplete address', 'address=incomplete', ['vendor-cnpj', 'both-cnpj
 $filtered('CPF, plain or punctuated', 'document=cpf', ['customer-cpf', 'payee-cpf']);
 $filtered('CNPJ, plain or punctuated', 'document=cnpj', ['vendor-cnpj', 'both-cnpj']);
 $filtered('filters combine with each other and the search', 'kind=customer&document=cnpj&search=both', ['both-cnpj']);
+$filtered('type is not customer', 'kind=customer&exclude=kind', ['vendor-cnpj', 'payee-cpf']);
+$t->check('only the type filter can be inverted', $a, 'GET', $fBase . '?status=active&exclude=status', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
 $t->check('an unknown filter value is refused', $a, 'GET', $fBase . '?document=passport', null, 422,
     static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
 $t->finish();
