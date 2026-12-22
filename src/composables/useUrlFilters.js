@@ -21,14 +21,19 @@ export const urlRevision = ref(0)
  * change replaces the current history entry (no new back-button step).
  * `ranges` lists [fromKey, throughKey] pairs; a reversed pair is ignored.
  * `enabled` lets a component that is also embedded elsewhere sync only where
- * it is the page's main list.
+ * it is the page's main list. `saved` is the user's saved filters of this
+ * list (a query string), applied when the URL carries none; `onWrite`
+ * receives the list's own filters as a query string after each change, to
+ * save them.
  */
-export function useUrlFilters(schema, bindings, { enabled = () => true, ranges = [] } = {}) {
+export function useUrlFilters(schema, bindings, { enabled = () => true, ranges = [], saved = '', onWrite } = {}) {
   const accessors = Object.fromEntries(Object.entries(bindings).map(([key, binding]) => [key,
     typeof binding?.get === 'function' ? binding
       : { get: () => binding.value, set: value => { binding.value = value } }]))
-  const search = window.location.search
   const active = enabled()
+  const inUrl = hasUrlFilters(window.location.search, schema)
+  // The URL wins; without filters there, the saved ones open the list.
+  const search = !inUrl && saved && hasUrlFilters('?' + saved, schema) ? '?' + saved : window.location.search
   const fromUrl = active ? readUrlFilters(search, schema, { ranges }) : {}
   if (active && hasUrlFilters(search, schema)) {
     for (const [key, accessor] of Object.entries(accessors)) {
@@ -41,7 +46,12 @@ export function useUrlFilters(schema, bindings, { enabled = () => true, ranges =
     if (!enabled()) return
     const url = new URL(window.location.href)
     const before = url.search
-    writeUrlFilters(url, schema, snapshot())
+    const values = snapshot()
+    writeUrlFilters(url, schema, values)
+    if (onWrite) {
+      const own = writeUrlFilters(new URL('https://list.invalid/'), schema, values)
+      onWrite(own.search.slice(1))
+    }
     if (url.search !== before) {
       window.history.replaceState(window.history.state, '', url.pathname + url.search)
       urlRevision.value++

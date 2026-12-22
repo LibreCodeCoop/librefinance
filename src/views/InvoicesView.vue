@@ -18,8 +18,8 @@ import { mdiPlus, mdiFileDocumentOutline, mdiInformationOutline, mdiPencil, mdiC
   mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiCalendarClock, mdiAccountOutline, mdiShapeOutline,
   mdiCashMultiple } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import LfSortableHeader from '../components/LfSortableHeader.vue'
-import { useLoadedSort } from '../composables/useLoadedSort.js'
+import { useListTable } from '../composables/useListTable.js'
+import LfDataTable from '../components/LfDataTable.vue'
 import LfSelect from '../components/LfSelect.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
@@ -100,6 +100,19 @@ const today=businessToday()
 // Which list columns are cut or leave first when space is short (see style.css).
 const columnClass={kind:'lf-col-secondary',status:'lf-col-secondary',paid_minor:'lf-col-extra',
   category:'lf-col-clip lf-col-category lf-col-detail'}
+// The list is paginated, so each sortable column sorts on the server (key -> order name).
+const serverOrder={number:'number',issue_on:'issue',due_on:'due',total_minor:'total',paid_minor:'paid'}
+const tableColumns=[
+  {key:'number',label:t('librefinance', 'Number'),sortable:true,required:true,class:'lf-code'},
+  {key:'kind',label:t('librefinance', 'Type'),class:columnClass.kind},
+  {key:'contact',label:t('librefinance', 'Customer or supplier'),hidden:true,class:'lf-col-clip lf-col-secondary'},
+  {key:'status',label:t('librefinance', 'Status'),class:columnClass.status},
+  {key:'issue_on',label:t('librefinance', 'Issue date'),sortable:true,firstDirection:'desc',hidden:true},
+  {key:'due_on',label:t('librefinance', 'Due date'),sortable:true,firstDirection:'desc'},
+  {key:'total_minor',label:t('librefinance', 'Total'),sortable:true,firstDirection:'desc',required:true,class:'lf-numeric'},
+  {key:'paid_minor',label:t('librefinance', 'Settled'),sortable:true,firstDirection:'desc',class:'lf-numeric '+columnClass.paid_minor},
+  {key:'category',label:t('librefinance', 'Category'),class:columnClass.category},
+]
 const tab=computed(() => props.section === 'taxes' ? 'taxes' : 'invoices')
 const invoices=ref([])
 const invoiceStatus=ref('')
@@ -132,8 +145,10 @@ const hasListedInvoices=ref(false)
 const showInvoiceFilters=computed(() => invoices.value.length > 0 || !!invoiceNext.value
   || hasOtherDocs.value || hasListedInvoices.value || hasFilters.value
   || (urlFiltersOwner && invoiceFilter.value !== 'all'))
-const localSort=useLoadedSort('')
-const orderedInvoices=computed(()=>localSort.order(invoices.value,{category:row=>categoryLabel(row.category_id)}))
+const invoiceUrlOwner=inject('lfInvoiceUrlFilters',false)
+const table=useListTable('invoices',tableColumns,{sortKey:'due_on',sortDirection:'desc',
+  spaceId:()=>invoiceUrlOwner?w.activeId.value:0})
+const order=computed(()=>(serverOrder[table.sortKey.value]||'due')+'_'+table.sortDirection.value)
 // Document classification: only leaf categories (without subcategories) of the document's nature.
 const categoryRecords=w.categoryRecords
 function lineTaxLabel(line){
@@ -141,11 +156,6 @@ function lineTaxLabel(line){
   if(snapshot?.label)return snapshot.label
   const rules=Array.isArray(snapshot?.rules)?snapshot.rules.map(rule=>rule.label||rule.code).filter(Boolean):[]
   return rules.length?rules.join(', '):'—'
-}
-function categoryLabel(id){
-  if(id===null||id===undefined)return ''
-  const category=categoryRecords.value.find(c=>c.id===Number(id))
-  return category?category.name:'#'+id
 }
 const chosenHasTaxes=computed(()=>chosenLines.value.some(line=>lineTaxLabel(line)!=='—'))
 const chosenCategoryId=ref(0)
@@ -188,8 +198,8 @@ async function saveCategory(){
 }
 const taxes=ref([])
 const invoiceNext=ref(null)
-// Latest due date first: the next page needs the last due date as well as its id.
-const invoiceNextDue=ref(null)
+// A sorted list: the next page needs the last row's sort key as well as its id.
+const invoiceNextKey=ref(null)
 const taxNext=ref(null)
 const busy=ref(false)
 // Every overlapping operation holds one slot; `busy` clears only when none remain.
@@ -382,10 +392,10 @@ function invoiceQuery(afterId = 0) {
   if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
   if (exclude.value) params.set('exclude', exclude.value)
-  params.set('order', 'recent')
+  params.set('order', order.value)
   if (afterId) {
     params.set('afterId', String(afterId))
-    params.set('afterDue', String(invoiceNextDue.value || ''))
+    params.set('afterKey', String(invoiceNextKey.value ?? ''))
   }
   const query = params.toString()
   return '/invoices' + (query ? '?' + query : '')
@@ -398,7 +408,7 @@ async function load() {
       financeApi(current,activeId.value,'/tax-rules'),
     ])
     if(token!==generation)return
-    invoices.value=docs.invoices;invoiceNext.value=docs.nextAfterId;invoiceNextDue.value=docs.nextAfterDue??null
+    invoices.value=docs.invoices;invoiceNext.value=docs.nextAfterId;invoiceNextKey.value=docs.nextAfterKey??null
     if (docs.invoices.length) {
       hasListedInvoices.value=true
       filterAvailable.value=true
@@ -428,7 +438,7 @@ async function more(kind) {
     if(kind==='invoice'){
       invoices.value=[...invoices.value,...response.invoices]
       invoiceNext.value=response.nextAfterId
-      invoiceNextDue.value=response.nextAfterDue??null
+      invoiceNextKey.value=response.nextAfterKey??null
     }else{
       taxes.value=[...taxes.value,...response.rules]
       taxNext.value=response.nextAfterId
@@ -953,7 +963,9 @@ useUrlFilters({
   not:{get:()=>negatable.filter(name=>negated.value[name]).join(','),
     set:value=>{negated.value=negatedFromList(value,negatable)}},
 },{enabled:()=>urlFiltersOwner&&tab.value==='invoices',
-  ranges:[['issueFrom','issueThrough'],['dueFrom','dueThrough'],['amountMin','amountMax']]})
+  ranges:[['issueFrom','issueThrough'],['dueFrom','dueThrough'],['amountMin','amountMax']],
+  saved:urlFiltersOwner&&tab.value==='invoices'?table.savedFilters():'',
+  onWrite:query=>{if(urlFiltersOwner&&tab.value==='invoices')table.rememberFilters(query)}})
 // Filter bar: the type filter belongs to the Invoices page, which owns it.
 const kindOptions=[
   {value:'all',label:t('librefinance', 'All')},{value:'invoice',label:t('librefinance', 'Sales')},
@@ -993,10 +1005,10 @@ function updateFilter(id,value){
 function negateFilter(id,value){
   negated.value={...negated.value,[id]:value}
 }
-watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude],async()=>{
+watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order],async()=>{
   invoices.value=[]
   invoiceNext.value=null
-  invoiceNextDue.value=null
+  invoiceNextKey.value=null
   closeDetails(false)
   newInvoice.value=false
   await load()
@@ -1064,57 +1076,43 @@ function openLinkedObligation() {
       <div v-if="busy && !invoices.length" class="lf-loading" role="status">
         {{ t('librefinance', 'Loading invoices…') }}
       </div>
-      <div v-else-if="invoices.length" class="lf-table-scroll">
-        <table class="lf-data-table">
-          <thead><tr>
-            <th v-for="col in [
-              {key:'number',label:t('librefinance', 'Number')}, {key:'kind',label:t('librefinance', 'Type')},
-              {key:'status',label:t('librefinance', 'Status')},
-              {key:'due_on',label:t('librefinance', 'Due date')},
-              {key:'total_minor',label:t('librefinance', 'Total')}, {key:'paid_minor',label:t('librefinance', 'Settled')},
-              {key:'category',label:t('librefinance', 'Category')}]"
-              :key="col.key" :class="[{'lf-numeric':['total_minor','paid_minor'].includes(col.key)}, columnClass[col.key]]"
-              :aria-sort="localSort.ariaSort(col.key)">
-              <LfSortableHeader :label="col.label" :column="col.key"
-                :active-column="localSort.column.value" :direction="localSort.direction.value"
-                scope="loaded" @sort="localSort.sort" />
-            </th>
-            <th>{{ t('librefinance', 'Actions') }}</th>
-          </tr></thead>
-          <tbody><tr v-for="invoice in orderedInvoices" :key="invoice.id">
-            <td class="lf-code">{{invoice.number}}</td>
-            <td :class="columnClass.kind">{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</td>
-            <td :class="columnClass.status"><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></td>
-            <td><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></td>
-            <td class="lf-numeric">{{money(invoice.total_minor, invoice)}}<span class="lf-narrow-only"><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></span></td>
-            <td class="lf-numeric" :class="columnClass.paid_minor">{{money(invoice.paid_minor, invoice)}}</td>
-            <td :class="columnClass.category"><LfCategory :category-id="invoice.category_id" /></td>
-            <td class="lf-row-actions">
-              <NcActions force-menu data-testid="invoice-actions"
-                :aria-label="t('librefinance', 'Actions for {document}', { document: invoice.number }, { escape: false, sanitize: false })">
-                <NcActionButton close-after-click data-testid="invoice-details-open" @click="showInvoice(invoice.id)">
-                  <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
-                  {{ t('librefinance', 'View details') }}
-                </NcActionButton>
-                <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click data-testid="invoice-edit-open"
-                  @click="editFromRow(invoice)">
-                  <template #icon><NcIconSvgWrapper :path="mdiPencil" :size="20" /></template>
-                  {{ t('librefinance', 'Edit') }}
-                </NcActionButton>
-                <NcActionButton v-if="writable&&['invoice','bill'].includes(invoice.kind)" close-after-click
-                  data-testid="invoice-duplicate" @click="duplicateInvoice(invoice)">
-                  <template #icon><NcIconSvgWrapper :path="mdiContentCopy" :size="20" /></template>
-                  {{ t('librefinance', 'Duplicate document') }}
-                </NcActionButton>
-                <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click @click="removeFromRow(invoice)">
-                  <template #icon><NcIconSvgWrapper :path="mdiDelete" :size="20" /></template>
-                  {{ t('librefinance', 'Remove draft') }}
-                </NcActionButton>
-              </NcActions>
-            </td>
-          </tr></tbody>
-        </table>
-      </div>
+      <LfDataTable v-else-if="invoices.length" id="lf-invoice-table" :columns="tableColumns" :rows="invoices"
+        :row-key="invoice => invoice.id" :layout="table.layout.value"
+        :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
+        @update:layout="value => { table.layout.value = value }" @sort="table.sort">
+        <template #cell-number="{ row: invoice }">{{invoice.number}}</template>
+        <template #cell-kind="{ row: invoice }">{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</template>
+        <template #cell-contact="{ row: invoice }"><LfContactName v-if="invoice.contact_id" :id="invoice.contact_id" /><template v-else>—</template></template>
+        <template #cell-status="{ row: invoice }"><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></template>
+        <template #cell-issue_on="{ row: invoice }"><time :datetime="invoice.issue_on">{{ formatLedgerDate(invoice.issue_on) }}</time></template>
+        <template #cell-due_on="{ row: invoice }"><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></template>
+        <template #cell-total_minor="{ row: invoice }">{{money(invoice.total_minor, invoice)}}<span class="lf-narrow-only"><span class="lf-state">{{commercialStatus(invoice.status, invoice.kind)}}</span></span></template>
+        <template #cell-paid_minor="{ row: invoice }">{{money(invoice.paid_minor, invoice)}}</template>
+        <template #cell-category="{ row: invoice }"><LfCategory :category-id="invoice.category_id" /></template>
+        <template #actions="{ row: invoice }">
+        <NcActions force-menu data-testid="invoice-actions"
+          :aria-label="t('librefinance', 'Actions for {document}', { document: invoice.number }, { escape: false, sanitize: false })">
+          <NcActionButton close-after-click data-testid="invoice-details-open" @click="showInvoice(invoice.id)">
+            <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
+            {{ t('librefinance', 'View details') }}
+          </NcActionButton>
+          <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click data-testid="invoice-edit-open"
+            @click="editFromRow(invoice)">
+            <template #icon><NcIconSvgWrapper :path="mdiPencil" :size="20" /></template>
+            {{ t('librefinance', 'Edit') }}
+          </NcActionButton>
+          <NcActionButton v-if="writable&&['invoice','bill'].includes(invoice.kind)" close-after-click
+            data-testid="invoice-duplicate" @click="duplicateInvoice(invoice)">
+            <template #icon><NcIconSvgWrapper :path="mdiContentCopy" :size="20" /></template>
+            {{ t('librefinance', 'Duplicate document') }}
+          </NcActionButton>
+          <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click @click="removeFromRow(invoice)">
+            <template #icon><NcIconSvgWrapper :path="mdiDelete" :size="20" /></template>
+            {{ t('librefinance', 'Remove draft') }}
+          </NcActionButton>
+        </NcActions>
+        </template>
+      </LfDataTable>
       <NcEmptyContent v-else-if="!error"
         :name="hasOtherDocs || hasFilters ? t('librefinance', 'No invoices match this filter') : t('librefinance', 'No invoices registered')"
         :description="hasFilters ? '' : hasOtherDocs
@@ -1124,8 +1122,6 @@ function openLinkedObligation() {
           <NcButton @click="clearFilters">{{ t('librefinance', 'Clear filters') }}</NcButton>
         </template>
       </NcEmptyContent>
-      <p v-if="localSort.column.value && invoiceNext" class="lf-muted">
-        {{ t('librefinance', 'Sorting applies only to loaded documents.') }}</p>
       <div v-if="invoiceNext" class="lf-table-footer">
         <NcButton :disabled="busy" @click="more('invoice')">{{ t('librefinance', 'Load more') }}</NcButton>
       </div>

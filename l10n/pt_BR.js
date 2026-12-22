@@ -3142,6 +3142,11 @@ OC.L10N.register(
     "Without an account" : "Sem conta",
     "Complete billing address" : "Endereço de cobrança completo",
     "Incomplete billing address" : "Endereço de cobrança incompleto",
-    "Change your search or filters to see other results." : "Altere a busca ou os filtros para ver outros resultados."
+    "Change your search or filters to see other results." : "Altere a busca ou os filtros para ver outros resultados.",
+    "Choose columns" : "Escolher colunas",
+    "Columns" : "Colunas",
+    "Move {column} up" : "Mover {column} para cima",
+    "Move {column} down" : "Mover {column} para baixo",
+    "Restore default columns" : "Restaurar colunas padrão"
 },
 "nplurals=2; plural=(n > 1);");
