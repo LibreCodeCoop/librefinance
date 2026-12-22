@@ -227,12 +227,18 @@ onBeforeUnmount(() => {
                 :label="filter.searchLabel || filter.label" type="search" class="lf-filter-bar__option-search" />
               <div class="lf-filter-bar__options">
                 <NcButton v-for="option in visibleOptions(filter)" :key="String(option.value)"
-                  variant="tertiary" alignment="start" wide
+                  variant="tertiary" alignment="start" wide class="lf-filter-bar__option" :title="option.label"
                   :pressed="same(option.value, filter.value)" @click="choose(filter, option.value)">
                   <span class="lf-select-colored">
                     <LfColorDot v-if="option.color" :color="option.color" />
                     <LfRecordLogo v-if="option.account" :record="option.account" :size="20" />
-                    <LfRecordLogo v-else-if="option.contact" kind="contacts" :record="option.contact" :size="20" /><span>{{ option.label }}</span>
+                    <LfRecordLogo v-else-if="option.contact" kind="contacts" :record="option.contact" :size="20" />
+                    <!-- A category shows its own name, with the parents smaller below it, wrapping instead of cut. -->
+                    <span v-if="option.name" class="lf-filter-bar__option-text">
+                      <span>{{ option.name }}</span>
+                      <small v-if="option.parents" class="lf-filter-bar__option-parents">{{ option.parents }}</small>
+                    </span>
+                    <span v-else class="lf-filter-bar__option-text">{{ option.label }}</span>
                   </span>
                 </NcButton>
                 <p v-if="!visibleOptions(filter).length" class="lf-muted">{{ t('librefinance', 'No results') }}</p>
@@ -316,8 +322,13 @@ onBeforeUnmount(() => {
 }
 .lf-filter-bar__popover {
   display: flex; flex-direction: column; gap: var(--default-grid-baseline);
-  padding: calc(var(--default-grid-baseline) * 2); min-width: 260px; max-width: 360px;
+  padding: calc(var(--default-grid-baseline) * 2); min-width: 260px; max-width: min(480px, 90vw);
 }
+/* Long names wrap: an option never hides the end of its name behind an ellipsis. */
+.lf-filter-bar__option { height: auto !important; min-height: var(--default-clickable-area); }
+.lf-filter-bar__option :deep(.button-vue__text) { white-space: normal; overflow: visible; text-overflow: clip; text-align: start; }
+.lf-filter-bar__option-text { display: grid; min-width: 0; white-space: normal; overflow-wrap: anywhere; padding-block: 4px; }
+.lf-filter-bar__option-parents { color: var(--color-text-maxcontrast); font-size: 11px; line-height: 1.35; }
 .lf-filter-bar__options { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; }
 .lf-filter-bar__range { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin-top: var(--default-grid-baseline); }
 .lf-filter-bar__operators { display: flex; flex-wrap: wrap; gap: 2px; }

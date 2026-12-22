@@ -16,6 +16,14 @@ export function categoryIndex(records) {
 
 const nameParts = category => String(category.name).split(/\s+[>›]\s+/).filter(Boolean)
 
+// Leading names that repeat the start of the parents' path ("Cooperado > Imposto"
+// below "Cooperado > Produção" is "Imposto"); the category keeps at least its last name.
+function withoutRepeatedParents(names, above) {
+  let shared = 0
+  while (shared < above.length && shared < names.length - 1 && names[shared] === above[shared]) shared++
+  return names.slice(shared)
+}
+
 /**
  * Names from the topmost parent down to the category itself. People also write the whole
  * path in the name ("Customer > Internal"); those parents are not repeated.
@@ -25,9 +33,7 @@ export function categoryTrail(category, index) {
   let parent = category.parent_id ? index.get(Number(category.parent_id)) : null
   for (let depth = 0; parent && depth < 10; depth++) {
     const above = nameParts(parent)
-    if (!above.every((name, position) => names.length > above.length && names[position] === name)) {
-      names = [...above, ...names]
-    }
+    names = [...above, ...withoutRepeatedParents(names, above)]
     parent = parent.parent_id ? index.get(Number(parent.parent_id)) : null
   }
   return names
@@ -37,9 +43,7 @@ export function categoryTrail(category, index) {
 export function categoryOwnName(category, index) {
   const parent = category.parent_id ? index.get(Number(category.parent_id)) : null
   const above = parent ? categoryTrail(parent, index) : []
-  const names = nameParts(category)
-  const repeated = names.length > above.length && above.every((name, position) => names[position] === name)
-  return (repeated ? names.slice(above.length) : names).join(' › ')
+  return withoutRepeatedParents(nameParts(category), above).join(' › ')
 }
 
 /** "Parent › Child" for a category record. */
@@ -49,8 +53,11 @@ export const categoryPath = (category, index) => categoryTrail(category, index).
 export function categoryOptions(records, include = () => true) {
   const index = categoryIndex(records)
   return (records || []).filter(include)
-    .map(category => ({ value: Number(category.id), label: categoryPath(category, index),
-      color: categoryColor(category) }))
+    .map(category => {
+      const trail = categoryTrail(category, index)
+      return { value: Number(category.id), label: trail.join(' › '), color: categoryColor(category),
+        name: trail.at(-1), parents: trail.slice(0, -1).join(' › ') }
+    })
     .sort((a, b) => a.label.localeCompare(b.label))
 }
 
