@@ -34,7 +34,7 @@ const trail = computed(() => category.value ? categoryTrail(category.value, inde
 </template>
 
 <style>
-.lf-category { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.lf-category { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; vertical-align: middle; }
 .lf-category__text { display: grid; min-width: 0; }
 .lf-category__name, .lf-category__parents { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lf-category__parents { color: var(--color-text-maxcontrast); font-size: 11px; font-weight: normal; line-height: 1.35; }
