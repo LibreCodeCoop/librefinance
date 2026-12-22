@@ -20,13 +20,19 @@ use OCP\IUserSession;
 final class InvoiceService {
     /** Technical ceiling of lines per document against malformed or abusive payloads, not a business rule. */
     public const MAX_LINES = 1000;
-    /** Server-side list orders: SQL key, cursor shape, numeric key, row field. */
+    /** Server-side list orders: SQL key, cursor shape, numeric key. */
     private const ORDER_KEYS=[
-        'number'=>["COALESCE(i.number, '')",'/^.{0,80}$/Dsu',false,'number'],
-        'issue'=>['i.issue_on','/^\d{4}-\d{2}-\d{2}$/D',false,'issue_on'],
-        'due'=>['i.due_on','/^\d{4}-\d{2}-\d{2}$/D',false,'due_on'],
-        'total'=>['i.total_minor','/^-?\d{1,18}$/D',true,'total_minor'],
-        'paid'=>['i.paid_minor','/^-?\d{1,18}$/D',true,'paid_minor'],
+        'number'=>["COALESCE(i.number, '')",'/^.{0,80}$/Dsu',false],
+        'kind'=>['i.kind','/^(invoice|bill)$/D',false],
+        // The workflow order, not the alphabetical order of the stored codes.
+        'status'=>["CASE i.status WHEN 'draft' THEN 1 WHEN 'issued' THEN 2 WHEN 'partially_paid' THEN 3"
+            ." WHEN 'paid' THEN 4 WHEN 'cancelled' THEN 5 ELSE 6 END",'/^[1-6]$/D',true],
+        'contact'=>["LOWER(COALESCE(oc.name, ''))",'/^.{0,255}$/Dsu',false],
+        'category'=>["LOWER(COALESCE(ocat.name, ''))",'/^.{0,255}$/Dsu',false],
+        'issue'=>['i.issue_on','/^\d{4}-\d{2}-\d{2}$/D',false],
+        'due'=>['i.due_on','/^\d{4}-\d{2}-\d{2}$/D',false],
+        'total'=>['i.total_minor','/^-?\d{1,18}$/D',true],
+        'paid'=>['i.paid_minor','/^-?\d{1,18}$/D',true],
     ];
     private const MODULE='librefinance_invoicing';
     /** Audited draft tombstone; excluded from the default worklist. */
@@ -119,6 +125,18 @@ final class InvoiceService {
         $q->select(...array_map(static fn(string $field):string=>'i.'.$field,$fields))
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)));
+        // A name sorts by the contact's or category's name in the same workspace.
+        if($sortKey==='contact'){
+            $q->leftJoin('i','lf_contacts','oc',$q->expr()->andX(
+                $q->expr()->eq('oc.id','i.contact_id'),$q->expr()->eq('oc.space_id','i.space_id')));
+        }elseif($sortKey==='category'){
+            $q->leftJoin('i','lf_categories','ocat',$q->expr()->andX(
+                $q->expr()->eq('ocat.id','i.category_id'),$q->expr()->eq('ocat.space_id','i.space_id')));
+        }
+        if($sortKey!==null){
+            // The cursor is the key as the database computes it (LOWER and collation differ between engines).
+            $q->selectAlias($q->createFunction(self::ORDER_KEYS[$sortKey][0]),'sort_key');
+        }
         if($sortKey===null){
             $q->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
         }elseif($afterId>0){
@@ -220,7 +238,9 @@ final class InvoiceService {
         foreach($rows as &$row){$row['origin']=$origins[(int)$row['id']];}
         unset($row);
         $last=$rows===[]?null:end($rows);
-        $nextKey=$more&&$sortKey!==null?(string)($last[self::ORDER_KEYS[$sortKey][3]]??''):null;
+        $nextKey=$more&&$sortKey!==null?(string)($last['sort_key']??''):null;
+        foreach($rows as &$row){unset($row['sort_key']);}
+        unset($row);
         return ['invoices'=>$rows,'nextAfterId'=>$more?(int)$last['id']:null,
             'nextAfterDue'=>$more&&$sortKey==='due'?(string)$last['due_on']:null,
             'nextAfterKey'=>$nextKey];

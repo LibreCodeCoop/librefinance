@@ -27,6 +27,15 @@ final class CatalogService {
         'address' => ['all', 'complete', 'incomplete'],
         'document' => ['all', 'cpf', 'cnpj', 'none'],
     ];
+    /** Contact list orders: text sorts without regard to case, a kind by its code, archived first or last. */
+    private const CONTACT_ORDERS = [
+        'name' => 'LOWER(name)',
+        'kind' => 'kind',
+        'email' => "LOWER(COALESCE(email, ''))",
+        'tax_id' => "COALESCE(tax_id, '')",
+        'city' => "LOWER(COALESCE(billing_city, ''))",
+        'active' => 'CASE WHEN active THEN 1 ELSE 0 END',
+    ];
 
     public function __construct(
         private IDBConnection $db,
@@ -53,16 +62,16 @@ final class CatalogService {
         $sortKey = null;
         $desc = false;
         if ($order !== 'id') {
-            if (!preg_match('/^(name|kind)_(asc|desc)$/D', $order, $match)) {
+            if (!preg_match('/^([a-z_]+)_(asc|desc)$/D', $order, $match) || !isset(self::CONTACT_ORDERS[$match[1]])) {
                 throw new DomainException('invalid_contact_filter');
             }
             [$sortKey, $desc] = [$match[1], $match[2] === 'desc'];
-            if ($afterId > 0 && mb_strlen($afterKey) > 255) {
+            if ($afterId > 0 && (mb_strlen($afterKey) > 255
+                || ($sortKey === 'active' && !in_array($afterKey, ['0', '1'], true)))) {
                 throw new DomainException('invalid_cursor');
             }
         }
-        // Names sort without regard to case; a kind sorts by its stored code.
-        $key = $sortKey === 'name' ? 'LOWER(name)' : 'kind';
+        $key = $sortKey === null ? '' : self::CONTACT_ORDERS[$sortKey];
         $qb = $this->db->getQueryBuilder();
         $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'user_id', 'created_at')
             ->addSelect(...ContactProfile::columns())
@@ -77,7 +86,7 @@ final class CatalogService {
             $qb->selectAlias($qb->createFunction($key), 'sort_key');
             KeysetOrder::order($qb, $key, 'id', $desc);
             if ($afterId > 0) {
-                KeysetOrder::after($qb, $key, 'id', $desc, $afterKey, $afterId);
+                KeysetOrder::after($qb, $key, 'id', $desc, $sortKey === 'active' ? (int)$afterKey : $afterKey, $afterId);
             }
         }
         if (mb_strlen($search) > 120) throw new DomainException('invalid_search');

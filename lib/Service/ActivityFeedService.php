@@ -99,8 +99,10 @@ final class ActivityFeedService {
         $more = count($items) > self::PAGE_SIZE;
         $items = array_slice($items, 0, self::PAGE_SIZE);
         $last = $items === [] ? null : end($items);
+        $instants = $this->instants($spaceId, $items);
         foreach ($items as &$item) {
             unset($item['sourceRank']);
+            $item['occurredAt'] = $instants[$item['source'] . ':' . $item['sourceId']] ?? null;
         }
         unset($item);
         return [
@@ -109,6 +111,57 @@ final class ActivityFeedService {
                 ? $last[$field] . ':' . $last['sourceRank'] . ':' . $last['sourceId']
                 : null,
         ];
+    }
+
+    /**
+     * The moment a movement really happened, where the bank told it: a Pix
+     * received, a charge paid or a payment sent. Imported or typed movements
+     * keep only their date, so they get none.
+     *
+     * @param list<array<string,mixed>> $items
+     * @return array<string,int> keyed by "source:id"
+     */
+    private function instants(int $spaceId, array $items): array {
+        $ids = ['journal' => [], 'statement' => []];
+        foreach ($items as $item) {
+            if (isset($ids[$item['source']])) {
+                $ids[$item['source']][] = (int)$item['sourceId'];
+            }
+        }
+        $found = [];
+        $keep = static function (string $source, array $rows) use (&$found): void {
+            foreach ($rows as $row) {
+                $key = $source . ':' . (int)$row['ref'];
+                $found[$key] = max($found[$key] ?? 0, (int)$row['at']);
+            }
+        };
+        if ($ids['journal'] !== []) {
+            foreach ([['lfb_charges', 'journal_id', 'paid_at'],
+                ['lf_payment_batch_items', 'settled_journal_id', 'paid_at']] as [$table, $ref, $at]) {
+                $q = $this->db->getQueryBuilder();
+                $q->selectAlias($ref, 'ref')->selectAlias($at, 'at')->from($table)
+                    ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->in($ref, $q->createNamedParameter($ids['journal'], IQueryBuilder::PARAM_INT_ARRAY)))
+                    ->andWhere($q->expr()->isNotNull($at));
+                $keep('journal', $q->executeQuery()->fetchAllAssociative());
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->selectAlias('t.matched_journal_id', 'ref')->selectAlias('x.received_at', 'at')->from('lfb_pix_received', 'x')
+                ->innerJoin('x', 'lfb_transactions', 't', 't.id = x.transaction_id AND t.space_id = x.space_id')
+                ->where($q->expr()->eq('x.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('t.matched_journal_id',
+                    $q->createNamedParameter($ids['journal'], IQueryBuilder::PARAM_INT_ARRAY)));
+            $keep('journal', $q->executeQuery()->fetchAllAssociative());
+        }
+        if ($ids['statement'] !== []) {
+            $q = $this->db->getQueryBuilder();
+            $q->selectAlias('transaction_id', 'ref')->selectAlias('received_at', 'at')->from('lfb_pix_received')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('transaction_id',
+                    $q->createNamedParameter($ids['statement'], IQueryBuilder::PARAM_INT_ARRAY)));
+            $keep('statement', $q->executeQuery()->fetchAllAssociative());
+        }
+        return array_filter($found, static fn(int $at): bool => $at > 0);
     }
 
     /** @return ?array{key:string|int,rank:int,id:int} */

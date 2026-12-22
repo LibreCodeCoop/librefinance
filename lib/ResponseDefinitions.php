@@ -2377,6 +2377,7 @@ namespace OCA\LibreFinance;
  *     source: string,
  *     sourceId: int,
  *     date: string,
+ *     occurredAt: ?int,
  *     description: string,
  *     amountMinor: int,
  *     totalMinor?: int,

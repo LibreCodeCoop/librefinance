@@ -108,17 +108,18 @@ const today=businessToday()
 const columnClass={kind:'lf-col-secondary',status:'lf-col-secondary',paid_minor:'lf-col-extra',
   category:'lf-col-clip lf-col-category lf-col-detail'}
 // The list is paginated, so each sortable column sorts on the server (key -> order name).
-const serverOrder={number:'number',issue_on:'issue',due_on:'due',total_minor:'total',paid_minor:'paid'}
+const serverOrder={number:'number',kind:'kind',status:'status',contact:'contact',category:'category',
+  issue_on:'issue',due_on:'due',total_minor:'total',paid_minor:'paid'}
 const tableColumns=[
   {key:'number',label:t('librefinance', 'Number'),sortable:true,required:true,class:'lf-code'},
-  {key:'kind',label:t('librefinance', 'Type'),class:columnClass.kind},
-  {key:'contact',label:t('librefinance', 'Customer or supplier'),hidden:true,class:'lf-col-clip lf-col-secondary'},
-  {key:'status',label:t('librefinance', 'Status'),class:columnClass.status},
+  {key:'kind',label:t('librefinance', 'Type'),sortable:true,class:columnClass.kind},
+  {key:'contact',label:t('librefinance', 'Customer or supplier'),sortable:true,hidden:true,class:'lf-col-clip lf-col-contact lf-col-secondary'},
+  {key:'status',label:t('librefinance', 'Status'),sortable:true,class:columnClass.status},
   {key:'issue_on',label:t('librefinance', 'Issue date'),sortable:true,firstDirection:'desc',hidden:true},
   {key:'due_on',label:t('librefinance', 'Due date'),sortable:true,firstDirection:'desc'},
   {key:'total_minor',label:t('librefinance', 'Total'),sortable:true,firstDirection:'desc',required:true,class:'lf-numeric'},
   {key:'paid_minor',label:t('librefinance', 'Settled'),sortable:true,firstDirection:'desc',class:'lf-numeric '+columnClass.paid_minor},
-  {key:'category',label:t('librefinance', 'Category'),class:columnClass.category},
+  {key:'category',label:t('librefinance', 'Category'),sortable:true,class:columnClass.category},
 ]
 const tab=computed(() => props.section === 'taxes' ? 'taxes' : 'invoices')
 const invoices=ref([])

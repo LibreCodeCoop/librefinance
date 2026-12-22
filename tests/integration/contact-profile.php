@@ -176,7 +176,21 @@ $ordered('by name, descending', 'order=name_desc', array_reverse($byName));
 $ordered('by name after a cursor', 'order=name_asc&afterId=' . $made['customer-cpf'] . '&afterKey='
     . rawurlencode(strtolower('Synthetic customer-cpf ' . $tag)), ['customer-other', 'payee-cpf', 'vendor-cnpj']);
 $ordered('by type, then id', 'order=kind_asc', ['both-cnpj', 'customer-cpf', 'customer-other', 'payee-cpf', 'vendor-cnpj']);
-$t->check('an unknown order is refused', $a, 'GET', $fBase . '?order=email_asc', null, 422,
+// Archived contacts first when ascending, then by id.
+$ordered('by status', 'order=active_asc', ['payee-cpf', 'customer-cpf', 'vendor-cnpj', 'both-cnpj', 'customer-other']);
+$ordered('by status, descending', 'order=active_desc',
+    ['customer-other', 'both-cnpj', 'vendor-cnpj', 'customer-cpf', 'payee-cpf']);
+$ordered('by status after a cursor', 'order=active_asc&afterId=' . $made['payee-cpf'] . '&afterKey=0',
+    ['customer-cpf', 'vendor-cnpj', 'both-cnpj', 'customer-other']);
+// Contacts without a billing city come first.
+$ordered('by city', 'order=city_asc', ['vendor-cnpj', 'both-cnpj', 'customer-other', 'customer-cpf', 'payee-cpf']);
+$t->check('order by email lists every contact', $a, 'GET', $fBase . '?order=email_desc', null, 200,
+    static fn(array $v): bool => count($v['contacts']) === 5 && $v['nextAfterKey'] === null);
+$t->check('order by identification lists every contact', $a, 'GET', $fBase . '?order=tax_id_asc', null, 200,
+    static fn(array $v): bool => count($v['contacts']) === 5 && $v['nextAfterKey'] === null);
+$t->check('a status cursor is 0 or 1', $a, 'GET', $fBase . '?order=active_asc&afterId=1&afterKey=2', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_cursor');
+$t->check('an unknown order is refused', $a, 'GET', $fBase . '?order=phone_asc', null, 422,
     static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');
 $t->check('an unknown filter value is refused', $a, 'GET', $fBase . '?document=passport', null, 422,
     static fn(array $v): bool => ($v['error'] ?? '') === 'invalid_contact_filter');

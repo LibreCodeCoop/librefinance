@@ -36,7 +36,7 @@ import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
 import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
-import { businessToday, formatLedgerDate } from '../date.js'
+import { businessToday, formatLedgerDate, zonedDateTimeParts } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
@@ -1107,7 +1107,13 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       :layout="table.layout.value" :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
       :actions-attrs="row => ({ 'data-actions-for': row.source + ':' + row.sourceId })"
       @update:layout="value => { table.layout.value = value }" @sort="table.sort">
-      <template #cell-date="{ row }"><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></template>
+      <template #cell-date="{ row }">
+        <time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time>
+        <!-- The time only where the bank told the moment (a Pix, a paid charge, a sent payment). -->
+        <small v-if="row.occurredAt" class="lf-cell-time">
+          <time :datetime="new Date(row.occurredAt * 1000).toISOString()">{{ zonedDateTimeParts(row.occurredAt).time }}</time>
+        </small>
+      </template>
       <template #cell-description="{ row }">
         <a href="#" class="lf-activity-description" data-testid="movement-description"
           :title="row.description" @click.prevent="openDetails(row)"><strong class="lf-clamp">{{row.description}}</strong></a>

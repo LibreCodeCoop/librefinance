@@ -737,6 +737,25 @@ $t->checkModule('number order continues after the number cursor', $a, $app, 'GET
     $periodBase . '/invoices?order=number_desc&search=pinv&afterId=' . $inv3Id . '&afterKey='
         . rawurlencode(strtoupper('PINV3-' . $tag)), null, 200,
     static fn(array $v): bool => $listIds($v) === [$inv2Id, $inv1Id]);
+// Names sort by the contact's name; equal keys keep the id order of the direction.
+$t->checkModule('order by customer or supplier', $a, $app, 'GET',
+    $periodBase . '/invoices?order=contact_asc&search=pinv', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv1Id, $inv2Id, $inv3Id]);
+$t->checkModule('order by customer or supplier, descending', $a, $app, 'GET',
+    $periodBase . '/invoices?order=contact_desc&search=pinv', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id, $inv2Id, $inv1Id]);
+$t->checkModule('contact order continues after the name cursor', $a, $app, 'GET',
+    $periodBase . '/invoices?order=contact_asc&search=pinv&afterId=' . $inv2Id . '&afterKey=period%20client', null, 200,
+    static fn(array $v): bool => $listIds($v) === [$inv3Id]);
+foreach (['kind_desc' => [$inv3Id, $inv2Id, $inv1Id], 'status_asc' => [$inv1Id, $inv2Id, $inv3Id],
+    'category_desc' => [$inv3Id, $inv2Id, $inv1Id]] as $order => $expected) {
+    $t->checkModule('order ' . $order . ' with equal keys', $a, $app, 'GET',
+        $periodBase . '/invoices?order=' . $order . '&search=pinv', null, 200,
+        static fn(array $v): bool => $listIds($v) === $expected);
+}
+$t->checkModule('a status cursor is a workflow step', $a, $app, 'GET',
+    $periodBase . '/invoices?order=status_asc&afterId=' . $inv1Id . '&afterKey=draft', null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cursor');
 $t->checkModule('a total cursor must be a number', $a, $app, 'GET',
     $periodBase . '/invoices?order=total_asc&afterId=' . $inv1Id . '&afterKey=ten', null, 422,
     static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cursor');

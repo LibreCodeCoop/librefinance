@@ -214,6 +214,11 @@ $keys=array_map(static fn(array $r)=>$r['source'].':'.$r['sourceId'],
     array_merge($first['items'],$next['items']));
 $t->record('no duplicates and date-order complete',count(array_unique($keys))===58
     && count($keys)===58,'58 source identities on 2 pages');
+// Typed and imported movements have no bank-told moment, so they carry only their date.
+$t->record('movements without a bank time have occurredAt null',
+    array_filter(array_merge($first['items'],$next['items']),
+        static fn(array $r):bool=>!array_key_exists('occurredAt',$r) || $r['occurredAt']!==null)===[],
+    'occurredAt is null on all 58');
 // Server-side order across all three sources, kept over pages.
 foreach (['amount_desc' => -1, 'amount_asc' => 1, 'date_asc' => 1] as $order => $sign) {
     $field = str_starts_with($order, 'amount') ? 'amountMinor' : 'date';

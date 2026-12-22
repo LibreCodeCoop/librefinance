@@ -152,10 +152,10 @@ const localSort = useLoadedSort('')
 const contactColumns = [
   { key: 'name', label: t('librefinance', 'Contact'), sortable: true, required: true },
   { key: 'kind', label: t('librefinance', 'Type'), sortable: true, class: 'lf-col-secondary' },
-  { key: 'email', label: t('librefinance', 'Email'), class: 'lf-col-wrap lf-col-detail' },
-  { key: 'tax_id', label: t('librefinance', 'Identification'), class: 'lf-col-detail' },
-  { key: 'city', label: t('librefinance', 'City'), hidden: true, class: 'lf-col-detail' },
-  { key: 'active', label: t('librefinance', 'Status'), class: 'lf-col-secondary' },
+  { key: 'email', label: t('librefinance', 'Email'), sortable: true, class: 'lf-col-wrap lf-col-detail' },
+  { key: 'tax_id', label: t('librefinance', 'Identification'), sortable: true, class: 'lf-col-detail' },
+  { key: 'city', label: t('librefinance', 'City'), sortable: true, hidden: true, class: 'lf-col-detail' },
+  { key: 'active', label: t('librefinance', 'Status'), sortable: true, class: 'lf-col-secondary' },
 ]
 const contactTable = useListTable('contacts', contactColumns, { spaceId: () => activeId.value })
 const contactOrder = computed(() => active.value === 'contacts' && contactTable.sortKey.value
