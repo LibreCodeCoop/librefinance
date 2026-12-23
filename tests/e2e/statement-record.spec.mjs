@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { test, expect } from '@playwright/test'
+import { login, makeSpace, openMovementAction } from './helpers.mjs'
+
+test('a statement line without an entry is recorded and reviewed in one step', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, { method, headers, ...(data === undefined ? {} : { data }) })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const chart = (await request('GET', '/accounts', 200)).accounts
+  const code = value => chart.find(account => account.code === value)
+  const tag = Date.now().toString(36)
+  const other = await request('POST', '/accounts', 201,
+    { code: '1100', name: 'Synthetic savings', class: 'asset', isBank: true })
+  const category = await request('POST', '/categories', 201,
+    { code: 'FEE' + tag, name: 'Synthetic fees', kind: 'expense', accountId: code('5000').id })
+  const bill = (description, amountMinor) => request('POST', '/obligations', 201,
+    { kind: 'payable', description, amountMinor, issuedOn: '2026-12-01', dueOn: '2026-12-22' })
+  const exact = await bill('Synthetic hosting bill', 117668)
+  await bill('Synthetic larger bill', 120000)
+  await bill('Synthetic smaller bill', 110000)
+  const far = await bill('Synthetic distant bill', 900000)
+  await request('POST', '/imports', 201, { bankAccountId: code('1000').id, csv: 'id,date,amount,description\n'
+    + 'bill-' + tag + ',2026-12-21,-1176.68,Synthetic line bill\n'
+    + 'fee-' + tag + ',2026-12-21,-9.90,Synthetic line fee\n'
+    + 'move-' + tag + ',2026-12-21,-50.00,Synthetic line transfer\n' })
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=finance')
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
+  const row = name => page.getByRole('row').filter({ hasText: name })
+  const shot = async name => {
+    if (process.env.LF_RECONCILIATION_CAPTURE === '1') await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
+  }
+  async function open(name) {
+    await openMovementAction(row(name), 'Conferir')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Ainda não: nenhum lançamento com este valor')).toBeVisible()
+    // Nothing to confirm yet, so the dialog offers ways forward instead of a disabled button.
+    await expect(dialog.getByRole('button', { name: 'Confirmar conferência' })).toHaveCount(0)
+  }
+
+  // An open bill with the same amount comes first; one with less than the statement cannot be used.
+  await open('Synthetic line bill')
+  const bills = dialog.locator('[data-obligation-id]')
+  await expect(bills).toHaveCount(3)
+  await expect(bills.first()).toContainText('Synthetic hosting bill')
+  await expect(bills.first()).toContainText('Mesmo valor')
+  await expect(bills.filter({ hasText: 'Synthetic larger bill' })).toContainText('Pagamento parcial')
+  await expect(bills.filter({ hasText: 'Synthetic smaller bill' }).getByRole('button')).toBeDisabled()
+  await shot('statement-record-bills')
+  await dialog.getByRole('searchbox', { name: 'Buscar em todas as contas em aberto' }).fill('distant')
+  await expect(bills).toHaveCount(1)
+  await expect(bills.first()).toHaveAttribute('data-obligation-id', String(far.id))
+  await dialog.getByRole('searchbox', { name: 'Buscar em todas as contas em aberto' }).fill('')
+  await expect(bills).toHaveCount(3)
+  await bills.first().getByRole('button').click()
+  await shot('statement-record-pay')
+  await dialog.getByRole('button', { name: 'Lançar e conferir' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Movimentação lançada e conferida.')).toBeVisible()
+  expect((await request('GET', '/obligations/' + exact.id, 200)).obligation.status).toBe('settled')
+  // The list is up to date again: the open bill gave way to its payment.
+  await expect(row('Synthetic hosting bill')).toHaveCount(0)
+
+  // An expense with a category.
+  await open('Synthetic line fee')
+  await expect(dialog.getByText('Nenhuma conta em aberto com valor parecido.')).toBeVisible()
+  await shot('statement-record-none')
+  await dialog.getByTestId('statement-record-entry').click()
+  const submit = dialog.getByRole('button', { name: 'Lançar e conferir' })
+  await expect(submit).toBeDisabled()
+  await dialog.locator('#lf-statement-category').click()
+  await page.getByRole('option').filter({ hasText: 'Synthetic fees' }).click()
+  await dialog.getByLabel('Descrição').fill('Synthetic bank fee')
+  await shot('statement-record-expense')
+  await submit.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row('Synthetic bank fee')).toContainText('Synthetic fees')
+
+  // A transfer between own accounts.
+  await open('Synthetic line transfer')
+  await dialog.getByTestId('statement-record-transfer').click()
+  await submit.click()
+  await expect(dialog).toHaveCount(0)
+
+  const journals = (await request('GET', '/journals', 200)).journals
+  expect(journals).toHaveLength(3)
+  expect(journals.every(journal => journal.effective_on === '2026-12-21')).toBe(true)
+  expect(journals.find(journal => journal.memo === 'Synthetic bank fee').category_id).toBe(category.id)
+  const accounts = (await request('GET', '/accounts', 200)).accounts
+  expect(Number(accounts.find(account => account.id === other.id).balance_minor)).toBe(5000)
+  const lines = (await request('GET', '/transactions', 200)).transactions
+  expect(lines.map(line => line.status)).toEqual(['matched', 'matched', 'matched'])
+})
+
+test('money received is recorded from the bank statement screen, on a phone', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'organization')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const chart = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  const cash = chart.find(account => account.code === '1000')
+  const imported = await page.request.post(api + '/imports', { headers, data: { bankAccountId: cash.id,
+    csv: 'id,date,amount,description\nincome-1,2026-12-21,75.00,Synthetic money received\n' } })
+  expect(imported.status()).toBe(201)
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=banking')
+  await page.getByRole('button', { name: /^Conciliar movimento \d+$/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Conciliar movimentação', exact: true })
+  await dialog.getByRole('button', { name: 'Ainda não foi lançado? Lance agora' }).click()
+  await dialog.getByRole('button', { name: 'Lançar como receita' }).click()
+  await expect(dialog.getByRole('button', { name: 'Lançar e conferir' })).toBeEnabled()
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  if (process.env.LF_RECONCILIATION_CAPTURE === '1') await page.screenshot({ path: 'test-results/statement-record-phone.png', animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Lançar e conferir' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Movimentação lançada e conferida.')).toBeVisible()
+  const journals = (await (await page.request.get(api + '/journals', { headers })).json()).journals
+  expect(journals).toHaveLength(1)
+  expect(journals[0].memo).toBe('Synthetic money received')
+})
