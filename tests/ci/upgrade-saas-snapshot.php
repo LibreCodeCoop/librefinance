@@ -47,6 +47,11 @@ foreach ($tables as $table) {
                 throw new RuntimeException('Invented historical space time zone');
             }
             unset($row['timezone']);
+            // Additive nullable setting as well: historical spaces keep NULL (the default).
+            if (($row['contact_recent_years'] ?? null) !== null) {
+                throw new RuntimeException('Invented historical space contact setting');
+            }
+            unset($row['contact_recent_years']);
         }
         if ($table === 'lf_contacts') {
             // These nullable columns are additive. Historical contacts must

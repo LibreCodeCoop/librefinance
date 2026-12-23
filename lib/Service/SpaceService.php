@@ -34,6 +34,7 @@ final class SpaceService {
             'timezone' => $this->clock->timeZone((int)$space['id'])->getName(),
             'timezoneSource' => $this->clock->timeZoneSource((int)$space['id']),
             'timezoneSetting' => BusinessClock::zone((string)($space['timezone'] ?? ''))?->getName(),
+            'contactRecentYears' => ContactUsageService::years($space['contact_recent_years'] ?? null),
         ], $this->access->accessibleSpaces());
     }
 
@@ -229,6 +230,38 @@ final class SpaceService {
         return ['id' => $spaceId, 'timezone' => $this->clock->timeZone($spaceId)->getName(),
             'timezoneSource' => $this->clock->timeZoneSource($spaceId),
             'timezoneSetting' => $zone?->getName()];
+    }
+
+    /**
+     * Set after how many years without use a contact leaves the opening
+     * selection lists; 0 always lists every contact, null returns to the default.
+     *
+     * @return array{id:int,contactRecentYears:int}
+     */
+    public function setContactRecentYears(int $spaceId, ?int $years): array {
+        if ($years !== null && ($years < 0 || $years > ContactUsageService::MAX_YEARS)) {
+            throw new DomainException('invalid_contact_recent_years');
+        }
+        $this->db->beginTransaction();
+        try {
+            $record = $this->owned($spaceId);
+            if ((bool)$record['archived']) {
+                throw new DomainException('space_archived');
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->update('lf_spaces')
+                ->set('contact_recent_years', $years === null
+                    ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $q->createNamedParameter($years, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $q->executeStatement();
+            $this->audit($spaceId, 'space.contact_recent_years_changed', 'space', $spaceId);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return ['id' => $spaceId, 'contactRecentYears' => ContactUsageService::years($years)];
     }
 
     /** @return array<string,mixed> */

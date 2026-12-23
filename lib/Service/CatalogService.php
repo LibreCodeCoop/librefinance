@@ -43,6 +43,7 @@ final class CatalogService {
         private AccessService $access,
         private CustomFieldService $customFields,
         private IUserManager $users,
+        private ContactUsageService $usage,
     ) {}
 
     /**
@@ -110,7 +111,12 @@ final class CatalogService {
         }
         unset($row);
         $values = $this->customFields->valuesForEntities($spaceId, 'contact', array_column($rows, 'id'));
-        foreach ($rows as &$row) { $row['custom_fields'] = $values[$row['id']] ?? []; }
+        $used = $this->usage->lastUsed($spaceId, array_map('intval', array_column($rows, 'created_at', 'id')));
+        foreach ($rows as &$row) {
+            $row['last_used_on'] = $used[$row['id']]['on'];
+            $row['has_planned'] = $used[$row['id']]['planned'];
+            $row['custom_fields'] = $values[$row['id']] ?? [];
+        }
         unset($row);
         $last = $rows === [] ? null : end($rows);
         $nextKey = $more && $sortKey !== null ? (string)$last['sort_key'] : null;

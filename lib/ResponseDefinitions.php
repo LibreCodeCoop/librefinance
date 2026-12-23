@@ -2993,6 +2993,8 @@ namespace OCA\LibreFinance;
  *     logo_version: ?int,
  *     user_id: ?string,
  *     created_at: int|string,
+ *     last_used_on: ?string,
+ *     has_planned: bool,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,
  * }
@@ -3151,6 +3153,12 @@ namespace OCA\LibreFinance;
  *     timezone: string,
  *     timezoneSource: 'space'|'owner'|'instance',
  *     timezoneSetting: ?string,
+ *     contactRecentYears: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceContactRecency = array{
+ *     id: int,
+ *     contactRecentYears: int,
  * }
  *
  * @psalm-type LibreFinanceSpaceTimeZone = array{
