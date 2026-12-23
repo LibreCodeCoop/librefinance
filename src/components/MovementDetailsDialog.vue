@@ -33,6 +33,8 @@ const error = ref('')
 let generation = 0
 
 const money = minor => w.money(Number(minor), props.row)
+// Same colour as the amount in the list: inflow green, outflow red.
+const amountClass = computed(() => ({ in: 'lf-amount-in', out: 'lf-amount-out' })[props.row?.kind] || '')
 const obligationStatus = status => ({
   open: t('librefinance', 'Open'),
   partial: t('librefinance', 'Partially paid'),
@@ -119,7 +121,7 @@ watch(() => w.activeId.value, () => emit('close'))
         <div><dt>{{ t('librefinance', 'Account') }}</dt>
           <dd><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></dd></div>
         <div><dt>{{ row.state === 'planned' ? t('librefinance', 'Remaining amount') : t('librefinance', 'Amount') }}</dt>
-          <dd class="lf-detail-amount" data-testid="movement-details-amount">{{ money(row.amountMinor) }}</dd></div>
+          <dd :class="['lf-detail-amount', amountClass]" data-testid="movement-details-amount">{{ money(row.amountMinor) }}</dd></div>
         <div v-if="row.reference"><dt>{{ t('librefinance', 'Reference') }}</dt><dd>{{ row.reference }}</dd></div>
         <template v-if="journal">
           <div><dt>{{ t('librefinance', 'Category') }}</dt>

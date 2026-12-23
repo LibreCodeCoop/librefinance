@@ -1263,7 +1263,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
             <span>{{ t('librefinance', 'Account') }}</span>
             <strong><LfAccountName :id="reconcileRow.accountId" /></strong>
             <span>{{ t('librefinance', 'Amount') }}</span>
-            <strong>{{currency(reconcileRow)}}</strong>
+            <strong :class="reconcileRow.kind==='in'?'lf-amount-in':reconcileRow.kind==='out'?'lf-amount-out':''">{{currency(reconcileRow)}}</strong>
           </div>
         </div>
         <ReconciliationSuggestions v-if="reconcileRow" :key="w.activeId.value + ':' + reconcileRow.sourceId"

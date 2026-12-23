@@ -131,3 +131,6 @@
 }
 .lf-finance-dialog-content .lf-detail-list strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lf-finance-dialog-content .lf-detail-section p { margin: 0; }
+/* Inflow and outflow amounts keep the colours of the lists (dialogs sit outside the app root). */
+.lf-finance-dialog-content .lf-amount-in { color: var(--color-success-text, var(--color-success)); }
+.lf-finance-dialog-content .lf-amount-out { color: var(--color-error-text, var(--color-error)); }
