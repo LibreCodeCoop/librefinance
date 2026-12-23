@@ -23,7 +23,6 @@ $customer = $t->check('duplicate as a customer with a tax id and an address', $a
     ['name' => $name, 'kind' => 'customer', 'email' => 'other-' . $tag . '@example.invalid', 'taxId' => '00000000191',
         'profile' => ['phone' => '+55 21 0000-0000', 'billingAddress' => ['line1' => 'Rua Exemplo, 10', 'city' => 'Niterói']]], 201);
 $archived = $t->check('archived duplicate', $a, 'POST', $base . '/contacts', ['name' => $name, 'kind' => 'vendor'], 201);
-$t->check('archive it', $a, 'PUT', $base . '/contacts/' . $archived['id'], ['name' => $name, 'kind' => 'vendor', 'active' => false], 200);
 $keptId = (int)$kept['id'];
 $dupIds = [(int)$customer['id'], (int)$archived['id']];
 
@@ -46,6 +45,8 @@ $title = $t->checkModule('payable of the archived duplicate', $a, $titleApp, 'PO
     'kind' => 'payable', 'description' => 'Synthetic rent ' . $tag, 'amountMinor' => 12345,
     'issuedOn' => '2026-11-20', 'dueOn' => '2026-12-20', 'reference' => 'MERGE-' . $tag,
     'contactId' => (int)$archived['id']], 201);
+$t->check('archive that duplicate after its payable', $a, 'PUT', $base . '/contacts/' . $archived['id'],
+    ['name' => $name, 'kind' => 'vendor', 'active' => false], 200);
 
 $merge = $base . '/contacts/' . $keptId . '/merge';
 $t->check('nothing to merge is refused', $a, 'POST', $merge, ['contactIds' => [$keptId]], 422,
