@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { SEARCH_DELAY_MS } from '../searchDelay.js'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -78,7 +79,7 @@ function scheduleSearch() {
     if (searchTerm.value) url.searchParams.set('search',searchTerm.value)
     else url.searchParams.delete('search')
     window.history.replaceState(null,'',url.pathname+url.search)
-  },280)
+  },SEARCH_DELAY_MS)
 }
 watch([searchTerm, () => w.activeId.value], () => loadSearch())
 onMounted(() => { if (searchTerm.value) loadSearch() })

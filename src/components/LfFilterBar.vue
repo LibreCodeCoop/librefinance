@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // list's filters, as in the Nextcloud unified search; every applied filter is
 // shown as a removable chip, as in the Files app. The parent owns the values
 // (and keeps them in the URL); this component only edits and displays them.
+import { debounced } from '../searchDelay.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -44,14 +45,14 @@ const open = ref(false)
 const shown = reactive({})
 const draftSearch = ref(props.search)
 watch(() => props.search, value => { if (value !== draftSearch.value.trim()) draftSearch.value = value })
-let searchTimer = null
+// The list searches once the user stops typing, or at once on Enter.
+const searchLater = debounced(() => emit('update:search', draftSearch.value.trim()))
 function onSearchInput(value) {
   draftSearch.value = value
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => emit('update:search', draftSearch.value.trim()), 260)
+  searchLater.schedule()
 }
 function clearSearch() {
-  if (searchTimer) clearTimeout(searchTimer)
+  searchLater.cancel()
   draftSearch.value = ''
   emit('update:search', '')
 }
@@ -170,7 +171,7 @@ function onDocumentPointer(event) {
 onMounted(() => document.addEventListener('mousedown', onDocumentPointer))
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocumentPointer)
-  if (searchTimer) clearTimeout(searchTimer)
+  searchLater.cancel()
 })
 </script>
 
@@ -182,7 +183,7 @@ onBeforeUnmount(() => {
         :show-trailing-button="!!draftSearch" trailing-button-icon="close"
         :trailing-button-label="t('librefinance', 'Clear search')"
         @update:model-value="onSearchInput" @trailing-button-click="clearSearch"
-        @focus="open = true" />
+        @keydown.enter.prevent="searchLater.flush()" @focus="open = true" />
       <span v-if="filters.length" class="lf-filter-bar__toggle">
         <NcButton :id="id + '-toggle'" variant="tertiary"
           :pressed="open" :aria-expanded="open ? 'true' : 'false'" :aria-controls="id + '-panel'"

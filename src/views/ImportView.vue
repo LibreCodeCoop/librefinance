@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { SEARCH_DELAY_MS } from '../searchDelay.js'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -195,7 +196,7 @@ function searchDestination(term) {
     } catch {
       if (token === searchToken) searchResults.value = []
     }
-  }, 300)
+  }, SEARCH_DELAY_MS)
 }
 onBeforeUnmount(() => { clearTimeout(searchTimer); ++searchToken })
 async function refreshAfterApply(token, origin) {
