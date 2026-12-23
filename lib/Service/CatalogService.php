@@ -193,18 +193,29 @@ final class CatalogService {
                 $this->movePortalAccess($spaceId, $contactId, $existing['user_id'] ?? null, $account);
             }
             $this->audit($spaceId, 'contact.updated', 'contact', $contactId);
-            $saved = $this->find($spaceId, 'lf_contacts', $contactId);
+            $saved = $this->contact($spaceId, $contactId);
             $this->db->commit();
-            return ['id' => $contactId, 'name' => $name, 'kind' => $kind,
-                'email' => $email, 'tax_id' => $taxId, 'active' => (bool)$saved['active'],
-                'logo_version' => ($saved['logo_version'] ?? null) === null ? null : (int)$saved['logo_version'],
-                'user_id' => ($saved['user_id'] ?? null) === null ? null : (string)$saved['user_id'],
-                'profile' => ContactProfile::fromRow($saved ?? []),
-                'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$contactId])[$contactId] ?? []];
+            return $saved;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * One contact as the contact API returns it; the caller has checked access.
+     *
+     * @return array<string,mixed>
+     */
+    public function contact(int $spaceId, int $contactId): array {
+        $saved = $this->find($spaceId, 'lf_contacts', $contactId) ?? throw new DomainException('contact_not_found');
+        return ['id' => $contactId, 'name' => (string)$saved['name'], 'kind' => (string)$saved['kind'],
+            'email' => $saved['email'] === null ? null : (string)$saved['email'],
+            'tax_id' => $saved['tax_id'] === null ? null : (string)$saved['tax_id'], 'active' => (bool)$saved['active'],
+            'logo_version' => ($saved['logo_version'] ?? null) === null ? null : (int)$saved['logo_version'],
+            'user_id' => ($saved['user_id'] ?? null) === null ? null : (string)$saved['user_id'],
+            'profile' => ContactProfile::fromRow($saved),
+            'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$contactId])[$contactId] ?? []];
     }
 
     /** Nextcloud account named by a request; empty means none. */

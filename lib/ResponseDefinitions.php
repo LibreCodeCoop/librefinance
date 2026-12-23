@@ -2973,6 +2973,11 @@ namespace OCA\LibreFinance;
  *     custom_fields: LibreFinanceCustomValues,
  * }
  *
+ * @psalm-type LibreFinanceContactMerge = array{
+ *     contact: LibreFinanceContact,
+ *     mergedIds: list<int>,
+ * }
+ *
  * @psalm-type LibreFinanceContactLogo = array{
  *     contactId: int,
  *     logoVersion: ?int,

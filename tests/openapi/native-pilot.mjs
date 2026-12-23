@@ -1648,7 +1648,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 106)
+  assert.equal(routes.length, 107)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -1697,6 +1697,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.contact.index': ['200', std, 'contacts,nextAfterId,nextAfterKey', 'spaceId,afterId?,search?,kind?,status?,account?,address?,document?,exclude?,order?,afterKey?', null],
     'librefinance.contact.create': ['201', std, contactFields, 'spaceId', 'name,kind?,email?,taxId?,customFields?,profile?,userId?'],
     'librefinance.contact.update': ['200', std, contactFields, 'spaceId,contactId', 'name,kind,email?,taxId?,active?,customFields?,profile?,userId?'],
+    'librefinance.contact.merge': ['200', std, 'contact,mergedIds', 'spaceId,contactId', 'contactIds?'],
     'librefinance.customfield.index': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId', null],
     'librefinance.customfield.create': ['201', conflict, customField, 'spaceId', fieldBody],
     'librefinance.customfield.update': ['200', std, customField, 'spaceId,fieldId', fieldUpdate],

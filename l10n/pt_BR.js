@@ -3148,6 +3148,15 @@ OC.L10N.register(
     "Columns" : "Colunas",
     "Move {column} up" : "Mover {column} para cima",
     "Move {column} down" : "Mover {column} para baixo",
-    "Restore default columns" : "Restaurar colunas padrão"
+    "Restore default columns" : "Restaurar colunas padrão",
+    "Merge duplicate contacts" : "Mesclar contatos duplicados",
+    "The selected contacts are merged into {name} and then deleted. Their invoices, bills, payments, portal access and other records move to {name}, and data {name} lacks is taken from them." : "Os contatos selecionados são mesclados em {name} e depois apagados. Faturas, contas, pagamentos, acesso ao portal e demais registros deles passam para {name}, e os dados que faltam em {name} são completados com os deles.",
+    "No other contact found" : "Nenhum outro contato encontrado",
+    "Contacts to merge" : "Contatos a mesclar",
+    "Linked to another Nextcloud account" : "Vinculado a outra conta do Nextcloud",
+    "Contacts deleted after the merge: {count}. This cannot be undone." : "Contatos apagados após a mescla: {count}. Isso não pode ser desfeito.",
+    "Merging…" : "Mesclando…",
+    "Merge contacts" : "Mesclar contatos",
+    "Merge duplicates…" : "Mesclar duplicados…"
 },
 "nplurals=2; plural=(n > 1);");

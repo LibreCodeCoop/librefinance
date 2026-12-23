@@ -12,6 +12,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\CatalogService;
+use OCA\LibreFinance\Service\ContactMergeService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
@@ -23,9 +24,11 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceCustomValuesInput from ResponseDefinitions
  * @psalm-import-type LibreFinanceContact from ResponseDefinitions
  * @psalm-import-type LibreFinanceContactList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceContactMerge from ResponseDefinitions
  */
 final class ContactController extends ApiController {
-    public function __construct(string $appName, IRequest $request, private CatalogService $catalog) {
+    public function __construct(string $appName, IRequest $request, private CatalogService $catalog,
+        private ContactMergeService $merges) {
         parent::__construct($appName, $request);
     }
 
@@ -122,5 +125,30 @@ final class ContactController extends ApiController {
         return $this->respond(fn(): array => $this->catalog->updateContact(
             $spaceId, $contactId, $name, $kind, $email, $taxId, $active, $customFields, $profile, $userId,
         ));
+    }
+
+    /**
+     * Merge duplicate contacts into one
+     *
+     * Documents, obligations, payments, portal access, import mappings and module records of the
+     * merged contacts move to the kept contact, which takes their data where its own is empty; the
+     * merged contacts are then deleted. Contacts linked to different Nextcloud accounts are not merged.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Identifier of the contact that is kept
+     * @param list<int> $contactIds Identifiers of the contacts merged into it, 1 to 50
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceContactMerge, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Contacts merged
+     * 401: Authentication required
+     * 403: Capability contacts.manage denied
+     * 404: Workspace or contact not found
+     * 422: No contact to merge, too many, or contacts linked to different accounts
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/contacts/{contactId}/merge')]
+    public function merge(int $spaceId, int $contactId, array $contactIds = []): JSONResponse {
+        return $this->respond(fn(): array => $this->merges->merge($spaceId, $contactId, $contactIds));
     }
 }
