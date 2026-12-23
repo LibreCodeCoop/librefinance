@@ -3157,6 +3157,15 @@ OC.L10N.register(
     "Contacts deleted after the merge: {count}. This cannot be undone." : "Contatos apagados após a mescla: {count}. Isso não pode ser desfeito.",
     "Merging…" : "Mesclando…",
     "Merge contacts" : "Mesclar contatos",
-    "Merge duplicates…" : "Mesclar duplicados…"
+    "Merge duplicates…" : "Mesclar duplicados…",
+    "Not used recently" : "Sem uso recente",
+    "Used recently" : "Usados recentemente",
+    "Other contacts" : "Outros contatos",
+    "Show all" : "Mostrar todos",
+    "Always show all contacts" : "Sempre mostrar todos os contatos",
+    "Hide from selection lists contacts without use for" : "Esconder das listas de seleção os contatos sem uso há",
+    "Contacts without an invoice, bill or payment in this period leave the start of the selection lists. The search still finds them, and nothing is deleted." : "Contatos sem fatura, conta ou pagamento nesse período deixam de aparecer ao abrir as listas de seleção. A busca continua encontrando todos e nada é apagado.",
+    "_%n contact not used recently_::_%n contacts not used recently_" : ["%n contato sem uso recente", "%n contatos sem uso recente"],
+    "_%n year_::_%n years_" : ["%n ano", "%n anos"]
 },
 "nplurals=2; plural=(n > 1);");

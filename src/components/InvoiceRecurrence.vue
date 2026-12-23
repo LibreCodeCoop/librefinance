@@ -15,7 +15,6 @@ import {
 
 const props = defineProps({
   spaceId: { type: Number, required: true },
-  contacts: { type: Array, default: () => [] },
   taxes: { type: Array, default: () => [] },
   canWrite: { type: Boolean, default: false },
   parseMoney: { type: Function, required: true },
@@ -154,7 +153,7 @@ watch(() => props.spaceId, () => load())
       <NcButton :disabled="busy" @click="load(next)">{{ t('librefinance', 'Load more') }}</NcButton>
     </div>
 
-    <RecurringInvoiceTemplateDialog :open="creating" :space-id="spaceId" :contacts="contacts" :taxes="taxes"
+    <RecurringInvoiceTemplateDialog :open="creating" :space-id="spaceId" :taxes="taxes"
       :parse-money="parseMoney" :format-money="formatMoney" @close="creating = false" @approved="approved" />
     <NcDialog :open="Boolean(stopTarget)" :name="t('librefinance', 'Stop this recurrence?')"
       @update:open="!$event && (stopTarget = null)">

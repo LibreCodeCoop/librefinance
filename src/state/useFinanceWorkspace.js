@@ -8,6 +8,7 @@ import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { formatContextInput, formatContextMoney, parseContextMoney } from '../money.js'
 import { authorizedInitialWorkspace, contextKey } from '../financialContexts.js'
+import { recentSince } from '../contactChoices.js'
 import { bindFinanceSelection, financeError, requestFinancialWorkspace } from '../services/api.js'
 import { withoutScreenFilters } from '../urlFilters.js'
 
@@ -28,6 +29,7 @@ const otherContacts = ref([])
 // Changes when they are discarded: what still needs them asks again.
 const otherContactsRound = ref(0)
 let otherContactsRequest = null
+const contactsLoading = ref(false)
 const contactAccessEpoch = ref(0)
 const items = ref([])
 const companies = ref([])
@@ -115,6 +117,8 @@ watch(() => space.value?.timezone, (zone) => {
   if (date.value === before) date.value = businessToday()
   if (aiThrough.value === before) aiThrough.value = businessToday()
 }, { immediate: true, flush: 'sync' })
+// First day whose use keeps a contact in the opening selection lists ('' lists all of them).
+const contactsSince = computed(() => recentSince(businessToday(), space.value?.contactRecentYears))
 const selectedContext = computed(() => contextKey(space.value))
 const requestSelection = shallowRef()
 watch([activeId, selectedContext], ([id, key]) => {
@@ -208,6 +212,7 @@ function invalidateContacts() {
 function clearOtherContacts() {
   otherContacts.value = []
   otherContactsRequest = null
+  contactsLoading.value = false
   ++otherContactsRound.value
 }
 async function loadOtherContacts() {
@@ -215,6 +220,7 @@ async function loadOtherContacts() {
   if (!afterId || otherContactsRequest) return
   const request = otherContactsRequest = {}
   const spaceId = requestSelection.value.spaceId
+  contactsLoading.value = true
   try {
     while (afterId) {
       const page = await call('GET', '/api/spaces/' + spaceId + '/contacts?afterId=' + afterId)
@@ -222,7 +228,12 @@ async function loadOtherContacts() {
       otherContacts.value = [...otherContacts.value, ...page.contacts]
       afterId = page.nextAfterId
     }
-  } catch { /* The records keep the name they came with, without the photo. */ }
+  } catch {
+    // The records keep the name they came with, without the photo; opening a list tries again.
+    if (request === otherContactsRequest) otherContactsRequest = null
+  } finally {
+    if (request === otherContactsRequest || !otherContactsRequest) contactsLoading.value = false
+  }
 }
 function isContactAccessDenied(error) {
   return [401, 403, 404].includes(error.response?.status)
@@ -798,6 +809,6 @@ async function loadInitialSpaces() {
 }
 onMounted(loadInitialSpaces)
   return {
-    spaces, creatableCurrencies, spacesStatus, loadInitialSpaces, activeId, activityFilters, accounts, contacts, otherContacts, otherContactsRound, loadOtherContacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
+    spaces, creatableCurrencies, spacesStatus, loadInitialSpaces, activeId, activityFilters, accounts, contacts, otherContacts, otherContactsRound, contactsLoading, contactsSince, loadOtherContacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
   }
 }

@@ -1,16 +1,15 @@
 <!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
-import { SEARCH_DELAY_MS } from '../searchDelay.js'
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcAvatar from '@nextcloud/vue/components/NcAvatar'
 import NcButton from '@nextcloud/vue/components/NcButton'
-import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfContactName from './LfContactName.vue'
 import LfSelect from './LfSelect.vue'
+import LfContactSelect from './LfContactSelect.vue'
 import LfUserField from './LfUserField.vue'
 import PayeeConfirmationQueue from './PayeeConfirmationQueue.vue'
 import { generateUrl } from '@nextcloud/router'
@@ -19,7 +18,7 @@ import { formatInstantDate } from '../date.js'
 import { portalWidgetLabels, memberWidgetLabels } from '../portalWidgets.js'
 
 const w = inject('lfWorkspace')
-const { activeId, contacts } = w
+const { activeId } = w
 const profileLabels = {
   viewer: t('librefinance', 'Viewer'),
   auditor: t('librefinance', 'Auditor'),
@@ -48,7 +47,7 @@ const grantDetail = grant => (kindLabels[grant.contactKind] || grant.contactKind
   + (grant.contactActive ? '' : ' · ' + t('librefinance', 'archived, shows nothing in the portal'))
 const uploads = ref([])
 const uid = ref('')
-const contactId = ref('')
+const contactId = ref(0)
 const profiles = ref([])
 const profile = ref('portal')
 const draft = ref([])
@@ -57,28 +56,6 @@ const saved = ref('')
 const busy = ref(false)
 let sequence = 0
 
-// The workspace store holds only the first page of contacts: search the whole list on the server.
-const contactSearch = ref('')
-const found = ref([])
-let searchSequence = 0
-let searchTimer = null
-const contactOptions = computed(() => {
-  const seen = new Set()
-  return [...found.value, ...contacts.value].filter(c => c.active !== false && !seen.has(Number(c.id)) && seen.add(Number(c.id)))
-    .map(c => ({ value: Number(c.id), label: c.name, contact: c }))
-})
-watch(contactSearch, value => {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(async () => {
-    const token = ++searchSequence
-    const query = value.trim().slice(0, 120)
-    if (!query) { found.value = []; return }
-    try {
-      const r = await financeApi('librefinance', Number(activeId.value), '/contacts?search=' + encodeURIComponent(query))
-      if (token === searchSequence) found.value = r.contacts
-    } catch { if (token === searchSequence) found.value = [] }
-  }, SEARCH_DELAY_MS)
-})
 const profileOptions = computed(() => profiles.value.map(p => ({ value: p.profile, label: profileLabels[p.profile] || p.profile })))
 const current = computed(() => profiles.value.find(p => p.profile === profile.value) || null)
 const labels = computed(() => profile.value === 'portal' ? portalWidgetLabels() : memberWidgetLabels())
@@ -101,15 +78,11 @@ async function load() {
   } catch (e) { if (token === sequence) problem.value = financeError(e) }
 }
 watch(activeId, () => {
-  // Contacts found in the previous workspace never stay as options of this one.
-  searchSequence++
-  contactSearch.value = ''
-  found.value = []
+  contactId.value = 0
   load()
 })
 watch(profile, () => resetDraft())
 onMounted(() => load())
-onBeforeUnmount(() => clearTimeout(searchTimer))
 
 function resetDraft() {
   draft.value = (current.value?.widgets || []).map(item => ({ ...item }))
@@ -132,7 +105,7 @@ function addGrant() {
       { uid: uid.value.trim(), contactId: Number(contactId.value) })
     grants.value = r.grants
     uid.value = ''
-    contactId.value = ''
+    contactId.value = 0
   }, t('librefinance', 'Portal access granted.'))
 }
 
@@ -241,8 +214,7 @@ function resetSet() {
       <p class="lf-muted">{{ t('librefinance', 'For example, for the accountant of a customer to see that customer’s documents.') }}</p>
       <form class="lf-portal-settings__grant" @submit.prevent="addGrant">
         <LfUserField id="lf-portal-account" v-model="uid" :label="t('librefinance', 'Nextcloud account')" />
-        <NcTextField v-model="contactSearch" :label="t('librefinance', 'Search contacts')" />
-        <LfSelect id="lf-portal-contact" v-model="contactId" :options="contactOptions"
+        <LfContactSelect id="lf-portal-contact" v-model="contactId"
           :label="t('librefinance', 'Contact')" />
         <NcButton type="submit" variant="primary" :disabled="busy || !uid.trim() || !contactId">
           {{ t('librefinance', 'Grant portal access') }}

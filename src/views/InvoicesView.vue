@@ -21,6 +21,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import { useListTable } from '../composables/useListTable.js'
 import LfDataTable from '../components/LfDataTable.vue'
 import LfSelect from '../components/LfSelect.vue'
+import LfContactSelect from '../components/LfContactSelect.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
@@ -101,7 +102,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
   &&w.modules.value.some(item=>item.id==='librefinance_obligations'&&item.enabled))
-const { activeId, contacts, contactNextAfterId, otherContacts, otherContactsRound, loadOtherContacts, loadMoreCatalog, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
+const { activeId, contacts, otherContacts, contactsSince, loadOtherContacts, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
 const current='librefinance_invoicing'
 const today=businessToday()
 // Which list columns are cut or leave first when space is short (see style.css).
@@ -317,19 +318,6 @@ watch([()=>allocation.value.bankAccountId,()=>allocation.value.amount],()=>{
 })
 const bankChoices=computed(()=>accounts.value.filter(a=>a.is_bank&&a.active)
   .map(a=>({value:a.id,label:a.name,account:a})))
-const contactsChoices=computed(()=>contacts.value.filter(c=>c.active)
-  .map(c=>({value:c.id,label:c.name,contact:c})))
-// Keep the draft's current contact selectable even when it is beyond the loaded page.
-const editContactChoices=computed(()=>{
-  const id=Number(editForm.value?.contactId)||0
-  if(!id||contactsChoices.value.some(option=>Number(option.value)===id))return contactsChoices.value
-  const contact=otherContacts.value.find(c=>Number(c.id)===id)
-  return [...contactsChoices.value,{value:id,label:contact?.name||t('librefinance', 'Contact')+' #'+id,contact}]
-})
-watch(()=>editForm.value&&contactNextAfterId.value&&otherContactsRound.value+':'+editForm.value.contactId,needed=>{
-  const id=Number(editForm.value?.contactId)||0
-  if(needed&&id&&!contacts.value.some(c=>Number(c.id)===id))loadOtherContacts()
-})
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
 // Keep each draft line's current rule selectable even when it is beyond the loaded page.
@@ -998,7 +986,7 @@ const filterDescriptors=computed(()=>[
     value:{...duePeriod.value},defaultValue:{...noRange}},
   {id:'contact',label:t('librefinance', 'Contact'),icon:mdiAccountOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search contacts'),
-    options:contactFilterOptions(contacts.value,contactFilter.value,otherContacts.value),value:Number(contactFilter.value)||0,defaultValue:0,
+    contacts:true,options:contactFilterOptions(contacts.value,contactFilter.value,otherContacts.value,contactsSince.value),value:Number(contactFilter.value)||0,defaultValue:0,
     negatable:true,negated:negated.value.contact},
   {id:'category',label:t('librefinance', 'Category'),icon:mdiShapeOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search categories'),
@@ -1142,7 +1130,7 @@ function openLinkedObligation() {
         <NcButton :disabled="busy" @click="more('invoice')">{{ t('librefinance', 'Load more') }}</NcButton>
       </div>
       <InvoiceRecurrence :key="'rec-' + activeId" :space-id="Number(activeId)"
-        :contacts="contactsChoices" :taxes="taxChoices" :can-write="Boolean(writable)"
+        :taxes="taxChoices" :can-write="Boolean(writable)"
         :parse-money="w.parseMoney" :format-money="(minor, doc) => money(minor, doc)"
         @changed="load()" />
     </section>
@@ -1202,7 +1190,7 @@ function openLinkedObligation() {
           <p class="lf-muted">{{isPurchase
             ? t('librefinance', 'Describe what you purchased. When confirmed, the amount appears in Accounts payable.')
             : t('librefinance', 'Describe what you sold. When confirmed, the amount appears in Accounts receivable.')}}</p>
-          <LfSelect id="lf-invoice-contact" v-model="form.contactId" :options="contactsChoices"
+          <LfContactSelect id="lf-invoice-contact" v-model="form.contactId"
             :label="t('librefinance', 'Customer or supplier')" />
           <NcTextField v-model="form.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="form.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
@@ -1237,11 +1225,8 @@ function openLinkedObligation() {
         <fieldset :disabled="busy||!writable" style="border:0;margin:0;padding:0;min-width:0">
         <h3>{{editTarget.number}}</h3>
         <div class="lf-form-grid">
-          <LfSelect id="lf-edit-contact" v-model="editForm.contactId" :options="editContactChoices"
+          <LfContactSelect id="lf-edit-contact" v-model="editForm.contactId"
             :label="t('librefinance', 'Customer or supplier')" />
-          <NcButton v-if="contactNextAfterId" variant="tertiary" @click="loadMoreCatalog('contacts')">
-            {{ t('librefinance', 'Load more contacts') }}
-          </NcButton>
           <NcTextField v-model="editForm.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="editForm.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
           <LfDateField id="lf-edit-date" v-model="editForm.issueOn" @validity-change="editIssueValid = $event" :label="t('librefinance', 'Issue date')" />

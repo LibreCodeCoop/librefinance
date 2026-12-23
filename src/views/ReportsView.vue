@@ -17,6 +17,7 @@ import { mdiPlus, mdiChartLine, mdiCashMultiple, mdiTableLarge, mdiPencilOutline
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
+import LfContactSelect from '../components/LfContactSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
@@ -26,7 +27,7 @@ import { auditInconsistenciesCsv, cashFlowCsv, financialSummaryCsv } from '../re
 import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError,
   financialSummary, financialSummaryDetail, financialSummaryExportPage } from '../services/api.js'
 const w = inject('lfWorkspace')
-const { activeId, money, manager, contacts, contactNextAfterId, loadMoreCatalog } = w
+const { activeId, money, manager } = w
 const today = businessToday()
 const startYear = today.slice(0, 4) + '-01-01'
 const reportKinds = [
@@ -79,10 +80,6 @@ const ageingDirectionOptions = [
   { value: 'receivable', label: t('librefinance', 'Receivables') },
   { value: 'payable', label: t('librefinance', 'Payables') },
 ]
-const ageingPartyOptions = computed(() => [
-  { value: 0, label: t('librefinance', 'All parties') },
-  ...(contacts?.value ?? []).map(contact => ({ value: Number(contact.id), label: contact.name, contact })),
-])
 const ageingAmount = (minor, currency) => money(minor, { currency })
 function ageingScope() {
   return { asOf: ageingAsOf.value, direction: ageingDirection.value,
@@ -771,9 +768,8 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
           <form class="lf-filter-row lf-report-period" @submit.prevent="applyAgeing">
             <LfDateField id="lf-ageing-as-of" v-model="ageingAsOf" :label="t('librefinance', 'Cutoff date')" />
             <LfSelect id="lf-ageing-direction" v-model="ageingDirection" :label="t('librefinance', 'Direction')" :options="ageingDirectionOptions" />
-            <LfSelect id="lf-ageing-party" v-model="ageingPartyId" :label="t('librefinance', 'Party')" :options="ageingPartyOptions" />
-            <NcButton v-if="contactNextAfterId" id="lf-ageing-more-contacts" variant="tertiary"
-              @click="loadMoreCatalog('contacts')">{{ t('librefinance', 'Load more contacts') }}</NcButton>
+            <LfContactSelect id="lf-ageing-party" v-model="ageingPartyId" :label="t('librefinance', 'Party')"
+              :none="t('librefinance', 'All parties')" archived />
             <NcTextField id="lf-ageing-currency" v-model="ageingCurrency" :label="t('librefinance', 'Currency (optional)')" maxlength="3" />
             <NcButton variant="secondary" type="submit" :disabled="ageingBusy">{{ t('librefinance', 'Apply cutoff') }}</NcButton>
           </form>

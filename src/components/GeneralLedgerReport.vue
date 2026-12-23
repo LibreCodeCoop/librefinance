@@ -13,6 +13,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfContactName from './LfContactName.vue'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
+import LfContactSelect from './LfContactSelect.vue'
 import { financeApi, financeError, memberCapitalPositions, memberEquityExportPage, memberEquityPostings, memberEquitySummary } from '../services/api.js'
 import { memberEquityCsv } from '../reportCsv.js'
 import { businessToday, formatLedgerDate } from '../date.js'
@@ -183,10 +184,6 @@ let meGeneration = 0
 let meApplied = null
 // The full range accepted by the server (2000 to 2100); the current year stays the default.
 const meYearOptions = computed(() => Array.from({ length: 101 }, (_, i) => ({ value: 2100 - i, label: String(2100 - i) })))
-const meMemberOptions = computed(() => [
-  { value: 0, label: t('librefinance', 'All members') },
-  ...(w.contacts?.value ?? []).map(c => ({ value: Number(c.id), label: c.name, contact: c })),
-])
 const meDrillMemberOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All members') },
   ...(meSummary.value?.members ?? []).map(m => ({ value: m.contactId, label: m.name,
@@ -355,9 +352,8 @@ async function meExport() {
   <section v-if="view === 'member_equity'" class="lf-general-ledger lf-member-equity" :aria-label="t('librefinance', 'Member capital and reserve')">
     <form class="lf-filter-row lf-report-period lf-ledger-period" @submit.prevent="meApply">
       <LfSelect id="lf-member-equity-year" v-model="meYear" :label="t('librefinance', 'Competence year')" :options="meYearOptions" />
-      <LfSelect id="lf-member-equity-member" v-model="meContactId" :label="t('librefinance', 'Member')" :options="meMemberOptions" />
-      <NcButton v-if="w.contactNextAfterId?.value" id="lf-member-equity-more-contacts" variant="tertiary"
-        @click="w.loadMoreCatalog('contacts')">{{ t('librefinance', 'Load more contacts') }}</NcButton>
+      <LfContactSelect id="lf-member-equity-member" v-model="meContactId" :label="t('librefinance', 'Member')"
+        :none="t('librefinance', 'All members')" archived />
       <NcButton variant="secondary" type="submit" :disabled="!authorized || meBusy">{{ t('librefinance', 'Apply year') }}</NcButton>
     </form>
     <p class="lf-muted">{{ t('librefinance', 'Built only from explicit attribution evidence. Nothing is inferred from a description, payment date or ledger category. A refund reduces the balance; postings without attribution are listed as unresolved and are never counted or shown as zero.') }}</p>

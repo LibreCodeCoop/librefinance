@@ -942,7 +942,8 @@ function clearFilters() {
 }
 // Filter bar: one search field that opens these filters, applied filters shown as chips.
 const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
-const contactOptions = computed(() => contactFilterOptions(w.contacts?.value, contactFilter.value, w.otherContacts?.value))
+const contactOptions = computed(() => contactFilterOptions(w.contacts?.value, contactFilter.value, w.otherContacts?.value,
+  w.contactsSince?.value))
 // The workspace loads its first page of contacts; the filter needs all of them.
 function openFilter(id) { if (id === 'contact') w.loadOtherContacts?.() }
 watch(contactFilter, id => {
@@ -966,7 +967,7 @@ const filterDescriptors = computed(() => [
     negatable: true, negated: negated.value.category },
   { id: 'contact', label: t('librefinance', 'Contact'), icon: mdiAccountOutline, type: 'choice',
     searchable: true, searchLabel: t('librefinance', 'Search contacts'),
-    options: contactOptions.value, value: Number(contactFilter.value) || 0, defaultValue: 0,
+    contacts: true, options: contactOptions.value, value: Number(contactFilter.value) || 0, defaultValue: 0,
     negatable: true, negated: negated.value.contact },
   { id: 'amount', label: t('librefinance', 'Amount'), icon: mdiCashMultiple, type: 'amount',
     value: { ...amountRange.value }, defaultValue: { min: 0, max: 0 },

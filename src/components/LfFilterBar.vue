@@ -9,8 +9,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // (and keeps them in the URL); this component only edits and displays them.
 import { debounced } from '../searchDelay.js'
 import { searchText } from '../listFilterOptions.js'
+import { contactRows } from '../contactChoices.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { t, n } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcChip from '@nextcloud/vue/components/NcChip'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
@@ -31,6 +32,7 @@ const props = defineProps({
   placeholder: { type: String, default: '' },
   // [{ id, label, icon, type: 'choice'|'period'|'amount', value, defaultValue,
   //    options?: [{ value, label, color?, account?, contact? }], searchable?, searchLabel?,
+  //    contacts? (choice: opens with the contacts in use, see contactChoices.js),
   //    negatable?, negated? (choice: "is not"),
   //    parse?(text) -> minor|null, format?(minor) -> text }]
   // Period values are { from, through, op? } and amounts { min, max, op? }: the
@@ -113,7 +115,11 @@ function reset(filter) {
 
 // Choice filters with many entries (categories, contacts) get their own search box.
 const optionSearch = reactive({})
+const showingAll = reactive({})
 function visibleOptions(filter) {
+  if (filter.contacts) {
+    return contactRows(filter.options || [], { search: optionSearch[filter.id], all: showingAll[filter.id], selected: filter.value })
+  }
   const needle = searchText(optionSearch[filter.id])
   const options = filter.options || []
   return needle ? options.filter(option => searchText(option.label).includes(needle)) : options
@@ -159,6 +165,7 @@ function applyAmount(filter) {
 }
 function onShown(filter, value) {
   shown[filter.id] = value
+  if (!value) showingAll[filter.id] = false
   if (value) {
     openDraft(filter)
     // The page may load the rest of the choices now (e.g. contacts past the first page).
@@ -232,8 +239,16 @@ onBeforeUnmount(() => {
               <NcTextField v-if="filter.searchable" v-model="optionSearch[filter.id]"
                 :label="filter.searchLabel || filter.label" type="search" class="lf-filter-bar__option-search" />
               <div class="lf-filter-bar__options">
-                <NcButton v-for="option in visibleOptions(filter)" :key="String(option.value)"
-                  variant="tertiary" alignment="start" wide class="lf-filter-bar__option" :title="option.label"
+                <template v-for="option in visibleOptions(filter)"
+                  :key="option.heading || (option.showAll ? 'show-all' : String(option.value))">
+                <p v-if="option.heading" class="lf-contact-heading lf-filter-bar__heading">{{ option.heading === 'recent'
+                  ? t('librefinance', 'Used recently') : t('librefinance', 'Other contacts') }}</p>
+                <NcButton v-else-if="option.showAll" :id="id + '-' + filter.id + '-show-all'" variant="tertiary"
+                  alignment="start" wide class="lf-filter-bar__option" @click="showingAll[filter.id] = true">
+                  <span class="lf-contact-all">{{ t('librefinance', 'Show all') }}
+                    <small>{{ n('librefinance', '%n contact not used recently', '%n contacts not used recently', option.showAll) }}</small></span>
+                </NcButton>
+                <NcButton v-else variant="tertiary" alignment="start" wide class="lf-filter-bar__option" :title="option.label"
                   :pressed="same(option.value, filter.value)" @click="choose(filter, option.value)">
                   <span class="lf-select-colored">
                     <LfColorDot v-if="option.color" :color="option.color" />
@@ -244,9 +259,12 @@ onBeforeUnmount(() => {
                       <span>{{ option.name }}</span>
                       <small v-if="option.parents" class="lf-filter-bar__option-parents">{{ option.parents }}</small>
                     </span>
-                    <span v-else class="lf-filter-bar__option-text">{{ option.label }}</span>
+                    <span v-else class="lf-filter-bar__option-text">{{ option.label }}<small v-if="option.idle"
+                      class="lf-filter-bar__option-parents">{{ option.archived ? t('librefinance', 'Archived')
+                        : t('librefinance', 'Not used recently') }}</small></span>
                   </span>
                 </NcButton>
+                </template>
                 <p v-if="!visibleOptions(filter).length" class="lf-muted">{{ t('librefinance', 'No results') }}</p>
               </div>
             </template>
@@ -340,6 +358,7 @@ onBeforeUnmount(() => {
 .lf-filter-bar__option .lf-select-colored > .lf-filter-bar__option-text { display: grid; min-width: 0; white-space: normal;
   overflow: visible; text-overflow: clip; overflow-wrap: anywhere; padding-block: 4px; }
 .lf-filter-bar__option-parents { color: var(--color-text-maxcontrast); font-size: 11px; line-height: 1.35; }
+.lf-filter-bar__heading { margin: 0; padding: 8px 12px 2px; }
 .lf-filter-bar__options { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; }
 .lf-filter-bar__range { display: flex; flex-direction: column; gap: calc(var(--default-grid-baseline) * 2); margin-top: var(--default-grid-baseline); }
 .lf-filter-bar__operators { display: flex; flex-wrap: wrap; gap: 2px; }

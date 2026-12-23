@@ -20,6 +20,7 @@ import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { mdiPlus, mdiLinkVariant, mdiCashCheck, mdiCheckCircleOutline, mdiCancel, mdiFilterVariant } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
+import LfContactSelect from '../components/LfContactSelect.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import { financeApi, financeError } from '../services/api.js'
@@ -33,7 +34,7 @@ const w=inject('lfWorkspace')
 const navigate=inject('lfNavigate',()=>{})
 const focusedInvoice=inject('lfFocusedInvoice',ref(null))
 const focusedObligation=inject('lfFocusedObligation',ref(null))
-const { activeId, money, writable, manager, contacts, contactNextAfterId, loadMoreCatalog }=w
+const { activeId, money, writable, manager }=w
 const canReadInvoices=computed(()=>w.modulesLoadedFor.value===Number(activeId.value)
   &&w.modules.value.some(item=>item.id==='librefinance_invoicing'&&item.enabled))
 const today=businessToday()
@@ -167,10 +168,6 @@ const statusLabel = computed(() => t('librefinance', 'Status: {status}', {
 const dueLabel = computed(() => t('librefinance', 'Due date: {range}', {
   range: dueChoices.find(option => option.value === dueRange.value)?.label ?? '',
 }, { escape: false, sanitize: false }))
-const contactChoices=computed(()=>[
-  {value:0,label:t('librefinance', 'No contact')},
-  ...contacts.value.map(c=>({value:c.id,label:c.name,contact:c})),
-])
 const outstanding=row=>Number(row.amount_minor)-Number(row.paid_minor)
 const overdue=row=>['open','partial'].includes(row.status)&&row.due_on<businessToday()
 // Keep the calendar anchor stable for keyset continuation, even if the user
@@ -509,10 +506,8 @@ onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(
           <LfDateField id="lf-title-issued" v-model="draft.issuedOn" :label="t('librefinance', 'Issue date')" />
           <LfDateField id="lf-title-due" v-model="draft.dueOn" :label="t('librefinance', 'Due date')" />
         </div>
-        <LfSelect id="lf-title-contact" v-model="draft.contactId" :options="contactChoices"
+        <LfContactSelect id="lf-title-contact" v-model="draft.contactId" :none="t('librefinance', 'No contact')"
           :label="t('librefinance', 'Contact (optional)')" />
-        <NcButton v-if="contactNextAfterId" variant="tertiary"
-          @click="loadMoreCatalog('contacts')">{{ t('librefinance', 'Load more contacts') }}</NcButton>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="formOpen=false">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton type="submit" variant="primary" :disabled="loading">{{ t('librefinance', 'Save bill or collection') }}</NcButton>
