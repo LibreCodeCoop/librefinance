@@ -19,8 +19,10 @@ $base = '/spaces/' . $space['id'];
 $name = 'Synthetic duplicate ' . $tag;
 $kept = $t->check('kept contact, a vendor with an e-mail', $a, 'POST', $base . '/contacts',
     ['name' => $name, 'kind' => 'vendor', 'email' => 'kept-' . $tag . '@example.invalid'], 201);
+$customerData = ['name' => $name, 'kind' => 'customer', 'email' => 'other-' . $tag . '@example.invalid', 'taxId' => '00000000191'];
+$keptData = ['name' => $name, 'kind' => 'vendor', 'email' => 'kept-' . $tag . '@example.invalid'];
 $customer = $t->check('duplicate as a customer with a tax id and an address', $a, 'POST', $base . '/contacts',
-    ['name' => $name, 'kind' => 'customer', 'email' => 'other-' . $tag . '@example.invalid', 'taxId' => '00000000191',
+    [...$customerData,
         'profile' => ['phone' => '+55 21 0000-0000', 'billingAddress' => ['line1' => 'Rua Exemplo, 10', 'city' => 'Niterói']]], 201);
 $archived = $t->check('archived duplicate', $a, 'POST', $base . '/contacts', ['name' => $name, 'kind' => 'vendor'], 201);
 $keptId = (int)$kept['id'];
@@ -29,11 +31,11 @@ $dupIds = [(int)$customer['id'], (int)$archived['id']];
 $field = $t->check('a contact custom field', $a, 'POST', $base . '/custom-fields/contact',
     ['key' => 'merge_note', 'label' => 'Note', 'type' => 'text'], 201);
 $t->check('only the customer duplicate has a value', $a, 'PUT', $base . '/contacts/' . $customer['id'],
-    ['name' => $name, 'kind' => 'customer', 'customFields' => [(string)$field['id'] => 'from duplicate']], 200);
+    [...$customerData, 'customFields' => [(string)$field['id'] => 'from duplicate']], 200);
 $t->check('both linked to the same account', $a, 'PUT', $base . '/contacts/' . $customer['id'],
-    ['name' => $name, 'kind' => 'customer', 'userId' => $b], 200);
+    [...$customerData, 'userId' => $b], 200);
 $t->check('the kept one too', $a, 'PUT', $base . '/contacts/' . $keptId,
-    ['name' => $name, 'kind' => 'vendor', 'userId' => $b], 200);
+    [...$keptData, 'userId' => $b], 200);
 
 $invoiceApp = 'librefinance_invoicing';
 $invoice = $t->checkModule('invoice of the customer duplicate', $a, $invoiceApp, 'POST', $base . '/invoices',
