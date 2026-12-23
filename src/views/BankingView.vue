@@ -1561,7 +1561,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
             <span>{{ t('librefinance', 'Date') }}</span><strong><time :datetime="reconcile.booking_date">{{ formatLedgerDate(reconcile.booking_date) }}</time></strong>
             <span>{{ t('librefinance', 'Financial account') }}</span><strong><LfAccountName :id="reconcile.bank_account_id" :name="bankName(reconcile.bank_account_id)" /></strong>
             <span>{{ t('librefinance', 'Movement') }}</span><strong>{{ Number(reconcile.amount_minor) >= 0 ? t('librefinance', 'Inflow') : t('librefinance', 'Outflow') }}</strong>
-            <span>{{ t('librefinance', 'Statement amount') }}</span><strong>{{ money(reconcile.amount_minor, reconcile) }}</strong>
+            <span>{{ t('librefinance', 'Statement amount') }}</span><strong :class="Number(reconcile.amount_minor) >= 0 ? 'lf-amount-in' : 'lf-amount-out'">{{ money(reconcile.amount_minor, reconcile) }}</strong>
           </div>
           <small>{{ t('librefinance', 'In review. The corresponding journal entry must use the same account and amount.') }}</small>
         </div>
