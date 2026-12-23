@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { amountParser, categoryFilterOptions, contactFilterOptions } from '../../src/listFilterOptions.js'
+import { amountParser, categoryFilterOptions, contactFilterOptions, searchText } from '../../src/listFilterOptions.js'
 
 test('category choices show the full path, sorted, after the "all" choice', () => {
   const options = categoryFilterOptions([
@@ -21,6 +21,17 @@ test('category choices show the full path, sorted, after the "all" choice', () =
 test('contact choices are sorted by name and tolerate a missing list', () => {
   assert.deepEqual(contactFilterOptions([{ id: '9', name: 'Zeta' }, { id: 4, name: 'Alfa' }]).map(o => o.value), [0, 4, 9])
   assert.deepEqual(contactFilterOptions(undefined).map(o => o.value), [0])
+})
+
+test('contacts past the first page are choices too, each once', () => {
+  const first = [{ id: 4, name: 'Alfa' }]
+  const more = [{ id: 4, name: 'Alfa' }, { id: 113, name: 'Daiane' }]
+  assert.deepEqual(contactFilterOptions(first, 0, more).map(o => o.value), [0, 4, 113])
+})
+
+test('a search ignores case and accents', () => {
+  assert.equal(searchText('  Conceição '), 'conceicao')
+  assert.ok(searchText('Daiane Ávila').includes(searchText('AVI')))
 })
 
 test('archived contacts are left out unless they are the applied filter', () => {
