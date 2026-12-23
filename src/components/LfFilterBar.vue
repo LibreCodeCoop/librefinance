@@ -8,6 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // shown as a removable chip, as in the Files app. The parent owns the values
 // (and keeps them in the URL); this component only edits and displays them.
 import { debounced } from '../searchDelay.js'
+import { searchText } from '../listFilterOptions.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -38,7 +39,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
 })
 // 'negate' (id, boolean) switches a choice filter between "is" and "is not".
-const emit = defineEmits(['update:search', 'update', 'negate', 'clear'])
+const emit = defineEmits(['update:search', 'update', 'negate', 'clear', 'open-filter'])
 
 const root = ref(null)
 const open = ref(false)
@@ -113,9 +114,9 @@ function reset(filter) {
 // Choice filters with many entries (categories, contacts) get their own search box.
 const optionSearch = reactive({})
 function visibleOptions(filter) {
-  const needle = (optionSearch[filter.id] || '').trim().toLocaleLowerCase()
+  const needle = searchText(optionSearch[filter.id])
   const options = filter.options || []
-  return needle ? options.filter(option => option.label.toLocaleLowerCase().includes(needle)) : options
+  return needle ? options.filter(option => searchText(option.label).includes(needle)) : options
 }
 
 // Period and amount edit a draft (operator and typed values) and apply it as a
@@ -158,7 +159,11 @@ function applyAmount(filter) {
 }
 function onShown(filter, value) {
   shown[filter.id] = value
-  if (value) openDraft(filter)
+  if (value) {
+    openDraft(filter)
+    // The page may load the rest of the choices now (e.g. contacts past the first page).
+    emit('open-filter', filter.id)
+  }
 }
 
 // The panel closes on Escape or a click outside it; a click inside an open

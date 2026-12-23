@@ -942,7 +942,12 @@ function clearFilters() {
 }
 // Filter bar: one search field that opens these filters, applied filters shown as chips.
 const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
-const contactOptions = computed(() => contactFilterOptions(w.contacts?.value, contactFilter.value))
+const contactOptions = computed(() => contactFilterOptions(w.contacts?.value, contactFilter.value, w.otherContacts?.value))
+// The workspace loads its first page of contacts; the filter needs all of them.
+function openFilter(id) { if (id === 'contact') w.loadOtherContacts?.() }
+watch(contactFilter, id => {
+  if (Number(id) && !contactOptions.value.some(option => option.value === Number(id))) w.loadOtherContacts?.()
+}, { immediate: true })
 const parseAmount = amountParser(text => w.parseMoney(text))
 const filterDescriptors = computed(() => [
   { id: 'direction', label: t('librefinance', 'Type'), icon: mdiSwapVertical, type: 'choice',
@@ -1088,6 +1093,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       :placeholder="t('librefinance', 'Search by description')"
       :filters="filterDescriptors" :disabled="loading && !rows.length"
       @update:search="value => { search = value }"
+      @open-filter="openFilter"
       @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
     <p v-if="showFilters && selectedBank && !error" class="lf-muted lf-activity-balance">
       {{ t('librefinance', 'Recorded balance in {account}:', { account: selectedBank.name }, { escape: false, sanitize: false }) }}

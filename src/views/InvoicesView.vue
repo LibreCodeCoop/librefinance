@@ -153,6 +153,11 @@ const hasListedInvoices=ref(false)
 const showInvoiceFilters=computed(() => invoices.value.length > 0 || !!invoiceNext.value
   || hasOtherDocs.value || hasListedInvoices.value || hasFilters.value
   || (urlFiltersOwner && invoiceFilter.value !== 'all'))
+// The workspace loads its first page of contacts; an applied contact past it needs the rest.
+watch(contactFilter,id=>{
+  const known=[...contacts.value,...otherContacts.value].some(c=>Number(c.id)===Number(id))
+  if(Number(id)&&!known)loadOtherContacts()
+},{immediate:true})
 const invoiceUrlOwner=inject('lfInvoiceUrlFilters',false)
 const table=useListTable('invoices',tableColumns,{sortKey:'due_on',sortDirection:'desc',
   spaceId:()=>invoiceUrlOwner?w.activeId.value:0})
@@ -993,7 +998,7 @@ const filterDescriptors=computed(()=>[
     value:{...duePeriod.value},defaultValue:{...noRange}},
   {id:'contact',label:t('librefinance', 'Contact'),icon:mdiAccountOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search contacts'),
-    options:contactFilterOptions(contacts.value,contactFilter.value),value:Number(contactFilter.value)||0,defaultValue:0,
+    options:contactFilterOptions(contacts.value,contactFilter.value,otherContacts.value),value:Number(contactFilter.value)||0,defaultValue:0,
     negatable:true,negated:negated.value.contact},
   {id:'category',label:t('librefinance', 'Category'),icon:mdiShapeOutline,type:'choice',
     searchable:true,searchLabel:t('librefinance', 'Search categories'),
@@ -1082,6 +1087,7 @@ function openLinkedObligation() {
         :placeholder="t('librefinance', 'Number or contact')"
         :filters="filterDescriptors" :disabled="busy && !invoices.length"
         @update:search="value => { invoiceSearch = value }"
+        @open-filter="id => { if (id === 'contact') loadOtherContacts() }"
         @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
       <div v-if="busy && !invoices.length" class="lf-loading" role="status">
         {{ t('librefinance', 'Loading invoices…') }}
