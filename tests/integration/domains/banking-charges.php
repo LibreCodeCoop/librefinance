@@ -76,7 +76,8 @@ $chMake = static fn(\OCA\LibreFinance\Domain\Banking\BankConnectionService $conn
     \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class), $fxDb,
     \OC::$server->get(\OCP\IUserSession::class), \OC::$server->get(\OCP\IUserManager::class),
     \OC::$server->get(\OCP\AppFramework\Utility\ITimeFactory::class), \OC::$server->get(\OCP\Security\ISecureRandom::class),
-    \OC::$server->get(\Psr\Log\LoggerInterface::class));
+    \OC::$server->get(\Psr\Log\LoggerInterface::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class));
 $ch = $chMake($chConnections);
 $bcActAs($a);
 $chConn = (int)$chConnections->create($bcId, $bcBank, 'lfsynthcharge', 'BRL', 'lfsynthcharge/space-' . $bcId . '/account-' . $bcBank)['id'];

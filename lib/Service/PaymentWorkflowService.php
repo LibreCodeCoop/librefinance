@@ -33,6 +33,7 @@ final class PaymentWorkflowService {
         private IDBConnection $db,
         private FiscalPeriodService $periods,
         private ReceiptNumberService $receipts,
+        private CategoryService $categories,
         private ?BusinessClock $clock = null,
     ) {}
 
@@ -406,8 +407,12 @@ final class PaymentWorkflowService {
             // uses revenue/expense once, rather than crediting an unrecognized
             // receivable/debiting an unrecognized payable balance. For existing
             // accrual postings, use the explicit link-existing-journal flow.
+            // The document's own category may name a balance sheet account
+            // (member capital, an advance): that exact account is accepted.
             if ($source === 'invoice'
-                && $account['class'] !== ($kind === 'receivable' ? 'revenue' : 'expense')) {
+                && !$this->categories->acceptsDocumentCounterpart($spaceId, (string)$invoice['kind'],
+                    $invoice['category_id'] === null ? null : (int)$invoice['category_id'],
+                    $counterId, $account['class'])) {
                 throw new DomainException('invalid_payment_counterpart');
             }
             $externalKey = 'lfpay:' . $key;
