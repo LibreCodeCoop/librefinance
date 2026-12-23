@@ -216,6 +216,27 @@ $t->checkModule('issue the draft between pages', $a, $inv, 'POST', $ib . '/invoi
 $t->checkModule('a document change between pages is refused', $a, $app, 'GET',
     $docDetail . '&limit=1&afterId=' . $first['nextAfterId'] . '&snapshot=' . $first['snapshot'], null, 409);
 
+// Member capital is not income: a sales document whose category names a balance sheet account
+// leaves the income totals, while its taxes stay in the tax report.
+$equity = $t->check('create an equity account for capital', $a, 'POST', $ib . '/accounts',
+    ['code' => 'CAPITAL', 'name' => 'Synthetic capital', 'class' => 'equity', 'isBank' => false], 201);
+$capital = $t->check('create a capital category', $a, 'POST', $ib . '/categories',
+    ['code' => 'CAPITAL', 'name' => 'Synthetic capital', 'kind' => 'income', 'accountId' => (int)$equity['id']], 201);
+$incomeDocs = $t->checkModule('income documents before the classification', $a, $app, 'GET',
+    $ib . '/financial-summary/detail?report=income&source=invoices&from=2026-03-01&through=2026-03-31', null, 200);
+$taxDocs = $t->checkModule('tax documents before the classification', $a, $app, 'GET', $iq('tax'), null, 200);
+$capitalDoc = $incomeDocs['rows'][0]['id'];
+$capitalVersion = (int)$t->checkModule('read the document', $a, $inv, 'GET', $ib . '/invoices/' . $capitalDoc,
+    null, 200)['invoice']['version'];
+$t->checkModule('classify the document as capital', $a, $inv, 'PUT', $ib . '/invoices/' . $capitalDoc . '/category',
+    ['categoryId' => (int)$capital['id'], 'expectedVersion' => $capitalVersion], 200);
+$t->checkModule('the capital document leaves the income report', $a, $app, 'GET',
+    $ib . '/financial-summary/detail?report=income&source=invoices&from=2026-03-01&through=2026-03-31', null, 200,
+    static fn(array $v): bool => $v['rowCount'] === $incomeDocs['rowCount'] - 1
+        && !in_array($capitalDoc, array_column($v['rows'], 'id'), true));
+$t->checkModule('the capital document stays in the tax report', $a, $app, 'GET', $iq('tax'), null, 200,
+    static fn(array $v): bool => $v['rowCount'] === $taxDocs['rowCount']);
+
 // Invoice permissions: outsider 404; the invoice source also needs invoice.read.
 $t->checkModule('outsider cannot read the invoice summary', $b, $app, 'GET', $iq('income'), null, 404);
 $t->check('disable invoicing', $a, 'PUT', $ib . '/modules/' . $inv, ['enabled' => false], 200);
