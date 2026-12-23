@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
 import { computed, inject, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
@@ -24,6 +24,7 @@ import SaasPolicyEditor from '../components/SaasPolicyEditor.vue'
 import SaasInvitationsPanel from '../components/SaasInvitationsPanel.vue'
 import CalendarFeedsPanel from '../components/CalendarFeedsPanel.vue'
 import { financeError } from '../services/api.js'
+import { DEFAULT_RECENT_YEARS } from '../contactChoices.js'
 import { ledgerLocale } from '../money.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { text, withoutScreenFilters } from '../urlFilters.js'
@@ -62,6 +63,13 @@ watch(currencyOptions, options => {
 }, { immediate: true })
 const editColor = ref('#64748B')
 const editTimeZone = ref('')
+// Years without use after which a contact leaves the opening selection lists.
+const editContactYears = ref(DEFAULT_RECENT_YEARS)
+const contactYearOptions = computed(() => [
+  ...[...new Set([1, 2, 3, 4, 5, Number(editing.value?.contactRecentYears) || 1])].sort((a, b) => a - b)
+    .map(years => ({ value: years, label: n('librefinance', '%n year', '%n years', years) })),
+  { value: 0, label: t('librefinance', 'Always show all contacts') },
+])
 // Business dates (today, entry, due and payment dates) follow this calendar (docs/DATES.md).
 const timeZoneOptions = computed(() => {
   const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
@@ -134,6 +142,7 @@ function startEdit(space) {
   name.value = space.name
   editColor.value = space.accent_color || '#64748B'
   editTimeZone.value = space.timezoneSetting || ''
+  editContactYears.value = space.contactRecentYears ?? DEFAULT_RECENT_YEARS
 }
 async function rename() {
   if (!editing.value || !name.value.trim() || loading.value) return
@@ -147,6 +156,9 @@ async function rename() {
     })
     if ((target.timezoneSetting || '') !== editTimeZone.value) {
       await w.call('PUT', '/api/spaces/' + Number(target.id) + '/timezone', { timezone: editTimeZone.value || null })
+    }
+    if (Number(target.contactRecentYears) !== Number(editContactYears.value)) {
+      await w.call('PUT', '/api/spaces/' + Number(target.id) + '/contact-recency', { years: Number(editContactYears.value) })
     }
     editing.value = null
     await w.refreshSpaces()
@@ -424,6 +436,9 @@ async function create() {
         <LfSelect id="lf-space-timezone-edit" v-model="editTimeZone"
           :label="t('librefinance', 'Time zone of business dates')" :options="timeZoneOptions" />
         <p class="lf-muted">{{ t('librefinance', '"Today", entry dates, due dates, reversals and bank payment dates of this workspace are counted in this time zone.') }}</p>
+        <LfSelect id="lf-space-contact-years" v-model="editContactYears"
+          :label="t('librefinance', 'Hide from selection lists contacts without use for')" :options="contactYearOptions" />
+        <p class="lf-muted">{{ t('librefinance', 'Contacts without an invoice, bill or payment in this period leave the start of the selection lists. The search still finds them, and nothing is deleted.') }}</p>
         <NcNoteCard v-if="problem" type="error" role="alert">{{problem}}</NcNoteCard>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="editing=null">{{ t('librefinance', 'Cancel') }}</NcButton>

@@ -17,6 +17,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import LfContactName from './LfContactName.vue'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
+import LfContactSelect from './LfContactSelect.vue'
 import { financeApi } from '../services/api.js'
 import { formatLedgerMoney, formatMinorUnits, parseMinorUnits } from '../money.js'
 import {
@@ -346,8 +347,7 @@ function close() {
           </NcButton>
         </div>
         <div class="lf-form-grid">
-          <LfSelect :id="'lf-pay-contact-' + row.id" :model-value="row.contactId"
-            :options="w.contacts.value.map(c => ({ value: c.id, label: c.name, contact: c }))"
+          <LfContactSelect :id="'lf-pay-contact-' + row.id" :model-value="row.contactId"
             :label="t('librefinance', 'Payee')" :disabled="busy" @update:model-value="setContact(row, $event)" />
           <NcTextField :model-value="row.amount" inputmode="decimal" :disabled="busy"
             :label="row.openCents ? t('librefinance', 'Amount (open: {amount})', { amount: money(row.openCents) }) : t('librefinance', 'Amount')"

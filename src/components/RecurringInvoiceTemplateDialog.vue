@@ -12,6 +12,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import LfSelect from './LfSelect.vue'
+import LfContactSelect from './LfContactSelect.vue'
 import LfDateField from './LfDateField.vue'
 import InvoiceLinesEditor from './InvoiceLinesEditor.vue'
 import { approveRecurringInvoice, previewRecurringInvoice, recurringInvoiceError } from '../services/api.js'
@@ -20,7 +21,6 @@ import { blankRule, describeRule, endOptions, frequencyOptions, ruleParams, rule
 const props = defineProps({
   open: { type: Boolean, default: false },
   spaceId: { type: Number, required: true },
-  contacts: { type: Array, default: () => [] },
   taxes: { type: Array, default: () => [] },
   parseMoney: { type: Function, required: true },
   formatMoney: { type: Function, required: true },
@@ -128,7 +128,7 @@ async function approve() {
       <form v-if="step === 'form'" class="lf-dialog-form" @submit.prevent="review">
         <div class="lf-form-grid">
           <LfSelect id="lf-rec-kind" v-model="form.kind" :options="kinds" :label="t('librefinance', 'Type')" />
-          <LfSelect id="lf-rec-contact" v-model="form.contactId" :options="contacts"
+          <LfContactSelect id="lf-rec-contact" v-model="form.contactId"
             :label="t('librefinance', 'Customer or supplier')" />
           <NcTextField v-model="form.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="form.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />

@@ -23,6 +23,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceSpaceList from ResponseDefinitions
  * @psalm-import-type LibreFinanceSpaceCreated from ResponseDefinitions
  * @psalm-import-type LibreFinanceArchivedSpaceList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceContactRecency from ResponseDefinitions
  * @psalm-import-type LibreFinanceSpaceRenamed from ResponseDefinitions
  * @psalm-import-type LibreFinanceSpaceArchiveState from ResponseDefinitions
  * @psalm-import-type LibreFinanceSpaceMemberList from ResponseDefinitions
@@ -137,6 +138,27 @@ final class SpaceController extends ApiController {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/timezone')]
     public function timezone(int $spaceId, ?string $timezone = null): JSONResponse {
         return $this->respond(fn() => $this->spaces->setTimeZone($spaceId, $timezone));
+    }
+
+    /**
+     * Set after how many years without use a contact leaves the opening selection lists; the search still finds it
+     *
+     * @param int $spaceId Workspace identifier
+     * @param ?int $years Years without use, 1 to 10; 0 always lists every contact and null returns to the default (2)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceContactRecency, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Setting saved
+     * 401: Authentication required
+     * 403: Only the owner (or the instance administrator for governed workspaces) may change it
+     * 404: Workspace not found
+     * 409: Workspace is archived
+     * 422: Years out of range
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/contact-recency')]
+    public function contactRecency(int $spaceId, ?int $years = null): JSONResponse {
+        return $this->respond(fn() => $this->spaces->setContactRecentYears($spaceId, $years));
     }
 
     /**
