@@ -36,6 +36,7 @@ import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
 import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
+import { movementCounterparts } from '../categories.js'
 import { businessToday, formatLedgerDate, zonedDateTimeParts } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
@@ -743,9 +744,8 @@ const today = () => businessToday()
 const form = ref({ description:'', amount:'', date:today(), dueOn:today(),
   accountId:0, categoryId:0, customFields:{} })
 const bankOptions = computed(() => banks.value.map(a => ({value:a.id,label:a.name,account:a})))
-const counterpartOptions = computed(() => w.accounts.value
-  .filter(a => a.active && a.kind !== 'group' && !a.is_bank
-    && a.class === (kind.value==='in' ? 'revenue' : 'expense'))
+const counterpartOptions = computed(() => movementCounterparts(w.accounts.value,
+  w.categoryRecords.value, kind.value==='in' ? 'income' : 'expense')
   .map(a => ({value:a.id,label:a.name})))
 function start() {
   kind.value = 'out'

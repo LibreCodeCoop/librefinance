@@ -68,3 +68,54 @@ export function newCategoryCode(name, random = Math.random) {
   const suffix = Math.floor(random() * 36 ** 6).toString(36).toUpperCase().padStart(6, '0')
   return (slug || 'CAT') + '_' + suffix
 }
+
+const OPPOSITE_RESULT = { income: 'expense', expense: 'revenue' }
+const RESULT = { income: 'revenue', expense: 'expense' }
+const isPostable = account => account.active && account.kind !== 'group' && !account.is_bank
+
+/**
+ * Accounts a category may point to: its own result class, or a balance sheet account when the
+ * money is neither revenue nor expense (member capital, advances, withheld taxes).
+ */
+export const categoryAccounts = (accounts, kind, keepId = 0) => (accounts || []).filter(account =>
+  (isPostable(account) || (keepId && Number(account.id) === Number(keepId)))
+  && account.kind !== 'group' && account.class !== OPPOSITE_RESULT[kind])
+
+/** Own result class first: it is the choice of almost every category. */
+export function categoryAccountOptions(accounts, kind, classLabel, keepId = 0) {
+  const own = account => account.class === RESULT[kind]
+  return categoryAccounts(accounts, kind, keepId)
+    .sort((a, b) => own(b) - own(a) || String(a.code).localeCompare(String(b.code)))
+    .map(account => ({ value: account.id,
+      label: account.code + ' · ' + account.name + (own(account) ? '' : ' (' + classLabel(account.class) + ')') }))
+}
+
+/**
+ * Accounts a movement of this direction may post to: its result class and the balance sheet
+ * accounts that the active categories of the direction use.
+ */
+export function movementCounterparts(accounts, records, kind) {
+  const used = new Set((records || []).filter(record => record.kind === kind && record.active)
+    .map(record => Number(record.effective_account_id)))
+  return (accounts || []).filter(account => isPostable(account)
+    && (account.class === RESULT[kind] || used.has(Number(account.id))))
+}
+
+/**
+ * Accounts the payment of a document may post to: the result class of its direction, or the
+ * account of the document's own category.
+ */
+export function documentCounterparts(accounts, records, kind, categoryId) {
+  const category = (records || []).find(record => Number(record.id) === Number(categoryId) && record.kind === kind)
+  const own = category ? Number(category.effective_account_id) : 0
+  return (accounts || []).filter(account => isPostable(account)
+    && (account.class === RESULT[kind] || Number(account.id) === own))
+}
+
+/** The account of the document's category when it is one of the options; otherwise a sole option. */
+export function defaultCounterpart(options, records, categoryId) {
+  const category = (records || []).find(record => Number(record.id) === Number(categoryId))
+  const own = Number(category?.effective_account_id || 0)
+  if (options.some(option => Number(option.value) === own)) return own
+  return options.length === 1 ? Number(options[0].value) : 0
+}

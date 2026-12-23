@@ -14,6 +14,7 @@ import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { cancelInvoiceCharge, createInvoiceCharge, financeError, listBankConnections, listInvoiceCharges,
   newChargeKey, refreshInvoiceCharge } from '../services/api.js'
+import { defaultCounterpart, documentCounterparts } from '../categories.js'
 import { formatLedgerMoney } from '../money.js'
 
 const props = defineProps({
@@ -44,7 +45,7 @@ const methodOptions = [
 ]
 const connectionOptions = computed(() => connections.value.filter(c => c.status === 'active')
   .map(c => ({ value: Number(c.id), label: (w.accountById(c.bankAccountId)?.name ?? '#' + c.bankAccountId) + ' · ' + c.providerId })))
-const counterOptions = computed(() => w.accounts.value.filter(a => a.active && a.kind !== 'group' && !a.is_bank && a.class === 'revenue')
+const counterOptions = computed(() => documentCounterparts(w.accounts.value, w.categoryRecords.value, 'income', props.record?.category_id)
   .map(a => ({ value: a.id, label: a.name })))
 const live = computed(() => charges.value.find(c => ['requested', 'open'].includes(c.status)) ?? null)
 const outstanding = computed(() => Number(props.record?.total_minor ?? 0) - Number(props.record?.paid_minor ?? 0))
@@ -100,7 +101,7 @@ watch(() => props.open, opened => {
   method.value = 'pix'
   const due = String(props.record?.due_on ?? '')
   dueOn.value = due >= brasiliaToday() ? due : ''
-  counterId.value = counterOptions.value.length === 1 ? Number(counterOptions.value[0].value) : 0
+  counterId.value = defaultCounterpart(counterOptions.value, w.categoryRecords.value, props.record?.category_id)
   requestKey = newChargeKey()
   load()
 }, { immediate: true })
@@ -225,7 +226,7 @@ async function copy(text) {
         <LfSelect id="lf-charge-method" v-model="method" :label="t('librefinance', 'Method')" :options="methodOptions" :disabled="busy" />
         <LfDateField id="lf-charge-due" v-model="dueOn"
           :label="method === 'boleto' ? t('librefinance', 'Due date') : t('librefinance', 'Due date (optional)')" />
-        <LfSelect id="lf-charge-counter" v-model="counterId" :label="t('librefinance', 'Revenue account for the receipt')"
+        <LfSelect id="lf-charge-counter" v-model="counterId" :label="t('librefinance', 'Ledger account for the receipt')"
           :options="counterOptions" :disabled="busy" />
         <div class="lf-form-actions">
           <NcButton variant="tertiary" :disabled="busy" @click="close">{{ t('librefinance', 'Close') }}</NcButton>

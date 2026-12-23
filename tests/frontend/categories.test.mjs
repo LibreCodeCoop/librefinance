@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { categoryIndex, categoryOptions, categoryOwnName, categoryPath, newCategoryCode } from '../../src/categories.js'
+import { categoryAccountOptions, categoryIndex, categoryOptions, categoryOwnName, categoryPath, defaultCounterpart,
+  documentCounterparts, movementCounterparts, newCategoryCode } from '../../src/categories.js'
 
 const records = [
   { id: 1, code: 'AKA_9F3C2B71', name: 'Dispêndio', parent_id: null, kind: 'expense', color: '#AA0000' },
@@ -49,4 +50,45 @@ test('generated codes satisfy the server rule', () => {
     }
   }
   assert.equal(newCategoryCode('Água & Esgoto', () => 0), 'AGUA_ESGOTO_000000')
+})
+
+const chart = [
+  { id: 1, code: '1.1', name: 'Bank', class: 'asset', kind: 'leaf', active: true, is_bank: true },
+  { id: 2, code: '1.2', name: 'Advances', class: 'asset', kind: 'leaf', active: true, is_bank: false },
+  { id: 3, code: '2.3', name: 'Capital', class: 'equity', kind: 'leaf', active: true, is_bank: false },
+  { id: 4, code: '3.1', name: 'Sales', class: 'revenue', kind: 'leaf', active: true, is_bank: false },
+  { id: 5, code: '4.1', name: 'Costs', class: 'expense', kind: 'leaf', active: true, is_bank: false },
+  { id: 6, code: '2', name: 'Group', class: 'equity', kind: 'group', active: true, is_bank: false },
+  { id: 7, code: '2.4', name: 'Closed', class: 'liability', kind: 'leaf', active: false, is_bank: false },
+]
+const nature = [
+  { id: 10, name: 'Capital', kind: 'income', active: true, effective_account_id: 3 },
+  { id: 11, name: 'Sales', kind: 'income', active: true, effective_account_id: 4 },
+  { id: 12, name: 'Advance', kind: 'expense', active: false, effective_account_id: 2 },
+]
+const ids = list => list.map(row => row.id ?? row.value)
+
+test('a category points to its result class first or to a balance sheet account', () => {
+  const options = categoryAccountOptions(chart, 'income', value => value.toUpperCase())
+  assert.deepEqual(ids(options), [4, 2, 3])
+  assert.deepEqual(options.map(o => o.label), ['3.1 · Sales', '1.2 · Advances (ASSET)', '2.3 · Capital (EQUITY)'])
+  assert.deepEqual(ids(categoryAccountOptions(chart, 'expense', String)), [5, 2, 3])
+  // The stored account stays visible even after it was deactivated.
+  assert.deepEqual(ids(categoryAccountOptions(chart, 'expense', String, 7)), [5, 2, 3, 7])
+})
+
+test('a payment offers the result class and only the balance sheet account of its category', () => {
+  assert.deepEqual(ids(documentCounterparts(chart, nature, 'income', 10)), [3, 4])
+  assert.deepEqual(ids(documentCounterparts(chart, nature, 'income', 11)), [4])
+  assert.deepEqual(ids(documentCounterparts(chart, nature, 'expense', 10)), [5])
+  assert.deepEqual(ids(documentCounterparts(chart, nature, 'income', null)), [4])
+  assert.deepEqual(ids(movementCounterparts(chart, nature, 'income')), [3, 4])
+  assert.deepEqual(ids(movementCounterparts(chart, nature, 'expense')), [5])
+})
+
+test('the account of the category is the default counterpart', () => {
+  const options = [{ value: 3 }, { value: 4 }]
+  assert.equal(defaultCounterpart(options, nature, 10), 3)
+  assert.equal(defaultCounterpart(options, nature, null), 0)
+  assert.equal(defaultCounterpart([{ value: 4 }], nature, null), 4)
 })
