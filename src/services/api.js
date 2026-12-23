@@ -1039,6 +1039,35 @@ export async function releaseBankMatch(spaceId, transactionId, reason, expectedJ
     '/transactions/' + id + '/release-match', 'POST', { reason: text, expectedJournalId: journal })
 }
 
+/**
+ * Record the money of a pending statement line and reconcile the line with it, in one step.
+ * The server takes account, date and amount from the statement line.
+ */
+export function recordStatementLine(spaceId, transactionId, data) {
+  const id = Number(transactionId)
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error(invalidRequestMessage())
+  return financeApi('librefinance_banking', spaceId, '/transactions/' + id + '/record', 'POST', data)
+}
+
+/** Closed mapping of recording failures to localized messages; bodies are never echoed. */
+export function statementRecordError(error) {
+  const known = {
+    bank_transaction_matched: t('librefinance', 'This statement line was already reviewed. Refresh the list.'),
+    transfer_already_recorded: t('librefinance', 'The statement of another account of yours already recorded a transfer of this amount with this account. If this is the same money, it is already in the balance: do not record it again.'),
+    fiscal_period_closed: t('librefinance', 'The accounting period of this date is closed. Reopen it to record this movement.'),
+    invoice_tax_allocation_required: t('librefinance', 'This invoice has taxes or withholdings, so it cannot be paid automatically here. Record the money as income or expense and link the entry to the invoice.'),
+    invoice_overpayment: t('librefinance', 'The amount is greater than what is open in this bill.'),
+    amount_exceeds_balance: t('librefinance', 'The amount is greater than what is open in this bill.'),
+    category_not_found: t('librefinance', 'Choose a category without subcategories.'),
+    category_not_leaf: t('librefinance', 'Choose a category without subcategories.'),
+    invalid_payment_counterpart: t('librefinance', 'Choose a classification that fits this movement.'),
+    account_reference_busy: t('librefinance', 'Someone else is recording at the same time. Try again.'),
+  }
+  const status = Number(error?.response?.status)
+  const code = error?.response?.data?.error
+  return [404, 409, 422].includes(status) && Object.hasOwn(known, code) ? known[code] : financeError(error)
+}
+
 /** Closed mapping of release failures to localized messages; bodies are never echoed. */
 export function bankMatchReleaseError(error) {
   const status = Number(error?.response?.status)
