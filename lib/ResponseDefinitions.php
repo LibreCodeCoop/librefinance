@@ -533,6 +533,13 @@ namespace OCA\LibreFinance;
  *     journalId: int,
  * }
  *
+ * @psalm-type LibreFinanceBankRecorded = array{
+ *     id: int,
+ *     status: string,
+ *     journalId: int,
+ *     replayed: bool,
+ * }
+ *
  * @psalm-type LibreFinanceBankMatchRelease = array{
  *     id: int,
  *     status: string,

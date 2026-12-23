@@ -1751,7 +1751,39 @@ e até 50 registros por página. Uma leitura não constitui reserva de
 candidato: as condições podem mudar, e a confirmação continua exigindo
 POST /transactions/{transactionId}/match, que revalida conta, valor,
 estado, autorização e reivindicação em transação. A revisão manual permanece
-disponível e a ausência de sugestões não autoriza criar um novo lançamento.
+disponível. A ausência de sugestões não prova que o dinheiro ainda não foi
+lançado: a tela pede que a pessoa decida, e só então usa a operação abaixo.
+
+### Lançar uma linha do extrato e conciliá-la
+
+POST /spaces/{spaceId}/transactions/{transactionId}/record registra o dinheiro
+de um item pendente do extrato que ainda não está no razão e concilia o item
+com o novo lançamento. As duas coisas acontecem na mesma transação: se uma for
+recusada, nada fica gravado. Conta, data e valor vêm sempre do extrato e não
+são aceitos no pedido. Exige bank.reconcile e ledger.post.
+
+- `kind`: `entry` (receita ou despesa, conforme o sinal), `transfer` (entre
+  contas próprias) ou `payment` (baixa total ou parcial de uma conta em aberto).
+- `operationKey`: chave idempotente de 12 a 55 caracteres. Repetir o mesmo
+  pedido devolve o lançamento já gravado, com `replayed: true`.
+- `categoryId`: categoria de um `entry`; ela define a conta de receita ou despesa.
+- `counterAccountId`: conta de receita ou despesa (`entry` sem categoria e
+  `payment`) ou a outra conta bancária (`transfer`).
+- `obligationId`: conta a pagar ou a receber de um `payment`. A de uma fatura
+  segue as regras de pagamento de faturas, inclusive as de retenções.
+- `description`: texto de `entry` ou `transfer`; vazio mantém o do extrato.
+- `separateMoney`: `true` depois que a pessoa confirma que não é o outro lado de
+  uma transferência já lançada (veja transfer_already_recorded).
+
+A resposta 201 é `{id, status:"matched", journalId, replayed}`. Respostas 409:
+bank_transaction_matched (outra pessoa conferiu antes), transfer_already_recorded
+(o extrato de outra conta própria já lançou uma transferência deste valor para
+esta conta em datas próximas; vale para todos os `kind`),
+amount_exceeds_balance e invoice_overpayment (o extrato tem mais que o saldo em
+aberto), invoice_tax_allocation_required (a fatura exige informar as retenções)
+e fiscal_period_closed. O segundo extrato de uma transferência entre contas
+próprias continua sem conciliação automática, porque um lançamento aceita uma
+única reivindicação bancária.
 
 ### Desfazer uma conciliação incorreta
 

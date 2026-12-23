@@ -2172,6 +2172,31 @@
                     }
                 }
             },
+            "BankRecorded": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "status",
+                    "journalId",
+                    "replayed"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "BankStatementBalance": {
                 "type": "object",
                 "required": [
@@ -56710,6 +56735,188 @@
                     },
                     "422": {
                         "description": "Empty, oversized, malformed or duplicate batch, or invalid window",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/record": {
+            "post": {
+                "operationId": "reconciliation-record",
+                "summary": "Record the money of a pending bank transaction and reconcile it with the new entry",
+                "description": "For money that is in the statement and not in the ledger yet. Account, date and amount come from the bank transaction. Posting and match happen in one transaction: when either is refused, nothing is stored. An exact retry of the same operation key returns the recorded entry.",
+                "tags": [
+                    "reconciliation"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "kind",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "entry (income or expense), transfer (between own accounts) or payment (of an open payable or receivable)"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 55 characters of A-Z a-z 0-9 _ . : -"
+                                    },
+                                    "counterAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Income or expense account (entry without category, payment) or the other bank account (transfer)"
+                                    },
+                                    "categoryId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Category of an entry; it determines the income or expense account"
+                                    },
+                                    "obligationId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Open payable or receivable settled by a payment, in whole or in part"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Description of an entry or transfer; empty keeps the statement description"
+                                    },
+                                    "separateMoney": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "True after the user confirms that this is not the other side of a transfer already recorded"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "transactionId",
+                        "in": "path",
+                        "description": "Pending bank transaction identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Entry recorded and reconciled, or the same request replayed (replayed: true)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BankRecorded"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Permission denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, account, category, bank transaction, payable or receivable not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Transaction already matched, transfer already recorded from the other account, overpayment, document taxes require review, closed period, or concurrent change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid kind, key, account, category or payment",
                         "content": {
                             "application/json": {
                                 "schema": {
