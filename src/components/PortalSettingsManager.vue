@@ -1,6 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
+import { SEARCH_DELAY_MS } from '../searchDelay.js'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcAvatar from '@nextcloud/vue/components/NcAvatar'
@@ -76,7 +77,7 @@ watch(contactSearch, value => {
       const r = await financeApi('librefinance', Number(activeId.value), '/contacts?search=' + encodeURIComponent(query))
       if (token === searchSequence) found.value = r.contacts
     } catch { if (token === searchSequence) found.value = [] }
-  }, 300)
+  }, SEARCH_DELAY_MS)
 })
 const profileOptions = computed(() => profiles.value.map(p => ({ value: p.profile, label: profileLabels[p.profile] || p.profile })))
 const current = computed(() => profiles.value.find(p => p.profile === profile.value) || null)

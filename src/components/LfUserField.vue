@@ -5,6 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <script setup>
 // Choice of one Nextcloud account, with its photo. The people offered follow the server's
 // own rules for finding accounts.
+import { SEARCH_DELAY_MS } from '../searchDelay.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCurrentUser } from '@nextcloud/auth'
 import axios from '@nextcloud/axios'
@@ -64,7 +65,7 @@ async function offer(search) {
 function search(text) {
   clearTimeout(timer)
   typed = text.trim()
-  timer = setTimeout(() => offer(typed), 250)
+  timer = setTimeout(() => offer(typed), SEARCH_DELAY_MS)
 }
 watch(() => props.suggestion, () => { if (!props.disabled && !typed) search('') })
 onMounted(() => {

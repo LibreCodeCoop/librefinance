@@ -3,6 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
+import { SEARCH_DELAY_MS } from '../searchDelay.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -223,7 +224,7 @@ function applySearch() {
 }
 function scheduleSearch() {
   if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(applySearch, 280)
+  searchTimer = setTimeout(applySearch, SEARCH_DELAY_MS)
 }
 // The filter bar already waits for the user to stop typing.
 function setContactSearch(value) {
