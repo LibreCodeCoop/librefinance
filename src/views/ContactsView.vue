@@ -28,6 +28,7 @@ import LfDataTable from '../components/LfDataTable.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
+import ContactMergeDialog from '../components/ContactMergeDialog.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
@@ -462,6 +463,20 @@ async function save() {
     }
   } finally { if (token === dialogGeneration) working.value = false }
 }
+// Merging duplicates: the edited contact is the one that is kept.
+const merging = ref(null)
+function openMerge() {
+  const row = [...contacts.value, ...searchResults.value].find(c => Number(c.id) === Number(editId.value))
+  merging.value = { ...(row || {}), id: Number(editId.value), name: form.value.name, tax_id: form.value.taxId || null,
+    user_id: contactUserBaseline.value || null }
+}
+async function merged() {
+  const spaceId = Number(activeId.value)
+  merging.value = null
+  closeDialog(true)
+  await refreshCurrent({ preserveView: true })
+  if (spaceId === Number(activeId.value) && querying.value) await loadSearch()
+}
 // List columns that leave first when space is short (see style.css).
 </script>
 <template>
@@ -595,6 +610,8 @@ async function save() {
           {{ t('librefinance', 'Active record') }}
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">
+          <NcButton v-if="dialog === 'contacts' && editId && !viewing" variant="secondary" class="lf-merge-open"
+            :disabled="working" @click="openMerge">{{ t('librefinance', 'Merge duplicates…') }}</NcButton>
           <NcButton variant="tertiary" @click="closeDialog(true)">{{ viewing ? t('librefinance', 'Close') : t('librefinance', 'Cancel') }}</NcButton>
           <NcButton v-if="!viewing" variant="primary" type="submit" :disabled="working || logoReading">
             {{ t('librefinance', 'Save record') }}
@@ -604,9 +621,13 @@ async function save() {
       <PayeeDestinationsPanel v-if="dialog === 'contacts' && editId" :key="activeId + ':' + editId"
         :contact-id="Number(editId)" :contact-name="form.name" :contact-tax-id="form.taxId" />
     </NcDialog>
+    <ContactMergeDialog v-if="merging" :open="Boolean(merging)" :space-id="Number(activeId)" :contact="merging"
+      :kind-label="kind => contactKinds.find(k => k.value === kind)?.label || kind"
+      @close="merging = null" @merged="merged" />
   </div>
 </template>
 
 <style scoped>
 .lf-contact-identity { display: inline-flex; align-items: center; gap: 10px; }
+.lf-merge-open { margin-inline-end: auto; }
 </style>

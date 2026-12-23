@@ -356,6 +356,11 @@
       "route": "librefinance.contact.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/merge",
+      "request": "POST",
+      "route": "librefinance.contact.merge"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/logo",
       "request": "POST",
       "route": "librefinance.contactlogo.upload"
