@@ -131,6 +131,49 @@ final class CategoryService {
     }
 
     /**
+     * Whether a payment of a document may post to this account: the result class of the document's
+     * direction, or exactly the account of the document's own category (for example member capital).
+     * Any other balance sheet account is refused, because it would clear a balance nobody recognized.
+     */
+    public function acceptsDocumentCounterpart(int $spaceId, string $documentKind, ?int $categoryId,
+        int $accountId, string $accountClass): bool {
+        if ($accountClass === ($documentKind === 'invoice' ? 'revenue' : 'expense')) {
+            return true;
+        }
+        $category = $categoryId === null ? null : $this->find($spaceId, $categoryId);
+        return $category !== null && $category['kind'] === ($documentKind === 'invoice' ? 'income' : 'expense')
+            && $this->effectiveAccount($spaceId, $category) === $accountId;
+    }
+
+    /**
+     * Categories whose effective account is a balance sheet account: what they classify is neither
+     * revenue nor expense.
+     *
+     * @return list<int>
+     */
+    public function balanceSheetCategoryIds(int $spaceId): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('c.id', 'c.parent_id', 'c.account_id', 'a.class')->from('lf_categories', 'c')
+            ->leftJoin('c', 'lf_accounts', 'a', 'a.id = c.account_id AND a.space_id = c.space_id')
+            ->where($q->expr()->eq('c.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('c.id', 'ASC');
+        $byId = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $byId[(int)$row['id']] = $row;
+        }
+        $ids = [];
+        foreach ($byId as $id => $row) {
+            for ($depth = 0; $depth < 48 && $row !== null && $row['account_id'] === null; ++$depth) {
+                $row = $row['parent_id'] === null ? null : ($byId[(int)$row['parent_id']] ?? null);
+            }
+            if ($row !== null && in_array($row['class'], ['asset', 'liability', 'equity'], true)) {
+                $ids[] = $id;
+            }
+        }
+        return $ids;
+    }
+
+    /**
      * Create a category. $historical (imports only) keeps the source's archived state: the category may be
      * created inactive and may hang under an inactive (archived) parent, as the source had it.
      */
@@ -457,9 +500,16 @@ final class CategoryService {
         return $color;
     }
 
+    /**
+     * The kind of a category is the direction of the money: income classifies receipts and sales
+     * invoices, expense classifies payments and bills. The class of its account tells the accounting
+     * nature: revenue or expense, or a balance sheet account when the money is neither (member
+     * capital, advances, withheld taxes to pay). Only the opposite result class and bank accounts
+     * are refused.
+     */
     private function requireAccount(int $spaceId, int $accountId, string $kind, bool $reserved = false): void {
         $q=$this->db->getQueryBuilder();
-        $q->select('class','active','kind')->from('lf_accounts')
+        $q->select('class','active','kind','is_bank')->from('lf_accounts')
             ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id',$q->createNamedParameter($accountId,IQueryBuilder::PARAM_INT)));
         // Category creation has already reserved the account. Read its current
@@ -468,7 +518,8 @@ final class CategoryService {
             $q->forUpdate();
         }
         $row=$q->executeQuery()->fetchAssociative();
-        if (!$row || !(bool)$row['active'] || $row['kind']!=='leaf' || $row['class']!==($kind==='income'?'revenue':'expense')) {
+        if (!$row || !(bool)$row['active'] || $row['kind']!=='leaf' || (bool)$row['is_bank']
+            || $row['class']===($kind==='income'?'expense':'revenue')) {
             throw new DomainException('category_account_incompatible');
         }
     }
