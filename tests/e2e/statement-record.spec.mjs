@@ -163,3 +163,40 @@ test('a transfer recorded before is confirmed for both statements', async ({ pag
   expect(lines.map(line => line.status)).toEqual(['matched', 'matched'])
   expect(new Set(lines.map(line => line.matched_journal_id)).size).toBe(1)
 })
+
+test('a refused second recording of a transfer leads back to its entry', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'organization')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, { method, headers, ...(data === undefined ? {} : { data }) })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const cash = (await request('GET', '/accounts', 200)).accounts.find(account => account.code === '1000')
+  const other = await request('POST', '/accounts', 201,
+    { code: '1100', name: 'Synthetic savings', class: 'asset', isBank: true })
+  const statement = (bankAccountId, amount) => request('POST', '/imports', 201, { bankAccountId,
+    csv: 'id,date,amount,description\nside-' + bankAccountId + ',2026-12-21,' + amount + ',Synthetic side ' + amount + '\n' })
+  await statement(cash.id, '-70.00')
+  const line = (await request('GET', '/transactions', 200)).transactions[0]
+  const journal = await request('POST', '/transactions/' + line.id + '/record', 201,
+    { kind: 'transfer', operationKey: 'e2e-transfer-' + id, counterAccountId: other.id })
+  await statement(other.id, '70.00')
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=finance')
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
+  await openMovementAction(page.getByRole('row').filter({ hasText: 'Synthetic side 70.00' }), 'Conferir')
+  const entry = dialog.locator('[data-journal-id="' + journal.journalId + '"]')
+  await expect(entry).toBeChecked()
+  await dialog.getByTestId('statement-record-open').click()
+  await dialog.getByTestId('statement-record-transfer').click()
+  await dialog.getByRole('button', { name: 'Lançar e conferir' }).click()
+  await expect(dialog.getByText('volte e escolha esse lançamento')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Voltar' }).click()
+  await expect(entry).toBeChecked()
+  await dialog.getByRole('button', { name: 'Confirmar conferência' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect((await request('GET', '/transactions', 200)).transactions.map(row => row.status)).toEqual(['matched', 'matched'])
+})

@@ -84,6 +84,11 @@ async function look() {
     if (token === generation) loading.value = false
   }
 }
+// The search unmounts the recording panel, so its step is reset here.
+function lookAgain() {
+  recordStep.value = ''
+  look()
+}
 async function lookFurther() {
   if (windowDays.value < LAST_WINDOW) {
     windowDays.value = LAST_WINDOW
@@ -179,7 +184,7 @@ async function confirm() {
         <template v-else>
           <h3 v-if="!recordStep" class="lf-dialog-section-heading">{{ t('librefinance', 'Not recorded yet? Record it now') }}</h3>
           <StatementRecordPanel :key="w.activeId.value + ':' + line.id" :line="line" :disabled="matching"
-            @step="value => { recordStep = value }" @busy="value => { recordBusy = value }" @outdated="look"
+            @step="value => { recordStep = value }" @busy="value => { recordBusy = value }" @outdated="lookAgain"
             @recorded="result => emit('reviewed', { recorded: true, bothSides: Boolean(result.otherSideId) })" />
         </template>
       </template>
