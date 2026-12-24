@@ -1768,9 +1768,10 @@ são aceitos no pedido. Exige bank.reconcile e ledger.post.
   contas próprias) ou `payment` (baixa total ou parcial de uma conta em aberto).
 - `operationKey`: chave idempotente de 12 a 55 caracteres. Repetir o mesmo
   pedido devolve o lançamento já gravado, com `replayed: true`.
-- `categoryId`: categoria de um `entry`; ela define a conta de receita ou despesa.
+- `categoryId`: categoria de um `entry`, do sentido do dinheiro; ela define a conta,
+  inclusive de ativo, passivo ou patrimônio líquido (capital, adiantamento).
 - `counterAccountId`: conta de receita ou despesa (`entry` sem categoria e
-  `payment`) ou a outra conta bancária (`transfer`).
+  `payment`, que também aceita a conta da categoria da fatura) ou a outra conta bancária (`transfer`).
 - `obligationId`: conta a pagar ou a receber de um `payment`. A de uma fatura
   segue as regras de pagamento de faturas, inclusive as de retenções.
 - `description`: texto de `entry` ou `transfer`; vazio mantém o do extrato.

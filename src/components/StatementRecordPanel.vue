@@ -12,7 +12,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { mdiPlus, mdiSwapHorizontal } from '@mdi/js'
 import LfSelect from './LfSelect.vue'
-import { categoryOptions } from '../categories.js'
+import { categoryOptions, documentCounterparts } from '../categories.js'
 import { formatLedgerDate } from '../date.js'
 import { debounced } from '../searchDelay.js'
 import { financeApi, financeError, recordStatementLine, statementRecordError } from '../services/api.js'
@@ -99,8 +99,8 @@ const categoryChoices = computed(() => {
   const options = categoryOptions(w.categoryRecords.value, recordableCategory(w.categoryRecords.value, props.line.amountMinor))
   return options.length ? [...options, { value: 0, label: t('librefinance', 'No category') }] : []
 })
-const counterChoices = computed(() => w.accounts.value.filter(account => account.active && account.kind !== 'group'
-  && !account.is_bank && account.class === (incoming.value ? 'revenue' : 'expense'))
+const counterChoices = computed(() => documentCounterparts(w.accounts.value, w.categoryRecords.value,
+  incoming.value ? 'income' : 'expense', step.value === 'bill' ? bill.value?.categoryId : null)
   .map(account => ({ value: Number(account.id), label: account.name })))
 const otherBanks = computed(() => w.banks.value.filter(bank => bank.active !== false && Number(bank.id) !== Number(props.line.accountId))
   .map(bank => ({ value: Number(bank.id), label: bank.name, account: bank })))
@@ -115,11 +115,11 @@ function choose(next, item = null) {
   description.value = props.line.description || ''
   categoryId.value = categoryChoices.value.length ? '' : 0
   otherBankId.value = otherBanks.value.length === 1 ? otherBanks.value[0].value : 0
+  step.value = next
   // A bill suggests the account of its own category.
   const category = item?.categoryId ? w.categoryRecords.value.find(c => Number(c.id) === Number(item.categoryId)) : null
   const suggested = Number(category?.effective_account_id) || 0
   counterId.value = counterChoices.value.some(option => option.value === suggested) ? suggested : soleCounter()
-  step.value = next
 }
 const valid = computed(() => {
   if (step.value === 'transfer') return otherBanks.value.some(bank => bank.value === Number(otherBankId.value))
