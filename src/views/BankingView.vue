@@ -31,7 +31,7 @@ import StatementRecordPanel from '../components/StatementRecordPanel.vue'
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+import { bothSidesReviewed, bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, listLivePix, loadBankBalance, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { businessToday, formatInstant, formatLedgerDate } from '../date.js'
@@ -316,9 +316,9 @@ function bankName(id) {
 const recording = ref(false)
 const recordingBusy = ref(false)
 const recordingStep = ref('')
-async function statementRecorded() {
+async function statementRecorded(result) {
   closeReconciliation()
-  success.value = t('librefinance', 'Movement recorded and reviewed.')
+  success.value = result.otherSideId ? bothSidesReviewed() : t('librefinance', 'Movement recorded and reviewed.')
   await w.refreshCurrent({ preserveView: true })
   await load()
 }
@@ -569,11 +569,11 @@ async function match() {
   const token=++generation
   busy.value=true;error.value='';success.value='';reconciliationError.value=''
   try{
-    await financeApi('librefinance_banking',activeId.value,
+    const result=await financeApi('librefinance_banking',activeId.value,
       '/transactions/'+reconcile.value.id+'/match','POST',{journalId:id})
     if(token!==generation)return
     closeReconciliation()
-    success.value=t('librefinance', 'Movement linked to the existing journal entry.')
+    success.value=result.otherSideId?bothSidesReviewed():t('librefinance', 'Movement linked to the existing journal entry.')
     await load()
   }catch(e){if(token===generation)reconciliationError.value=financeError(e)}
   finally{if(token===generation)busy.value=false}

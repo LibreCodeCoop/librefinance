@@ -25,7 +25,7 @@ const props = defineProps({
   line: { type: Object, required: true },
   disabled: { type: Boolean, default: false },
 })
-const emit = defineEmits(['recorded', 'step', 'busy'])
+const emit = defineEmits(['recorded', 'step', 'busy', 'outdated'])
 const w = inject('lfWorkspace')
 const spaceId = computed(() => Number(w.activeId.value))
 const incoming = computed(() => Number(props.line.amountMinor) > 0)
@@ -139,6 +139,11 @@ function newKey() {
   return 'stmt:' + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
     byte => byte.toString(16).padStart(2, '0')).join('')
 }
+// Going back after a possible transfer looks for its entry, which may be newer than the search.
+function back() {
+  if (maybeTransfer.value) emit('outdated')
+  step.value = ''
+}
 async function record(separateMoney = false) {
   if (!valid.value || busy.value || props.disabled || !w.writable.value) return
   operationKey ||= newKey()
@@ -249,7 +254,7 @@ async function record(separateMoney = false) {
       </NcNoteCard>
       <p class="lf-dialog-help">{{ t('librefinance', 'Nothing is sent to the bank: this money already moved.') }}</p>
       <div class="lf-form-actions">
-        <NcButton variant="tertiary" :disabled="busy" @click="step = ''">{{ t('librefinance', 'Back') }}</NcButton>
+        <NcButton variant="tertiary" :disabled="busy" @click="back">{{ t('librefinance', 'Back') }}</NcButton>
         <NcButton variant="primary" type="submit" :disabled="busy || disabled || !valid">
           {{ busy ? t('librefinance', 'Recording…') : t('librefinance', 'Record and mark as reviewed') }}
         </NcButton>

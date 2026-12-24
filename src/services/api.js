@@ -1049,11 +1049,16 @@ export function recordStatementLine(spaceId, transactionId, data) {
   return financeApi('librefinance_banking', spaceId, '/transactions/' + id + '/record', 'POST', data)
 }
 
+/** Said when the lines of both statements of an own-account transfer were reviewed at once. */
+export function bothSidesReviewed() {
+  return t('librefinance', 'Transfer reviewed in both accounts.')
+}
+
 /** Closed mapping of recording failures to localized messages; bodies are never echoed. */
 export function statementRecordError(error) {
   const known = {
     bank_transaction_matched: t('librefinance', 'This statement line was already reviewed. Refresh the list.'),
-    transfer_already_recorded: t('librefinance', 'The statement of another account of yours already recorded a transfer of this amount with this account. If this is the same money, it is already in the balance: do not record it again.'),
+    transfer_already_recorded: t('librefinance', 'The statement of another account of yours already recorded a transfer of this amount with this account. If this is the same money, do not record it again: go back and choose that entry.'),
     fiscal_period_closed: t('librefinance', 'The accounting period of this date is closed. Reopen it to record this movement.'),
     invoice_tax_allocation_required: t('librefinance', 'This invoice has taxes or withholdings, so it cannot be paid automatically here. Record the money as income or expense and link the entry to the invoice.'),
     invoice_overpayment: t('librefinance', 'The amount is greater than what is open in this bill.'),
