@@ -451,7 +451,7 @@ final class AuditInconsistenciesService {
         foreach ($facts['bankLines'] ?? [] as $b) {
             $ids['bank'][(int)$b['id']] = true;
         }
-        $targets = [self::INVOICING => ['invoice', 'invoice', 'invoices', 'invoice'],
+        $targets = [self::INVOICING => ['(?:invoice|accrual)', 'invoice', 'invoices', 'invoice'],
             self::OBLIGATIONS => ['obligation', 'obligation', 'obligations', 'obligation'],
             self::BANKING => ['bank', 'bank', 'bankLines', 'bank_transaction']];
         foreach ($facts['claims'] ?? [] as $c) {
