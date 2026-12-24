@@ -17,14 +17,15 @@ test('sales are recorded at the issue and their receipt settles the receivable',
   const tag = String(Date.now())
   const receivable = (await call('post', '/accounts', { code: '1200', name: 'Clientes a receber', class: 'asset' })).id
   const payable = (await call('post', '/accounts', { code: '2100', name: 'Fornecedores a pagar', class: 'liability' })).id
+  const opening = (await call('post', '/accounts', { code: '3900', name: 'Saldos de abertura', class: 'equity' })).id
   const accounts = async () => Object.fromEntries((await call('get', '/accounts')).accounts.map(a => [a.id, a.balance_minor]))
   const revenue = (await call('get', '/accounts')).accounts.find(account => account.class === 'revenue').id
   const category = await call('post', '/categories', { name: 'Serviços', code: 'SERV', kind: 'income', accountId: revenue })
   const contact = await call('post', '/contacts', { name: 'Synthetic customer', kind: 'customer' })
-  const sale = async (suffix, categoryId) => {
+  const sale = async (suffix, categoryId, issueOn = '2026-12-01') => {
     const number = 'ACR-' + suffix + '-' + tag
     const invoice = await call('post', '/invoices', { number, kind: 'invoice', contactId: contact.id,
-      issueOn: '2026-12-01', dueOn: '2026-12-20', country: 'BR',
+      issueOn, dueOn: '2026-12-20', country: 'BR',
       lines: [{ description: 'Synthetic service', quantity: 1, unitPriceMinor: 10000, taxRuleId: null }] })
     await call('post', '/invoices/' + invoice.id + '/issue', {})
     if (categoryId) {
@@ -35,6 +36,7 @@ test('sales are recorded at the issue and their receipt settles the receivable',
   }
   const good = await sale('A', category.id)
   const loose = await sale('B', null)
+  const older = await sale('C', category.id, '2026-11-10')
 
   // The accounts were created outside the screen.
   await page.reload()
@@ -63,12 +65,24 @@ test('sales are recorded at the issue and their receipt settles the receivable',
   await expect(dialog.getByTestId('accrual-pending-item')).toContainText('Está sem categoria')
   if (process.env.LF_E2E_SHOTS) await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/accrual.png' })
   expect(await accounts()).toMatchObject({ [receivable]: 10000, [revenue]: -10000 })
+
+  // An older document that is still open enters the opening balance, without revenue.
+  await choose('openingAccountId', 'Saldos de abertura')
+  await dialog.getByRole('button', { name: 'Salvar' }).click()
+  await expect(dialog.getByTestId('accrual-pending-item')).toHaveCount(2)
+  await dialog.getByRole('button', { name: 'Lançar agora' }).click()
+  await expect(dialog.getByTestId('accrual-pending-item')).toHaveCount(1)
+  expect(await accounts()).toMatchObject({ [receivable]: 20000, [revenue]: -10000, [opening]: -10000 })
+  if (process.env.LF_E2E_SHOTS) await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/accrual-opening.png' })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
 
   await page.goto('/index.php/apps/librefinance/?forceLanguage=pt_BR&spaceId=' + id + '&view=documents')
   await openRowAction(page.getByRole('row', { name: new RegExp(loose.number) }), 'Ver detalhes')
   await expect(page.getByTestId('invoice-accrual')).toContainText('Aguardando lançamento')
+  await page.keyboard.press('Escape')
+  await openRowAction(page.getByRole('row', { name: new RegExp(older.number) }), 'Ver detalhes')
+  await expect(page.getByTestId('invoice-accrual')).toHaveText('No saldo de abertura')
   await page.keyboard.press('Escape')
   await openRowAction(page.getByRole('row', { name: new RegExp(good.number) }), 'Ver detalhes')
   await expect(page.getByTestId('invoice-accrual')).toHaveText('Lançado na emissão')
@@ -79,5 +93,5 @@ test('sales are recorded at the issue and their receipt settles the receivable',
   // The revenue is already recorded, so there is nothing to classify.
   await expect(payment.locator('#lf-cash-counter')).toHaveCount(0)
   await payment.getByRole('button', { name: 'Registrar sem duplicar' }).click()
-  await expect.poll(accounts).toMatchObject({ [receivable]: 0, [revenue]: -10000 })
+  await expect.poll(accounts).toMatchObject({ [receivable]: 10000, [revenue]: -10000 })
 })

@@ -38,7 +38,7 @@ let changed = false
 let request = 0
 onBeforeUnmount(() => { alive = false })
 
-const OPTIONAL = ['salesTaxAccountId', 'withheldAssetAccountId', 'withheldDebtAccountId']
+const OPTIONAL = ['salesTaxAccountId', 'withheldAssetAccountId', 'withheldDebtAccountId', 'openingAccountId']
 const unset = computed(() => t('librefinance', 'Not used'))
 const fields = computed(() => [
   { key: 'receivableAccountId', class: 'asset', label: t('librefinance', 'What customers owe (receivables)') },
@@ -46,6 +46,7 @@ const fields = computed(() => [
   { key: 'salesTaxAccountId', class: 'liability', label: t('librefinance', 'Taxes charged on sales') },
   { key: 'withheldAssetAccountId', class: 'asset', label: t('librefinance', 'Taxes that customers withheld from us') },
   { key: 'withheldDebtAccountId', class: 'liability', label: t('librefinance', 'Taxes withheld from suppliers, to pay') },
+  { key: 'openingAccountId', class: 'equity', label: t('librefinance', 'Opening balance of documents still open at the start') },
 ].map(field => ({ ...field, options: accrualAccountOptions(w.accounts.value, field.class,
   OPTIONAL.includes(field.key) ? unset.value : '') })))
 const valid = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(form.value.startOn || '')
@@ -172,6 +173,9 @@ function close() {
           :disabled="!manager || busy" />
         <LfSelect v-for="field in fields" :id="'lf-accrual-' + field.key" :key="field.key" v-model="form[field.key]"
           :label="field.label" :options="field.options" :disabled="!manager || busy" />
+        <p class="lf-dialog-help">
+          {{ t('librefinance', 'Without this account, documents issued before the start date stay on the cash basis. With it, what was still open the day before the start enters the opening balance, and its payment only settles it.') }}
+        </p>
         <div v-if="manager" class="lf-form-actions">
           <NcButton v-if="settings.enabled" variant="tertiary" :disabled="busy" @click="turnOff">
             {{ t('librefinance', 'Stop using') }}

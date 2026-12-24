@@ -1342,7 +1342,7 @@ function openLinkedObligation() {
           <div v-if="chosenAccrual"><dt>{{ t('librefinance', 'Accounting') }}</dt>
             <dd data-testid="invoice-accrual">{{ chosenAccrual.reason
               ? t('librefinance', 'Waiting to be posted: {reason}', { reason: accrualReason(chosenAccrual.reason) }, { escape: false, sanitize: false })
-              : chosenAccrual.journalId ? t('librefinance', 'Recorded at the issue') : t('librefinance', 'Undone by the cancellation') }}</dd></div>
+              : chosenAccrual.journalId ? (chosenAccrual.opening ? t('librefinance', 'In the opening balance') : t('librefinance', 'Recorded at the issue')) : t('librefinance', 'Undone by the cancellation') }}</dd></div>
         </dl>
         <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form" data-testid="invoice-category-form"
           @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
