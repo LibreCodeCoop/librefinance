@@ -1498,6 +1498,10 @@
             "description": "Account reporting nature and mappings of accounts to external code schemes (for example a national referential chart). Reads need accounts.read, changes need accounts.manage. Postings and balances are never changed."
         },
         {
+            "name": "accrual",
+            "description": "Accrual posting of sales invoices and bills: settings and the documents that wait for posting."
+        },
+        {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
         },

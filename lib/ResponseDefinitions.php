@@ -2165,6 +2165,42 @@ namespace OCA\LibreFinance;
  *     previewHash: string,
  * }
  *
+ * @psalm-type LibreFinanceAccrualSettings = array{
+ *     enabled: bool,
+ *     startOn: ?string,
+ *     receivableAccountId: ?int,
+ *     payableAccountId: ?int,
+ *     salesTaxAccountId: ?int,
+ *     withheldAssetAccountId: ?int,
+ *     withheldDebtAccountId: ?int,
+ *     version: int,
+ *     pending: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccrualPending = array{
+ *     invoiceId: int,
+ *     number: string,
+ *     kind: string,
+ *     status: string,
+ *     issueOn: string,
+ *     totalMinor: int,
+ *     currency: string,
+ *     contactName: ?string,
+ *     categoryId: ?int,
+ *     reason: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccrualPendingPage = array{
+ *     items: list<LibreFinanceAccrualPending>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccrualPosting = array{
+ *     posted: int,
+ *     failed: list<array{invoiceId: int, reason: string}>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,
@@ -3708,6 +3744,7 @@ namespace OCA\LibreFinance;
  *     paymentReversals: list<LibreFinanceInvoicePaymentReversal>,
  *     obligationId: ?int,
  *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
+ *     accrual: ?array{journalId: ?int, reason: ?string},
  *     sourceEvidence: ?array{number: ?string, notes: ?string, orderReference: ?string, status: string, reference: ?string, deletedAt?: string},
  *     historicalPayments?: ?array{source: string, live: bool, totalMinor: int, payments: list<array{sourceId: string, bookingDate: string, direction: string, amountMinor: int, currency: string, scale: int, accountId: int}>},
  * }
