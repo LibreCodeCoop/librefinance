@@ -34,6 +34,7 @@ final class PaymentWorkflowService {
         private FiscalPeriodService $periods,
         private ReceiptNumberService $receipts,
         private CategoryService $categories,
+        private AccrualPostingService $accruals,
         private ?BusinessClock $clock = null,
     ) {}
 
@@ -353,6 +354,7 @@ final class PaymentWorkflowService {
         // compares the same debit, credit, date and memo as the ledger hash.
         $expected = null;
         $this->db->beginTransaction();
+        $control = null;
         try {
             $detail = $source === 'invoice'
                 ? $this->invoices->show($spaceId, $sourceId)
@@ -369,8 +371,12 @@ final class PaymentWorkflowService {
                 // withholdings. Crediting the gross amount to revenue (or
                 // debiting expense) would misstate tax liabilities. Require
                 // separately reviewed accounting entries for taxed documents.
-                if ((int)$invoice['tax_minor'] !== 0
-                    || (int)$invoice['withheld_minor'] !== 0) {
+                // An accrued document already split them when it was issued: its
+                // payment only clears the receivable or payable.
+                $control = $this->accruals->controlAccount($spaceId, $sourceId);
+                $counterId = $control ?? $counterId;
+                if ($control === null && ((int)$invoice['tax_minor'] !== 0
+                    || (int)$invoice['withheld_minor'] !== 0)) {
                     throw new DomainException('invoice_tax_allocation_required');
                 }
                 $kind = $invoice['kind'] === 'invoice' ? 'receivable' : 'payable';
@@ -402,14 +408,14 @@ final class PaymentWorkflowService {
                 || $account['currency'] !== $bankCurrency) {
                 throw new DomainException('payment_account_not_found');
             }
-            // Issuing a commercial document is operational in LibreFinance:
-            // it does NOT yet book an accrual journal. Automatic cash posting
+            // Without an accrual (AccrualPostingService), issuing a commercial
+            // document books no journal. Automatic cash posting then
             // uses revenue/expense once, rather than crediting an unrecognized
             // receivable/debiting an unrecognized payable balance. For existing
             // accrual postings, use the explicit link-existing-journal flow.
             // The document's own category may name a balance sheet account
             // (member capital, an advance): that exact account is accepted.
-            if ($source === 'invoice'
+            if ($source === 'invoice' && $control === null
                 && !$this->categories->acceptsDocumentCounterpart($spaceId, (string)$invoice['kind'],
                     $invoice['category_id'] === null ? null : (int)$invoice['category_id'],
                     $counterId, $account['class'])) {

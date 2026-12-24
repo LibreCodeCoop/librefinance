@@ -315,7 +315,8 @@ try {
         \OC::$server->get(\OCP\IDBConnection::class),
         \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class),
         \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class),
-        \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class));
+        \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\AccrualPostingService::class));
     try {
         $raceResult = $raceWorkflow->forInvoice($id, $raceId, (int)$racePay['bankAccountId'],
             (int)$racePay['counterAccountId'], 300, (string)$racePay['paidOn'], (string)$racePay['operationKey']);
@@ -535,7 +536,8 @@ $probeWorkflow = new \OCA\LibreFinance\Service\PaymentWorkflowService(
     \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
     \OC::$server->get(\OCP\IDBConnection::class), $lockProbe,
     \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class),
-    \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class));
+    \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\AccrualPostingService::class));
 $probeReplay = $probeWorkflow->linkExistingObligation($id, $alreadyId, $chart['1000'],
     (int)$previous['id'], 5000, $date, 'workflow:existing:'.$tag);
 $t->record('a recorded link replays without taking the period lock',

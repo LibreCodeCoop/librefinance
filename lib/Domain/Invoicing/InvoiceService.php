@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Invoicing;
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
+use OCA\LibreFinance\Service\AccrualPostingService;
 use OCA\LibreFinance\Service\CategoryTree;
 use OCA\LibreFinance\Service\CustomFieldService;
 use OCA\LibreFinance\Service\KeysetOrder;
@@ -58,6 +59,7 @@ final class InvoiceService {
         private IUserSession $session,
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
+        private AccrualPostingService $accruals,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -500,6 +502,7 @@ final class InvoiceService {
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,'paymentReversals'=>$reversals,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId),
             'cancellation'=>$cast['status']===self::CANCELLED?$this->cancellationEvidence($spaceId,$invoiceId):null,
+            'accrual'=>$this->accruals->stateOf($spaceId,$invoiceId),
             'sourceEvidence'=>$this->sourceEvidence($spaceId,$invoiceId),
             'historicalPayments'=>$this->historicalPaymentDetail($spaceId,$invoiceId,
                 (string)$cast['kind'],(string)$cast['currency'],$historical)];
@@ -906,7 +909,7 @@ final class InvoiceService {
      * obligation, with an audited reason. One transaction updates the document
      * (status, version), the obligation (status, version) and the audit row.
      * Lines, totals, tax snapshots, issue date and origin identity are never
-     * touched, and no ledger/journal table is read for write or changed. It is
+     * touched. An accrual journal of the document, if any, is reversed. It is
      * not a fiscal cancellation: nothing is transmitted, refunded or reversed.
      */
     public function cancel(int $spaceId,int $invoiceId,int $expectedVersion,string $reason):array {
@@ -936,6 +939,7 @@ final class InvoiceService {
             $obligation=$this->obligations->cancelForInvoice($spaceId,$invoiceId,(int)$locked['total_minor']);
             $this->audit($spaceId,$invoiceId,'invoice.cancelled',$reason);
             $this->commitTransaction();
+            $this->accruals->sync($spaceId,$invoiceId);
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'kind'=>(string)$locked['kind'],
                 'status'=>self::CANCELLED,'version'=>$plan['nextVersion'],
                 'obligationId'=>$obligation['obligationId'],'obligationStatus'=>'cancelled',
@@ -1650,6 +1654,7 @@ final class InvoiceService {
             if($q->executeStatement()!==1){throw new DomainException('invoice_concurrent_change');}
             $this->audit($spaceId,$invoiceId,'invoice.category_changed');
             $this->commitTransaction();
+            $this->accruals->sync($spaceId,$invoiceId);
             return ['id'=>$invoiceId,'category_id'=>$categoryId,'version'=>$expectedVersion+1];
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
@@ -1684,6 +1689,7 @@ final class InvoiceService {
             $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv,$historicalOutstandingMinor);
             $this->audit($spaceId,$invoiceId,'invoice.issued');
             $this->commitTransaction();
+            $this->accruals->sync($spaceId,$invoiceId);
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
@@ -1874,6 +1880,7 @@ final class InvoiceService {
                 $spaceId,$invoiceId,$journalId,$amountMinor,
                 (int)$inv['paid_minor']+((int)$inv['total_minor']-$payableTotal),
                 (int)$inv['total_minor']);
+            $this->accruals->paymentLinked($spaceId,$invoiceId,$journalId,$amountMinor);
             $this->audit($spaceId,$invoiceId,'invoice.allocation_linked');
             $this->db->commit();
             return ['id'=>$allocationId,'invoiceId'=>$invoiceId,'status'=>$newStatus,
@@ -1971,6 +1978,7 @@ final class InvoiceService {
             'reason'=>$reason,'operation_key'=>$operationKey,
             'request_hash'=>$requestHash,'created_by'=>$this->uid(),'created_at'=>time(),
         ]);
+        $this->accruals->paymentReversed($spaceId,$invoiceId,$journalId,$reversalJournalId);
         $this->audit($spaceId,$invoiceId,'invoice.allocation_reversed',$reason);
         return ['allocationId'=>$allocationId,'invoiceId'=>$invoiceId,'journalId'=>$journalId,
             'bankAccountId'=>(int)$row['bank_account_id'],'amountMinor'=>$amount,
