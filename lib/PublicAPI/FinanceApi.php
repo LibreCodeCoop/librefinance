@@ -52,11 +52,15 @@ class FinanceApi {
         $this->modules->requireEnabledForCapability($spaceId, $moduleId, $capability);
     }
 
-    /** A durable core-owned reference to a posted journal, inside the caller's transaction. */
+    /**
+     * A durable core-owned reference to a posted journal, inside the caller's transaction.
+     * With $accountId it covers only the posting of that account, so the module can hold one
+     * claim per account of the journal instead of one for all of it.
+     */
     public function claimJournal(int $spaceId, string $moduleId, int $journalId,
-        string $reference): void {
+        string $reference, ?int $accountId = null): void {
         $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
-        $this->claims->claim($spaceId, $journalId, $moduleId, $reference);
+        $this->claims->claim($spaceId, $journalId, $moduleId, $reference, $accountId);
     }
 
     /**

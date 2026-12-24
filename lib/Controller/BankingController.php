@@ -14,6 +14,7 @@ use OCA\LibreFinance\Domain\Banking\BankConnectionService;
 use OCA\LibreFinance\Domain\Banking\BankingService;
 use OCA\LibreFinance\Domain\Banking\BankSyncCheckpointService;
 use OCA\LibreFinance\Domain\Banking\BankSynchronizationService;
+use OCA\LibreFinance\Domain\Banking\ReconciliationCandidateService;
 use OCA\LibreFinance\Domain\Banking\StatementClosingService;
 use OCA\LibreFinance\PublicAPI\BankTransferApi;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
@@ -53,7 +54,8 @@ final class BankingController extends Controller {
         private BankSyncCheckpointService $checkpoints,
         private BankSynchronizationService $synchronization,
         private StatementClosingService $closings,
-        private BankBalanceService $balances) {
+        private BankBalanceService $balances,
+        private ReconciliationCandidateService $reconciliation) {
         parent::__construct($appName, $request);
     }
 
@@ -254,6 +256,9 @@ final class BankingController extends Controller {
     /**
      * Match a pending bank transaction to a posted journal
      *
+     * When the journal is a transfer between own accounts and exactly one pending transaction of the
+     * other account fits it, that one is matched too and returned as otherSideId.
+     *
      * @param int $spaceId Workspace identifier
      * @param int $transactionId Bank transaction identifier
      * @param int $journalId Posted journal containing the bank posting
@@ -270,7 +275,7 @@ final class BankingController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/match')]
     public function match(int $spaceId, int $transactionId, int $journalId): JSONResponse {
-        return $this->respond(fn() => $this->service->match($spaceId, $transactionId, $journalId));
+        return $this->respond(fn() => $this->reconciliation->confirm($spaceId, $transactionId, $journalId));
     }
 
     /**

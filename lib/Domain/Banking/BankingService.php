@@ -1107,7 +1107,7 @@ class BankingService {
         if ($periodFrom !== null) {
             $ledgerOnlyMinor = 0;
             // Per journal: net on this account minus the amount covered by its
-            // matched bank row (at most one row claims a journal), so uncovered
+            // matched bank row (at most one row per account claims a journal), so uncovered
             // legs of a partly matched journal remain ledger-only evidence.
             $coveredExpr = 'SUM(p.amount_minor) - COALESCE(MAX(t.amount_minor), 0)';
             $ledgerBase = function () use ($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $int,
@@ -1226,7 +1226,7 @@ class BankingService {
                 $journalId, (int)$transaction['amount_minor'], $historicalInactive,
             );
             $this->finance->claimJournal($spaceId, self::MODULE, $journalId,
-                'bank:' . $transactionId);
+                'bank:' . $transactionId, (int)$transaction['bank_account_id']);
             $q = $this->db->getQueryBuilder();
             $count = $q->update('lfb_transactions')
                 ->set('status', $q->createNamedParameter('matched'))

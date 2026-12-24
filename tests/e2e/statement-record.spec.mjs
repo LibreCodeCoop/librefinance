@@ -84,11 +84,14 @@ test('a statement line without an entry is recorded and reviewed in one step', a
   await expect(dialog).toHaveCount(0)
   await expect(row('Synthetic bank fee')).toContainText('Synthetic fees')
 
-  // A transfer between own accounts.
+  // A transfer between own accounts: the line of the other statement is reviewed along with it.
+  await request('POST', '/imports', 201, { bankAccountId: other.id, csv: 'id,date,amount,description\n'
+    + 'back-' + tag + ',2026-12-22,50.00,Synthetic other side\n' })
   await open('Synthetic line transfer')
   await dialog.getByTestId('statement-record-transfer').click()
   await submit.click()
   await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Transferência conferida nas duas contas.')).toBeVisible()
 
   const journals = (await request('GET', '/journals', 200)).journals
   expect(journals).toHaveLength(3)
@@ -97,7 +100,7 @@ test('a statement line without an entry is recorded and reviewed in one step', a
   const accounts = (await request('GET', '/accounts', 200)).accounts
   expect(Number(accounts.find(account => account.id === other.id).balance_minor)).toBe(5000)
   const lines = (await request('GET', '/transactions', 200)).transactions
-  expect(lines.map(line => line.status)).toEqual(['matched', 'matched', 'matched'])
+  expect(lines.map(line => line.status)).toEqual(['matched', 'matched', 'matched', 'matched'])
 })
 
 test('money received is recorded from the bank statement screen, on a phone', async ({ page }) => {
@@ -126,4 +129,74 @@ test('money received is recorded from the bank statement screen, on a phone', as
   const journals = (await (await page.request.get(api + '/journals', { headers })).json()).journals
   expect(journals).toHaveLength(1)
   expect(journals[0].memo).toBe('Synthetic money received')
+})
+
+test('a transfer recorded before is confirmed for both statements', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'organization')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, { method, headers, ...(data === undefined ? {} : { data }) })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const cash = (await request('GET', '/accounts', 200)).accounts.find(account => account.code === '1000')
+  const other = await request('POST', '/accounts', 201,
+    { code: '1100', name: 'Synthetic savings', class: 'asset', isBank: true })
+  await request('POST', '/journals', 201, { debitId: other.id, creditId: cash.id, amountMinor: 7000,
+    date: '2026-12-21', memo: 'Synthetic known transfer', externalKey: 'e2e-transfer-' + id })
+  const statement = (bankAccountId, amount) => request('POST', '/imports', 201, { bankAccountId,
+    csv: 'id,date,amount,description\nside-' + bankAccountId + ',2026-12-21,' + amount + ',Synthetic side ' + amount + '\n' })
+  await statement(cash.id, '-70.00')
+  await statement(other.id, '70.00')
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=finance')
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
+  await openMovementAction(page.getByRole('row').filter({ hasText: 'Synthetic side 70.00' }), 'Conferir')
+  // The only entry that fits comes selected.
+  await expect(dialog.getByRole('radio', { name: /Synthetic known transfer/ })).toBeChecked()
+  await dialog.getByRole('button', { name: 'Confirmar conferência' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Transferência conferida nas duas contas.')).toBeVisible()
+  const lines = (await request('GET', '/transactions', 200)).transactions
+  expect(lines.map(line => line.status)).toEqual(['matched', 'matched'])
+  expect(new Set(lines.map(line => line.matched_journal_id)).size).toBe(1)
+})
+
+test('a refused second recording of a transfer leads back to its entry', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'organization')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, { method, headers, ...(data === undefined ? {} : { data }) })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const cash = (await request('GET', '/accounts', 200)).accounts.find(account => account.code === '1000')
+  const other = await request('POST', '/accounts', 201,
+    { code: '1100', name: 'Synthetic savings', class: 'asset', isBank: true })
+  const statement = (bankAccountId, amount) => request('POST', '/imports', 201, { bankAccountId,
+    csv: 'id,date,amount,description\nside-' + bankAccountId + ',2026-12-21,' + amount + ',Synthetic side ' + amount + '\n' })
+  await statement(cash.id, '-70.00')
+  const line = (await request('GET', '/transactions', 200)).transactions[0]
+  const journal = await request('POST', '/transactions/' + line.id + '/record', 201,
+    { kind: 'transfer', operationKey: 'e2e-transfer-' + id, counterAccountId: other.id })
+  await statement(other.id, '70.00')
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=finance')
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
+  await openMovementAction(page.getByRole('row').filter({ hasText: 'Synthetic side 70.00' }), 'Conferir')
+  const entry = dialog.locator('[data-journal-id="' + journal.journalId + '"]')
+  await expect(entry).toBeChecked()
+  await dialog.getByTestId('statement-record-open').click()
+  await dialog.getByTestId('statement-record-transfer').click()
+  await dialog.getByRole('button', { name: 'Lançar e conferir' }).click()
+  await expect(dialog.getByText('volte e escolha esse lançamento')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Voltar' }).click()
+  await expect(entry).toBeChecked()
+  await dialog.getByRole('button', { name: 'Confirmar conferência' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect((await request('GET', '/transactions', 200)).transactions.map(row => row.status)).toEqual(['matched', 'matched'])
 })

@@ -84,6 +84,11 @@ async function look() {
     if (token === generation) loading.value = false
   }
 }
+// The search unmounts the recording panel, so its step is reset here.
+function lookAgain() {
+  recordStep.value = ''
+  look()
+}
 async function lookFurther() {
   if (windowDays.value < LAST_WINDOW) {
     windowDays.value = LAST_WINDOW
@@ -118,9 +123,9 @@ async function confirm() {
   loading.value = false
   error.value = ''
   try {
-    await financeApi('librefinance_banking', Number(w.activeId.value),
+    const result = await financeApi('librefinance_banking', Number(w.activeId.value),
       '/transactions/' + line.value.id + '/match', 'POST', { journalId: selected.value })
-    if (token === generation) emit('reviewed', { recorded: false })
+    if (token === generation) emit('reviewed', { recorded: false, bothSides: Boolean(result.otherSideId) })
   } catch (cause) {
     if (token === generation) error.value = statementRecordError(cause)
   } finally {
@@ -179,8 +184,8 @@ async function confirm() {
         <template v-else>
           <h3 v-if="!recordStep" class="lf-dialog-section-heading">{{ t('librefinance', 'Not recorded yet? Record it now') }}</h3>
           <StatementRecordPanel :key="w.activeId.value + ':' + line.id" :line="line" :disabled="matching"
-            @step="value => { recordStep = value }" @busy="value => { recordBusy = value }"
-            @recorded="emit('reviewed', { recorded: true })" />
+            @step="value => { recordStep = value }" @busy="value => { recordBusy = value }" @outdated="lookAgain"
+            @recorded="result => emit('reviewed', { recorded: true, bothSides: Boolean(result.otherSideId) })" />
         </template>
       </template>
 

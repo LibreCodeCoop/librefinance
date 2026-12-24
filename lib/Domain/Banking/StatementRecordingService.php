@@ -26,12 +26,11 @@ use OCP\IDBConnection;
 final class StatementRecordingService {
     private const MODULE = 'librefinance_banking';
     public const KINDS = ['entry', 'transfer', 'payment'];
-    /** Days between the two statements of one transfer between own accounts. */
-    private const TRANSFER_WINDOW_DAYS = 5;
 
     public function __construct(
         private FinanceApi $finance,
         private BankingService $banking,
+        private ReconciliationCandidateService $candidates,
         private LedgerService $ledger,
         private CategoryService $categories,
         private PaymentWorkflowService $payments,
@@ -41,11 +40,20 @@ final class StatementRecordingService {
 
     /**
      * @param bool $separateMoney The user confirmed that this is not the other side of a recorded transfer
-     * @return array{id:int,status:string,journalId:int,replayed:bool}
+     * @return array{id:int,status:string,journalId:int,replayed:bool,otherSideId:?int}
      */
     public function record(int $spaceId, int $transactionId, string $kind, string $operationKey,
         ?int $counterAccountId = null, ?int $categoryId = null, ?int $obligationId = null,
         string $description = '', bool $separateMoney = false): array {
+        $recorded = $this->recordLine($spaceId, $transactionId, $kind, $operationKey, $counterAccountId,
+            $categoryId, $obligationId, $description, $separateMoney);
+        // After the commit: the line of the other statement never undoes what was recorded here.
+        return $recorded + ['otherSideId' => $this->candidates->matchOtherSide($spaceId, $transactionId, $recorded['journalId'])];
+    }
+
+    /** @return array{id:int,status:string,journalId:int,replayed:bool} */
+    private function recordLine(int $spaceId, int $transactionId, string $kind, string $operationKey,
+        ?int $counterAccountId, ?int $categoryId, ?int $obligationId, string $description, bool $separateMoney): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.reconcile');
         if (!in_array($kind, self::KINDS, true)) {
             throw new DomainException('invalid_record_kind');
@@ -218,9 +226,9 @@ final class StatementRecordingService {
             ->andWhere($q->expr()->neq('t.bank_account_id', $q->createNamedParameter($line['account'], IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('t.amount_minor', $q->createNamedParameter(-$line['amount'], IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gte('t.booking_date', $q->createNamedParameter(
-                $day->modify('-' . self::TRANSFER_WINDOW_DAYS . ' days')->format('Y-m-d'))))
+                $day->modify('-' . ReconciliationCandidateService::TRANSFER_WINDOW_DAYS . ' days')->format('Y-m-d'))))
             ->andWhere($q->expr()->lte('t.booking_date', $q->createNamedParameter(
-                $day->modify('+' . self::TRANSFER_WINDOW_DAYS . ' days')->format('Y-m-d'))))
+                $day->modify('+' . ReconciliationCandidateService::TRANSFER_WINDOW_DAYS . ' days')->format('Y-m-d'))))
             ->andWhere($q->expr()->eq('p.account_id', $q->createNamedParameter($line['account'], IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('p.amount_minor', $q->createNamedParameter($line['amount'], IQueryBuilder::PARAM_INT)))
             // An entry already reconciled in this account is another transfer.

@@ -16,6 +16,9 @@ use OCP\IDBConnection;
  * No module-specific class or table is referenced.
  */
 final class JournalClaimService {
+    /** account_id of a claim of the whole journal; account ids start at 1. */
+    private const WHOLE_JOURNAL = 0;
+
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
@@ -42,11 +45,17 @@ final class JournalClaimService {
     /**
      * A reference can be one-to-one per module and journal, while independent
      * modules may refer to the same journal (e.g. bank feed and invoice).
+     *
+     * With $accountId the module claims only the posting of that account, so the two
+     * bank statements of one transfer each keep their own claim. A claim of the whole
+     * journal (null) and claims of its postings exclude each other.
      */
-    public function claim(int $spaceId, int $journalId, string $moduleId, string $reference): void {
+    public function claim(int $spaceId, int $journalId, string $moduleId, string $reference,
+        ?int $accountId = null): void {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
         if (!preg_match('/^librefinance_[a-z][a-z0-9_]{2,40}$/', $moduleId)
-            || !preg_match('/^[A-Za-z0-9_.:-]{4,64}$/', $reference)) {
+            || !preg_match('/^[A-Za-z0-9_.:-]{4,64}$/', $reference)
+            || ($accountId !== null && $accountId < 1)) {
             throw new DomainException('invalid_journal_claim');
         }
         // Lock order: the period covering the journal date first, then the
@@ -75,17 +84,20 @@ final class JournalClaimService {
         if ($journal['status'] !== 'posted' || $journal['reversed_journal_id'] !== null) {
             throw new DomainException('journal_not_available');
         }
-        if ($periodClosed) {
-            // An already recorded claim is an exact replay and keeps its
-            // existing journal_already_claimed answer; a new claim is denied.
-            $c = $this->db->getQueryBuilder();
-            $c->select('id')->from('lf_journal_claims')
-                ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($c->expr()->eq('journal_id', $c->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($c->expr()->eq('module_id', $c->createNamedParameter($moduleId)));
-            if ($c->executeQuery()->fetchOne() === false) {
-                throw new DomainException('fiscal_period_closed');
-            }
+        $c = $this->db->getQueryBuilder();
+        $c->select('id')->from('lf_journal_claims')
+            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('journal_id', $c->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('module_id', $c->createNamedParameter($moduleId)));
+        if ($accountId !== null) {
+            $c->andWhere($c->expr()->in('account_id', $c->createNamedParameter(
+                [self::WHOLE_JOURNAL, $accountId], IQueryBuilder::PARAM_INT_ARRAY)));
+        }
+        $claimed = $c->executeQuery()->fetchOne() !== false;
+        // An already recorded claim is an exact replay and keeps its existing
+        // journal_already_claimed answer; a new claim in a closed period is denied.
+        if ($periodClosed && !$claimed) {
+            throw new DomainException('fiscal_period_closed');
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_journals')
@@ -104,11 +116,17 @@ final class JournalClaimService {
         if ($reversed) {
             throw new DomainException('journal_not_available');
         }
+        // The unique index only sees equal account ids; this covers a claim of the whole
+        // journal next to claims of its postings, under the journal row lock.
+        if ($claimed) {
+            throw new DomainException('journal_already_claimed');
+        }
         $q = $this->db->getQueryBuilder();
         $q->insert('lf_journal_claims')->values([
             'space_id' => $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT),
             'journal_id' => $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT),
             'module_id' => $q->createNamedParameter($moduleId),
+            'account_id' => $q->createNamedParameter($accountId ?? self::WHOLE_JOURNAL, IQueryBuilder::PARAM_INT),
             'reference' => $q->createNamedParameter($reference),
             'claimed_by' => $q->createNamedParameter($this->access->uid()),
             'claimed_at' => $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT),
@@ -157,8 +175,11 @@ final class JournalClaimService {
             if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
                 $q->forUpdate();
             }
-            $claim = $q->executeQuery()->fetchAssociative();
-            if ($claim === false) {
+            // A module may hold one claim per posting; only the one with this reference is released.
+            $claims = $q->executeQuery()->fetchAllAssociative();
+            $claim = array_values(array_filter($claims,
+                static fn(array $row): bool => (string)$row['reference'] === $reference))[0] ?? null;
+            if ($claims === []) {
                 // Distinguish a claim owned by another module from a missing one.
                 $o = $this->db->getQueryBuilder();
                 $o->select('id')->from('lf_journal_claims')
@@ -172,7 +193,7 @@ final class JournalClaimService {
         } catch (\OCP\DB\Exception $e) {
             throw $this->concurrentModification($e);
         }
-        if ((string)$claim['reference'] !== $reference) {
+        if ($claim === null) {
             throw new DomainException('journal_claim_owner_mismatch');
         }
         $x = $this->db->getQueryBuilder();

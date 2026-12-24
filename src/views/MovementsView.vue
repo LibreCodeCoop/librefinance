@@ -33,7 +33,7 @@ import { useStatementImportPreview } from '../composables/useStatementImportPrev
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
-import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
+import { bothSidesReviewed, approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
 import { movementCounterparts } from '../categories.js'
@@ -340,11 +340,11 @@ function reviewStatement(row) {
     || !banks.value.some(bank=>Number(bank.id)===Number(row.accountId))) return
   reconcileRow.value={...row}
 }
-async function onReviewed({ recorded }) {
+async function onReviewed({ recorded, bothSides }) {
   reconcileRow.value=null
-  success.value=recorded
-    ? t('librefinance', 'Movement recorded and reviewed.')
-    : t('librefinance', 'Movement reviewed. No new payment was recorded.')
+  success.value=bothSides ? bothSidesReviewed()
+    : recorded ? t('librefinance', 'Movement recorded and reviewed.')
+      : t('librefinance', 'Movement reviewed. No new payment was recorded.')
   await w.refreshCurrent({preserveView:true})
   await load()
 }
