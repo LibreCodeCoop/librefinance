@@ -27,6 +27,7 @@ import LfSelect from '../components/LfSelect.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
+import StatementRecordPanel from '../components/StatementRecordPanel.vue'
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
@@ -311,6 +312,16 @@ function bankName(id) {
   return banks.value.find(a=>a.id===Number(id))?.name
     || t('librefinance', 'Account #{id}', { id: String(id) }, { escape: false, sanitize: false })
 }
+// The line can also be recorded right here when the ledger does not have it yet.
+const recording = ref(false)
+const recordingBusy = ref(false)
+const recordingStep = ref('')
+async function statementRecorded() {
+  closeReconciliation()
+  success.value = t('librefinance', 'Movement recorded and reviewed.')
+  await w.refreshCurrent({ preserveView: true })
+  await load()
+}
 function chooseReconciliation(row) {
   clearSuggestedJournal()
   reconcile.value = row
@@ -318,6 +329,9 @@ function chooseReconciliation(row) {
   reconciliationError.value = ''
 }
 function closeReconciliation() {
+  recording.value = false
+  recordingBusy.value = false
+  recordingStep.value = ''
   clearSuggestedJournal()
   reconcile.value = null
   journalId.value = 0
@@ -1551,8 +1565,21 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
       </form>
     </NcDialog>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="Boolean(reconcile)" :name="t('librefinance', 'Reconcile movement')"
-      @update:open="!$event && closeReconciliation()">
-      <form class="lf-dialog-form" @submit.prevent="match">
+      :no-close="recordingBusy" @update:open="!$event && closeReconciliation()">
+      <div v-if="reconcile && recording" class="lf-dialog-form">
+        <div class="lf-dialog-summary">
+          <strong>{{ reconcile.description }}</strong>
+          <p>{{ formatLedgerDate(reconcile.booking_date) }} · {{ bankName(reconcile.bank_account_id) }} · <strong :class="Number(reconcile.amount_minor) >= 0 ? 'lf-amount-in' : 'lf-amount-out'">{{ money(reconcile.amount_minor, reconcile) }}</strong></p>
+        </div>
+        <StatementRecordPanel :key="activeId + ':' + reconcile.id" :line="{ id: Number(reconcile.id),
+          accountId: Number(reconcile.bank_account_id), amountMinor: Number(reconcile.amount_minor),
+          date: reconcile.booking_date, description: reconcile.description }"
+          @step="value => { recordingStep = value }" @busy="value => { recordingBusy = value }" @recorded="statementRecorded" />
+        <div v-if="!recordingStep" class="lf-form-actions">
+          <NcButton variant="tertiary" @click="recording = false">{{ t('librefinance', 'Choose an existing entry') }}</NcButton>
+        </div>
+      </div>
+      <form v-else class="lf-dialog-form" @submit.prevent="match">
         <p>{{ t('librefinance', 'Review the selected movement before linking it to a journal entry. This step does not record new income or expenses.') }}</p>
         <NcNoteCard v-if="reconciliationError" type="error" role="alert">{{ reconciliationError }}</NcNoteCard>
         <div v-if="reconcile" class="lf-dialog-summary">
@@ -1572,13 +1599,12 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
           :label="t('librefinance', 'Select a posted journal entry')" :options="journalCandidates"
           :placeholder="t('librefinance', 'Select by date and description')" />
         <NcNoteCard v-if="journalCandidates.length===0" type="info">
-          {{ t('librefinance', 'No compatible journal entry was found among loaded records. Check the account and amount. Do not create a duplicate journal entry to force reconciliation.') }}
+          {{ t('librefinance', 'No entry with this account and amount was found among loaded records. Search for suggestions above or older entries; if it is not recorded yet, record it now.') }}
         </NcNoteCard>
         <NcButton v-if="nextBeforeId" variant="tertiary" :disabled="busy"
           @click="loadMoreJournals">{{ t('librefinance', 'Search older journal entries') }}</NcButton>
-        <p v-else-if="journalCandidates.length===0" class="lf-dialog-help">
-          {{ t('librefinance', 'If there is no corresponding journal entry, record the money received or paid once in Accounting journals, then return to reconcile it.') }}
-        </p>
+        <NcButton v-if="writable" variant="secondary" :disabled="busy" @click="recording = true">
+          {{ t('librefinance', 'Not recorded yet? Record it now') }}</NcButton>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="closeReconciliation">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton variant="primary" type="submit"

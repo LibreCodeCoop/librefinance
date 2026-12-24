@@ -26,7 +26,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
 import LfSelect from '../components/LfSelect.vue'
-import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
+import StatementReviewDialog from '../components/StatementReviewDialog.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
@@ -249,36 +249,7 @@ const csvExample = 'data:text/csv;charset=utf-8,' + encodeURIComponent(
   'id,date,amount,description\nexemplo-001,2026-11-22,-25.90,Pagamento de exemplo\n'
   + 'exemplo-002,2026-11-22,150.00,Recebimento de exemplo\n')
 const importError = ref('')
-const bankBusy = ref(false)
 const reconcileRow = ref(null)
-const journalId = ref(0)
-const suggestedJournal = ref(null)
-function clearSuggestedJournal() {
-  if (suggestedJournal.value?.value === Number(journalId.value)) journalId.value = 0
-  suggestedJournal.value = null
-}
-function chooseSuggestedJournal(selection) {
-  if (bankBusy.value || !w.writable.value || !canReviewBank.value || !reconcileRow.value
-    || selection.spaceId !== Number(w.activeId.value) || selection.transactionId !== Number(reconcileRow.value.sourceId)) return
-  suggestedJournal.value = selection.option
-  journalId.value = selection.option.value
-}
-const reconciliationError = ref('')
-let bankActionVersion = 0
-const journalCandidates = computed(() => {
-  if (!reconcileRow.value) return []
-  const evidence = reconcileRow.value
-  const choices = w.journals.value.filter(item => item.postings?.some(post =>
-    Number(post.accountId)===Number(evidence.accountId)
-    && Number(post.amountMinor)===Number(evidence.amountMinor)))
-    .map(item => ({value:Number(item.id),
-      label:formatLedgerDate(item.effective_on)+' · '+(item.memo || t('librefinance', 'Movement'))
-        +' (#'+item.id+')'}))
-  if (suggestedJournal.value && !choices.some(choice => choice.value === suggestedJournal.value.value)) {
-    choices.push(suggestedJournal.value)
-  }
-  return choices
-})
 async function loadAllowedBankFormats() {
   const token = ++bankFormatSequence
   const spaceId = Number(w.activeId.value)
@@ -366,47 +337,15 @@ function reviewStatement(row) {
   if (!w.writable.value || !canReviewBank.value
     || row.source!=='statement' || row.state!=='pending'
     || !banks.value.some(bank=>Number(bank.id)===Number(row.accountId))) return
-  clearSuggestedJournal()
   reconcileRow.value={...row}
-  journalId.value=0
-  reconciliationError.value=''
 }
-function closeReconciliation() {
-  if(bankBusy.value)return
-  clearSuggestedJournal()
+async function onReviewed({ recorded }) {
   reconcileRow.value=null
-  journalId.value=0
-  reconciliationError.value=''
-}
-async function matchStatement() {
-  if(bankBusy.value || !w.writable.value || !canReviewBank.value || !reconcileRow.value)return
-  const selected=Number(journalId.value)
-  if(!Number.isSafeInteger(selected)
-    || !journalCandidates.value.some(candidate=>candidate.value===selected)){
-    reconciliationError.value=t('librefinance', 'Select the matching movement to review.')
-    return
-  }
-  const token=++bankActionVersion
-  const spaceId=Number(w.activeId.value)
-  const evidenceId=Number(reconcileRow.value.sourceId)
-  reconciliationError.value=''
-  bankBusy.value=true
-  try {
-    await financeApi('librefinance_banking',spaceId,
-      '/transactions/'+evidenceId+'/match','POST',{journalId:selected})
-    if(token!==bankActionVersion || spaceId!==Number(w.activeId.value))return
-    clearSuggestedJournal()
-    reconcileRow.value=null
-    journalId.value=0
-    success.value=t('librefinance', 'Movement reviewed. No new payment was recorded.')
-    await w.refreshCurrent({preserveView:true})
-    await load()
-  } catch (cause) {
-    if(token===bankActionVersion && spaceId===Number(w.activeId.value))
-      reconciliationError.value=financeError(cause)
-  } finally {
-    if(token===bankActionVersion)bankBusy.value=false
-  }
+  success.value=recorded
+    ? t('librefinance', 'Movement recorded and reviewed.')
+    : t('librefinance', 'Movement reviewed. No new payment was recorded.')
+  await w.refreshCurrent({preserveView:true})
+  await load()
 }
 function viewInvoice(row) {
   if (!row.invoiceId || !canInvoice.value) return
@@ -988,16 +927,11 @@ function negateFilter(id, value) {
   negated.value = { ...negated.value, [id]: value }
 }
 watch([w.activeId,w.modulesLoadedFor], () => {
-  bankActionVersion++
   importOpen.value=false
   importFile.value=null
   importError.value=''
   resetImportPreview()
-  clearSuggestedJournal()
   reconcileRow.value=null
-  journalId.value=0
-  reconciliationError.value=''
-  bankBusy.value=false
   formOpen.value = false
   transferOpen.value = false
   closeRecurrence()
@@ -1024,7 +958,6 @@ watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,
 onBeforeUnmount(() => {
   closeRecurrence()
   requestVersion++
-  bankActionVersion++
   ++bankFormatSequence
 })
 const stateLabel = row => ({
@@ -1247,46 +1180,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       </form>
     </NcDialog>
 
-    <NcDialog :open="Boolean(reconcileRow)" size="normal"
-      content-classes="lf-finance-dialog-content" :name="t('librefinance', 'Review movement')"
-      @update:open="!$event && closeReconciliation()">
-      <form class="lf-dialog-form" @submit.prevent="matchStatement">
-        <p>{{ t('librefinance', 'This amount came from the statement. Match it with money already recorded, without creating another payment or receipt.') }}</p>
-        <NcNoteCard v-if="reconciliationError" type="error" role="alert">
-          {{reconciliationError}}
-        </NcNoteCard>
-        <div v-if="reconcileRow" class="lf-dialog-summary">
-          <strong>{{reconcileRow.description}}</strong>
-          <div class="lf-reconciliation-details">
-            <span>{{ t('librefinance', 'Date') }}</span>
-            <strong>{{ formatLedgerDate(reconcileRow.date) }}</strong>
-            <span>{{ t('librefinance', 'Account') }}</span>
-            <strong><LfAccountName :id="reconcileRow.accountId" /></strong>
-            <span>{{ t('librefinance', 'Amount') }}</span>
-            <strong :class="reconcileRow.kind==='in'?'lf-amount-in':reconcileRow.kind==='out'?'lf-amount-out':''">{{currency(reconcileRow)}}</strong>
-          </div>
-        </div>
-        <ReconciliationSuggestions v-if="reconcileRow" :key="w.activeId.value + ':' + reconcileRow.sourceId"
-          :transaction-id="Number(reconcileRow.sourceId)" :disabled="bankBusy"
-          @choose="chooseSuggestedJournal" @invalidate="clearSuggestedJournal" />
-        <LfSelect id="lf-bank-journal" v-model="journalId"
-          :label="t('librefinance', 'Matching movement')" :options="journalCandidates"
-          :placeholder="t('librefinance', 'Select by date and description')" :disabled="bankBusy" />
-        <NcNoteCard v-if="!journalCandidates.length" type="info">
-          {{ t('librefinance', 'No matching movement was found among the loaded records. Check whether you already recorded this money; do not create another operation just to review it.') }}
-        </NcNoteCard>
-        <NcButton v-if="w.nextBeforeId.value" variant="tertiary" :disabled="bankBusy"
-          @click="w.loadMore()">{{ t('librefinance', 'Search older movements') }}</NcButton>
-        <div class="lf-form-actions">
-          <NcButton variant="tertiary" :disabled="bankBusy"
-            @click="closeReconciliation">{{ t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton variant="primary" type="submit"
-            :disabled="bankBusy||!journalCandidates.some(row=>row.value===Number(journalId))">
-            {{bankBusy?t('librefinance', 'Reviewing…'):t('librefinance', 'Confirm review')}}
-          </NcButton>
-        </div>
-      </form>
-    </NcDialog>
+    <StatementReviewDialog :row="reconcileRow" @close="reconcileRow = null" @reviewed="onReviewed" />
 
     <MovementDetailsDialog :row="detailsRow" :type-label="detailsRow ? directionLabel(detailsRow) : ''"
       :state-label="detailsRow ? stateLabel(detailsRow) : ''" :state-class="detailsRow ? stateClass(detailsRow) : ''" @close="detailsRow = null" />

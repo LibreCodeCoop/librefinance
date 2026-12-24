@@ -1,0 +1,161 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/TestHarness.php';
+
+use LibreFinance\Tests\Integration\TestHarness;
+
+// Recording the money of a statement line and reconciling it in one step.
+$t = new TestHarness();
+$a = 'lfmaintestA';
+$b = 'lfmaintestB';
+$app = 'librefinance_banking';
+$tag = bin2hex(random_bytes(6));
+$date = '2026-11-20';
+$space = $t->check('create synthetic workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic statement record ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$base = '/spaces/' . $space['id'];
+$ids = array_column($t->check('read accounts', $a, 'GET', $base . '/accounts', null, 200)['accounts'], 'id', 'code');
+$bank = (int)$ids['1000'];
+$income = (int)$ids['4000'];
+$expense = (int)$ids['5000'];
+$other = (int)$t->check('create another bank account', $a, 'POST', $base . '/accounts',
+    ['code' => '1100', 'name' => 'Synthetic other bank', 'class' => 'asset', 'isBank' => true], 201)['id'];
+$category = $t->check('create expense category', $a, 'POST', $base . '/categories',
+    ['code' => 'REC' . $tag, 'name' => 'Synthetic fees', 'kind' => 'expense', 'accountId' => $expense], 201);
+$csv = "id,date,amount,description\n";
+foreach (['fee' => '-11.76', 'sale' => '30.00', 'move' => '-50.00', 'bill' => '-40.00', 'part' => '-10.00',
+    'over' => '-99.00', 'closed' => '-7.00'] as $id => $amount) {
+    $on = $id === 'closed' ? '2026-10-10' : $date;
+    $csv .= "$id-$tag,$on,$amount,Synthetic $id line\n";
+}
+$t->checkModule('import statement', $a, $app, 'POST', $base . '/imports', ['bankAccountId' => $bank, 'csv' => $csv], 201);
+$t->checkModule('import the other side of the transfer', $a, $app, 'POST', $base . '/imports',
+    ['bankAccountId' => $other, 'csv' => "id,date,amount,description\nback-$tag,2026-11-21,50.00,Synthetic other side\n"], 201);
+$lines = static fn(): array => array_column($t->checkModule('read statement', $a, $app, 'GET',
+    $base . '/transactions', null, 200)['transactions'], null, 'external_id');
+$statement = $lines();
+$route = static fn(string $id): string => $base . '/transactions/' . $statement[$id . '-' . $tag]['id'] . '/record';
+$key = static fn(string $id): string => 'stmt:' . $tag . ':' . $id;
+$journals = static fn(): array => $t->check('read journals', $a, 'GET', $base . '/journals', null, 200)['journals'];
+$pending = static fn(string $id): bool => $lines()[$id . '-' . $tag]['status'] === 'pending';
+$error = static fn(string $code): \Closure => static fn(array $v): bool => ($v['error'] ?? null) === $code;
+
+// Refusals store nothing.
+$t->checkModule('another user cannot record', $b, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee-b'), 'categoryId' => $category['id']], 404);
+$t->checkModule('unknown kind refused', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'refund', 'operationKey' => $key('fee')], 422, $error('invalid_record_kind'));
+$t->checkModule('short key refused', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => 'short', 'categoryId' => $category['id']], 422, $error('invalid_idempotency_key'));
+$t->checkModule('an entry needs a classification', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee')], 422, $error('invalid_payment_counterpart'));
+$t->checkModule('money out is not income', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee'), 'counterAccountId' => $income], 422, $error('invalid_payment_counterpart'));
+$t->checkModule('another bank account is a transfer, not an entry', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee'), 'counterAccountId' => $other], 422, $error('invalid_payment_counterpart'));
+$t->checkModule('an expense category does not classify money in', $a, $app, 'POST', $route('sale'),
+    ['kind' => 'entry', 'operationKey' => $key('sale'), 'categoryId' => $category['id']], 422, $error('invalid_payment_counterpart'));
+$t->record('refusals post nothing', $journals() === [] && $pending('fee') && $pending('sale'), 'ledger still empty');
+
+// Entry by category: account, date and amount come from the statement.
+$fee = $t->checkModule('record an expense by category', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee'), 'categoryId' => $category['id'], 'description' => 'Synthetic fee'], 201,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['replayed'] === false);
+$rows = array_column($journals(), null, 'id');
+$legs = array_column($rows[$fee['journalId']]['postings'], 'amountMinor', 'accountId');
+$t->record('entry has the statement data', $rows[$fee['journalId']]['effective_on'] === $date
+    && $rows[$fee['journalId']]['memo'] === 'Synthetic fee'
+    && (int)$rows[$fee['journalId']]['category_id'] === $category['id']
+    && (int)$legs[$bank] === -1176 && (int)$legs[$expense] === 1176, 'date, category and legs', $rows[$fee['journalId']]);
+$t->record('line reconciled with that entry', (int)$lines()['fee-' . $tag]['matched_journal_id'] === $fee['journalId'], 'matched');
+$t->checkModule('an exact retry returns the recorded entry', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee'), 'categoryId' => $category['id'], 'description' => 'Synthetic fee'], 201,
+    static fn(array $v): bool => $v['replayed'] === true && $v['journalId'] === $fee['journalId']);
+$t->checkModule('a second recording of the line is refused', $a, $app, 'POST', $route('fee'),
+    ['kind' => 'entry', 'operationKey' => $key('fee-again'), 'categoryId' => $category['id']], 409, $error('bank_transaction_matched'));
+$t->record('still one entry', count($journals()) === 1, 'no duplicate');
+$sale = $t->checkModule('record income by account, keeping the statement description', $a, $app, 'POST', $route('sale'),
+    ['kind' => 'entry', 'operationKey' => $key('sale'), 'counterAccountId' => $income], 201);
+$rows = array_column($journals(), null, 'id');
+$t->record('statement description kept', $rows[$sale['journalId']]['memo'] === 'Synthetic sale line', 'memo');
+
+// Transfer between own accounts, once for both statements.
+$t->checkModule('a transfer needs another bank account', $a, $app, 'POST', $route('move'),
+    ['kind' => 'transfer', 'operationKey' => $key('move'), 'counterAccountId' => $expense], 404);
+$move = $t->checkModule('record a transfer', $a, $app, 'POST', $route('move'),
+    ['kind' => 'transfer', 'operationKey' => $key('move'), 'counterAccountId' => $other], 201);
+$rows = array_column($journals(), null, 'id');
+$legs = array_column($rows[$move['journalId']]['postings'], 'amountMinor', 'accountId');
+$t->record('transfer moves money between the accounts', (int)$legs[$bank] === -5000 && (int)$legs[$other] === 5000, 'legs', $legs);
+$t->checkModule('the other statement does not post the transfer again', $a, $app, 'POST', $route('back'),
+    ['kind' => 'transfer', 'operationKey' => $key('back'), 'counterAccountId' => $bank], 409, $error('transfer_already_recorded'));
+$count = count($journals());
+$t->checkModule('nor counts it as income without a confirmation', $a, $app, 'POST', $route('back'),
+    ['kind' => 'entry', 'operationKey' => $key('back'), 'counterAccountId' => $income], 409, $error('transfer_already_recorded'));
+$t->record('the refused income is undone', count($journals()) === $count && $pending('back'), 'rolled back');
+$t->checkModule('other money of the same amount is recorded once confirmed', $a, $app, 'POST', $route('back'),
+    ['kind' => 'entry', 'operationKey' => $key('back'), 'counterAccountId' => $income, 'separateMoney' => true], 201);
+
+// Payment of an open payable, whole and in part.
+$bill = static fn(string $name, int $minor, string $kind = 'payable'): int => (int)$t->check('open ' . $name, $a, 'POST',
+    $base . '/obligations', ['kind' => $kind, 'description' => 'Synthetic ' . $name, 'amountMinor' => $minor,
+        'issuedOn' => '2026-11-01', 'dueOn' => '2026-11-25'], 201)['id'];
+$exact = $bill('exact bill', 4000);
+$large = $bill('large bill', 3000);
+$receivable = $bill('receivable', 4000, 'receivable');
+$pay = static fn(string $id, int $obligation, string $suffix = ''): array => ['kind' => 'payment',
+    'operationKey' => $key($id . $suffix), 'obligationId' => $obligation, 'counterAccountId' => $expense];
+$count = count($journals());
+$t->checkModule('money out does not settle a receivable', $a, $app, 'POST', $route('bill'), $pay('bill', $receivable), 422,
+    $error('invalid_payment'));
+$t->checkModule('unknown payable', $a, $app, 'POST', $route('bill'), $pay('bill', 999999999), 404, $error('obligation_not_found'));
+$t->checkModule('a payment above the balance is refused', $a, $app, 'POST', $route('over'), $pay('over', $large), 409,
+    $error('amount_exceeds_balance'));
+$t->record('refused payments post nothing', count($journals()) === $count && $pending('bill') && $pending('over'), 'rolled back');
+$paid = $t->checkModule('settle a payable', $a, $app, 'POST', $route('bill'), $pay('bill', $exact), 201);
+$t->check('payable settled', $a, 'GET', $base . '/obligations/' . $exact, null, 200,
+    static fn(array $v): bool => $v['obligation']['status'] === 'settled' && (int)$v['obligation']['paid_minor'] === 4000);
+$t->checkModule('payment retry is replayed', $a, $app, 'POST', $route('bill'), $pay('bill', $exact), 201,
+    static fn(array $v): bool => $v['replayed'] === true && $v['journalId'] === $paid['journalId']);
+$t->checkModule('settle in part', $a, $app, 'POST', $route('part'), $pay('part', $large), 201);
+$t->check('partial balance kept', $a, 'GET', $base . '/obligations/' . $large, null, 200,
+    static fn(array $v): bool => $v['obligation']['status'] === 'partial' && (int)$v['obligation']['paid_minor'] === 1000);
+
+// A bill registered as an invoice is paid through its own document.
+$vendor = (int)$t->check('create vendor', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic vendor', 'kind' => 'vendor'], 201)['id'];
+$document = (int)$t->checkModule('create bill document', $a, 'librefinance_invoicing', 'POST', $base . '/invoices',
+    ['contactId' => $vendor, 'issueOn' => $date, 'dueOn' => '2026-12-21', 'country' => 'BR', 'number' => 'BILL-' . $tag,
+        'kind' => 'bill', 'lines' => [['description' => 'Synthetic services', 'quantity' => 1, 'unitPriceMinor' => 9900,
+            'taxRuleId' => null]]], 201)['id'];
+$t->checkModule('issue bill document', $a, 'librefinance_invoicing', 'POST', $base . '/invoices/' . $document . '/issue', [], 200);
+$planned = $t->check('the open bill is found by amount', $a, 'GET',
+    $base . '/activity?direction=out&state=planned&amountMin=9900&amountMax=9900', null, 200,
+    static fn(array $v): bool => count($v['items']) === 1 && $v['items'][0]['invoiceId'] === $document);
+$t->checkModule('pay the document from the statement', $a, $app, 'POST', $route('over'),
+    $pay('over', (int)$planned['items'][0]['obligationId'], '-doc'), 201);
+$t->checkModule('document paid', $a, 'librefinance_invoicing', 'GET', $base . '/invoices/' . $document, null, 200,
+    static fn(array $v): bool => $v['invoice']['status'] === 'paid');
+
+// Closed period: the reason reaches the user and nothing is stored, for entries and payments alike.
+$year = $t->check('define a synthetic October', $a, 'POST', $base . '/fiscal-years',
+    ['key' => 'fy-rec', 'label' => 'Synthetic October', 'startsOn' => '2026-10-01', 'endsOn' => '2026-10-31'], 201)['year'];
+$year = $t->check('define its single period', $a, 'POST', $base . '/fiscal-years/' . $year['id'] . '/periods',
+    ['key' => 'fy-rec-p', 'label' => 'Synthetic October', 'startsOn' => '2026-10-01', 'endsOn' => '2026-10-31',
+        'expectedRevision' => $year['revision']], 201)['year'];
+$year = $t->check('prepare it for closure', $a, 'POST', $base . '/fiscal-years/' . $year['id'] . '/prepare',
+    ['expectedRevision' => $year['revision']], 200)['year'];
+$t->check('close it', $a, 'POST', $base . '/fiscal-periods/' . $year['periods'][0]['id'] . '/close',
+    ['expectedRevision' => $year['periods'][0]['revision'], 'reason' => 'Synthetic close'], 200);
+$count = count($journals());
+$t->checkModule('no entry in a closed period', $a, $app, 'POST', $route('closed'),
+    ['kind' => 'entry', 'operationKey' => $key('closed'), 'categoryId' => $category['id']], 409, $error('fiscal_period_closed'));
+$t->checkModule('no payment in a closed period', $a, $app, 'POST', $route('closed'), $pay('closed', $large, '-pay'), 409,
+    $error('fiscal_period_closed'));
+$t->record('closed period stores nothing', count($journals()) === $count && $pending('closed'), 'rolled back');
+$t->finish();

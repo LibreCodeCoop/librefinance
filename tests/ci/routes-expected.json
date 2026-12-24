@@ -751,6 +751,11 @@
       "route": "librefinance.reconciliation.confirmbatch"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/record",
+      "request": "POST",
+      "route": "librefinance.reconciliation.record"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/tax-rules",
       "request": "GET",
       "route": "librefinance.tax.index"
