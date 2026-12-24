@@ -127,7 +127,9 @@ final class StatementRecordingService {
     }
 
     /**
-     * Income or expense. The category names the ledger account; without one the account is explicit.
+     * Money that is neither a transfer nor the payment of a document. The category names the ledger
+     * account, a balance sheet one included (member capital, an advance); without a category the
+     * account is explicit and must be revenue for money in or expense for money out.
      *
      * @param array{account:int,date:string,amount:int} $line
      */
@@ -136,7 +138,8 @@ final class StatementRecordingService {
             $counterId = $this->categories->resolveForPosting($spaceId, $categoryId);
         }
         $class = $counterId === null ? null : $this->counterClass($spaceId, $counterId);
-        if ($counterId === null || $class !== ($line['amount'] > 0 ? 'revenue' : 'expense')) {
+        if ($counterId === null || $class === null || !$this->categories->acceptsDocumentCounterpart($spaceId,
+            $line['amount'] > 0 ? 'invoice' : 'bill', $categoryId, $counterId, $class)) {
             throw new DomainException('invalid_payment_counterpart');
         }
         return $this->post($spaceId, $line, $counterId, $memo, $key, $categoryId);

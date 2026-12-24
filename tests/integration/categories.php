@@ -111,6 +111,20 @@ $t->check('an unused root can change its nature with a compatible account',$a,'P
 $t->check('a nature change keeps the account compatible',$a,'PUT',$base.'/categories/'.(int)$e2['id'],
     ['name'=>'Renamed item','color'=>'#445566','kind'=>'expense'],422,
     static fn(array $v):bool=>($v['error']??null)==='category_account_incompatible');
+// ---- Neither revenue nor expense: the category points to a balance sheet account.
+$capitalAccount=$t->check('member capital account',$a,'POST',$base.'/accounts',
+    ['code'=>'CAP-'.$tag,'name'=>'Member capital','class'=>'equity','isBank'=>false],201);
+$capital=$t->check('an income category may point to an equity account',$a,'POST',$base.'/categories',
+    ['code'=>'CAPITAL_'.$tag,'name'=>'Member capital','kind'=>'income','accountId'=>(int)$capitalAccount['id']],201,
+    static fn(array $v):bool=>($v['effective_account_id']??null)===(int)$capitalAccount['id']);
+$t->check('an expense category may point to the same equity account',$a,'POST',$base.'/categories',
+    ['code'=>'REFUND_'.$tag,'name'=>'Capital refund','kind'=>'expense','accountId'=>(int)$capitalAccount['id']],201);
+$t->check('a category never points to a bank account',$a,'POST',$base.'/categories',
+    ['code'=>'BANK_'.$tag,'name'=>'Bank','kind'=>'income','accountId'=>$byCode['1000']],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_account_incompatible');
+$t->check('a capital receipt posts to the equity account',$a,'POST',$base.'/journals',
+    ['debitId'=>$byCode['1000'],'creditId'=>(int)$capitalAccount['id'],'amountMinor'=>700,'date'=>'2026-11-20',
+        'memo'=>'Synthetic capital','externalKey'=>'category:capital:'.$tag,'categoryId'=>(int)$capital['id']],201);
 $t->check('an unused category is deleted',$a,'DELETE',$base.'/categories/'.(int)$e2['id'],null,200,
     static fn(array $v):bool=>($v['deleted']??null)===true);
 $t->check('a deleted category is gone',$a,'DELETE',$base.'/categories/'.(int)$e2['id'],null,404);

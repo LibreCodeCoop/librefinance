@@ -11,6 +11,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
+import { defaultCounterpart, documentCounterparts } from '../categories.js'
 import { financeApi, financeError } from '../services/api.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 
@@ -34,10 +35,10 @@ const operationKey = ref('')
 const bankOptions = computed(() => w.accounts.value
   .filter(account => account.is_bank && account.active)
   .map(account => ({ value: account.id, label: account.name, account })))
-const expectedClass = computed(() => props.kind === 'receivable' ? 'revenue' : 'expense')
-const counterOptions = computed(() => w.accounts.value.filter(account =>
-  account.active && account.kind !== 'group' && !account.is_bank
-  && (props.source !== 'invoice' || account.class === expectedClass.value))
+const counterOptions = computed(() => (props.source === 'invoice'
+  ? documentCounterparts(w.accounts.value, w.categoryRecords.value,
+    props.kind === 'receivable' ? 'income' : 'expense', props.record?.category_id)
+  : w.accounts.value.filter(account => account.active && account.kind !== 'group' && !account.is_bank))
   .map(account => ({ value: account.id, label: account.name })))
 const journalOptions = computed(() => {
   const id=Number(bankId.value)
@@ -81,8 +82,7 @@ watch(() => props.open, opened => {
   error.value = ''
   busy.value = false
   bankId.value = bankOptions.value.length === 1 ? Number(bankOptions.value[0].value) : 0
-  counterId.value = counterOptions.value.length === 1
-    ? Number(counterOptions.value[0].value) : 0
+  counterId.value = defaultCounterpart(counterOptions.value, w.categoryRecords.value, props.record?.category_id)
   journalId.value=0
   amount.value = w.amountInput(Math.max(0, outstanding.value), props.record)
   date.value = businessToday()

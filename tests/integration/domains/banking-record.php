@@ -29,7 +29,7 @@ $category = $t->check('create expense category', $a, 'POST', $base . '/categorie
     ['code' => 'REC' . $tag, 'name' => 'Synthetic fees', 'kind' => 'expense', 'accountId' => $expense], 201);
 $csv = "id,date,amount,description\n";
 foreach (['fee' => '-11.76', 'sale' => '30.00', 'move' => '-50.00', 'bill' => '-40.00', 'part' => '-10.00',
-    'over' => '-99.00', 'closed' => '-7.00'] as $id => $amount) {
+    'over' => '-99.00', 'capital' => '15.00', 'closed' => '-7.00'] as $id => $amount) {
     $on = $id === 'closed' ? '2026-10-10' : $date;
     $csv .= "$id-$tag,$on,$amount,Synthetic $id line\n";
 }
@@ -83,6 +83,21 @@ $sale = $t->checkModule('record income by account, keeping the statement descrip
     ['kind' => 'entry', 'operationKey' => $key('sale'), 'counterAccountId' => $income], 201);
 $rows = array_column($journals(), null, 'id');
 $t->record('statement description kept', $rows[$sale['journalId']]['memo'] === 'Synthetic sale line', 'memo');
+
+// Money that is neither revenue nor expense: only its category may name the balance sheet account.
+$equity = (int)$t->check('create capital account', $a, 'POST', $base . '/accounts',
+    ['code' => '3100', 'name' => 'Synthetic member capital', 'class' => 'equity'], 201)['id'];
+$capital = $t->check('create capital category', $a, 'POST', $base . '/categories',
+    ['code' => 'CAP' . $tag, 'name' => 'Synthetic capital', 'kind' => 'income', 'accountId' => $equity], 201);
+$t->checkModule('a balance sheet account alone is not a classification', $a, $app, 'POST', $route('capital'),
+    ['kind' => 'entry', 'operationKey' => $key('capital'), 'counterAccountId' => $equity], 422, $error('invalid_payment_counterpart'));
+$t->checkModule('a capital category does not classify money out', $a, $app, 'POST', $route('part'),
+    ['kind' => 'entry', 'operationKey' => $key('part-capital'), 'categoryId' => $capital['id']], 422, $error('invalid_payment_counterpart'));
+$paidIn = $t->checkModule('record member capital by category', $a, $app, 'POST', $route('capital'),
+    ['kind' => 'entry', 'operationKey' => $key('capital'), 'categoryId' => $capital['id']], 201);
+$rows = array_column($journals(), null, 'id');
+$legs = array_column($rows[$paidIn['journalId']]['postings'], 'amountMinor', 'accountId');
+$t->record('capital goes to equity', (int)$legs[$bank] === 1500 && (int)$legs[$equity] === -1500, 'legs', $legs);
 
 // Transfer between own accounts, once for both statements.
 $t->checkModule('a transfer needs another bank account', $a, $app, 'POST', $route('move'),

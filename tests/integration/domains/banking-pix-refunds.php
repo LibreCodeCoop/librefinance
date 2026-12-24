@@ -93,7 +93,7 @@ if ($pxPlainRow === false) {
         $pxConnections->resume($bcId, $pxPlain, (int)$pxPlainRow['version']);
     }
 }
-$pxToday = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+$pxToday = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankCalendar::class)->today($bcId, 'lfsynthpix');
 $pxKey = 'pxkey' . bin2hex(random_bytes(6));
 
 $pxList = $px->received($bcId, $pxConn, $pxToday, $pxToday);

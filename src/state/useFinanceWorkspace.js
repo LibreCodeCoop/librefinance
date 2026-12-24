@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Finance workspace state and authorized API actions. No view markup.
+import { movementCounterparts } from '../categories.js'
 import { businessToday, setBusinessTimeZone } from '../date.js'
 import { ref, shallowRef, computed, onMounted, onScopeDispose, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
@@ -134,7 +135,8 @@ const selectedModule = computed(() => modules.value.find((module) => module.id =
 const writable = computed(() => ['owner', 'manager', 'operator'].includes(space.value?.role))
 const manager = computed(() => ['owner', 'manager'].includes(space.value?.role))
 const banks = computed(() => accounts.value.filter((a) => a.is_bank && a.active))
-const categories = computed(() => accounts.value.filter((a) => a.active && a.kind !== 'group' && a.class === (direction.value === 'expense' ? 'expense' : 'revenue')))
+const categories = computed(() => movementCounterparts(accounts.value, categoryRecords.value,
+  direction.value === 'expense' ? 'expense' : 'income'))
 const money = (minor, record) => formatContextMoney(minor, space.value, record ?? space.value)
 const amountInput = (minor, record) => formatContextInput(minor, space.value, record ?? space.value)
 const parseMoney = (value, ...records) => {

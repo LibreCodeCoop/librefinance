@@ -11,6 +11,7 @@ use DomainException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Domain\Invoicing\TaxCalculator;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\CategoryService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -47,7 +48,7 @@ final class FinancialSummaryService {
     private const MAX_GROUPS = 2000;
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db,
-        private LedgerQueryBudget $budget) {}
+        private LedgerQueryBudget $budget, private CategoryService $categories) {}
 
     /** @return array<string,mixed> */
     public function summary(int $spaceId, string $report, string $from, string $through, string $basis = 'accrual',
@@ -141,6 +142,8 @@ final class FinancialSummaryService {
         if ($partyId > 0) {
             $this->requireRow('lf_contacts', $spaceId, $partyId, 'contact_not_found');
         }
+        $scope['balanceSheetCategories'] = $source === 'invoices' && $report !== 'tax'
+            ? $this->categories->balanceSheetCategoryIds($spaceId) : [];
         return $scope;
     }
 
@@ -212,9 +215,9 @@ final class FinancialSummaryService {
      */
     private static function token(array $scope, string $revision, int $rowCount, int $flags): string {
         $payload = sprintf('%08x%01x', $rowCount, $flags);
-        $digest = substr(hash('sha256', json_encode(['v' => 2, $scope['spaceId'], $scope['report'], $scope['source'],
+        $digest = substr(hash('sha256', json_encode(['v' => 3, $scope['spaceId'], $scope['report'], $scope['source'],
             $scope['basis'], $scope['from'], $scope['through'], $scope['currency'], $scope['partyId'],
-            $revision, $payload], JSON_THROW_ON_ERROR)), 0, 55);
+            $scope['balanceSheetCategories'], $revision, $payload], JSON_THROW_ON_ERROR)), 0, 55);
         return $digest . $payload;
     }
 
@@ -429,6 +432,12 @@ final class FinancialSummaryService {
                 match ($scope['report']) {
                     'income' => ['invoice'], 'expense' => ['bill'], default => ['invoice', 'bill'],
                 }, IQueryBuilder::PARAM_STR_ARRAY)));
+        // Like the ledger source: member capital, advances and other balance sheet
+        // categories are neither revenue nor expense. Their taxes still count.
+        if ($scope['balanceSheetCategories'] !== []) {
+            $q->andWhere($q->expr()->orX($q->expr()->isNull('i.category_id'), $q->expr()->notIn('i.category_id',
+                $q->createNamedParameter($scope['balanceSheetCategories'], IQueryBuilder::PARAM_INT_ARRAY))));
+        }
         if ($scope['currency'] !== '') {
             $q->andWhere($q->expr()->eq('i.currency', $q->createNamedParameter($scope['currency'])));
         }

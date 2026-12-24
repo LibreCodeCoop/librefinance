@@ -16,6 +16,7 @@ use OCA\LibreFinance\Domain\Banking\Providers\ChargeProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeRequest;
 use OCA\LibreFinance\Domain\Banking\Providers\ProviderCharge;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\PaymentWorkflowService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\Exception as DbException;
@@ -75,6 +76,7 @@ class ChargeService {
         private ITimeFactory $time,
         private ISecureRandom $random,
         private LoggerInterface $logger,
+        private CategoryService $categories,
         private ?BankCalendar $calendar = null,
     ) {}
 
@@ -126,7 +128,7 @@ class ChargeService {
         if ($amount < 1) {
             throw new DomainException('charge_nothing_due');
         }
-        $this->requireRevenueAccount($spaceId, $counterAccountId);
+        $this->requireCounterAccount($spaceId, $counterAccountId, $invoice['category_id']);
         if ($this->liveCharge($spaceId, $invoiceId) !== null) {
             return $this->replay($connectionId, $spaceId, $invoiceId, $method, $dueOn, $counterAccountId, $requestKey)
                 ?? throw new DomainException('charge_already_open');
@@ -561,18 +563,19 @@ class ChargeService {
         return $row === false ? null : $row;
     }
 
-    /** @return array{kind:string,status:string,currency:string,total_minor:int,paid_minor:int,contact_id:?int,number:string} */
+    /** @return array{kind:string,status:string,currency:string,total_minor:int,paid_minor:int,contact_id:?int,category_id:?int,number:string} */
     private function invoice(int $spaceId, int $invoiceId): array {
         $row = $this->invoiceRow($spaceId, $invoiceId) ?? throw new DomainException('invoice_not_found');
         return ['kind' => (string)$row['kind'], 'status' => (string)$row['status'], 'currency' => (string)$row['currency'],
             'total_minor' => (int)$row['total_minor'], 'paid_minor' => (int)$row['paid_minor'],
-            'contact_id' => $row['contact_id'] === null ? null : (int)$row['contact_id'], 'number' => (string)$row['number']];
+            'contact_id' => $row['contact_id'] === null ? null : (int)$row['contact_id'],
+            'category_id' => $row['category_id'] === null ? null : (int)$row['category_id'], 'number' => (string)$row['number']];
     }
 
     /** @return array<string,mixed>|null */
     private function invoiceRow(int $spaceId, int $invoiceId): ?array {
         $q = $this->db->getQueryBuilder();
-        $q->select('kind', 'status', 'currency', 'total_minor', 'paid_minor', 'contact_id', 'number')->from('lfi_invoices')
+        $q->select('kind', 'status', 'currency', 'total_minor', 'paid_minor', 'contact_id', 'category_id', 'number')->from('lfi_invoices')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
         $row = $q->executeQuery()->fetchAssociative();
@@ -588,14 +591,15 @@ class ChargeService {
         return $paid === false || $paid === null ? 0 : (int)$paid;
     }
 
-    private function requireRevenueAccount(int $spaceId, int $accountId): void {
+    private function requireCounterAccount(int $spaceId, int $accountId, ?int $categoryId): void {
         $q = $this->db->getQueryBuilder();
         $q->select('class', 'currency', 'active', 'is_bank')->from('lf_accounts')
             ->where($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         $a = $q->executeQuery()->fetchAssociative();
-        if ($a === false || (string)$a['class'] !== 'revenue' || !(bool)$a['active'] || (bool)$a['is_bank']
-            || (string)$a['currency'] !== 'BRL') {
+        if ($a === false || !(bool)$a['active'] || (bool)$a['is_bank'] || (string)$a['currency'] !== 'BRL'
+            || !$this->categories->acceptsDocumentCounterpart($spaceId, 'invoice', $categoryId, $accountId,
+                (string)$a['class'])) {
             throw new DomainException('payment_account_not_found');
         }
     }

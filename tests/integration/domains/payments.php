@@ -314,7 +314,8 @@ try {
         \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
         \OC::$server->get(\OCP\IDBConnection::class),
         \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class),
-        \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class));
+        \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class));
     try {
         $raceResult = $raceWorkflow->forInvoice($id, $raceId, (int)$racePay['bankAccountId'],
             (int)$racePay['counterAccountId'], 300, (string)$racePay['paidOn'], (string)$racePay['operationKey']);
@@ -533,7 +534,8 @@ $probeWorkflow = new \OCA\LibreFinance\Service\PaymentWorkflowService(
     \OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class),
     \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
     \OC::$server->get(\OCP\IDBConnection::class), $lockProbe,
-    \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class));
+    \OC::$server->get(\OCA\LibreFinance\Service\ReceiptNumberService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class));
 $probeReplay = $probeWorkflow->linkExistingObligation($id, $alreadyId, $chart['1000'],
     (int)$previous['id'], 5000, $date, 'workflow:existing:'.$tag);
 $t->record('a recorded link replays without taking the period lock',
@@ -1615,5 +1617,36 @@ $t->check('the owner home ignores the viewer set', $a, 'GET', $base.'/dashboard-
 $t->check('saving one profile keeps the others', $a, 'GET', $profiles, null, 200,
     static fn(array $r): bool => ($r['profiles'][5]['widgets'] ?? null) === $portalSet && $r['profiles'][0]['isDefault'] === false);
 $t->check('remove the viewer', $a, 'DELETE', $base.'/members/'.$b, null, 200);
+
+// Member capital: the invoice's own category names the equity account, and only that account is accepted.
+// Its own workspace keeps the receipt numbers and balances checked above untouched.
+$capitalBase = '/spaces/'.(int)$t->check('create a capital workspace', $a, 'POST', '/spaces',
+    ['name'=>'Synthetic capital workflow','kind'=>'organization','currency'=>'BRL'], 201)['id'];
+$capitalChart = array_column($t->check('read the capital chart', $a, 'GET', $capitalBase.'/accounts', null, 200)['accounts'],
+    'id', 'code');
+$otherAsset = $t->check('create an unrelated asset account', $a, 'POST', $capitalBase.'/accounts',
+    ['code'=>'1110','name'=>'Synthetic receivables','class'=>'asset','isBank'=>false], 201);
+$capitalContact = $t->check('create a synthetic member', $a, 'POST', $capitalBase.'/contacts',
+    ['name'=>'Synthetic member','kind'=>'customer'], 201);
+$capitalAccount = $t->check('create a synthetic capital account', $a, 'POST', $capitalBase.'/accounts',
+    ['code'=>'CAP-'.$tag,'name'=>'Synthetic member capital','class'=>'equity','isBank'=>false], 201);
+$capitalCategory = $t->check('create a capital category', $a, 'POST', $capitalBase.'/categories',
+    ['code'=>'CAP_'.$tag,'name'=>'Synthetic capital','kind'=>'income','accountId'=>(int)$capitalAccount['id']], 201);
+$capitalDoc = $t->checkModule('create a capital invoice', $a, $app, 'POST',
+    $capitalBase.'/invoices', array_replace($baseDoc,['contactId'=>(int)$capitalContact['id']])+['number'=>'CAP-'.$tag,'kind'=>'invoice'], 201);
+$capitalPath = $capitalBase.'/invoices/'.(int)$capitalDoc['id'];
+$t->checkModule('issue the capital invoice', $a, $app, 'POST', $capitalPath.'/issue', [], 200);
+$capitalPayment = array_replace($payment,['bankAccountId'=>$capitalChart['1000'],'counterAccountId'=>(int)$capitalAccount['id'],
+    'amountMinor'=>10000,'operationKey'=>'workflow:capital:'.$tag]);
+$t->checkModule('without the category the equity account is refused', $a, $app, 'POST',
+    $capitalPath.'/cash-payments', $capitalPayment, 422,
+    static fn(array $r):bool=>($r['error']??null)==='invalid_payment_counterpart');
+$capitalVersion = (int)$t->checkModule('read the capital invoice', $a, $app, 'GET', $capitalPath, null, 200)['invoice']['version'];
+$t->checkModule('classify the capital invoice', $a, $app, 'PUT', $capitalPath.'/category',
+    ['categoryId'=>(int)$capitalCategory['id'],'expectedVersion'=>$capitalVersion], 200);
+$t->checkModule('another balance sheet account is still refused', $a, $app, 'POST',
+    $capitalPath.'/cash-payments', array_replace($capitalPayment,['counterAccountId'=>(int)$otherAsset['id']]), 422);
+$t->checkModule('the capital receipt posts to equity', $a, $app, 'POST',
+    $capitalPath.'/cash-payments', $capitalPayment, 201);
 
 $t->finish();

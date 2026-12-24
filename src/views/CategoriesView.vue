@@ -20,7 +20,7 @@ import { mdiChevronDown, mdiChevronRight, mdiDeleteOutline, mdiFilterVariant, md
   mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfCategory from '../components/LfCategory.vue'
-import { categoryIndex, categoryOptions, categoryOwnName, newCategoryCode } from '../categories.js'
+import { categoryAccountOptions, categoryIndex, categoryOptions, categoryOwnName, newCategoryCode } from '../categories.js'
 import { childrenByParent, treeRows } from '../tree.js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
@@ -46,6 +46,8 @@ const kindOptions = [
   {value:'income',label:t('librefinance', 'Revenue')},
   {value:'expense',label:t('librefinance', 'Expense')},
 ]
+const accountClassLabel = value => ({ asset: t('librefinance', 'Asset'), liability: t('librefinance', 'Liability'),
+  equity: t('librefinance', 'Equity') })[value] || value
 // A category cannot move below itself or below one of its own descendants (that would be a cycle).
 const editDescendants = computed(() => {
   const out = new Set([editForm.value.id])
@@ -62,9 +64,7 @@ const editParents = computed(() => [{value:0,label:t('librefinance', 'No parent 
   ...categoryOptions(categoryRecords.value, c => c.kind===editForm.value.kind
     && (c.active || c.id===editForm.value.parentId) && !editDescendants.value.has(c.id))])
 const editAccounts = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
-  ...accounts.value.filter(a=>(a.active || a.id===editForm.value.accountId) && a.kind !== 'group' &&
-    a.class===(editForm.value.kind==='income'?'revenue':'expense'))
-    .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
+  ...categoryAccountOptions(accounts.value, editForm.value.kind, accountClassLabel, editForm.value.accountId)])
 const filter = ref('all')
 const localSort = useLoadedSort('name')
 const categoryFilters = [
@@ -108,9 +108,7 @@ function reveal(category) {
 const parents = computed(() => [{value:0,label:t('librefinance', 'No parent category')},
   ...categoryOptions(categoryRecords.value, c => c.kind===categoryKind.value && c.active)])
 const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
-  ...accounts.value.filter(a=>a.active && a.kind !== 'group' &&
-    a.class===(categoryKind.value==='income'?'revenue':'expense'))
-    .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
+  ...categoryAccountOptions(accounts.value, categoryKind.value, accountClassLabel)])
 // Also validated on mount: an account retained by the workspace from an earlier visit may have
 // become a group or been disabled meanwhile. 0 (inherit from parent category) stays valid.
 watch(accountsForKind, options => {
@@ -676,6 +674,7 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
           :options="parents" />
         <LfSelect id="lf-category-account" v-model="categoryAccountId" :label="t('librefinance', 'Ledger account')"
           :options="accountsForKind" />
+        <p class="lf-muted">{{ t('librefinance', 'Choose an asset, liability or equity account when the category is not revenue or expense, such as member capital or advances. It then stays out of the income statement.') }}</p>
         <div class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Category color') }}</span>
           <NcColorPicker v-model="categoryColor">
             <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose category color')">
@@ -701,6 +700,7 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
           :options="editParents" />
         <LfSelect id="lf-category-edit-account" v-model="editForm.accountId" :label="t('librefinance', 'Ledger account')"
           :options="editAccounts" />
+        <p class="lf-muted">{{ t('librefinance', 'Choose an asset, liability or equity account when the category is not revenue or expense, such as member capital or advances. It then stays out of the income statement.') }}</p>
         <div class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Category color') }}</span>
           <NcColorPicker v-model="editForm.color">
             <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose new category color')">
