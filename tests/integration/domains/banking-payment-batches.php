@@ -80,7 +80,7 @@ $pbRun = new PbExecutor($pbSvc, $pbConnections, $pbRegistry,
 $bcActAs($a);
 $pbConn = (int)$pbConnections->create($pbId, $pbBank, 'lfsynthpay', 'BRL', 'lfsynthpay/space-' . $pbId . '/account-' . $pbBank)['id'];
 $pbObligations = \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class);
-$pbToday = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+$pbToday = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankCalendar::class)->today($pbId, 'lfsynthpay');
 $pbTag = bin2hex(random_bytes(4));
 $pbPayable = static fn(string $ref, int $amount): int => (int)$pbObligations->create($pbId, 'payable',
     'Producao sintetica ' . $ref, 'PB-' . $pbTag . '-' . $ref, $amount, $pbToday, $pbToday)['id'];
@@ -247,8 +247,8 @@ $pbBankAfter = $pbSvc->show($pbId, $pbBankDay['id']);
 $pbSentBank = $pbFake->sentPayment($pbItem($pbBankAfter, 0)['requestKey']);
 $t->record('bank scheduling hands a later day to the bank with that date', $pbStatus($pbBankAfter) === ['processing']
     && $pbSentBank !== null && $pbSentBank->scheduledFor !== null
-    && $pbSentBank->scheduledFor->format('Y-m-d') === (new \DateTimeImmutable('@' . ($pbTime->getTime() + 3 * 86400)))
-        ->setTimezone(new \DateTimeZone('America/Sao_Paulo'))->format('Y-m-d'), 'bank', $pbBankAfter);
+    && $pbSentBank->scheduledFor->format('Y-m-d') === \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankCalendar::class)
+        ->dateOf($pbTime->getTime() + 3 * 86400, $pbId, 'lfsynthpay'), 'bank', $pbBankAfter);
 
 // Tampering with an approved batch is caught before anything is sent.
 $fxDb->executeStatement('UPDATE *PREFIX*lf_payment_batches SET scheduled_at = ? WHERE id = ?', [$pbPast, $pbLater['id']]);

@@ -83,7 +83,8 @@ $bcActAs($a);
 $chConn = (int)$chConnections->create($bcId, $bcBank, 'lfsynthcharge', 'BRL', 'lfsynthcharge/space-' . $bcId . '/account-' . $bcBank)['id'];
 $chInv = 'librefinance_invoicing';
 $chTag = bin2hex(random_bytes(4));
-$chToday = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+// The day the service itself uses: a fixed zone would differ from the workspace's for some hours of every day.
+$chToday = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankCalendar::class)->today($bcId, 'lfsynthcharge');
 $chRevenue = (int)$bcCodes['4000'];
 $chIssued = static function (string $payer, string $taxId, int $cents, ?int $taxRule = null) use ($t, $a, $chInv, $bcBase, $chTag, $chToday): int {
     static $n = 0;
