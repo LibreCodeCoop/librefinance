@@ -879,6 +879,7 @@
                     "salesTaxAccountId",
                     "withheldAssetAccountId",
                     "withheldDebtAccountId",
+                    "openingAccountId",
                     "version",
                     "pending"
                 ],
@@ -911,6 +912,11 @@
                         "nullable": true
                     },
                     "withheldDebtAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "openingAccountId": {
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
@@ -8475,7 +8481,8 @@
                         "nullable": true,
                         "required": [
                             "journalId",
-                            "reason"
+                            "reason",
+                            "opening"
                         ],
                         "properties": {
                             "journalId": {
@@ -8486,6 +8493,9 @@
                             "reason": {
                                 "type": "string",
                                 "nullable": true
+                            },
+                            "opening": {
+                                "type": "boolean"
                             }
                         }
                     },
@@ -22345,6 +22355,13 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Liability account of taxes withheld from suppliers"
+                                    },
+                                    "openingAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Equity account against which documents still open the day before the start enter the balance; without it they stay on the cash basis"
                                     },
                                     "expectedVersion": {
                                         "type": "integer",

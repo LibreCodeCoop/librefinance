@@ -3246,6 +3246,9 @@
     "Waiting to be posted: {reason}" : "Aguardando lançamento: {reason}",
     "Recorded at the issue" : "Lançado na emissão",
     "Undone by the cancellation" : "Desfeito pelo cancelamento",
+    "Opening balance of documents still open at the start" : "Saldo de abertura das faturas em aberto no início",
+    "Without this account, documents issued before the start date stay on the cash basis. With it, what was still open the day before the start enters the opening balance, and its payment only settles it." : "Sem esta conta, as faturas emitidas antes da data de início continuam no regime de caixa. Com ela, o que ainda estava em aberto na véspera entra no saldo de abertura, e o pagamento só dá baixa.",
+    "In the opening balance" : "No saldo de abertura",
     "Commercially cancelled. This is not a fiscal cancellation: nothing was refunded or transmitted." : "Cancelado comercialmente. Não é um cancelamento fiscal: nada foi reembolsado ou transmitido.",
     "Cancel document {number} and its linked obligation? This is a commercial cancellation only: nothing is refunded and no fiscal cancellation is created. If the revenue or expense was recorded at the issue, that entry is reversed. The document stays on record. It cannot be undone." : "Cancelar o documento {number} e o compromisso vinculado? É apenas um cancelamento comercial: nada é reembolsado e nenhum cancelamento fiscal é criado. Se a receita ou despesa foi lançada na emissão, esse lançamento é estornado. O documento continua registrado. Não é possível desfazer."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"

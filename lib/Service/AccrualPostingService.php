@@ -22,6 +22,10 @@ use OCP\IDBConnection;
  * stops the commercial operation: what cannot be posted (no category, closed period, a user who may
  * not post) is recorded as pending with its reason, for someone who can to post later.
  *
+ * Documents issued before the start date stay on the cash basis, unless the settings name an equity account
+ * for opening balances: then what was still open the day before the start enters the receivable or payable
+ * against that account, because its revenue or expense belongs to years closed elsewhere.
+ *
  * lf_accrual_payments keeps, per payment journal, the revenue or expense it realizes: the payment
  * itself only clears the receivable, so cash basis reports read it from there.
  */
@@ -30,9 +34,10 @@ final class AccrualPostingService {
     private const PAGE = 100;
     private const ACCOUNTS = ['receivableAccountId' => 'receivable_account_id', 'payableAccountId' => 'payable_account_id',
         'salesTaxAccountId' => 'sales_tax_account_id', 'withheldAssetAccountId' => 'withheld_asset_account_id',
-        'withheldDebtAccountId' => 'withheld_debt_account_id'];
+        'withheldDebtAccountId' => 'withheld_debt_account_id', 'openingAccountId' => 'opening_account_id'];
     private const CLASSES = ['receivableAccountId' => 'asset', 'payableAccountId' => 'liability',
-        'salesTaxAccountId' => 'liability', 'withheldAssetAccountId' => 'asset', 'withheldDebtAccountId' => 'liability'];
+        'salesTaxAccountId' => 'liability', 'withheldAssetAccountId' => 'asset', 'withheldDebtAccountId' => 'liability',
+        'openingAccountId' => 'equity'];
     private const REQUIRED = ['receivableAccountId', 'payableAccountId'];
 
     public function __construct(
@@ -46,7 +51,7 @@ final class AccrualPostingService {
         private BusinessClock $clock,
     ) {}
 
-    /** @return array{enabled:bool,startOn:?string,receivableAccountId:?int,payableAccountId:?int,salesTaxAccountId:?int,withheldAssetAccountId:?int,withheldDebtAccountId:?int,version:int,pending:int} */
+    /** @return array{enabled:bool,startOn:?string,receivableAccountId:?int,payableAccountId:?int,salesTaxAccountId:?int,withheldAssetAccountId:?int,withheldDebtAccountId:?int,openingAccountId:?int,version:int,pending:int} */
     public function settings(int $spaceId): array {
         $this->access->requireFinancialCapability($spaceId, 'accounts.read');
         $row = $this->settingsRow($spaceId);
@@ -55,7 +60,7 @@ final class AccrualPostingService {
             $result[$field] = ($row[$column] ?? null) === null ? null : (int)$row[$column];
         }
         return $result + ['version' => $row === null ? 0 : (int)$row['version'],
-            'pending' => $row === null ? 0 : $this->pendingCount($spaceId, (string)$row['start_on'])];
+            'pending' => $row === null ? 0 : $this->pendingCount($spaceId, $row)];
     }
 
     /**
@@ -153,7 +158,7 @@ final class AccrualPostingService {
         if ($settings === null) {
             return ['items' => [], 'nextAfterId' => null];
         }
-        $q = $this->pendingQuery($spaceId, (string)$settings['start_on']);
+        $q = $this->pendingQuery($spaceId, $settings);
         $q->select('i.id', 'i.number', 'i.kind', 'i.status', 'i.issue_on', 'i.total_minor', 'i.currency', 'i.category_id',
             'x.reason')->selectAlias('c.name', 'contact_name')
             ->leftJoin('i', 'lf_contacts', 'c', 'c.id = i.contact_id AND c.space_id = i.space_id')
@@ -191,10 +196,11 @@ final class AccrualPostingService {
         return ['posted' => $posted, 'failed' => $failed, 'nextAfterId' => $page['nextAfterId']];
     }
 
-    /** @return array{journalId:?int,reason:?string}|null null when the document is outside accrual posting */
+    /** @return array{journalId:?int,reason:?string,opening:bool}|null null when the document is outside accrual posting */
     public function stateOf(int $spaceId, int $invoiceId): ?array {
         $row = $this->row($spaceId, $invoiceId);
-        return $row === null ? null : ['journalId' => $row['journal_id'], 'reason' => $row['reason']];
+        return $row === null ? null : ['journalId' => $row['journal_id'], 'reason' => $row['reason'],
+            'opening' => $this->isOpening($this->invoice($spaceId, $invoiceId), $this->settingsRow($spaceId))];
     }
 
     /** The receivable or payable account that payments of this document clear; null without an accrual. */
@@ -257,13 +263,18 @@ final class AccrualPostingService {
     }
 
     /** A payment was reversed, in the caller's transaction. */
-    public function paymentReversed(int $spaceId, int $invoiceId, int $journalId, int $reversalJournalId): void {
+    public function paymentReversed(int $spaceId, int $invoiceId, int $journalId, int $reversalJournalId, int $amountMinor): void {
         $q = $this->db->getQueryBuilder();
         $q->select('transfer_journal_id', 'result_account_id', 'category_id', 'realized_minor')->from('lf_accrual_payments')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
         $payment = $q->executeQuery()->fetchAssociative();
         if ($payment === false) {
+            // Received before the document entered the opening balance: it is open again for that amount.
+            $row = $this->row($spaceId, $invoiceId);
+            if ($row !== null && $row['journal_id'] !== null) {
+                $this->clear($spaceId, $invoiceId, $row, $reversalJournalId, -$amountMinor);
+            }
             return;
         }
         $transfer = $payment['transfer_journal_id'] === null ? null
@@ -294,13 +305,16 @@ final class AccrualPostingService {
             }
             $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
             $this->requireOpen($spaceId, $this->clock->today($spaceId));
-            return ['action' => 'undo', 'invoice' => $invoice, 'row' => $row];
+            return ['action' => 'undo', 'invoice' => $invoice, 'row' => $row, 'opening' => $this->isOpening($invoice, $settings),
+                'date' => $this->clock->today($spaceId)];
         }
-        if (!$posted && $invoice['issue_on'] < (string)$settings['start_on']) {
+        $opening = $this->isOpening($invoice, $settings);
+        $open = $opening ? $this->openBefore($spaceId, $invoiceId, $invoice, (string)$settings['start_on']) : 0;
+        if (!$posted && $opening && ($settings['opening_account_id'] === null || $open <= 0)) {
             return null;
         }
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
-        if ($invoice['historical_paid'] > 0) {
+        if (!$opening && $invoice['historical_paid'] > 0) {
             // Part of the money was settled in another system, without a journal here to clear it.
             throw new DomainException('historical_payment');
         }
@@ -308,34 +322,43 @@ final class AccrualPostingService {
             throw new DomainException('category_missing');
         }
         $resultId = $this->categories->resolveForPosting($spaceId, $invoice['category_id']);
-        $unlinked = $this->unclearedPayments($spaceId, $invoiceId);
+        $unlinked = $this->unclearedPayments($spaceId, $invoiceId, $opening ? (string)$settings['start_on'] : '');
         if ($posted) {
             if ($row['category_id'] === $invoice['category_id'] && $row['result_account_id'] === $resultId) {
                 return $unlinked === [] && $row['reason'] === null ? null
                     : ['action' => 'settled', 'invoice' => $invoice, 'row' => $row, 'payments' => $unlinked];
             }
             $day = $invoice['issue_on'];
-            if ($this->isClosed($spaceId, $day)) {
+            // The revenue or expense of an opening balance is not in these books: only its label changes.
+            if (!$opening && $this->isClosed($spaceId, $day)) {
                 $day = $this->clock->today($spaceId);
                 $this->requireOpen($spaceId, $day);
             }
             return ['action' => 'move', 'invoice' => $invoice, 'row' => $row, 'resultId' => $resultId, 'date' => $day,
-                'payments' => $unlinked];
+                'opening' => $opening, 'payments' => $unlinked];
         }
-        $legs = AccrualPlan::legs($invoice, $resultId, [
-            'receivable' => (int)$settings['receivable_account_id'], 'payable' => (int)$settings['payable_account_id'],
-            'salesTax' => self::id($settings['sales_tax_account_id']),
-            'withheldAsset' => self::id($settings['withheld_asset_account_id']),
-            'withheldDebt' => self::id($settings['withheld_debt_account_id'])]);
+        $controlId = (int)$settings[$invoice['kind'] === 'invoice' ? 'receivable_account_id' : 'payable_account_id'];
+        $signed = $invoice['kind'] === 'invoice' ? $open : -$open;
+        $legs = $opening
+            ? [AccrualPlan::leg($controlId, $signed), AccrualPlan::leg((int)$settings['opening_account_id'], -$signed)]
+            : AccrualPlan::legs($invoice, $resultId, [
+                'receivable' => (int)$settings['receivable_account_id'], 'payable' => (int)$settings['payable_account_id'],
+                'salesTax' => self::id($settings['sales_tax_account_id']),
+                'withheldAsset' => self::id($settings['withheld_asset_account_id']),
+                'withheldDebt' => self::id($settings['withheld_debt_account_id'])]);
         foreach ($legs as $leg) {
             if (!$this->usable($spaceId, $leg['accountId'])) {
                 throw new DomainException('accrual_account_incompatible');
             }
         }
-        $this->requireOpen($spaceId, $invoice['issue_on']);
-        return ['action' => 'post', 'invoice' => $invoice, 'row' => $row, 'resultId' => $resultId, 'legs' => $legs,
-            'controlId' => (int)$settings[$invoice['kind'] === 'invoice' ? 'receivable_account_id' : 'payable_account_id'],
-            'payments' => $unlinked];
+        $day = $invoice['issue_on'];
+        if ($opening) {
+            $day = (new \DateTimeImmutable((string)$settings['start_on']))->modify('-1 day')->format('Y-m-d');
+            array_push($unlinked, ...$this->reopened($spaceId, $invoiceId, (string)$settings['start_on']));
+        }
+        $this->requireOpen($spaceId, $day);
+        return ['action' => 'post', 'date' => $day, 'opening' => $opening, 'invoice' => $invoice, 'row' => $row,
+            'resultId' => $resultId, 'legs' => $legs, 'controlId' => $controlId, 'payments' => $unlinked];
     }
 
     /** @param array<string,mixed> $plan */
@@ -352,15 +375,18 @@ final class AccrualPostingService {
             foreach ($this->moves($spaceId, $invoiceId) as $journalId) {
                 $this->ledger->reverse($spaceId, $journalId, [self::MODULE]);
             }
+            if ($plan['opening']) {
+                $this->undoReopened($spaceId, $invoiceId, $invoice, $row, $plan['date'], $key . ':reopened');
+            }
             $state += ['journal_id' => null, 'result_minor' => 0, 'revision' => $revision + 1];
         } elseif ($plan['action'] === 'post') {
-            $journalId = $this->post($spaceId, $invoiceId, $invoice['issue_on'],
-                self::memo($invoice), $key, $plan['legs'], $invoice['category_id']);
+            $journalId = $this->post($spaceId, $invoiceId, $plan['date'], self::memo($invoice), $key, $plan['legs'],
+                $plan['opening'] ? null : $invoice['category_id']);
             $state += ['journal_id' => $journalId, 'control_account_id' => $plan['controlId'],
                 'result_account_id' => $plan['resultId'], 'category_id' => $invoice['category_id'],
                 'result_minor' => AccrualPlan::result($invoice), 'revision' => $revision + 1];
         } elseif ($plan['action'] === 'move') {
-            if ($row['result_account_id'] !== $plan['resultId']) {
+            if (!$plan['opening'] && $row['result_account_id'] !== $plan['resultId']) {
                 $amount = AccrualPlan::result($invoice);
                 $signed = $invoice['kind'] === 'invoice' ? $amount : -$amount;
                 $this->post($spaceId, $invoiceId, $plan['date'], self::memo($invoice), $key . ':move', [
@@ -411,7 +437,7 @@ final class AccrualPostingService {
         // The leg opposite to the bank: a receipt credits it, a payment debits it.
         $expected = $invoice['kind'] === 'invoice' ? -$amountMinor : $amountMinor;
         $counter = array_values(array_filter($postings, static fn(array $p): bool => !(bool)$p['is_bank']
-            && ((int)$p['amount_minor'] <=> 0) === ($expected <=> 0) && abs((int)$p['amount_minor']) >= $amountMinor));
+            && ((int)$p['amount_minor'] <=> 0) === ($expected <=> 0) && abs((int)$p['amount_minor']) >= abs($amountMinor)));
         $transfer = null;
         $realized = 0;
         if (array_filter($counter, static fn(array $p): bool => (int)$p['account_id'] === $row['control_account_id']) !== []) {
@@ -437,6 +463,10 @@ final class AccrualPostingService {
      * @param array<string,mixed> $invoice
      */
     private function realized(int $spaceId, int $invoiceId, int $resultMinor, array $invoice, int $amountMinor): int {
+        if ($amountMinor < 0) {
+            $share = AccrualPlan::share($resultMinor, -$amountMinor, $invoice['total_minor']);
+            return $invoice['kind'] === 'invoice' ? $share : -$share;
+        }
         $sum = 0;
         $before = 0;
         foreach ($this->payments($spaceId, $invoiceId) as $payment) {
@@ -524,24 +554,86 @@ final class AccrualPostingService {
             'historical_paid' => (int)$row['source_paid_minor']];
     }
 
-    /** @return list<array{journalId:int,amountMinor:int,cleared:bool,transferJournalId:?int,realizedMinor:int}> */
+    /** @return list<array{journalId:int,amountMinor:int,cleared:bool,paidOn:string,transferJournalId:?int,realizedMinor:int}> */
     private function payments(int $spaceId, int $invoiceId): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('l.journal_id', 'l.amount_minor', 'p.id', 'p.transfer_journal_id', 'p.realized_minor')
+        $q->select('l.journal_id', 'l.amount_minor', 'p.id', 'p.transfer_journal_id', 'p.realized_minor', 'j.effective_on')
             ->from('lfi_allocations', 'l')
+            ->innerJoin('l', 'lf_journals', 'j', 'j.id = l.journal_id AND j.space_id = l.space_id')
             ->leftJoin('l', 'lf_accrual_payments', 'p', 'p.journal_id = l.journal_id AND p.space_id = l.space_id')
             ->where($q->expr()->eq('l.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('l.invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
             ->orderBy('l.id', 'ASC');
         return array_map(static fn(array $r): array => ['journalId' => (int)$r['journal_id'],
             'amountMinor' => (int)$r['amount_minor'], 'cleared' => $r['id'] !== null,
+            'paidOn' => (string)$r['effective_on'],
             'transferJournalId' => self::id($r['transfer_journal_id']), 'realizedMinor' => (int)$r['realized_minor']],
             $q->executeQuery()->fetchAllAssociative());
     }
 
-    /** @return list<array{journalId:int,amountMinor:int,cleared:bool,transferJournalId:?int,realizedMinor:int}> */
-    private function unclearedPayments(int $spaceId, int $invoiceId): array {
-        return array_values(array_filter($this->payments($spaceId, $invoiceId), static fn(array $p): bool => !$p['cleared']));
+    /** @return list<array{journalId:int,amountMinor:int,cleared:bool,paidOn:string,transferJournalId:?int,realizedMinor:int}> */
+    private function unclearedPayments(int $spaceId, int $invoiceId, string $from): array {
+        return array_values(array_filter($this->payments($spaceId, $invoiceId),
+            static fn(array $p): bool => !$p['cleared'] && $p['paidOn'] >= $from));
+    }
+
+    /** @param array<string,mixed> $invoice what was still open the day before the start date */
+    private function openBefore(int $spaceId, int $invoiceId, array $invoice, string $startOn): int {
+        $open = $invoice['total_minor'] - $invoice['historical_paid'];
+        foreach ($this->payments($spaceId, $invoiceId) as $payment) {
+            $open -= $payment['paidOn'] < $startOn ? $payment['amountMinor'] : 0;
+        }
+        foreach ($this->reopened($spaceId, $invoiceId, $startOn) as $reversal) {
+            $open += $reversal['amountMinor'];
+        }
+        return $open;
+    }
+
+    /** @return list<array{journalId:int,amountMinor:int}> reversals, since the start, of payments made before it */
+    private function reopened(int $spaceId, int $invoiceId, string $startOn): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('v.reversal_journal_id', 'v.amount_minor')->from('lfi_allocation_reversals', 'v')
+            ->innerJoin('v', 'lf_journals', 'j', 'j.id = v.journal_id AND j.space_id = v.space_id')
+            ->innerJoin('v', 'lf_journals', 'r', 'r.id = v.reversal_journal_id AND r.space_id = v.space_id')
+            ->where($q->expr()->eq('v.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('v.invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->lt('j.effective_on', $q->createNamedParameter($startOn)))
+            ->andWhere($q->expr()->gte('r.effective_on', $q->createNamedParameter($startOn)))
+            ->orderBy('v.id', 'ASC');
+        return array_map(static fn(array $r): array => ['journalId' => (int)$r['reversal_journal_id'],
+            'amountMinor' => -(int)$r['amount_minor']], $q->executeQuery()->fetchAllAssociative());
+    }
+
+    /**
+     * A cancelled document has no payment in force, so what its opening journal did not hold was reopened by
+     * reversed payments. Take that out too, against the same opening account.
+     *
+     * @param array<string,mixed> $invoice
+     * @param array<string,mixed> $row
+     */
+    private function undoReopened(int $spaceId, int $invoiceId, array $invoice, array $row, string $date, string $key): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('account_id', 'amount_minor')->from('lf_postings')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($row['journal_id'], IQueryBuilder::PARAM_INT)));
+        $held = array_map('intval', array_column($q->executeQuery()->fetchAllAssociative(), 'amount_minor', 'account_id'));
+        $rest = ($invoice['kind'] === 'invoice' ? $invoice['total_minor'] : -$invoice['total_minor'])
+            - $held[$row['control_account_id']];
+        if ($rest === 0) {
+            return;
+        }
+        $accounts = array_diff(array_keys($held), [$row['control_account_id']]);
+        $this->post($spaceId, $invoiceId, $date, self::memo($invoice), $key, [
+            AccrualPlan::leg($row['control_account_id'], -$rest), AccrualPlan::leg((int)reset($accounts), $rest),
+        ], null);
+    }
+
+    /**
+     * @param ?array<string,mixed> $invoice
+     * @param ?array<string,mixed> $settings
+     */
+    private function isOpening(?array $invoice, ?array $settings): bool {
+        return $invoice !== null && $settings !== null && $invoice['issue_on'] < (string)$settings['start_on'];
     }
 
     /** @return list<int> journals of category changes that are still in force */
@@ -555,21 +647,37 @@ final class AccrualPostingService {
         return array_map('intval', $q->executeQuery()->fetchFirstColumn());
     }
 
-    private function pendingQuery(int $spaceId, string $startOn): IQueryBuilder {
+    /** @param array<string,mixed> $settings */
+    private function pendingQuery(int $spaceId, array $settings): IQueryBuilder {
         $q = $this->db->getQueryBuilder();
+        $start = $q->createNamedParameter((string)$settings['start_on']);
+        $since = $q->expr()->gte('i.issue_on', $start);
+        if ($settings['opening_account_id'] !== null) {
+            // Older documents wait too when something was open the day before the start; see openBefore().
+            $paid = ' INNER JOIN *PREFIX*lf_journals j ON j.id = l.journal_id AND j.space_id = l.space_id';
+            $of = ' WHERE l.invoice_id = i.id AND l.space_id = i.space_id AND j.effective_on < ' . $start;
+            $since = $q->expr()->orX($since, 'i.total_minor'
+                . ' > COALESCE((SELECT SUM(o.source_paid_minor) FROM *PREFIX*lfi_bill_origins o'
+                . ' WHERE o.invoice_id = i.id AND o.space_id = i.space_id), 0)'
+                . ' + COALESCE((SELECT SUM(l.amount_minor) FROM *PREFIX*lfi_allocations l' . $paid . $of . '), 0)'
+                . ' + COALESCE((SELECT SUM(l.amount_minor) FROM *PREFIX*lfi_allocation_reversals l' . $paid
+                . ' INNER JOIN *PREFIX*lf_journals r ON r.id = l.reversal_journal_id AND r.space_id = l.space_id'
+                . $of . ' AND r.effective_on >= ' . $start . '), 0)');
+        }
         $q->from('lfi_invoices', 'i')
             ->leftJoin('i', 'lf_accruals', 'x', 'x.invoice_id = i.id AND x.space_id = i.space_id')
             ->where($q->expr()->eq('i.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->orX($q->expr()->isNotNull('x.reason'), $q->expr()->andX(
                 $q->expr()->isNull('x.journal_id'),
-                $q->expr()->gte('i.issue_on', $q->createNamedParameter($startOn)),
+                $since,
                 $q->expr()->in('i.status', $q->createNamedParameter(['issued', 'partially_paid', 'paid'],
                     IQueryBuilder::PARAM_STR_ARRAY)))));
         return $q;
     }
 
-    private function pendingCount(int $spaceId, string $startOn): int {
-        $q = $this->pendingQuery($spaceId, $startOn);
+    /** @param array<string,mixed> $settings */
+    private function pendingCount(int $spaceId, array $settings): int {
+        $q = $this->pendingQuery($spaceId, $settings);
         $q->select($q->func()->count('i.id'));
         return (int)$q->executeQuery()->fetchOne();
     }

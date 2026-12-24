@@ -57,6 +57,7 @@ final class AccrualController extends ApiController {
      * @param int|null $salesTaxAccountId Liability account of taxes charged on sales
      * @param int|null $withheldAssetAccountId Asset account of taxes that customers withheld
      * @param int|null $withheldDebtAccountId Liability account of taxes withheld from suppliers
+     * @param int|null $openingAccountId Equity account against which documents still open the day before the start enter the balance; without it they stay on the cash basis
      * @param int $expectedVersion Version read before the change, 0 when there are no settings yet
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccrualSettings, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
@@ -72,11 +73,12 @@ final class AccrualController extends ApiController {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accruals/settings')]
     public function save(int $spaceId, string $startOn = '', int $receivableAccountId = 0, int $payableAccountId = 0,
         ?int $salesTaxAccountId = null, ?int $withheldAssetAccountId = null, ?int $withheldDebtAccountId = null,
+        ?int $openingAccountId = null,
         int $expectedVersion = 0): JSONResponse {
         return $this->respond(fn() => $this->accruals->saveSettings($spaceId, $startOn, [
             'receivableAccountId' => $receivableAccountId, 'payableAccountId' => $payableAccountId,
             'salesTaxAccountId' => $salesTaxAccountId, 'withheldAssetAccountId' => $withheldAssetAccountId,
-            'withheldDebtAccountId' => $withheldDebtAccountId], $expectedVersion));
+            'withheldDebtAccountId' => $withheldDebtAccountId, 'openingAccountId' => $openingAccountId], $expectedVersion));
     }
 
     /**
