@@ -39,9 +39,9 @@ final class ReconciliationCandidateServiceTest extends TestCase {
     public static function setUpBeforeClass(): void {
         $stubs = [
             'OCP\\DB\\QueryBuilder\\IExpressionBuilder' => 'public function eq($a, $b); public function gt($a, $b); '
-                . 'public function gte($a, $b); public function lte($a, $b); public function isNull($a);',
+                . 'public function gte($a, $b); public function lte($a, $b); public function isNull($a); public function in($a, $b);',
             'OCP\\DB\\IResult' => 'public function fetchAssociative(); public function fetchAllAssociative(); public function fetchOne();',
-            'OCP\\DB\\QueryBuilder\\IQueryBuilder' => 'public const PARAM_INT = 1; public function expr(); '
+            'OCP\\DB\\QueryBuilder\\IQueryBuilder' => 'public const PARAM_INT = 1; public const PARAM_INT_ARRAY = 101; public function expr(); '
                 . 'public function createNamedParameter($value, $type = 2, $placeHolder = null); '
                 . 'public function select(...$selects); public function selectDistinct($select = null); '
                 . 'public function addSelect(...$select); public function from($from, $alias = null); '
@@ -69,6 +69,7 @@ final class ReconciliationCandidateServiceTest extends TestCase {
         foreach (['eq', 'gt', 'gte', 'lte'] as $op) {
             $expr->method($op)->willReturnCallback(static fn($a, $b): string => $a . $op . $b);
         }
+        $expr->method('in')->willReturnCallback(static fn($a, $b): string => $a . 'in' . $b);
         $expr->method('isNull')->willReturnCallback(static fn($a): string => $a . ' null');
 
         $db = $this->createStub(IDBConnection::class);
@@ -92,7 +93,7 @@ final class ReconciliationCandidateServiceTest extends TestCase {
         $state->where = [];
         $qb = $this->createStub(IQueryBuilder::class);
         $qb->method('expr')->willReturn($expr);
-        $qb->method('createNamedParameter')->willReturnCallback(static fn($v): string => 'p:' . (string)$v);
+        $qb->method('createNamedParameter')->willReturnCallback(static fn($v): string => 'p:' . implode(',', (array)$v));
         $qb->method('select')->willReturnCallback(function (...$cols) use ($state, $qb) {
             $state->select = $cols;
             return $qb;

@@ -34,12 +34,12 @@ foreach (['fee' => '-11.76', 'sale' => '30.00', 'move' => '-50.00', 'bill' => '-
     $csv .= "$id-$tag,$on,$amount,Synthetic $id line\n";
 }
 $t->checkModule('import statement', $a, $app, 'POST', $base . '/imports', ['bankAccountId' => $bank, 'csv' => $csv], 201);
-$t->checkModule('import the other side of the transfer', $a, $app, 'POST', $base . '/imports',
-    ['bankAccountId' => $other, 'csv' => "id,date,amount,description\nback-$tag,2026-11-21,50.00,Synthetic other side\n"], 201);
 $lines = static fn(): array => array_column($t->checkModule('read statement', $a, $app, 'GET',
     $base . '/transactions', null, 200)['transactions'], null, 'external_id');
 $statement = $lines();
-$route = static fn(string $id): string => $base . '/transactions/' . $statement[$id . '-' . $tag]['id'] . '/record';
+$route = static function (string $id, string $action = 'record') use (&$statement, $base, $tag): string {
+    return $base . '/transactions/' . $statement[$id . '-' . $tag]['id'] . '/' . $action;
+};
 $key = static fn(string $id): string => 'stmt:' . $tag . ':' . $id;
 $journals = static fn(): array => $t->check('read journals', $a, 'GET', $base . '/journals', null, 200)['journals'];
 $pending = static fn(string $id): bool => $lines()[$id . '-' . $tag]['status'] === 'pending';
@@ -107,6 +107,13 @@ $move = $t->checkModule('record a transfer', $a, $app, 'POST', $route('move'),
 $rows = array_column($journals(), null, 'id');
 $legs = array_column($rows[$move['journalId']]['postings'], 'amountMinor', 'accountId');
 $t->record('transfer moves money between the accounts', (int)$legs[$bank] === -5000 && (int)$legs[$other] === 5000, 'legs', $legs);
+$t->record('no other statement yet', $move['otherSideId'] === null, 'null');
+$importOther = static function (string $rows) use ($t, $a, $app, $base, $other, $lines, &$statement): void {
+    $t->checkModule('import the other statement', $a, $app, 'POST', $base . '/imports',
+        ['bankAccountId' => $other, 'csv' => "id,date,amount,description\n" . $rows], 201);
+    $statement = $lines();
+};
+$importOther("back-$tag,2026-11-21,50.00,Synthetic other side\n");
 $t->checkModule('the other statement does not post the transfer again', $a, $app, 'POST', $route('back'),
     ['kind' => 'transfer', 'operationKey' => $key('back'), 'counterAccountId' => $bank], 409, $error('transfer_already_recorded'));
 $count = count($journals());
@@ -115,6 +122,62 @@ $t->checkModule('nor counts it as income without a confirmation', $a, $app, 'POS
 $t->record('the refused income is undone', count($journals()) === $count && $pending('back'), 'rolled back');
 $t->checkModule('other money of the same amount is recorded once confirmed', $a, $app, 'POST', $route('back'),
     ['kind' => 'entry', 'operationKey' => $key('back'), 'counterAccountId' => $income, 'separateMoney' => true], 201);
+
+// The two statements of one transfer are reconciled with its single entry.
+$matched = static fn(string $id): ?int => $lines()[$id . '-' . $tag]['matched_journal_id'];
+$candidates = static fn(string $id): array => $t->checkModule('candidates of ' . $id, $a, $app, 'GET',
+    $route($id, 'reconciliation-candidates'), null, 200);
+$importOther("late-$tag,2026-11-22,50.00,Synthetic late other side\n");
+$t->record('the transfer is the candidate of a line that arrives later',
+    array_column($candidates('late')['candidates'], 'journalId') === [$move['journalId']], 'one candidate');
+$t->checkModule('the late line is reconciled with the same transfer', $a, $app, 'POST', $route('late', 'match'),
+    ['journalId' => $move['journalId']], 200, static fn(array $v): bool => $v['status'] === 'matched' && $v['otherSideId'] === null);
+$t->record('both lines point to one entry', $matched('late') === $move['journalId']
+    && $matched('move') === $move['journalId'], 'same journal');
+$importOther("extra-$tag,2026-11-22,50.00,Synthetic extra line\n");
+$t->checkModule('a second line of the same account is refused', $a, $app, 'POST', $route('extra', 'match'),
+    ['journalId' => $move['journalId']], 409, $error('journal_already_claimed'));
+$report = $t->check('audit report', $a, 'GET', $base . '/audit-inconsistencies', null, 200);
+$t->record('the audit report accepts both claims', !str_contains(json_encode($report, JSON_THROW_ON_ERROR), 'bank_line_claim_missing'), 'no finding');
+$release = static fn(string $id): array => $t->checkModule('release ' . $id, $a, $app, 'POST', $route($id, 'release-match'),
+    ['reason' => 'Synthetic release', 'expectedJournalId' => $move['journalId']], 200);
+$release('move');
+$t->record('releasing one side keeps the other', $pending('move') && $matched('late') === $move['journalId'], 'one side pending');
+$t->check('an entry reconciled on one side is not reversed', $a, 'POST', $base . '/journals/' . $move['journalId'] . '/reverse', null, 409, $error('journal_claimed'));
+$t->checkModule('the released side is reconciled again', $a, $app, 'POST', $route('move', 'match'),
+    ['journalId' => $move['journalId']], 200);
+$release('late');
+$release('move');
+// "extra" also fits, so with two possibilities the other statement stays for the user.
+$t->checkModule('two possible lines leave the choice to the user', $a, $app, 'POST', $route('move', 'match'),
+    ['journalId' => $move['journalId']], 200, static fn(array $v): bool => $v['otherSideId'] === null);
+$t->record('none of them is reconciled', $pending('late') && $pending('extra'), 'both pending');
+
+// One possibility: both lines at once, by recording and by matching.
+$importOther("pair-$tag,2026-11-23,61.00,Synthetic pair\nfar-$tag,2026-11-26,62.00,Synthetic far\ntwin-$tag,2026-11-20,63.00,Synthetic twin\n");
+$t->checkModule('import the first statement', $a, $app, 'POST', $base . '/imports', ['bankAccountId' => $bank,
+    'csv' => "id,date,amount,description\npair-out-$tag,$date,-61.00,Synthetic\nfar-out-$tag,$date,-62.00,Synthetic\ntwin-out-$tag,$date,-63.00,Synthetic\n"], 201);
+$statement = $lines();
+$transfer = static fn(string $id): array => ['kind' => 'transfer', 'operationKey' => $key($id), 'counterAccountId' => $other];
+$pair = $t->checkModule('recording a transfer reconciles both lines', $a, $app, 'POST', $route('pair-out'), $transfer('pair-out'), 201,
+    static fn(array $v): bool => $v['otherSideId'] === (int)$statement['pair-' . $tag]['id']);
+$t->record('the other line has the same entry', $matched('pair') === $pair['journalId'], 'same journal');
+$t->checkModule('a line six days away is not touched', $a, $app, 'POST', $route('far-out'), $transfer('far-out'), 201,
+    static fn(array $v): bool => $v['otherSideId'] === null);
+$t->record('the distant line stays pending', $pending('far'), 'pending');
+$manual = (int)$t->check('income that also fits the other line', $a, 'POST', $base . '/journals',
+    ['debitId' => $other, 'creditId' => $income, 'amountMinor' => 6300, 'date' => $date,
+        'memo' => 'Synthetic income', 'externalKey' => 'twin-' . $tag . '-journal'], 201)['id'];
+$twin = $t->checkModule('another entry fits the line, so it is left alone', $a, $app, 'POST', $route('twin-out'), $transfer('twin-out'), 201,
+    static fn(array $v): bool => $v['otherSideId'] === null);
+$t->checkModule('the user decides', $a, $app, 'POST', $route('twin', 'match'), ['journalId' => $manual], 200);
+$t->checkModule('undo the first line', $a, $app, 'POST', $route('twin-out', 'release-match'),
+    ['reason' => 'Synthetic release', 'expectedJournalId' => $twin['journalId']], 200);
+$t->checkModule('undo the other line', $a, $app, 'POST', $route('twin', 'release-match'),
+    ['reason' => 'Synthetic release', 'expectedJournalId' => $manual], 200);
+$t->check('remove the competing income', $a, 'POST', $base . '/journals/' . $manual . '/reverse', null, 200);
+$t->checkModule('matching one line of an existing transfer reconciles both', $a, $app, 'POST', $route('twin-out', 'match'),
+    ['journalId' => $twin['journalId']], 200, static fn(array $v): bool => $v['otherSideId'] === (int)$statement['twin-' . $tag]['id']);
 
 // Payment of an open payable, whole and in part.
 $bill = static fn(string $name, int $minor, string $kind = 'payable'): int => (int)$t->check('open ' . $name, $a, 'POST',

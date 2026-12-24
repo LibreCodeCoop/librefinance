@@ -2059,7 +2059,8 @@
                 "required": [
                     "id",
                     "status",
-                    "journalId"
+                    "journalId",
+                    "otherSideId"
                 ],
                 "properties": {
                     "id": {
@@ -2072,6 +2073,11 @@
                     "journalId": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "otherSideId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -2178,7 +2184,8 @@
                     "id",
                     "status",
                     "journalId",
-                    "replayed"
+                    "replayed",
+                    "otherSideId"
                 ],
                 "properties": {
                     "id": {
@@ -2194,6 +2201,11 @@
                     },
                     "replayed": {
                         "type": "boolean"
+                    },
+                    "otherSideId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -24287,6 +24299,7 @@
             "post": {
                 "operationId": "banking-match",
                 "summary": "Match a pending bank transaction to a posted journal",
+                "description": "When the journal is a transfer between own accounts and exactly one pending transaction of the other account fits it, that one is matched too and returned as otherSideId.",
                 "tags": [
                     "banking"
                 ],
@@ -56899,7 +56912,7 @@
             "post": {
                 "operationId": "reconciliation-record",
                 "summary": "Record the money of a pending bank transaction and reconcile it with the new entry",
-                "description": "For money that is in the statement and not in the ledger yet. Account, date and amount come from the bank transaction. Posting and match happen in one transaction: when either is refused, nothing is stored. An exact retry of the same operation key returns the recorded entry.",
+                "description": "For money that is in the statement and not in the ledger yet. Account, date and amount come from the bank transaction. Posting and match happen in one transaction: when either is refused, nothing is stored. An exact retry of the same operation key returns the recorded entry. When it is a transfer and exactly one pending transaction of the other account fits it, that one is matched too and returned as otherSideId.",
                 "tags": [
                     "reconciliation"
                 ],

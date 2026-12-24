@@ -18,6 +18,8 @@ final class ReconciliationCandidateService {
     private const MODULE = 'librefinance_banking';
     private const PAGE_SIZE = 50;
     private const MAX_WINDOW_DAYS = 30;
+    /** Days between the two statements of one transfer between own accounts. */
+    public const TRANSFER_WINDOW_DAYS = 5;
 
     public const MAX_BATCH = 25;
     private const CLAIM_PREFIX = 'bank:';
@@ -151,14 +153,14 @@ final class ReconciliationCandidateService {
             if (!array_filter($sameAmount, static fn(array $row): bool => (string)$row['currency'] === $currency)) {
                 return 'wrong_currency';
             }
-            if ($this->journalClaimed($spaceId, $journalId)) {
+            if ($this->journalClaimed($spaceId, $journalId, $accountId)) {
                 return $this->claimOutcome($spaceId, $transactionId, $journalId, $uid);
             }
             $page = $this->candidates($spaceId, $transactionId, $windowDays);
             if ($page['candidateStatus'] === 'no_candidate') {
                 // A competing batch may have claimed the journal after the check above;
                 // candidates() excludes claimed journals, so recheck before reporting none.
-                return $this->journalClaimed($spaceId, $journalId)
+                return $this->journalClaimed($spaceId, $journalId, $accountId)
                     ? $this->claimOutcome($spaceId, $transactionId, $journalId, $uid)
                     : 'no_candidate';
             }
@@ -174,6 +176,73 @@ final class ReconciliationCandidateService {
         } catch (DomainException $e) {
             return $this->failure($e->getMessage(), $spaceId, $transactionId, $journalId, $uid);
         }
+    }
+
+    /**
+     * Match a line the user reviewed, and the line of the other statement when the
+     * entry is a transfer between own accounts.
+     *
+     * @return array{id:int,status:string,journalId:int,otherSideId:?int}
+     */
+    public function confirm(int $spaceId, int $transactionId, int $journalId): array {
+        return $this->banking->match($spaceId, $transactionId, $journalId)
+            + ['otherSideId' => $this->matchOtherSide($spaceId, $transactionId, $journalId)];
+    }
+
+    /**
+     * The other statement line of a transfer whose first line was just reconciled. It is matched only
+     * when there is no doubt: one pending line has the amount and a near date, and this entry is the
+     * only one that fits it. Otherwise the line stays pending for the user, and nothing is refused.
+     *
+     * @return ?int The bank transaction matched here
+     */
+    public function matchOtherSide(int $spaceId, int $transactionId, int $journalId): ?int {
+        try {
+            $lineId = $this->otherSideLine($spaceId, $transactionId, $journalId);
+            if ($lineId === null) {
+                return null;
+            }
+            $page = $this->candidates($spaceId, $lineId, self::TRANSFER_WINDOW_DAYS);
+            if ($page['status'] !== 'unique' || $page['candidates'][0]['journalId'] !== $journalId) {
+                return null;
+            }
+            $this->banking->match($spaceId, $lineId, $journalId);
+            return $lineId;
+        } catch (DomainException) {
+            // Inactive account, or someone else reviewed that line meanwhile.
+            return null;
+        }
+    }
+
+    private function otherSideLine(int $spaceId, int $transactionId, int $journalId): ?int {
+        $q = $this->db->getQueryBuilder();
+        $q->select('p.account_id', 'p.amount_minor', 'j.effective_on')->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->innerJoin('p', 'lfb_transactions', 't', 't.space_id = p.space_id AND t.bank_account_id <> p.account_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('p.journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('t.id', $q->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(2);
+        $sides = $q->executeQuery()->fetchAllAssociative();
+        if (count($sides) !== 1) {
+            return null;
+        }
+        $day = new \DateTimeImmutable((string)$sides[0]['effective_on']);
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lfb_transactions')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter((int)$sides[0]['account_id'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('amount_minor', $q->createNamedParameter((int)$sides[0]['amount_minor'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+            ->andWhere($q->expr()->gte('booking_date', $q->createNamedParameter(
+                $day->modify('-' . self::TRANSFER_WINDOW_DAYS . ' days')->format('Y-m-d'))))
+            ->andWhere($q->expr()->lte('booking_date', $q->createNamedParameter(
+                $day->modify('+' . self::TRANSFER_WINDOW_DAYS . ' days')->format('Y-m-d'))))
+            ->setMaxResults(2);
+        $lines = $q->executeQuery()->fetchAllAssociative();
+        return count($lines) === 1 ? (int)$lines[0]['id'] : null;
     }
 
     private function failure(string $code, int $spaceId, int $transactionId, int $journalId, string $uid): string {
@@ -224,12 +293,14 @@ final class ReconciliationCandidateService {
             : 'competing_claim';
     }
 
-    private function journalClaimed(int $spaceId, int $journalId): bool {
+    /** The posting of this account is already reconciled; the other side of a transfer does not count. */
+    private function journalClaimed(int $spaceId, int $journalId, int $accountId): bool {
         $c = $this->db->getQueryBuilder();
         $c->select('id')->from('lf_journal_claims')
             ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($c->expr()->eq('journal_id', $c->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
             ->andWhere($c->expr()->eq('module_id', $c->createNamedParameter(self::MODULE)))
+            ->andWhere($c->expr()->in('account_id', $c->createNamedParameter([0, $accountId], IQueryBuilder::PARAM_INT_ARRAY)))
             ->setMaxResults(1);
         if ($c->executeQuery()->fetchOne() !== false) {
             return true;
@@ -238,6 +309,7 @@ final class ReconciliationCandidateService {
         $m->select('id')->from('lfb_transactions')
             ->where($m->expr()->eq('space_id', $m->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($m->expr()->eq('matched_journal_id', $m->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($m->expr()->eq('bank_account_id', $m->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1);
         return $m->executeQuery()->fetchOne() !== false;
     }
@@ -380,7 +452,8 @@ final class ReconciliationCandidateService {
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
             ->leftJoin('j', 'lf_journals', 'r', 'r.reversed_journal_id = j.id AND r.space_id = j.space_id')
             ->leftJoin('j', 'lf_journal_claims', 'c',
-                'c.journal_id = j.id AND c.space_id = j.space_id AND c.module_id = ' . $module)
+                'c.journal_id = j.id AND c.space_id = j.space_id AND c.module_id = ' . $module
+                . ' AND (c.account_id = 0 OR c.account_id = p.account_id)')
             ->leftJoin('p', 'lfb_transactions', 'm',
                 'm.matched_journal_id = p.journal_id AND m.space_id = p.space_id AND m.bank_account_id = p.account_id')
             ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))

@@ -109,7 +109,9 @@ final class ReconciliationController extends Controller {
      *
      * For money that is in the statement and not in the ledger yet. Account, date and amount come from
      * the bank transaction. Posting and match happen in one transaction: when either is refused, nothing
-     * is stored. An exact retry of the same operation key returns the recorded entry.
+     * is stored. An exact retry of the same operation key returns the recorded entry. When it is a transfer
+     * and exactly one pending transaction of the other account fits it, that one is matched too and
+     * returned as otherSideId.
      *
      * @param int $spaceId Workspace identifier
      * @param int $transactionId Pending bank transaction identifier

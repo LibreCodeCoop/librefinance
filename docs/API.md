@@ -1778,15 +1778,26 @@ são aceitos no pedido. Exige bank.reconcile e ledger.post.
 - `separateMoney`: `true` depois que a pessoa confirma que não é o outro lado de
   uma transferência já lançada (veja transfer_already_recorded).
 
-A resposta 201 é `{id, status:"matched", journalId, replayed}`. Respostas 409:
+A resposta 201 é `{id, status:"matched", journalId, replayed, otherSideId}`. Respostas 409:
 bank_transaction_matched (outra pessoa conferiu antes), transfer_already_recorded
 (o extrato de outra conta própria já lançou uma transferência deste valor para
 esta conta em datas próximas; vale para todos os `kind`),
 amount_exceeds_balance e invoice_overpayment (o extrato tem mais que o saldo em
 aberto), invoice_tax_allocation_required (a fatura exige informar as retenções)
-e fiscal_period_closed. O segundo extrato de uma transferência entre contas
-próprias continua sem conciliação automática, porque um lançamento aceita uma
-única reivindicação bancária.
+e fiscal_period_closed.
+### Os dois extratos de uma transferência entre contas próprias
+
+Uma transferência é um só lançamento e aparece nos dois extratos. Cada linha é
+conciliada com esse mesmo lançamento: a reivindicação bancária vale para a
+partida de uma conta, então a mesma partida nunca é conciliada duas vezes.
+Ao conciliar uma das linhas (match ou record), a outra é conciliada
+junto quando não há dúvida: existe uma única linha pendente na outra conta com
+o valor da partida e data até 5 dias distante, e este é o único lançamento
+que serve para ela. `otherSideId` traz o id dessa linha, ou null. Quando há mais
+de uma possibilidade, ou quando o outro extrato chega depois, a linha fica
+pendente e o lançamento aparece entre os candidatos dela. Desfazer a conciliação
+de um lado (release-match) mantém a do outro. O lote
+(reconciliation-matches/batch) concilia só os pares revisados.
 
 ### Desfazer uma conciliação incorreta
 
@@ -2346,14 +2357,12 @@ every other success (including applying a movement or transfer import)
 answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
 404, 409 and 422 where the existing error map returns them.
 
-Known limit of native manual transfers (`POST /spaces/{spaceId}/transfers`
+Reconciliation of native manual transfers (`POST /spaces/{spaceId}/transfers`
 with `confirmed: true` and an `idempotencyKey`): the transfer posts one
 balanced journal with both bank postings and stays `posted_unreconciled`.
-The journal claim model allows one banking claim per journal, so only one of
-the two statement movements can be matched to that journal today; matching
-the second leg answers `journal_already_claimed`. Reconciling both legs of a
-transfer (one claim per bank posting, keeping the same-posting protection)
-is part of the reconciliation work and is not provided by this endpoint.
+Each of the two statement movements is matched to that journal through its own
+claim, one per bank posting; matching a second movement of the same account
+answers `journal_already_claimed`.
 
 Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
 an integer and `reversed_journal_id` as an integer for a reversal journal and
