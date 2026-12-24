@@ -64,12 +64,26 @@ const outstanding = computed(() => {
 const minor = computed(() => {
   try { return w.parseMoney(amount.value, props.record, w.accountById(bankId.value), props.existing ? undefined : w.accountById(counterId.value)) } catch { return 0 }
 })
-const taxed=computed(()=>props.source==='invoice' && !props.existing
+// A document already in the ledger as revenue or expense: the payment only settles it, so the
+// server chooses the account and taxes were split at the issue.
+const accrued = ref(false)
+let accrualRequest = 0
+async function readAccrual() {
+  accrued.value = false
+  const token = ++accrualRequest
+  if (props.source !== 'invoice' || props.existing || !props.record?.id) return
+  try {
+    const detail = await financeApi('librefinance', Number(w.activeId.value), '/invoices/' + Number(props.record.id))
+    if (token === accrualRequest) accrued.value = Boolean(detail.accrual?.journalId)
+  } catch { /* the server still decides when the payment is recorded */ }
+}
+const taxed=computed(()=>props.source==='invoice' && !props.existing && !accrued.value
   && (Number(props.record?.tax_minor)||Number(props.record?.withheld_minor)))
 const valid = computed(() => !busy.value && !taxed.value && props.record?.id && bankId.value
   && (props.existing
     ? journalOptions.value.some(row=>row.value===Number(journalId.value))
-    : counterId.value && Number(bankId.value)!==Number(counterId.value)
+    : accrued.value ? counterOptions.value.length
+      : counterId.value && Number(bankId.value)!==Number(counterId.value)
       && counterOptions.value.some(option=>Number(option.value)===Number(counterId.value)))
   && minor.value>0 && minor.value<=outstanding.value
   && /^\d{4}-\d{2}-\d{2}$/.test(date.value))
@@ -86,6 +100,7 @@ watch(() => props.open, opened => {
   journalId.value=0
   amount.value = w.amountInput(Math.max(0, outstanding.value), props.record)
   date.value = businessToday()
+  readAccrual()
   generateKey()
 }, { immediate: true })
 // A refresh can turn the selected leaf into a group or deactivate it: never keep a
@@ -120,7 +135,7 @@ async function recordPayment() {
       bankAccountId: Number(bankId.value),
       ...(props.existing
         ? {journalId:Number(journalId.value)}
-        : {counterAccountId:Number(counterId.value)}),
+        : {counterAccountId:Number(counterId.value||(accrued.value&&counterOptions.value[0].value))}),
       amountMinor: minor.value,
       paidOn: date.value,
       operationKey: operationKey.value,
@@ -164,7 +179,7 @@ async function recordPayment() {
       <LfSelect id="lf-cash-bank" v-model="bankId"
         :label="t('librefinance', 'Bank or cash account')" :options="bankOptions"
         :disabled="busy" />
-      <LfSelect v-if="!existing && counterOptions.length"
+      <LfSelect v-if="!existing && !accrued && counterOptions.length"
         id="lf-cash-counter" v-model="counterId" :label="t('librefinance', 'Movement type')"
         :options="counterOptions" :disabled="busy" />
       <LfSelect v-else-if="existing" id="lf-existing-journal" v-model="journalId"
