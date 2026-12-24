@@ -236,6 +236,31 @@
       "route": "librefinance.fiscaldocument.index"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accruals/settings",
+      "request": "GET",
+      "route": "librefinance.accrual.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accruals/settings",
+      "request": "PUT",
+      "route": "librefinance.accrual.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accruals/settings",
+      "request": "DELETE",
+      "route": "librefinance.accrual.destroy"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accruals/pending",
+      "request": "GET",
+      "route": "librefinance.accrual.pending"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accruals/post",
+      "request": "POST",
+      "route": "librefinance.accrual.post"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview",
       "request": "POST",
       "route": "librefinance.yearendclosing.preview"

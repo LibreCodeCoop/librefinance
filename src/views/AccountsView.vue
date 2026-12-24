@@ -19,6 +19,7 @@ import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant,
 import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfSelect from '../components/LfSelect.vue'
+import AccrualDialog from '../components/AccrualDialog.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
@@ -100,6 +101,7 @@ const deleteReasons = {
   bank_logo: t('librefinance', 'A logo is linked; remove the image before deleting the account'),
   import_snapshots: t('librefinance', 'Imported source balances and identifiers exist'),
   import_mappings: t('librefinance', 'A link to imported source records exists'),
+  accrual_settings: t('librefinance', 'The accrual basis settings use this account'),
 }
 async function confirmDelete(account) {
   deleteTarget.value = account
@@ -386,6 +388,8 @@ watch(tplId, () => { tplPreview.value = null; tplConfirm.value = false; tplDone.
 // The preview reports reused accounts by code only. Show just those codes: names, kinds
 // and parents from the possibly stale loaded chart are not preview data.
 const tplUnchangedItems = computed(() => (tplPreview.value?.unchanged ?? []).map(code => ({ code })))
+const accrualOpen = ref(false)
+const invoicing = computed(() => w.modules.value.some(module => module.id === 'librefinance_invoicing' && module.enabled))
 async function openTemplates() {
   tplOpen.value = true
   tplGeneration += 1
@@ -1010,12 +1014,17 @@ const columnClass = { class: 'lf-col-secondary', active: 'lf-col-secondary', cod
           @click="openOpeningBalances">
           {{ t('librefinance', 'Opening balances') }}
         </NcButton>
+        <NcButton v-if="!props.bankOnly && invoicing" variant="secondary" data-testid="accrual-open"
+          @click="accrualOpen = true">
+          {{ t('librefinance', 'Accrual basis') }}
+        </NcButton>
         <NcButton v-if="manager" variant="primary" @click="create">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{props.bankOnly ? t('librefinance', 'New bank or cash account') : t('librefinance', 'Create account')}}
         </NcButton>
       </template>
     </LfPageHeader>
+    <AccrualDialog :open="accrualOpen" :manager="manager" @close="accrualOpen = false" @changed="refreshCurrent({ preserveView: true })" />
     <details v-if="props.bankOnly" class="lf-finance-explanation">
       <summary>{{ t('librefinance', 'About connecting your bank') }}</summary>
       <p>{{ t('librefinance', 'For now, you can record movements and import statements manually. Automatic connections to your bank are not available yet. Do not enter passwords here.') }}</p>

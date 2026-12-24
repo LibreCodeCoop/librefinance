@@ -46,6 +46,8 @@ final class FinancialSummaryService {
     private const CHUNK = 500;
     private const MAX_SCAN = 20000;
     private const MAX_GROUPS = 2000;
+    /** Row identifiers of accrued documents' payments, above any posting and exact in JavaScript. */
+    private const ACCRUED_ID = 4_000_000_000_000_000;
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db,
         private LedgerQueryBudget $budget, private CategoryService $categories) {}
@@ -289,24 +291,9 @@ final class FinancialSummaryService {
 
     /** @return array{agg:array<string,array<string,mixed>>,buckets:array<string,array<string,int>>} */
     private function ledgerState(array $scope): array {
-        $q = $this->db->getQueryBuilder();
-        $month = $q->createFunction('SUBSTR(j.effective_on, 1, 7)');
-        $category = $q->createFunction('COALESCE(j.category_id, 0)');
-        $q->select('p.currency', 'a.class')
-            ->selectAlias($month, 'month')
-            ->selectAlias($category, 'category_id')
-            ->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
-            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total')
-            ->selectAlias($q->createFunction('SUM(CASE WHEN j.reversed_journal_id IS NOT NULL THEN 1 ELSE 0 END)'), 'reversal_count');
-        $this->ledgerBase($q, $scope);
-        $q->groupBy('p.currency', 'a.class')->addGroupBy($month)->addGroupBy($category);
-        try {
-            $result = $q->executeQuery()->fetchAllAssociative();
-        } catch (\OCP\DB\Exception $e) {
-            if (str_contains(strtolower($e->getMessage()), 'integer overflow')) {
-                throw new DomainException('money_overflow', previous: $e);
-            }
-            throw $e;
+        $result = $this->ledgerGroups($scope, false);
+        if ($scope['basis'] === 'cash') {
+            $result = array_merge($result, $this->ledgerGroups($scope, true));
         }
         if (count($result) > self::MAX_GROUPS) {
             throw new DomainException('summary_scope_too_large');
@@ -329,25 +316,39 @@ final class FinancialSummaryService {
         return ['agg' => $agg, 'buckets' => $buckets];
     }
 
+    /**
+     * @param bool $accrued the payments of accrued documents instead of the postings themselves
+     * @return list<array<string,mixed>>
+     */
+    private function ledgerGroups(array $scope, bool $accrued): array {
+        $q = $this->db->getQueryBuilder();
+        $month = $q->createFunction('SUBSTR(j.effective_on, 1, 7)');
+        $category = $q->createFunction('COALESCE(' . ($accrued ? 'p' : 'j') . '.category_id, 0)');
+        $currency = $accrued ? 'a.currency' : 'p.currency';
+        $q->select($currency, 'a.class')
+            ->selectAlias($month, 'month')
+            ->selectAlias($category, 'category_id')
+            ->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
+            ->selectAlias($q->createFunction('SUM(p.' . ($accrued ? 'realized_minor' : 'amount_minor') . ')'), 'total')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN j.reversed_journal_id IS NOT NULL THEN 1 ELSE 0 END)'), 'reversal_count');
+        $accrued ? $this->accrualBase($q, $scope) : $this->ledgerBase($q, $scope);
+        $q->groupBy($currency, 'a.class')->addGroupBy($month)->addGroupBy($category);
+        try {
+            return $q->executeQuery()->fetchAllAssociative();
+        } catch (\OCP\DB\Exception $e) {
+            if (str_contains(strtolower($e->getMessage()), 'integer overflow')) {
+                throw new DomainException('money_overflow', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
     private function ledgerBase(IQueryBuilder $q, array $scope): void {
         $q->from('lf_postings', 'p')
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
             ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
-            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
-            ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($scope['from'])))
-            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($scope['through'])))
-            ->andWhere($q->expr()->in('a.class', $q->createNamedParameter(
-                match ($scope['report']) {
-                    'income' => ['revenue'], 'expense' => ['expense'], default => ['revenue', 'expense'],
-                }, IQueryBuilder::PARAM_STR_ARRAY)));
-        if ($scope['currency'] !== '') {
-            $q->andWhere($q->expr()->eq('p.currency', $q->createNamedParameter($scope['currency'])));
-        }
-        if ($scope['categoryId'] > 0) {
-            $q->andWhere($q->expr()->eq('j.category_id',
-                $q->createNamedParameter($scope['categoryId'], IQueryBuilder::PARAM_INT)));
-        }
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)));
+        $this->ledgerFilter($q, $scope, 'j.category_id', 'p.currency');
         if ($scope['basis'] === 'cash') {
             // Realized only: the journal must move a bank/cash account.
             $q->andWhere('EXISTS (SELECT 1 FROM *PREFIX*lf_postings bp INNER JOIN *PREFIX*lf_accounts ba'
@@ -357,13 +358,68 @@ final class FinancialSummaryService {
         }
     }
 
-    /** @return array{0:list<array<string,mixed>>,1:?int} */
+    /**
+     * Cash basis of documents posted on the accrual basis: their payments clear a receivable or payable,
+     * so the revenue or expense each one realizes comes from lf_accrual_payments.
+     */
+    private function accrualBase(IQueryBuilder $q, array $scope): void {
+        $q->from('lf_accrual_payments', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.result_account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->neq('p.realized_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
+        $this->ledgerFilter($q, $scope, 'p.category_id', 'a.currency');
+    }
+
+    private function ledgerFilter(IQueryBuilder $q, array $scope, string $category, string $currency): void {
+        $q->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($scope['from'])))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($scope['through'])))
+            ->andWhere($q->expr()->in('a.class', $q->createNamedParameter(
+                match ($scope['report']) {
+                    'income' => ['revenue'], 'expense' => ['expense'], default => ['revenue', 'expense'],
+                }, IQueryBuilder::PARAM_STR_ARRAY)));
+        if ($scope['currency'] !== '') {
+            $q->andWhere($q->expr()->eq($currency, $q->createNamedParameter($scope['currency'])));
+        }
+        if ($scope['categoryId'] > 0) {
+            $q->andWhere($q->expr()->eq($category,
+                $q->createNamedParameter($scope['categoryId'], IQueryBuilder::PARAM_INT)));
+        }
+    }
+
+    /**
+     * Postings first and then, on the cash basis, the payments of accrued documents, whose identifiers
+     * start at ACCRUED_ID so one cursor walks both.
+     *
+     * @return array{0:list<array<string,mixed>>,1:?int}
+     */
     private function ledgerRows(array $scope, int $afterId, int $limit): array {
+        if ($afterId >= self::ACCRUED_ID) {
+            return $this->ledgerPage($scope, $afterId, $limit, true);
+        }
+        [$rows, $next] = $this->ledgerPage($scope, $afterId, $limit, false);
+        if ($next === null && $scope['basis'] === 'cash') {
+            if (count($rows) === $limit) {
+                [$more] = $this->ledgerPage($scope, self::ACCRUED_ID, 1, true);
+                return [$rows, $more === [] ? null : self::ACCRUED_ID];
+            }
+            [$accrued, $next] = $this->ledgerPage($scope, self::ACCRUED_ID, $limit - count($rows), true);
+            $rows = array_merge($rows, $accrued);
+        }
+        return [$rows, $next];
+    }
+
+    /** @return array{0:list<array<string,mixed>>,1:?int} */
+    private function ledgerPage(array $scope, int $afterId, int $limit, bool $accrued): array {
+        $offset = $accrued ? self::ACCRUED_ID : 0;
         $q = $this->db->getQueryBuilder();
-        $q->select('p.id', 'p.journal_id', 'p.amount_minor', 'p.currency', 'p.account_id',
-            'j.effective_on', 'j.memo', 'j.reversed_journal_id', 'j.category_id', 'a.code', 'a.class');
-        $this->ledgerBase($q, $scope);
-        $q->andWhere($q->expr()->gt('p.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+        $q->select('p.id', 'p.journal_id', $accrued ? 'a.currency' : 'p.currency', 'j.effective_on', 'j.memo', 'j.reversed_journal_id',
+            'a.code', 'a.class')->selectAlias('a.id', 'account_id')
+            ->selectAlias($accrued ? 'p.realized_minor' : 'p.amount_minor', 'amount_minor')
+            ->selectAlias($accrued ? 'p.category_id' : 'j.category_id', 'category_id');
+        $accrued ? $this->accrualBase($q, $scope) : $this->ledgerBase($q, $scope);
+        $q->andWhere($q->expr()->gt('p.id', $q->createNamedParameter($afterId - $offset, IQueryBuilder::PARAM_INT)))
             ->orderBy('p.id', 'ASC')->setMaxResults($limit + 1);
         $raw = $q->executeQuery()->fetchAllAssociative();
         $more = count($raw) > $limit;
@@ -372,7 +428,7 @@ final class FinancialSummaryService {
             $amount = self::integer($row['amount_minor']);
             $income = $row['class'] === 'revenue';
             $rows[] = self::row([
-                'id' => (int)$row['id'], 'kind' => 'posting', 'date' => (string)$row['effective_on'],
+                'id' => $offset + (int)$row['id'], 'kind' => 'posting', 'date' => (string)$row['effective_on'],
                 'currency' => (string)$row['currency'], 'direction' => $income ? 'income' : 'expense',
                 'evidence' => 'complete',
                 'amountMinor' => (string)($income ? self::negate($amount) : $amount),

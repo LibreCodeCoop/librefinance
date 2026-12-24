@@ -25,6 +25,7 @@ import LfContactSelect from '../components/LfContactSelect.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
+import { accrualReason } from '../accruals.js'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
@@ -280,6 +281,8 @@ async function onCashPaid(result) {
 }
 const chosenObligationId=ref(null)
 const chosenCancellation=ref(null)
+// Recognition in the ledger at the issue (accrual basis); null when the workspace does not use it.
+const chosenAccrual=ref(null)
 const chosenSourceEvidence=ref(null)
 // Read-only dated source-payment history (never a live payment or allocation).
 const chosenHistoricalPayments=ref([])
@@ -357,6 +360,7 @@ function closeDetails(open) {
   chosen.value=null
   chosenObligationId.value=null
   chosenCancellation.value=null
+  chosenAccrual.value=null
   chosenSourceEvidence.value=null
   chosenHistoricalPayments.value=[]
   chosenLines.value=[]
@@ -531,6 +535,7 @@ async function showInvoice(id, refresh=false) {
       chosenAllocations.value=Array.isArray(response.allocations)?response.allocations:[]
       chosenReversals.value=Array.isArray(response.paymentReversals)?response.paymentReversals:[]
       chosenCancellation.value=response.cancellation||null
+      chosenAccrual.value=response.accrual||null
       chosenSourceEvidence.value=invoiceSourceEvidence(response)
       chosenHistoricalPayments.value=Array.isArray(response?.historicalPayments?.payments)
         ?response.historicalPayments.payments.filter(p=>p&&typeof p.sourceId==='string'
@@ -1319,7 +1324,9 @@ function openLinkedObligation() {
           </template>
         </NcNoteCard>
         <NcNoteCard v-if="chosen.status==='cancelled'" type="info" data-testid="invoice-cancelled-note">
-          {{ t('librefinance', 'Commercially cancelled. This is not a fiscal cancellation: nothing was refunded, reversed, posted or transmitted.') }}
+          {{ chosenAccrual
+            ? t('librefinance', 'Commercially cancelled. This is not a fiscal cancellation: nothing was refunded or transmitted.')
+            : t('librefinance', 'Commercially cancelled. This is not a fiscal cancellation: nothing was refunded, reversed, posted or transmitted.') }}
           <template v-if="chosenCancellation?.reason">
             {{ t('librefinance', 'Reason: {reason}', { reason: chosenCancellation.reason }, { escape: false, sanitize: false }) }}
           </template>
@@ -1332,6 +1339,10 @@ function openLinkedObligation() {
           <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd><time :datetime="chosen.due_on">{{ formatLedgerDate(chosen.due_on) }}</time></dd></div>
           <div v-if="!categoryEditable"><dt>{{ t('librefinance', 'Category') }}</dt>
             <dd data-testid="invoice-category"><LfCategory :category-id="chosen.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
+          <div v-if="chosenAccrual"><dt>{{ t('librefinance', 'Accounting') }}</dt>
+            <dd data-testid="invoice-accrual">{{ chosenAccrual.reason
+              ? t('librefinance', 'Waiting to be posted: {reason}', { reason: accrualReason(chosenAccrual.reason) }, { escape: false, sanitize: false })
+              : chosenAccrual.journalId ? t('librefinance', 'Recorded at the issue') : t('librefinance', 'Undone by the cancellation') }}</dd></div>
         </dl>
         <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form" data-testid="invoice-category-form"
           @submit.prevent="saveCategory" @keydown.esc="categoryEscape">
@@ -1494,7 +1505,7 @@ function openLinkedObligation() {
       @update:open="!$event&&closeCancel()">
       <form class="lf-dialog-form" data-testid="invoice-cancel-dialog" @submit.prevent="confirmCancel">
         <NcNoteCard v-if="cancelError" type="error" role="alert">{{cancelError}}</NcNoteCard>
-        <p>{{ t('librefinance', 'Cancel document {number} and its linked obligation? This is a commercial cancellation only: no refund, reversal, journal entry or fiscal cancellation is created, and the document stays on record. It cannot be undone.', { number: cancelTarget.number }, { escape: false, sanitize: false }) }}</p>
+        <p>{{ t('librefinance', 'Cancel document {number} and its linked obligation? This is a commercial cancellation only: nothing is refunded and no fiscal cancellation is created. If the revenue or expense was recorded at the issue, that entry is reversed. The document stays on record. It cannot be undone.', { number: cancelTarget.number }, { escape: false, sanitize: false }) }}</p>
         <NcTextField v-model="cancelReason" :label="t('librefinance', 'Cancellation reason')" required maxlength="500" />
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="closeCancel">{{ t('librefinance', 'Keep document') }}</NcButton>
