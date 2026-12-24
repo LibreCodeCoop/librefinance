@@ -1794,7 +1794,7 @@ Ao conciliar uma das linhas (match ou record), a outra é conciliada
 junto quando não há dúvida: existe uma única linha pendente na outra conta com
 o valor da partida e data até 5 dias distante, e este é o único lançamento
 que serve para ela. `otherSideId` traz o id dessa linha, ou null. Quando há mais
-de uma possibilidade, ou quando o outro extrato chega depois, a linha fica
+de uma possibilidade, quando alguém já desfez essa mesma conciliação, ou quando o outro extrato chega depois, a linha fica
 pendente e o lançamento aparece entre os candidatos dela. Desfazer a conciliação
 de um lado (release-match) mantém a do outro. O lote
 (reconciliation-matches/batch) concilia só os pares revisados.

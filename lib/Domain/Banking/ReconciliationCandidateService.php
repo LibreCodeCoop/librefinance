@@ -199,7 +199,7 @@ final class ReconciliationCandidateService {
     public function matchOtherSide(int $spaceId, int $transactionId, int $journalId): ?int {
         try {
             $lineId = $this->otherSideLine($spaceId, $transactionId, $journalId);
-            if ($lineId === null) {
+            if ($lineId === null || $this->releasedFrom($spaceId, $lineId, $journalId)) {
                 return null;
             }
             $page = $this->candidates($spaceId, $lineId, self::TRANSFER_WINDOW_DAYS);
@@ -208,10 +208,22 @@ final class ReconciliationCandidateService {
             }
             $this->banking->match($spaceId, $lineId, $journalId);
             return $lineId;
-        } catch (DomainException) {
-            // Inactive account, or someone else reviewed that line meanwhile.
+        } catch (DomainException|\OCP\DB\Exception) {
+            // Inactive account, or someone else is reviewing that line. The first line is
+            // already stored, so a failure here must not be reported as its failure.
             return null;
         }
+    }
+
+    /** Someone undid this exact match before: only a person matches it again. */
+    private function releasedFrom(int $spaceId, int $transactionId, int $journalId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lfb_match_releases')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('transaction_id', $q->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     private function otherSideLine(int $spaceId, int $transactionId, int $journalId): ?int {

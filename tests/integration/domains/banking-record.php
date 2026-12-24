@@ -179,6 +179,14 @@ $t->check('remove the competing income', $a, 'POST', $base . '/journals/' . $man
 $t->checkModule('matching one line of an existing transfer reconciles both', $a, $app, 'POST', $route('twin-out', 'match'),
     ['journalId' => $twin['journalId']], 200, static fn(array $v): bool => $v['otherSideId'] === (int)$statement['twin-' . $tag]['id']);
 
+$t->checkModule('a person undoes the other line', $a, $app, 'POST', $route('twin', 'release-match'),
+    ['reason' => 'Synthetic release', 'expectedJournalId' => $twin['journalId']], 200);
+$t->checkModule('and then the first one', $a, $app, 'POST', $route('twin-out', 'release-match'),
+    ['reason' => 'Synthetic release', 'expectedJournalId' => $twin['journalId']], 200);
+$t->checkModule('a match undone by a person is not made again by itself', $a, $app, 'POST', $route('twin-out', 'match'),
+    ['journalId' => $twin['journalId']], 200, static fn(array $v): bool => $v['otherSideId'] === null);
+$t->record('the undone line stays pending', $pending('twin'), 'pending');
+
 // Payment of an open payable, whole and in part.
 $bill = static fn(string $name, int $minor, string $kind = 'payable'): int => (int)$t->check('open ' . $name, $a, 'POST',
     $base . '/obligations', ['kind' => $kind, 'description' => 'Synthetic ' . $name, 'amountMinor' => $minor,
