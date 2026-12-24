@@ -1575,7 +1575,8 @@ final class LedgerService {
             'lfb_connections' => ['bank_account_id' => 'bank_connections'],
             'lf_accrual_settings' => ['receivable_account_id' => 'accrual_settings',
                 'payable_account_id' => 'accrual_settings', 'sales_tax_account_id' => 'accrual_settings',
-                'withheld_asset_account_id' => 'accrual_settings', 'withheld_debt_account_id' => 'accrual_settings'],
+                'withheld_asset_account_id' => 'accrual_settings', 'withheld_debt_account_id' => 'accrual_settings',
+                'opening_account_id' => 'accrual_settings'],
         ];
         $blocked = $hasLogo !== false && $hasLogo !== null
             ? ['bank_logo' => true] : [];

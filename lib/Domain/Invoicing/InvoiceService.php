@@ -1978,7 +1978,7 @@ final class InvoiceService {
             'reason'=>$reason,'operation_key'=>$operationKey,
             'request_hash'=>$requestHash,'created_by'=>$this->uid(),'created_at'=>time(),
         ]);
-        $this->accruals->paymentReversed($spaceId,$invoiceId,$journalId,$reversalJournalId);
+        $this->accruals->paymentReversed($spaceId,$invoiceId,$journalId,$reversalJournalId,$amount);
         $this->audit($spaceId,$invoiceId,'invoice.allocation_reversed',$reason);
         return ['allocationId'=>$allocationId,'invoiceId'=>$invoiceId,'journalId'=>$journalId,
             'bankAccountId'=>(int)$row['bank_account_id'],'amountMinor'=>$amount,
