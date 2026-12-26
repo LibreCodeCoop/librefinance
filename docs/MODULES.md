@@ -433,8 +433,11 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `librefinance:attributed-customer:migrate-legacy` command): a module that
   kept customers in its own tables answers `answer(contactId)` for the
   legacy `sector`/`customer_cnpj` values (`spaceId`, `taxId`, `sector`,
-  `taxIdDigits()`). Answers outside the workspace are ignored; different
-  answers leave the row unresolved.
+  `normalizedTaxId()`, normalized like `contactsByTaxIds`; `taxIdDigits()`
+  is kept). Dispatched only for rows with a sector; without an answer the
+  row stays unresolved (`sector_unresolved`) instead of falling back to the
+  tax id. Answers outside the workspace are ignored; different answers leave
+  the row unresolved.
 - `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
   category with `parentId` and `active`, parents and inactive imported
   categories included (100 per page).

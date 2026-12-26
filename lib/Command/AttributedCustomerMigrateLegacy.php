@@ -50,8 +50,9 @@ final class AttributedCustomerMigrateLegacy extends Command {
         $result = $this->migration->run((int)$raw, $apply, $delete, (bool)$input->getOption('force'));
         $output->writeln($apply ? 'applied' : 'dry run (nothing written; use --apply)');
         foreach ($result['counts'] as $kind => $c) {
-            $output->writeln(sprintf('%s: %s=%d already=%d unresolved=%d conflicts=%d', $kind,
-                $apply ? 'migrated' : 'to_migrate', $c['migrated'], $c['already'], $c['unresolved'], $c['conflicts']));
+            $output->writeln(sprintf('%s: %s=%d already=%d own_contact=%d unresolved=%d conflicts=%d', $kind,
+                $apply ? 'migrated' : 'to_migrate', $c['migrated'], $c['already'], $c['own_contact'], $c['unresolved'],
+                $c['conflicts']));
         }
         foreach ($result['unresolved'] as $row) {
             $output->writeln(sprintf('unresolved kind=%s id=%d number=%s value=%s reason=%s', $row['kind'], $row['id'],

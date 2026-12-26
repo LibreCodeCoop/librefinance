@@ -17,6 +17,7 @@ use OCP\IDBConnection;
  * customer_cnpj, the customer's tax id, and sector) to the native attributed customer. A dry run
  * unless applied; idempotent; one transaction per workspace. A value that names no single contact is
  * reported and left alone, and an entity that already has another attributed customer is a conflict.
+ * A legacy value naming the document's own contact needs no attribution and is reported as such.
  */
 final class LegacyAttributedCustomerMigration {
     public const TAX_ID_KEY = 'customer_cnpj';
@@ -35,15 +36,26 @@ final class LegacyAttributedCustomerMigration {
     }
 
     /**
-     * The contact a legacy value names. A sector answer from a module wins when it is one contact of
-     * the workspace; otherwise the single contact whose tax id has the same digits.
+     * A tax id as the rest of the system compares it: without whitespace and punctuation, upper-cased,
+     * letters and digits only (alphanumeric CNPJ and foreign ids keep their letters).
+     */
+    public static function normalizeTaxId(string $value): string {
+        return (string)preg_replace('/[^0-9A-Z]+/', '', strtoupper($value));
+    }
+
+    /**
+     * The contact a legacy value names. With a sector, only a module answer that is one contact of the
+     * workspace resolves it: the tax id alone names the customer, not its sector, so it is never the
+     * fallback then. Without a sector, the single contact whose normalized tax id is the same.
      *
      * @param list<int> $answers contacts the module listeners answered for the sector
-     * @param array<string,list<int>> $byTaxId contact ids of the workspace by tax id digits
+     * @param array<string,list<int>> $byTaxId contact ids of the workspace by normalized tax id
+     * @param string $taxId the legacy tax id, normalized (normalizeTaxId)
      * @param array<int,true> $contacts every contact id of the workspace
-     * @return array{status:'resolved'|'unknown'|'ambiguous',contactId:?int}
+     * @param string $sector the legacy sector, trimmed; empty when there is none
+     * @return array{status:'resolved'|'unknown'|'ambiguous'|'sector_unresolved',contactId:?int}
      */
-    public static function resolve(array $answers, array $byTaxId, string $digits, array $contacts): array {
+    public static function resolve(array $answers, array $byTaxId, string $taxId, array $contacts, string $sector = ''): array {
         $answers = array_values(array_unique(array_filter($answers, static fn(int $id): bool => isset($contacts[$id]))));
         if (count($answers) === 1) {
             return ['status' => 'resolved', 'contactId' => $answers[0]];
@@ -51,7 +63,10 @@ final class LegacyAttributedCustomerMigration {
         if (count($answers) > 1) {
             return ['status' => 'ambiguous', 'contactId' => null];
         }
-        $found = $digits === '' ? [] : array_values(array_unique($byTaxId[$digits] ?? []));
+        if ($sector !== '') {
+            return ['status' => 'sector_unresolved', 'contactId' => null];
+        }
+        $found = $taxId === '' ? [] : array_values(array_unique($byTaxId[$taxId] ?? []));
         return match (count($found)) {
             0 => ['status' => 'unknown', 'contactId' => null],
             1 => ['status' => 'resolved', 'contactId' => $found[0]],
@@ -60,16 +75,20 @@ final class LegacyAttributedCustomerMigration {
     }
 
     /**
-     * What applying a resolved contact does to an entity: set it (empty), nothing (already the same)
-     * or a conflict (another one, or the document's own contact).
+     * What applying a resolved contact does to an entity: set it (empty), nothing (already the same,
+     * or the document's own contact on an unattributed document, which needs no attribution) or a
+     * conflict (another one is set).
      *
-     * @return 'migrate'|'already'|'conflict'
+     * @return 'migrate'|'already'|'own_contact'|'conflict'
      */
     public static function plan(?int $current, int $resolved, ?int $documentContact): string {
         if ($current === $resolved) {
             return 'already';
         }
-        if ($current !== null || $resolved === $documentContact) {
+        if ($current === null && $resolved === $documentContact) {
+            return 'own_contact';
+        }
+        if ($current !== null) {
             return 'conflict';
         }
         return 'migrate';
@@ -85,13 +104,13 @@ final class LegacyAttributedCustomerMigration {
     }
 
     /**
-     * @return array{counts:array<string,array{migrated:int,already:int,unresolved:int,conflicts:int}>,
+     * @return array{counts:array<string,array{migrated:int,already:int,own_contact:int,unresolved:int,conflicts:int}>,
      *     unresolved:list<array{kind:string,id:int,number:string,value:string,reason:string}>,
      *     conflicts:list<array{kind:string,id:int,number:string,value:string,current:?int,resolved:int}>,
      *     fieldsDeleted:bool,fieldsKept:?string}
      */
     public function run(int $spaceId, bool $apply, bool $deleteFields, bool $force): array {
-        $counts = array_fill_keys(self::KINDS, ['migrated' => 0, 'already' => 0, 'unresolved' => 0, 'conflicts' => 0]);
+        $counts = array_fill_keys(self::KINDS, ['migrated' => 0, 'already' => 0, 'own_contact' => 0, 'unresolved' => 0, 'conflicts' => 0]);
         $unresolved = $conflicts = [];
         $fields = $this->fields($spaceId);
         $deleted = false;
@@ -117,12 +136,14 @@ final class LegacyAttributedCustomerMigration {
                 $resolved = null;
                 if ($reason === null) {
                     $answers = [];
-                    if (($record['sector'] ?? '') !== '') {
-                        $event = new ResolveLegacyCustomerEvent($spaceId, (string)$record['taxId'], (string)$record['sector']);
+                    $sector = (string)($record['sector'] ?? '');
+                    if ($sector !== '') {
+                        $event = new ResolveLegacyCustomerEvent($spaceId, (string)$record['taxId'], $sector);
                         $this->events->dispatchTyped($event);
                         $answers = $event->answers();
                     }
-                    $result = self::resolve($answers, $byTaxId, self::digits((string)$record['taxId']), $contacts);
+                    $result = self::resolve($answers, $byTaxId, self::normalizeTaxId((string)$record['taxId']),
+                        $contacts, $sector);
                     $resolved = $result['contactId'];
                     $reason = $resolved === null ? $result['status'] : null;
                 }
@@ -139,8 +160,8 @@ final class LegacyAttributedCustomerMigration {
                         'current' => $entity['current'], 'resolved' => $resolved];
                     continue;
                 }
-                if ($plan === 'already') {
-                    $counts[$kind]['already']++;
+                if ($plan === 'already' || $plan === 'own_contact') {
+                    $counts[$kind][$plan]++;
                     continue;
                 }
                 if ($apply && !$this->write($spaceId, $kind, $id, $resolved, $entity)) {
@@ -261,7 +282,7 @@ final class LegacyAttributedCustomerMigration {
     }
 
     /**
-     * Every contact of the workspace, active or archived, and the ids by tax id digits.
+     * Every contact of the workspace, active or archived, and the ids by normalized tax id.
      *
      * @return array{0:array<string,list<int>>,1:array<int,true>}
      */
@@ -273,9 +294,9 @@ final class LegacyAttributedCustomerMigration {
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $id = (int)$row['id'];
             $all[$id] = true;
-            $digits = self::digits((string)($row['tax_id'] ?? ''));
-            if ($digits !== '') {
-                $byTaxId[$digits][] = $id;
+            $taxId = self::normalizeTaxId((string)($row['tax_id'] ?? ''));
+            if ($taxId !== '') {
+                $byTaxId[$taxId][] = $id;
             }
         }
         return [$byTaxId, $all];
