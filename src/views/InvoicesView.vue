@@ -39,6 +39,7 @@ import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
+import { newDocumentAttribution } from '../invoiceLines.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
   components: false, discount: '', taxRuleIds: [], persisted: null, attributedContactId: 0 })
 // Exact minor-unit discount at the workspace scale; empty and zero are zero.
@@ -296,15 +297,17 @@ const chosenAllocations=ref([])
 const chosenReversals=ref([])
 const allocated=ref(false)
 const form=ref({
-  number:'',kind:creationKind.value,contactId:0,attributedContactId:0,country:'',region:'',
+  number:'',kind:creationKind.value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
   issueOn:today,dueOn:today,
   lines:[newLine()],customFields:{},
 })
-// The supplier's default customer fills the attributed customer of a new bill, unless the user chose another one.
+// The supplier's default customer fills the attributed customer of a new bill as a hint, unless the user chose
+// another one; it is only sent when the user picked it (newDocumentAttribution), so the server applies the
+// default even for a supplier outside the loaded contact pages.
 const defaultCustomerOf=id=>Number([...contacts.value,...otherContacts.value]
   .find(contact=>Number(contact.id)===Number(id))?.default_attributed_contact_id)||0
 watch(()=>form.value.contactId,(id,previous)=>{
-  if(creationKind.value!=='bill')return
+  if(creationKind.value!=='bill'||form.value.attributedContactTouched)return
   const current=Number(form.value.attributedContactId)||0
   if(!current||current===defaultCustomerOf(previous))form.value.attributedContactId=defaultCustomerOf(id)
 })
@@ -516,7 +519,7 @@ async function create() {
       dueOn:form.value.dueOn,country:form.value.country.trim(),
       region:form.value.region.trim()||null,lines,
       customFields:form.value.customFields,
-      attributedContactId:Number(form.value.attributedContactId)||null,
+      ...newDocumentAttribution(form.value),
     })
     await copyDuplicateCategory(created)
   },isPurchase.value?t('librefinance', 'Purchase invoice saved as draft, without bank movements.')
@@ -525,7 +528,7 @@ async function create() {
     newInvoice.value=false
     if (invoiceFilter.value !== 'all' && invoiceFilter.value !== creationKind.value)
       invoiceFilter.value = creationKind.value
-    form.value={number:'',kind:creationKind.value,contactId:0,attributedContactId:0,country:'',region:'',
+    form.value={number:'',kind:creationKind.value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
       issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   }
 }
@@ -740,7 +743,8 @@ async function duplicateInvoice(invoice) {
     closeDetails(false)
     creationKind.value=source.kind
     form.value={number:'',kind:source.kind,contactId:Number(source.contact_id)||0,
-      attributedContactId:Number(source.attributed_contact_id)||0,
+      // A duplicate keeps the source's attributed customer, none included.
+      attributedContactId:Number(source.attributed_contact_id)||0,attributedContactTouched:true,
       country:source.country||'',region:source.region||'',
       issueOn:today,dueOn:shiftDate(today,term),
       lines:lines.length?lines.map(line=>normalizeInvoiceLine(line,{
@@ -1065,7 +1069,7 @@ function selectCreationKind(value) {
   creationKind.value=value
   duplicateCategoryId.value=null
   duplicateSource.value=''
-  form.value={number:'',kind:value,contactId:0,attributedContactId:0,country:'',region:'',
+  form.value={number:'',kind:value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
      issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   creationStep.value='details'
 }
@@ -1234,7 +1238,8 @@ function openLinkedObligation() {
           <LfContactSelect id="lf-invoice-contact" v-model="form.contactId"
             :label="t('librefinance', 'Customer or supplier')" />
           <div>
-            <LfContactSelect id="lf-invoice-attributed" v-model="form.attributedContactId"
+            <LfContactSelect id="lf-invoice-attributed" :model-value="form.attributedContactId"
+              @update:model-value="value=>{form.attributedContactId=value;form.attributedContactTouched=true}"
               :label="t('librefinance', 'Attributed customer')" :none="t('librefinance', 'No attributed customer')" />
             <p class="lf-muted">{{ isPurchase
               ? t('librefinance', 'Customer who requested this cost; it counts in the costs of that customer.')

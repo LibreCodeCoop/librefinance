@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyInvoiceTax, clearLineAttribution, hasLineAttribution, invoiceLineAmount, invoiceTaxOf,
-  toggleLineComponents } from '../../src/invoiceLines.js'
+  newDocumentAttribution, toggleLineComponents } from '../../src/invoiceLines.js'
 
 const parse = text => {
   if (!/^\d+(,\d{2})?$/.test(text)) throw new Error('invalid')
@@ -56,4 +56,13 @@ test('items attributed to another customer turn the advanced mode on, and turnin
   clearLineAttribution(lines)
   assert.deepEqual(lines.map(line => line.attributedContactId), [0, 0])
   assert.equal(hasLineAttribution(lines), false)
+})
+
+test('a new document sends the attributed customer only when the user chose it', () => {
+  // The prefilled supplier default is a hint: the server applies the default itself.
+  assert.deepEqual(newDocumentAttribution({ attributedContactId: 9, attributedContactTouched: false }), {})
+  assert.deepEqual(newDocumentAttribution({ attributedContactId: 0 }), {})
+  assert.deepEqual(newDocumentAttribution({ attributedContactId: '9', attributedContactTouched: true }), { attributedContactId: 9 })
+  // Choosing none is an explicit none, overriding the supplier default.
+  assert.deepEqual(newDocumentAttribution({ attributedContactId: 0, attributedContactTouched: true }), { attributedContactId: null })
 })
