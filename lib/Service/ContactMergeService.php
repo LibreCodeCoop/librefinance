@@ -21,18 +21,20 @@ use OCP\IDBConnection;
  * so no financial fact changes: documents only point to the kept party.
  */
 final class ContactMergeService {
-    /** Core tables that keep a contact id: table => column. Modules move theirs on ContactsMergedEvent. */
+    /** Core tables that keep a contact id: table => columns. Modules move theirs on ContactsMergedEvent. */
     public const REFERENCES = [
-        'lf_member_capital_positions' => 'contact_id',
-        'lf_member_equity' => 'contact_id',
-        'lf_payee_destinations' => 'contact_id',
-        'lf_payment_batch_items' => 'contact_id',
-        'lf_portal_grants' => 'contact_id',
-        'lfi_invoices' => 'contact_id',
-        'lfi_party_snapshots' => 'contact_id',
-        'lfi_rec_templates' => 'contact_id',
-        'lfob_obligations' => 'contact_id',
-        'lfob_rec_templates' => 'contact_id',
+        'lf_journals' => ['attributed_contact_id'],
+        'lf_member_capital_positions' => ['contact_id'],
+        'lf_member_equity' => ['contact_id'],
+        'lf_payee_destinations' => ['contact_id'],
+        'lf_payment_batch_items' => ['contact_id'],
+        'lf_portal_grants' => ['contact_id'],
+        'lfi_invoice_lines' => ['attributed_contact_id'],
+        'lfi_invoices' => ['contact_id', 'attributed_contact_id'],
+        'lfi_party_snapshots' => ['contact_id'],
+        'lfi_rec_templates' => ['contact_id'],
+        'lfob_obligations' => ['contact_id'],
+        'lfob_rec_templates' => ['contact_id'],
     ];
     private const MAX_MERGED = 50;
     private const KINDS = ['customer', 'vendor', 'both', 'payee'];
@@ -81,13 +83,17 @@ final class ContactMergeService {
             if ($values !== []) {
                 $this->writer->update('lf_contacts', $values, ['id' => $contactId, 'space_id' => $spaceId]);
             }
-            foreach (self::REFERENCES as $table => $column) {
+            foreach (self::REFERENCES as $table => $columns) {
                 if ($table === 'lf_portal_grants') {
                     $this->moveGrants($spaceId, $contactId, $merged);
                     continue;
                 }
-                $this->repoint($table, $column, $spaceId, $contactId, $merged);
+                foreach ($columns as $column) {
+                    $this->repoint($table, $column, $spaceId, $contactId, $merged);
+                }
             }
+            $this->repoint('lf_contacts', 'default_attributed_contact_id', $spaceId, $contactId, $merged);
+            $this->dropSelfAttribution($spaceId, $contactId);
             $this->moveCustomValues($spaceId, $contactId, $merged);
             $this->moveImportMappings($spaceId, $contactId, $merged);
             $this->events->dispatchTyped(new ContactsMergedEvent($spaceId, $contactId, $merged));
@@ -231,6 +237,38 @@ final class ContactMergeService {
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in($column, $q->createNamedParameter($merged, IQueryBuilder::PARAM_INT_ARRAY)));
         $q->executeStatement();
+    }
+
+    /**
+     * A document of the kept contact attributed to a merged one would now be attributed to itself, and
+     * the kept supplier could default to itself: those attributions no longer say anything and are cleared.
+     */
+    private function dropSelfAttribution(int $spaceId, int $contactId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfi_invoices')->set('attributed_contact_id', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('attributed_contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
+        $s = $this->db->getQueryBuilder();
+        $s->select('id')->from('lfi_invoices')
+            ->where($s->expr()->eq('space_id', $s->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($s->expr()->eq('contact_id', $s->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        $ids = array_map('intval', $s->executeQuery()->fetchFirstColumn());
+        foreach (array_chunk($ids, 500) as $part) {
+            $l = $this->db->getQueryBuilder();
+            $l->update('lfi_invoice_lines')->set('attributed_contact_id', $l->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->where($l->expr()->eq('space_id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($l->expr()->in('invoice_id', $l->createNamedParameter($part, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($l->expr()->eq('attributed_contact_id', $l->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+            $l->executeStatement();
+        }
+        $c = $this->db->getQueryBuilder();
+        $c->update('lf_contacts')->set('default_attributed_contact_id', $c->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+            ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('id', $c->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('default_attributed_contact_id', $c->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        $c->executeStatement();
     }
 
     /** One grant per account: a grant the kept contact already has is not repeated. @param list<int> $merged */

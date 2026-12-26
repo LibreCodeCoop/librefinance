@@ -71,12 +71,17 @@ final class ContactMergeServiceTest extends TestCase {
                 }
                 if ($table !== null && $table !== 'lf_contacts'
                     && preg_match("~addColumn\\('([a-z_]*contact_id)'~", $line, $m)) {
-                    $found[$table] = $m[1];
+                    $found[$table][$m[1]] = $m[1];
                 }
             }
         }
+        $sorted = static function (array $columns): array {
+            sort($columns);
+            return $columns;
+        };
+        $found = array_map($sorted, $found);
         ksort($found);
-        $covered = ContactMergeService::REFERENCES;
+        $covered = array_map($sorted, ContactMergeService::REFERENCES);
         ksort($covered);
         self::assertNotEmpty($found);
         self::assertSame($found, $covered);
