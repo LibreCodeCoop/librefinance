@@ -399,6 +399,9 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   was also imported as a separate bank movement (its own journal, not linked
   to the document), that journal is also a `journal` event and the money is
   counted twice. The core cannot tell them apart; the module reconciles them.
+  Each event has `attributedContactId`: the customer whose cost or revenue
+  it is (an allocation or imported payment takes its document's attribution,
+  else its journal's; a `journal` event takes its journal's), or `null`.
 - `documents(spaceId, moduleId, ids = [], ?kind, ?dueFrom, ?dueThrough, ?statuses, afterId = 0)`
   (`invoice.read`; also `obligations.read` unless `kind = 'invoice'`): sales
   invoices and bills with lines, by up to 500 ids (foreign or unknown ids are
@@ -423,6 +426,15 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `sourceTaxId`: evidence, never a core rule. A snapshot that does not
   reconcile with the stored amounts yields no components, so a reader that
   needs them must fail closed on the line's non-zero `taxMinor`/`withheldMinor`.
+  Documents and lines carry `attributedContactId` (the attributed customer;
+  on a line `null` inherits the document's). A cooperative production
+  calculation charges a bill to that customer, not to the supplier.
+- `ResolveLegacyCustomerEvent` (typed, dispatched only by the
+  `librefinance:attributed-customer:migrate-legacy` command): a module that
+  kept customers in its own tables answers `answer(contactId)` for the
+  legacy `sector`/`customer_cnpj` values (`spaceId`, `taxId`, `sector`,
+  `taxIdDigits()`). Answers outside the workspace are ignored; different
+  answers leave the row unresolved.
 - `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
   category with `parentId` and `active`, parents and inactive imported
   categories included (100 per page).
