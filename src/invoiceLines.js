@@ -37,6 +37,16 @@ export function applyInvoiceTax(lines, rule, previous = null) {
   }
 }
 
+/** Whether some line is attributed to a customer of its own instead of the document's. */
+export function hasLineAttribution(lines) {
+  return lines.some(line => Number(line.attributedContactId) > 0)
+}
+
+/** Lines inherit the document's attributed customer again (the advanced mode is turned off). */
+export function clearLineAttribution(lines) {
+  for (const line of lines) line.attributedContactId = 0
+}
+
 /** Switch a line between one tax and discount with several tax rules, keeping a single chosen rule. */
 export function toggleLineComponents(line) {
   if (!line.components) {

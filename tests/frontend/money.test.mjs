@@ -279,6 +279,9 @@ test('invoice line payload and normalize helpers keep legacy and component shape
     { description: 'Service', quantity: 2, unitPriceMinor: 5000, discountMinor: 1000, taxRuleIds: [3, 4] })
   assert.equal('taxRuleId' in buildInvoiceLinePayload(component, options), false)
   assert.deepEqual(buildInvoiceLinePayload({ ...component, discount: '', taxRuleIds: [] }, options).taxRuleIds, [])
+  // A line names its own attributed customer only when it has one; otherwise it inherits the document's.
+  assert.equal(buildInvoiceLinePayload({ ...legacy, attributedContactId: '15' }, options).attributedContactId, 15)
+  assert.equal('attributedContactId' in buildInvoiceLinePayload({ ...legacy, attributedContactId: 0 }, options), false)
 
   const helpers = { amountInput: minor => String(minor), discountInput: minor => 'd' + minor }
   const stored = normalizeInvoiceLine({ description: 'A', quantity: 1, unit_price_minor: 10000,
@@ -286,6 +289,9 @@ test('invoice line payload and normalize helpers keep legacy and component shape
   assert.equal(stored.components, false)
   assert.equal(stored.taxRuleId, 9)
   assert.equal(stored.persisted, null)
+  assert.equal(stored.attributedContactId, 0)
+  assert.equal(normalizeInvoiceLine({ description: 'A', quantity: 1, unit_price_minor: 1, attributed_contact_id: 15 },
+    helpers).attributedContactId, 15)
   const snapshot = { grossMinor: 10000, discountMinor: 1000, rules: [{ id: 3 }, { id: 4 }],
     components: [{ ruleId: 3, amountMinor: 1800 }, { ruleId: 4, amountMinor: 450 }] }
   const rich = normalizeInvoiceLine({ description: 'B', quantity: 1, unit_price_minor: 10000,

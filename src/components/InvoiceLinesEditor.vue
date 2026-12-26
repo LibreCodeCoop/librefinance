@@ -17,7 +17,9 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { mdiPlus, mdiTrashCanOutline, mdiTuneVariant } from '@mdi/js'
 import LfSelect from './LfSelect.vue'
 import InvoiceTaxComponents from './InvoiceTaxComponents.vue'
-import { applyInvoiceTax, invoiceLineAmount, invoiceTaxOf, toggleLineComponents } from '../invoiceLines.js'
+import LfContactSelect from './LfContactSelect.vue'
+import { applyInvoiceTax, clearLineAttribution, hasLineAttribution, invoiceLineAmount, invoiceTaxOf,
+  toggleLineComponents } from '../invoiceLines.js'
 
 const props = defineProps({
   title: { type: String, default: '' },
@@ -31,6 +33,8 @@ const props = defineProps({
   parsePrice: { type: Function, required: true },
   parseDiscount: { type: Function, default: () => 0 },
   formatAmount: { type: Function, required: true },
+  // Offers the advanced mode where some items belong to another customer than the document's.
+  attributable: { type: Boolean, default: false },
 })
 const lines = defineModel({ type: Array, required: true })
 const emit = defineEmits(['add', 'load-taxes'])
@@ -46,12 +50,19 @@ const raw = { escape: false, sanitize: false }
 
 const invoiceTax = ref(0)
 const perLine = ref(false)
+const perLineCustomer = ref(false)
 // Another document in the form (new array) brings its own taxes; edits keep the array.
 watch(lines, value => {
   const tax = invoiceTaxOf(value)
   invoiceTax.value = tax.rule
   perLine.value = tax.perLine
+  perLineCustomer.value = hasLineAttribution(value)
 }, { immediate: true })
+// Turning the advanced mode off makes every item inherit the document's attributed customer again.
+function setPerLineCustomer(value) {
+  perLineCustomer.value = value
+  if (!value) clearLineAttribution(lines.value)
+}
 function setInvoiceTax(rule) {
   applyInvoiceTax(lines.value, Number(rule) || 0, perLine.value ? invoiceTax.value : null)
   invoiceTax.value = Number(rule) || 0
@@ -81,6 +92,10 @@ function addLine() {
       <NcCheckboxRadioSwitch v-if="lines.length > 1 || perLine" type="switch" :model-value="perLine"
         :disabled="disabled" @update:model-value="setPerLine">
         {{ t('librefinance', 'Different tax in some items') }}
+      </NcCheckboxRadioSwitch>
+      <NcCheckboxRadioSwitch v-if="attributable" type="switch" :model-value="perLineCustomer"
+        :disabled="disabled" data-testid="invoice-lines-attribution" @update:model-value="setPerLineCustomer">
+        {{ t('librefinance', 'Attribute items to different customers') }}
       </NcCheckboxRadioSwitch>
     </div>
     <div class="lf-invoice-items__table" :class="{ 'lf-invoice-items__table--taxes': perLine }">
@@ -139,6 +154,11 @@ function addLine() {
         </div>
         <InvoiceTaxComponents v-if="componentRules && line.components" v-model="lines[index]" :index="index"
           :rule-options="componentRules" :disabled="disabled" :format-amount="formatAmount" />
+        <div v-if="attributable && perLineCustomer" class="lf-invoice-items__customer">
+          <LfContactSelect :id="idPrefix + '-attributed-' + index" v-model="line.attributedContactId"
+            :label="t('librefinance', 'Line {index} attributed customer', number(index), raw)"
+            :none="t('librefinance', 'Same as the document')" :disabled="disabled" />
+        </div>
       </div>
     </div>
     <div class="lf-invoice-items__footer">
@@ -189,6 +209,8 @@ function addLine() {
 .lf-invoice-items__footer .lf-invoice-totals { margin-inline-start: auto; }
 .lf-invoice-items .lf-invoice-components { padding: 8px 0 8px 12px; margin-block-start: 6px;
   border-inline-start: 3px solid var(--color-border); }
+.lf-invoice-items__customer { max-width: 420px; margin-block-start: 6px; }
+.lf-invoice-items__attributed { display: block; margin-block-start: 4px; }
 
 .lf-invoice-totals { display: grid; gap: 6px; margin: 0; min-width: min(280px, 100%); }
 .lf-invoice-totals > div { display: flex; justify-content: space-between; gap: 24px; }
