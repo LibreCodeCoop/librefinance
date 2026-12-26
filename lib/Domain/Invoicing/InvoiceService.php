@@ -447,6 +447,27 @@ final class InvoiceService {
         throw new DomainException('invoice_concurrent_change');
     }
 
+    /**
+     * Validates the attributed customers of lines that will create documents later (a recurring
+     * template), exactly as a new draft does: active contacts of the workspace, never the document's own.
+     *
+     * @param array<array-key,mixed> $lines
+     */
+    public function requireLineAttributions(int $spaceId,int $contactId,array $lines):void {
+        $this->attribution->requireDocumentAttribution($spaceId,null,AttributedCustomerService::lineIds($lines),$contactId);
+    }
+
+    /** @return list<?int> the attributed customer of each stored line of a document, in line order */
+    private function storedLineAttributions(int $spaceId,int $invoiceId):array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('attributed_contact_id')->from('lfi_invoice_lines')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->orderBy('line_no','ASC');
+        return array_map(static fn(array $r):?int=>$r['attributed_contact_id']!==null?(int)$r['attributed_contact_id']:null,
+            $q->executeQuery()->fetchAllAssociative());
+    }
+
     /** @param array<string,mixed> $invoice @return array<string,mixed> */
     private function assembleDetail(int $spaceId,int $invoiceId,array $invoice):array {
         $q=$this->db->getQueryBuilder();
@@ -773,12 +794,13 @@ final class InvoiceService {
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
             'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical,$recorded);
-        $attributedContactId=AttributedCustomerService::forNewDocument($kind,!$useSupplierDefault,$attributedContactId,
-            $useSupplierDefault&&$kind==='bill'?$this->attribution->supplierDefault($spaceId,$contactId):null);
-        $this->attribution->requireDocumentAttribution($spaceId,$attributedContactId,
-            array_column($details,'attributed_contact_id'),$contactId);
         $this->db->beginTransaction();
         try{
+            // The supplier default and the attributed contacts are read in the same transaction as the write.
+            $attributedContactId=AttributedCustomerService::forNewDocument($kind,!$useSupplierDefault,$attributedContactId,
+                $useSupplierDefault&&$kind==='bill'?$this->attribution->supplierDefault($spaceId,$contactId):null);
+            $this->attribution->requireDocumentAttribution($spaceId,$attributedContactId,
+                array_column($details,'attributed_contact_id'),$contactId);
             // Authoritative re-validation inside the transaction, serialized with
             // required-definition creation (the prepareDraft result is only a fast pre-check).
             $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind,true);
@@ -836,12 +858,16 @@ final class InvoiceService {
             $locked=$this->find($spaceId,$invoiceId);
             if(!$locked){throw new DomainException('invoice_not_found');}
             $next=InvoiceDraftRevision::assertEditable($locked,$expectedVersion);
+            $storedAttribution=$locked['attributed_contact_id']!==null?(int)$locked['attributed_contact_id']:null;
             // A request without an attributed customer keeps the document's one.
             if(!$attributedContactGiven){
-                $attributedContactId=$locked['attributed_contact_id']!==null?(int)$locked['attributed_contact_id']:null;
+                $attributedContactId=$storedAttribution;
             }
-            $this->attribution->requireDocumentAttribution($spaceId,$attributedContactId,
-                array_column($details,'attributed_contact_id'),$contactId);
+            // Only changed attributions must name active contacts: an unchanged one archived since
+            // does not block correcting the draft.
+            $this->attribution->requireDocumentAttributionChange($spaceId,$attributedContactId,
+                array_column($details,'attributed_contact_id'),$contactId,$storedAttribution,
+                $this->storedLineAttributions($spaceId,$invoiceId));
             // Compare-and-swap shared with issue(): exactly one of an edit and
             // an issue can move this draft version.
             $q=$this->db->getQueryBuilder();

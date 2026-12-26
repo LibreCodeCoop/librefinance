@@ -254,7 +254,7 @@ final class InvoiceController extends Controller {
      * @param int $spaceId Workspace identifier
      * @param int $invoiceId Document identifier
      * @param int $expectedVersion Document revision the caller reviewed (required; validated from the raw request)
-     * @param int|null $attributedContactId Active contact of the workspace other than the document's own, or null to clear
+     * @param int|null $attributedContactId Active contact of the workspace other than the document's own, or null to clear; required (a missing key is refused, not a clear)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceAttributedContactUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Attributed customer set or cleared
@@ -262,15 +262,15 @@ final class InvoiceController extends Controller {
      * 403: Capability invoice.manage denied
      * 404: Workspace, document or attributed contact not found (or archived)
      * 409: invoice_concurrent_change for a stale revision; invoice_archived for read-only archived history
-     * 422: Invalid expectedVersion or attributed contact; attributed_contact_same_as_document when it is the document's own contact
+     * 422: Invalid expectedVersion, missing or invalid attributed contact; attributed_contact_same_as_document when it is the document's own contact
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/attributed-contact')]
-    public function setAttributedContact(int $spaceId,int $invoiceId,?int $expectedVersion,?int $attributedContactId=null):JSONResponse {
+    public function setAttributedContact(int $spaceId,int $invoiceId,?int $expectedVersion,?int $attributedContactId):JSONResponse {
         return $this->respond(function() use($spaceId,$invoiceId){
             $version=(int)$this->rawExpectedVersion(false);
-            [,$attributed]=$this->rawAttributedContact();
+            $attributed=AttributedCustomerService::requiredId($this->request->getParams());
             return $this->service->setAttributedContact($spaceId,$invoiceId,$attributed,$version);
         });
     }

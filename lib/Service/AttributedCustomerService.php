@@ -41,6 +41,19 @@ final class AttributedCustomerService {
     }
 
     /**
+     * The attributedContactId of a request that sets the attribution: the key must be present (an
+     * explicit null clears); a missing key is refused instead of silently clearing.
+     *
+     * @param array<array-key,mixed> $params
+     */
+    public static function requiredId(array $params): ?int {
+        if (!array_key_exists('attributedContactId', $params)) {
+            throw new DomainException('invalid_attributed_contact');
+        }
+        return self::parseId($params['attributedContactId']);
+    }
+
+    /**
      * The document's attributed customer at creation: the one asked for when the request names one
      * (null included), else for a bill the supplier's default, else none.
      */
@@ -49,6 +62,21 @@ final class AttributedCustomerService {
             return $requested;
         }
         return $kind === 'bill' ? $supplierDefault : null;
+    }
+
+    /**
+     * The attributed customers of request lines (null where a line inherits), parsed like a document's.
+     * A line that is not an object is left to the line validation.
+     *
+     * @param array<array-key,mixed> $lines
+     * @return list<?int>
+     */
+    public static function lineIds(array $lines): array {
+        $out = [];
+        foreach ($lines as $line) {
+            $out[] = is_array($line) ? self::parseId($line['attributedContactId'] ?? null) : null;
+        }
+        return $out;
     }
 
     /** The attribution of a line: its own when it has one, else the document's. */
@@ -83,6 +111,52 @@ final class AttributedCustomerService {
         $ids = array_values(array_unique(array_filter([$documentAttribution, ...$lineIds],
             static fn(?int $id): bool => $id !== null)));
         foreach ($ids as $id) {
+            $this->requireAttributable($spaceId, $id, $documentContactId);
+        }
+    }
+
+    /**
+     * The attributions of a draft edit that must pass the active-contact check: the document's when it
+     * differs from the stored one, and each line's that is neither the stored value of the same line
+     * nor already stored on the document (its own or a line's). References kept unchanged, even to a
+     * contact archived since, do not block editing the draft.
+     *
+     * @param list<?int> $lineIds the lines of the edit, in order
+     * @param list<?int> $storedLineIds the stored lines, in order
+     * @return list<int> distinct ids to check
+     */
+    public static function changedIds(?int $document, array $lineIds, ?int $storedDocument,
+        array $storedLineIds): array {
+        $stored = array_fill_keys(array_filter([$storedDocument, ...$storedLineIds],
+            static fn(?int $id): bool => $id !== null), true);
+        $out = [];
+        if ($document !== null && $document !== $storedDocument) {
+            $out[$document] = true;
+        }
+        foreach (array_values($lineIds) as $i => $id) {
+            if ($id === null || ($storedLineIds[$i] ?? null) === $id || isset($stored[$id])) {
+                continue;
+            }
+            $out[$id] = true;
+        }
+        return array_keys($out);
+    }
+
+    /**
+     * Validates the attributions of a draft edit: none may be the document's own contact, and the
+     * changed ones (changedIds) must be active contacts of the workspace.
+     *
+     * @param list<?int> $lineIds
+     * @param list<?int> $storedLineIds
+     */
+    public function requireDocumentAttributionChange(int $spaceId, ?int $documentAttribution, array $lineIds,
+        int $documentContactId, ?int $storedDocument, array $storedLineIds): void {
+        foreach ([$documentAttribution, ...$lineIds] as $id) {
+            if ($id === $documentContactId) {
+                throw new DomainException('attributed_contact_same_as_document');
+            }
+        }
+        foreach (self::changedIds($documentAttribution, $lineIds, $storedDocument, $storedLineIds) as $id) {
             $this->requireAttributable($spaceId, $id, $documentContactId);
         }
     }

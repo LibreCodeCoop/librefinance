@@ -60,6 +60,8 @@ class RecurringInvoiceTemplateService {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         $spec = self::normalize($spec);
         $this->finance->requireActiveContact($spaceId, self::MODULE, $spec['contactId']);
+        // Line attributions are checked when the template is saved, like a document's, not first at generation.
+        $this->invoices->requireLineAttributions($spaceId, $spec['contactId'], $spec['lines']);
         $today = $this->clock->today($spaceId);
         if ($spec['startOn'] < $today) {
             // Catching up a few missed dates is the legacy behaviour; long or endless rules

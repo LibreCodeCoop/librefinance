@@ -39,6 +39,14 @@ final class AttributedCustomerServiceTest extends TestCase {
         AttributedCustomerService::parseId($value);
     }
 
+    public function testSettingTheAttributionNeedsTheKey(): void {
+        self::assertSame(5, AttributedCustomerService::requiredId(['attributedContactId' => 5]));
+        // An explicit null clears.
+        self::assertNull(AttributedCustomerService::requiredId(['attributedContactId' => null]));
+        $this->expectExceptionMessage('invalid_attributed_contact');
+        AttributedCustomerService::requiredId(['spaceId' => 1]);
+    }
+
     public function testANewBillWithoutAnAttributionTakesTheSupplierDefault(): void {
         self::assertSame(9, AttributedCustomerService::forNewDocument('bill', false, null, 9));
         self::assertNull(AttributedCustomerService::forNewDocument('bill', false, null, null));
@@ -53,6 +61,26 @@ final class AttributedCustomerServiceTest extends TestCase {
     public function testASalesInvoiceNeverTakesASupplierDefault(): void {
         self::assertNull(AttributedCustomerService::forNewDocument('invoice', false, null, 9));
         self::assertSame(3, AttributedCustomerService::forNewDocument('invoice', true, 3, 9));
+    }
+
+    public function testAnEditChecksOnlyTheAttributionsItChanges(): void {
+        // Nothing changed: an archived contact kept on the document or a line does not block the edit.
+        self::assertSame([], AttributedCustomerService::changedIds(7, [null, 8], 7, [null, 8]));
+        // A new document value and a new line value are checked.
+        self::assertSame([9, 10], AttributedCustomerService::changedIds(9, [10, 8], 7, [null, 8]));
+        // A value already stored on the document's lines, moved to another line or line order, is not new.
+        self::assertSame([], AttributedCustomerService::changedIds(7, [8, null, 8], 7, [null, 8]));
+        // The stored document value pushed down to a line is not new either.
+        self::assertSame([], AttributedCustomerService::changedIds(null, [7], 7, [null]));
+        // Clearing is never checked.
+        self::assertSame([], AttributedCustomerService::changedIds(null, [null], 7, [8]));
+    }
+
+    public function testTemplateLinesAreParsedLikeDocumentLines(): void {
+        self::assertSame([null, 4, 5, null], AttributedCustomerService::lineIds([
+            ['description' => 'a'], ['attributedContactId' => 4], ['attributedContactId' => '5'], 'not a line']));
+        $this->expectExceptionMessage('invalid_attributed_contact');
+        AttributedCustomerService::lineIds([['attributedContactId' => 0]]);
     }
 
     public function testALineWithoutItsOwnAttributionInheritsTheDocument(): void {

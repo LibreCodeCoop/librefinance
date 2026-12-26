@@ -245,20 +245,20 @@ final class JournalController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $journalId Journal identifier
-     * @param int|null $attributedContactId Active contact of the workspace, or null to clear
+     * @param int|null $attributedContactId Active contact of the workspace, or null to clear; required (a missing key is refused, not a clear)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceJournalAttributedContactUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Attributed customer set or cleared
      * 401: Authentication required
      * 403: Capability ledger.post denied
      * 404: Workspace, journal or attributed contact not found (or archived)
-     * 422: Invalid attributed contact
+     * 422: Missing or invalid attributed contact
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/journals/{journalId}/attributed-contact')]
-    public function setAttributedContact(int $spaceId, int $journalId, ?int $attributedContactId = null): JSONResponse {
+    public function setAttributedContact(int $spaceId, int $journalId, ?int $attributedContactId): JSONResponse {
         return $this->respond(fn(): array => $this->ledger->setJournalAttributedContact($spaceId, $journalId,
-            AttributedCustomerService::parseId($this->request->getParams()['attributedContactId'] ?? null)));
+            AttributedCustomerService::requiredId($this->request->getParams())));
     }
 }

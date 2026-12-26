@@ -94,6 +94,7 @@ final class ContactMergeService {
             }
             $this->repoint('lf_contacts', 'default_attributed_contact_id', $spaceId, $contactId, $merged);
             $this->dropSelfAttribution($spaceId, $contactId);
+            $this->repointTemplateLines($spaceId, $contactId, $merged);
             $this->moveCustomValues($spaceId, $contactId, $merged);
             $this->moveImportMappings($spaceId, $contactId, $merged);
             $this->events->dispatchTyped(new ContactsMergedEvent($spaceId, $contactId, $merged));
@@ -180,6 +181,19 @@ final class ContactMergeService {
         if (!(bool)$kept['active'] && array_filter($others, static fn(array $c): bool => (bool)$c['active']) !== []) {
             $values['active'] = true;
         }
+        // The kept supplier takes a merged one's default customer when it has none of its own; a default
+        // naming any of the merged contacts would become the kept contact itself and says nothing.
+        $mergedIds = array_map(static fn(array $c): int => (int)$c['id'], $others);
+        $own = self::nullableId($kept['default_attributed_contact_id'] ?? null);
+        if ($own === null || $own === (int)$kept['id'] || in_array($own, $mergedIds, true)) {
+            foreach ($others as $other) {
+                $default = self::nullableId($other['default_attributed_contact_id'] ?? null);
+                if ($default !== null && $default !== (int)$kept['id'] && !in_array($default, $mergedIds, true)) {
+                    $values['default_attributed_contact_id'] = $default;
+                    break;
+                }
+            }
+        }
         if (($kept['logo_version'] ?? null) === null) {
             foreach ($others as $other) {
                 if (($other['logo_version'] ?? null) !== null) {
@@ -214,6 +228,72 @@ final class ContactMergeService {
             return 'customer';
         }
         return in_array($kept, ['vendor', 'payee'], true) ? $kept : 'vendor';
+    }
+
+    private static function nullableId(mixed $value): ?int {
+        return $value === null || $value === '' ? null : (int)$value;
+    }
+
+    /**
+     * The lines of a recurring template after a merge: an attributed customer that was merged names the
+     * kept contact, and one that is now the template's own contact is dropped (the line inherits again).
+     *
+     * @param list<mixed> $lines
+     * @param list<int> $merged
+     * @return list<mixed>
+     */
+    public static function repointLines(array $lines, int $contactId, array $merged, int $templateContactId): array {
+        foreach ($lines as $i => $line) {
+            if (!is_array($line) || !array_key_exists('attributedContactId', $line)) {
+                continue;
+            }
+            $value = $line['attributedContactId'];
+            if (is_string($value) && preg_match('/\A[1-9][0-9]{0,9}\z/D', $value) === 1) {
+                $value = (int)$value;
+            }
+            if (!is_int($value)) {
+                continue;
+            }
+            if (in_array($value, $merged, true)) {
+                $value = $contactId;
+            }
+            if ($value === $templateContactId) {
+                unset($line['attributedContactId']);
+            } else {
+                $line['attributedContactId'] = $value;
+            }
+            $lines[$i] = $line;
+        }
+        return $lines;
+    }
+
+    /**
+     * Recurring templates keep their lines as JSON: the attributed customers inside them move like the
+     * document columns do. Runs after the template contact columns were repointed.
+     *
+     * @param list<int> $merged
+     */
+    private function repointTemplateLines(int $spaceId, int $contactId, array $merged): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'contact_id', 'lines_json')->from('lfi_rec_templates')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->like('lines_json', $q->createNamedParameter('%attributedContactId%')));
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $lines = json_decode((string)$row['lines_json'], true);
+            if (!is_array($lines)) {
+                continue;
+            }
+            $next = self::repointLines(array_values($lines), $contactId, $merged, (int)$row['contact_id']);
+            if ($next === array_values($lines)) {
+                continue;
+            }
+            $u = $this->db->getQueryBuilder();
+            $u->update('lfi_rec_templates')
+                ->set('lines_json', $u->createNamedParameter(json_encode($next, JSON_THROW_ON_ERROR)))
+                ->where($u->expr()->eq('space_id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($u->expr()->eq('id', $u->createNamedParameter((int)$row['id'], IQueryBuilder::PARAM_INT)));
+            $u->executeStatement();
+        }
     }
 
     private static function blank(mixed $value): bool {

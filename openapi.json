@@ -42896,8 +42896,7 @@
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
-                                        "default": null,
-                                        "description": "Active contact of the workspace other than the document's own, or null to clear"
+                                        "description": "Active contact of the workspace other than the document's own, or null to clear; required (a missing key is refused, not a clear)"
                                     }
                                 }
                             }
@@ -43003,7 +43002,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid expectedVersion or attributed contact; attributed_contact_same_as_document when it is the document's own contact",
+                        "description": "Invalid expectedVersion, missing or invalid attributed contact; attributed_contact_same_as_document when it is the document's own contact",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -46327,8 +46326,7 @@
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
-                                        "default": null,
-                                        "description": "Active contact of the workspace, or null to clear"
+                                        "description": "Active contact of the workspace, or null to clear; required (a missing key is refused, not a clear)"
                                     }
                                 }
                             }
@@ -46424,7 +46422,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid attributed contact",
+                        "description": "Missing or invalid attributed contact",
                         "content": {
                             "application/json": {
                                 "schema": {
