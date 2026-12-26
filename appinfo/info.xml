@@ -30,6 +30,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     <command>OCA\LibreFinance\Command\PixPoll</command>
     <command>OCA\LibreFinance\Command\PaymentApprovalRule</command>
     <command>OCA\LibreFinance\Command\BankFoldDuplicates</command>
+    <command>OCA\LibreFinance\Command\AttributedCustomerMigrateLegacy</command>
   </commands>
   <settings>
     <admin>OCA\LibreFinance\Settings\Admin</admin>
