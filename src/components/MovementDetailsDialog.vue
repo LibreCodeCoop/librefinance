@@ -6,11 +6,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 // again through its own role-scoped endpoint, so the server decides what is visible.
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
+import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import LfAccountName from './LfAccountName.vue'
 import LfContactName from './LfContactName.vue'
+import LfContactSelect from './LfContactSelect.vue'
 import { financeApi, financeError } from '../services/api.js'
 import LfCategory from './LfCategory.vue'
 import { formatInstant, formatLedgerDate } from '../date.js'
@@ -30,6 +32,10 @@ const obligation = ref(null)
 const methodName = ref('')
 const loading = ref(false)
 const error = ref('')
+// The customer whose cost or revenue the movement is; beside the posting, which never changes.
+const attributedId = ref(0)
+const attributionSaving = ref(false)
+const attributionProblem = ref('')
 let generation = 0
 
 const money = minor => w.money(Number(minor), props.row)
@@ -59,6 +65,7 @@ async function loadJournal(spaceId, id, token) {
   const detail = await financeApi('librefinance', spaceId, '/journals/' + id)
   if (token !== generation) return
   journal.value = detail
+  attributedId.value = Number(detail.attributed_contact_id) || 0
   // The method name is optional context: a failure never hides the movement.
   if (detail.payment_method_id) {
     financeApi('librefinance', spaceId, '/payment-methods').then(response => {
@@ -90,6 +97,25 @@ async function load() {
     if (token === generation) error.value = financeError(cause)
   } finally {
     if (token === generation) loading.value = false
+  }
+}
+async function saveAttribution() {
+  if (!journal.value || attributionSaving.value) return
+  const token = generation
+  const spaceId = Number(w.activeId.value)
+  const id = Number(journal.value.id)
+  attributionSaving.value = true
+  attributionProblem.value = ''
+  try {
+    const saved = await financeApi('librefinance', spaceId, '/journals/' + id + '/attributed-contact', 'PUT',
+      { attributedContactId: Number(attributedId.value) || null })
+    if (token === generation && journal.value?.id === id) {
+      journal.value = { ...journal.value, attributed_contact_id: saved.attributed_contact_id }
+    }
+  } catch (cause) {
+    if (token === generation) attributionProblem.value = financeError(cause)
+  } finally {
+    attributionSaving.value = false
   }
 }
 watch(() => props.row, load, { immediate: true })
@@ -134,6 +160,9 @@ watch(() => w.activeId.value, () => emit('close'))
             <dd data-testid="movement-details-recorded">{{ journal.created_by || '—' }}<template v-if="createdAt(journal.created_at)">
               <br><small class="lf-muted"><time :datetime="createdIso(journal.created_at)">{{ createdAt(journal.created_at) }}</time></small></template></dd></div>
           <div><dt>{{ t('librefinance', 'Journal') }}</dt><dd>#{{ journal.id }}</dd></div>
+          <div v-if="!w.writable.value"><dt>{{ t('librefinance', 'Attributed customer') }}</dt>
+            <dd data-testid="movement-details-attributed"><LfContactName v-if="journal.attributed_contact_id"
+              :id="journal.attributed_contact_id" /><template v-else>—</template></dd></div>
         </template>
         <template v-if="obligation">
           <div><dt>{{ t('librefinance', 'Contact') }}</dt>
@@ -145,6 +174,17 @@ watch(() => w.activeId.value, () => emit('close'))
             <dd>#{{ obligation.linkedInvoiceId }}</dd></div>
         </template>
       </dl>
+
+      <form v-if="journal && w.writable.value" class="lf-category-form lf-invoice-category-form"
+        data-testid="movement-attributed-form" @submit.prevent="saveAttribution">
+        <NcNoteCard v-if="attributionProblem" type="error" role="alert">{{ attributionProblem }}</NcNoteCard>
+        <LfContactSelect id="lf-movement-attributed" v-model="attributedId"
+          :label="t('librefinance', 'Attributed customer')" :none="t('librefinance', 'No attributed customer')" />
+        <NcButton type="submit" variant="secondary"
+          :disabled="attributionSaving || Number(attributedId) === (Number(journal.attributed_contact_id) || 0)">
+          {{ t('librefinance', 'Save attributed customer') }}
+        </NcButton>
+      </form>
 
       <div v-if="loading" role="status" class="lf-loading">
         <NcLoadingIcon :size="24" /> {{ t('librefinance', 'Loading details…') }}

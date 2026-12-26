@@ -2405,8 +2405,14 @@ namespace OCA\LibreFinance;
  *     created_at: int,
  *     reversed_journal_id: ?int,
  *     category_id: ?int,
+ *     attributed_contact_id: ?int,
  *     custom_fields: array<string, LibreFinanceNullableString|int|float|bool>|list<string>,
  *     postings: list<LibreFinanceJournalPosting>,
+ * }
+ *
+ * @psalm-type LibreFinanceJournalAttributedContactUpdated = array{
+ *     id: int,
+ *     attributed_contact_id: ?int,
  * }
  *
  * @psalm-type LibreFinanceJournalList = array{
@@ -3015,6 +3021,7 @@ namespace OCA\LibreFinance;
  *     active: bool,
  *     logo_version: ?int,
  *     user_id: ?string,
+ *     default_attributed_contact_id: ?int,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,
  * }
@@ -3041,6 +3048,7 @@ namespace OCA\LibreFinance;
  *     created_at: int|string,
  *     last_used_on: ?string,
  *     has_planned: bool,
+ *     default_attributed_contact_id: ?int,
  *     profile: LibreFinanceContactProfile,
  *     custom_fields: LibreFinanceCustomValues,
  * }
@@ -3568,6 +3576,7 @@ namespace OCA\LibreFinance;
  *     taxRuleId?: ?int,
  *     taxRuleIds?: list<int>,
  *     discountMinor?: int,
+ *     attributedContactId?: ?int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceSummary = array{
@@ -3588,6 +3597,7 @@ namespace OCA\LibreFinance;
  *     paid_minor: int,
  *     version: int,
  *     category_id: ?int,
+ *     attributed_contact_id: ?int,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
  * }
@@ -3695,6 +3705,7 @@ namespace OCA\LibreFinance;
  *     paid_minor: int,
  *     version: int,
  *     category_id: ?int,
+ *     attributed_contact_id: ?int,
  *     created_by: string,
  *     created_at: int|string,
  *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
@@ -3716,6 +3727,7 @@ namespace OCA\LibreFinance;
  *     tax_minor: int,
  *     withheld_minor: int,
  *     total_minor: int,
+ *     attributed_contact_id: ?int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceAllocation = array{
@@ -3815,6 +3827,7 @@ namespace OCA\LibreFinance;
  *     taxMinor: int,
  *     withheldMinor: int,
  *     totalMinor: int,
+ *     attributedContactId: ?int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceIssued = array{
@@ -3835,11 +3848,18 @@ namespace OCA\LibreFinance;
  *     taxMinor: int,
  *     withheldMinor: int,
  *     totalMinor: int,
+ *     attributedContactId: ?int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceCategoryUpdated = array{
  *     id: int,
  *     category_id: ?int,
+ *     version: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceAttributedContactUpdated = array{
+ *     id: int,
+ *     attributed_contact_id: ?int,
  *     version: int,
  * }
  *

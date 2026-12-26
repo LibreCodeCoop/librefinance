@@ -942,6 +942,12 @@ export function financeError(error) {
     || (status === 404 && code === 'tax_rule_not_found')) {
     return t('librefinance', 'Review the selected tax and withholding rules for the document date and jurisdiction.')
   }
+  if (status === 422 && code === 'attributed_contact_same_as_document') {
+    return t('librefinance', 'The attributed customer must be another contact than the customer or supplier of the document.')
+  }
+  if (status === 404 && code === 'attributed_contact_not_found') {
+    return t('librefinance', 'The attributed customer was not found or is archived.')
+  }
   if ([401, 403, 404].includes(status)) {
     return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')
   }
@@ -982,6 +988,8 @@ export function buildInvoiceLinePayload(line, { parsePrice, parseDiscount }) {
     description: line.description.trim(), quantity: Number(line.quantity),
     unitPriceMinor: parsePrice(line.price),
   }
+  // A line attributed to its own customer; without one it inherits the document's.
+  if (Number(line.attributedContactId) > 0) base.attributedContactId = Number(line.attributedContactId)
   if (!line.components) return { ...base, taxRuleId: Number(line.taxRuleId) || null }
   return {
     ...base, discountMinor: parseDiscount(line.discount),
@@ -999,6 +1007,7 @@ export function normalizeInvoiceLine(line, { amountInput, discountInput }) {
     description: line.description, quantity: line.quantity,
     price: amountInput(Number(line.unit_price_minor)), taxRuleId: line.tax_rule_id || 0,
     components: false, discount: '', taxRuleIds: [], persisted: null,
+    attributedContactId: Number(line.attributed_contact_id) || 0,
   }
   const snapshot = line.tax_snapshot
   if (snapshot?.contractVersion === 'librefinance.historical-withholding.v1' && Array.isArray(snapshot.recordedWithholdings)) {

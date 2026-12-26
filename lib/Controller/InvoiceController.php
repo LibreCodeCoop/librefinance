@@ -9,6 +9,7 @@ use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
 use OCA\LibreFinance\Domain\Invoicing\OriginIdentityService;
 use OCA\LibreFinance\Domain\Invoicing\RecurringInvoiceTemplateService;
 use OCA\LibreFinance\ResponseDefinitions;
+use OCA\LibreFinance\Service\AttributedCustomerService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -20,6 +21,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  *
  * @psalm-import-type LibreFinanceInvoiceDraftUpdated from ResponseDefinitions
+ * @psalm-import-type LibreFinanceInvoiceAttributedContactUpdated from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceDraftRemoved from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceCancelled from ResponseDefinitions
  * @psalm-import-type LibreFinanceCustomFieldValues from ResponseDefinitions
@@ -151,6 +153,7 @@ final class InvoiceController extends Controller {
      * @param string $country ISO 3166-1 alpha-2 country
      * @param ?string $region Optional region code
      * @param LibreFinanceCustomFieldValues $customFields Custom field values keyed by field identifier
+     * @param int|null $attributedContactId Customer whose cost (bill) or revenue (invoice) this document is, when not its own contact; omitted, a bill takes the supplier's default customer
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceInvoiceCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Draft created
@@ -158,16 +161,19 @@ final class InvoiceController extends Controller {
      * 403: Capability invoice.manage denied or module disabled
      * 404: Workspace, module, contact or tax rule not found
      * 409: Document number already used for this kind
-     * 422: Invalid number, kind, jurisdiction, dates, lines, totals or custom fields
+     * 422: Invalid number, kind, jurisdiction, dates, lines, totals, custom fields or attributed customer (attributed_contact_same_as_document when it is the document's own contact)
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices')]
     public function create(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
-        array $customFields=[]):JSONResponse {
-        return $this->respond(fn()=>$this->service->create($spaceId,$number,$kind,
-            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields),201);
+        array $customFields=[],?int $attributedContactId=null):JSONResponse {
+        return $this->respond(function() use($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields){
+            [$given,$attributed]=$this->rawAttributedContact();
+            return $this->service->create($spaceId,$number,$kind,
+                $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$attributed,$given);
+        },201);
     }
     /**
      * Correct a draft invoice or bill (revisioned, draft-only)
@@ -185,6 +191,7 @@ final class InvoiceController extends Controller {
      * @param string $country Tax country
      * @param ?string $region Tax region
      * @param LibreFinanceCustomFieldValues $customFields Custom field values keyed by field identifier
+     * @param int|null $attributedContactId Customer whose cost or revenue this document is, or null for none; omitted keeps the current one
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceDraftUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Draft updated
@@ -199,11 +206,12 @@ final class InvoiceController extends Controller {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
     public function update(int $spaceId,int $invoiceId,?int $expectedVersion,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
-        array $customFields=[]):JSONResponse {
+        array $customFields=[],?int $attributedContactId=null):JSONResponse {
         return $this->respond(function() use($spaceId,$invoiceId,$contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields){
             $expectedVersion=$this->rawExpectedVersion(false);
+            [$given,$attributed]=$this->rawAttributedContact();
             return $this->service->update($spaceId,$invoiceId,(int)$expectedVersion,
-                $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+                $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$attributed,$given);
         });
     }
     /**
@@ -233,6 +241,37 @@ final class InvoiceController extends Controller {
         return $this->respond(function() use($spaceId,$invoiceId,$categoryId){
             return $this->service->setCategory($spaceId,$invoiceId,$categoryId,
                 (int)$this->rawExpectedVersion(false));
+        });
+    }
+    /**
+     * Attribute an invoice or bill to a customer other than its own contact, or clear it
+     *
+     * The attributed customer is the one whose cost (bill) or revenue (sales invoice) the document is,
+     * for example a hosting bill demanded by one customer. Management information only: no amount,
+     * status, obligation, allocation or journal changes. Lines keep their own exceptions. Any status
+     * except a removed draft or archived history; bound to the revision the caller reviewed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Document identifier
+     * @param int $expectedVersion Document revision the caller reviewed (required; validated from the raw request)
+     * @param int|null $attributedContactId Active contact of the workspace other than the document's own, or null to clear; required (a missing key is refused, not a clear)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceAttributedContactUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Attributed customer set or cleared
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace, document or attributed contact not found (or archived)
+     * 409: invoice_concurrent_change for a stale revision; invoice_archived for read-only archived history
+     * 422: Invalid expectedVersion, missing or invalid attributed contact; attributed_contact_same_as_document when it is the document's own contact
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/attributed-contact')]
+    public function setAttributedContact(int $spaceId,int $invoiceId,?int $expectedVersion,?int $attributedContactId):JSONResponse {
+        return $this->respond(function() use($spaceId,$invoiceId){
+            $version=(int)$this->rawExpectedVersion(false);
+            $attributed=AttributedCustomerService::requiredId($this->request->getParams());
+            return $this->service->setAttributedContact($spaceId,$invoiceId,$attributed,$version);
         });
     }
     /**
@@ -307,6 +346,17 @@ final class InvoiceController extends Controller {
      * input into 0. Validate the raw request value so only a decimal integer
      * (0 included) is ever treated as a revision.
      */
+    /**
+     * Whether the request names an attributed customer, and which one (null for none), validated from
+     * the raw value so a malformed one is refused instead of becoming 0.
+     *
+     * @return array{0:bool,1:?int}
+     */
+    private function rawAttributedContact():array {
+        $params=$this->request->getParams();
+        if(!array_key_exists('attributedContactId',$params)){return [false,null];}
+        return [true,AttributedCustomerService::parseId($params['attributedContactId'])];
+    }
     private function rawExpectedVersion(bool $optional):?int {
         $params=$this->request->getParams();
         if(!array_key_exists('expectedVersion',$params)){
@@ -612,7 +662,7 @@ final class InvoiceController extends Controller {
                 'invoice_not_found','space_not_found','module_not_found',
                 'contact_not_found','tax_rule_not_found','bank_account_not_found',
                 'journal_posting_not_found','origin_identity_not_found',
-                'recurring_template_not_found','category_not_found'=>404,
+                'recurring_template_not_found','category_not_found','attributed_contact_not_found'=>404,
                 'permission_denied','module_disabled'=>403,
                 'invoice_not_draft','invoice_concurrent_change','invoice_overpayment',
                 'invoice_not_issued','invoice_number_conflict','journal_already_allocated',

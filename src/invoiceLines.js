@@ -37,6 +37,26 @@ export function applyInvoiceTax(lines, rule, previous = null) {
   }
 }
 
+/** Whether some line is attributed to a customer of its own instead of the document's. */
+export function hasLineAttribution(lines) {
+  return lines.some(line => Number(line.attributedContactId) > 0)
+}
+
+/**
+ * The attributed customer a new document sends: only the one the user chose, or the one copied from a
+ * duplicated document. Otherwise nothing, so the server applies the supplier's default customer to a new
+ * bill (the value prefilled in the form is only a hint of that default).
+ */
+export function newDocumentAttribution(form) {
+  if (!form.attributedContactTouched) return {}
+  return { attributedContactId: Number(form.attributedContactId) || null }
+}
+
+/** Lines inherit the document's attributed customer again (the advanced mode is turned off). */
+export function clearLineAttribution(lines) {
+  for (const line of lines) line.attributedContactId = 0
+}
+
 /** Switch a line between one tax and discount with several tax rules, keeping a single chosen rule. */
 export function toggleLineComponents(line) {
   if (!line.components) {

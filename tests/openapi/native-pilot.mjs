@@ -1216,7 +1216,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 31)
+  assert.equal(routes.length, 32)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -1373,6 +1373,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['definitionId', true], ['valueId', true], ['afterId', false]], null],
     'librefinance.journal.reverse': ['200', ['401', '403', '404', '409', '422'], ['id', 'replayed'],
       [['spaceId', true], ['journalId', true]], null],
+    'librefinance.journal.setattributedcontact': ['200', ['401', '403', '404', '422'], ['id', 'attributed_contact_id'],
+      [['spaceId', true], ['journalId', true]], [['attributedContactId', false]]],
     'librefinance.activity.index': ['200', importErrors, ['items', 'nextCursor'],
       [['spaceId', true], ['cursor', false], ['direction', false], ['state', false], ['accountId', false],
         ['search', false], ['from', false], ['through', false], ['categoryId', false],
@@ -1619,7 +1621,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   for (const name of ['POST ' + base + 'movement-import', 'POST ' + base + 'transfer-import']) {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
-  console.log('Strict native OpenAPI ledger group: 29 account, journal, activity, movement, transfer and payment-method operations verified ('
+  console.log('Strict native OpenAPI ledger group: 30 account, journal, activity, movement, transfer and payment-method operations verified ('
     + excluded.length + ' HTML route excluded)')
 }
 
@@ -1695,8 +1697,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.contactlogo.delete': ['200', std, 'contactId,logoVersion', 'spaceId,contactId', null],
     'librefinance.contactlogo.image': ['200', std, null, 'spaceId,contactId', null],
     'librefinance.contact.index': ['200', std, 'contacts,nextAfterId,nextAfterKey', 'spaceId,afterId?,search?,kind?,status?,account?,address?,document?,exclude?,order?,afterKey?', null],
-    'librefinance.contact.create': ['201', std, contactFields, 'spaceId', 'name,kind?,email?,taxId?,customFields?,profile?,userId?'],
-    'librefinance.contact.update': ['200', std, contactFields, 'spaceId,contactId', 'name,kind,email?,taxId?,active?,customFields?,profile?,userId?'],
+    'librefinance.contact.create': ['201', std, contactFields, 'spaceId', 'name,kind?,email?,taxId?,customFields?,profile?,userId?,defaultAttributedContactId?'],
+    'librefinance.contact.update': ['200', std, contactFields, 'spaceId,contactId', 'name,kind,email?,taxId?,active?,customFields?,profile?,userId?,defaultAttributedContactId?'],
     'librefinance.contact.merge': ['200', std, 'contact,mergedIds', 'spaceId,contactId', 'contactIds?'],
     'librefinance.customfield.index': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId', null],
     'librefinance.customfield.create': ['201', conflict, customField, 'spaceId', fieldBody],
@@ -2173,7 +2175,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || fileLayoutPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 47)
+  assert.equal(routes.length, 48)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2209,16 +2211,18 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
     'librefinance.invoice.setcategory': ['200', write, ['id', 'category_id', 'version'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['categoryId', false]]],
+    'librefinance.invoice.setattributedcontact': ['200', write, ['id', 'attributed_contact_id', 'version'],
+      [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['attributedContactId', false]]],
     'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'paymentReversals', 'obligationId', 'cancellation', 'sourceEvidence'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
       [['spaceId', true]], [['number', true], ['kind', true], ['contactId', true], ['issueOn', true], ['dueOn', true],
-        ['lines', true], ['country', true], ['region', false], ['customFields', false]]],
+        ['lines', true], ['country', true], ['region', false], ['customFields', false], ['attributedContactId', false]]],
     'librefinance.invoice.update': ['200', write,
       ['id', 'number', 'status', 'version', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['contactId', true], ['issueOn', true],
-        ['dueOn', true], ['lines', true], ['country', true], ['region', false], ['customFields', false]]],
+        ['dueOn', true], ['lines', true], ['country', true], ['region', false], ['customFields', false], ['attributedContactId', false]]],
     'librefinance.invoice.remove': ['200', write, ['id', 'number', 'status', 'version', 'disposition'],
       [['spaceId', true], ['invoiceId', true], ['expectedVersion', true]], null],
     'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],

@@ -44,6 +44,7 @@ final class CatalogService {
         private CustomFieldService $customFields,
         private IUserManager $users,
         private ContactUsageService $usage,
+        private AttributedCustomerService $attribution,
     ) {}
 
     /**
@@ -74,7 +75,8 @@ final class CatalogService {
         }
         $key = $sortKey === null ? '' : self::CONTACT_ORDERS[$sortKey];
         $qb = $this->db->getQueryBuilder();
-        $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'user_id', 'created_at')
+        $qb->select('id', 'name', 'kind', 'email', 'tax_id', 'active', 'logo_version', 'user_id', 'created_at',
+            'default_attributed_contact_id')
             ->addSelect(...ContactProfile::columns())
             ->from('lf_contacts')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -104,6 +106,8 @@ final class CatalogService {
             $row['id'] = (int)$row['id'];
             $row['active'] = (bool)$row['active'];
             $row['logo_version'] = $row['logo_version'] === null ? null : (int)$row['logo_version'];
+            $row['default_attributed_contact_id'] = $row['default_attributed_contact_id'] === null
+                ? null : (int)$row['default_attributed_contact_id'];
             $row['profile'] = ContactProfile::fromRow($row);
             foreach (ContactProfile::columns() as $column) {
                 unset($row[$column]);
@@ -129,7 +133,8 @@ final class CatalogService {
 
     /** @return array<string,mixed> */
     public function createContact(int $spaceId, string $name, string $kind, ?string $email, ?string $taxId,
-        array $customFields = [], array $profile = [], bool $active = true, ?string $userId = null): array {
+        array $customFields = [], array $profile = [], bool $active = true, ?string $userId = null,
+        ?int $defaultAttributedContactId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
         if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
@@ -141,14 +146,17 @@ final class CatalogService {
         $account = $this->contactAccount($userId);
         $uid = $this->access->uid();
         $id = $this->inRootTransaction(function () use ($spaceId, $customFields, $name, $kind,
-            $email, $taxId, $profileColumns, $uid, $active, $account): int {
+            $email, $taxId, $profileColumns, $uid, $active, $account, $defaultAttributedContactId): int {
             // First statement is the workspace lock (inside validateValues), serialized
             // with required-definition creation.
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'contact', true);
+            if ($defaultAttributedContactId !== null) {
+                $this->attribution->requireAttributable($spaceId, $defaultAttributedContactId, null);
+            }
             $this->writer->insert('lf_contacts', [
                 'space_id' => $spaceId, 'name' => $name, 'kind' => $kind,
                 'email' => $email, 'tax_id' => $taxId, 'active' => $active ? 1 : 0,
-                'user_id' => $account,
+                'user_id' => $account, 'default_attributed_contact_id' => $defaultAttributedContactId,
                 ...$profileColumns,
                 'created_by' => $uid, 'created_at' => time(),
             ]);
@@ -160,14 +168,15 @@ final class CatalogService {
         });
         return ['id' => $id, 'name' => $name, 'kind' => $kind,
             'email' => $email, 'tax_id' => $taxId, 'active' => $active, 'logo_version' => null,
-            'user_id' => $account,
+            'user_id' => $account, 'default_attributed_contact_id' => $defaultAttributedContactId,
             'profile' => ContactProfile::fromRow($profileColumns),
             'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$id])[$id] ?? []];
     }
 
     /** @return array<string,mixed> */
     public function updateContact(int $spaceId, int $contactId, string $name, string $kind, ?string $email, ?string $taxId,
-        ?bool $active, array $customFields = [], array $profile = [], ?string $userId = null): array {
+        ?bool $active, array $customFields = [], array $profile = [], ?string $userId = null,
+        bool $defaultAttributedGiven = false, ?int $defaultAttributedContactId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
         if (!in_array($kind, ['customer', 'vendor', 'both', 'payee'], true)) {
@@ -185,6 +194,10 @@ final class CatalogService {
                 throw new DomainException('contact_not_found');
             }
             $custom = $this->customFields->validateValues($spaceId, $customFields, false, $contactId, 'contact');
+            // The customer this supplier's new bills are attributed to; omitted leaves it unchanged.
+            if ($defaultAttributedGiven && $defaultAttributedContactId !== null) {
+                $this->attribution->requireAttributable($spaceId, $defaultAttributedContactId, $contactId);
+            }
             $this->writer->update('lf_contacts', [
                 'name' => $name, 'kind' => $kind, 'email' => $email,
                 'tax_id' => $taxId,
@@ -192,6 +205,7 @@ final class CatalogService {
                 // manager archived/restored the contact after it was loaded.
                 ...($active === null ? [] : ['active' => $active ? 1 : 0]),
                 ...($userId === null ? [] : ['user_id' => $account]),
+                ...($defaultAttributedGiven ? ['default_attributed_contact_id' => $defaultAttributedContactId] : []),
                 ...$profileColumns,
             ], ['id' => $contactId, 'space_id' => $spaceId]);
             $this->customFields->saveValues($spaceId, $contactId, $custom, 'contact');
@@ -220,6 +234,8 @@ final class CatalogService {
             'tax_id' => $saved['tax_id'] === null ? null : (string)$saved['tax_id'], 'active' => (bool)$saved['active'],
             'logo_version' => ($saved['logo_version'] ?? null) === null ? null : (int)$saved['logo_version'],
             'user_id' => ($saved['user_id'] ?? null) === null ? null : (string)$saved['user_id'],
+            'default_attributed_contact_id' => ($saved['default_attributed_contact_id'] ?? null) === null
+                ? null : (int)$saved['default_attributed_contact_id'],
             'profile' => ContactProfile::fromRow($saved),
             'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$contactId])[$contactId] ?? []];
     }

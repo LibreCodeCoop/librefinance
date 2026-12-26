@@ -11,6 +11,7 @@ namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use OCA\LibreFinance\ResponseDefinitions;
+use OCA\LibreFinance\Service\AttributedCustomerService;
 use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\LedgerService;
 use OCP\AppFramework\Http;
@@ -21,6 +22,7 @@ use OCP\IRequest;
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournal from ResponseDefinitions
+ * @psalm-import-type LibreFinanceJournalAttributedContactUpdated from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalList from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalPosted from ResponseDefinitions
  * @psalm-import-type LibreFinancePostingAllocationInput from ResponseDefinitions
@@ -234,5 +236,29 @@ final class JournalController extends ApiController {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/journals/{journalId}/reverse')]
     public function reverse(int $spaceId, int $journalId): JSONResponse {
         return $this->posting(fn() => $this->ledger->reverse($spaceId, $journalId));
+    }
+
+    /**
+     * Attribute a movement to the customer whose cost or revenue it is, or clear it
+     *
+     * Management information beside the posting: amounts, accounts and the posted journal never change.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $journalId Journal identifier
+     * @param int|null $attributedContactId Active contact of the workspace, or null to clear; required (a missing key is refused, not a clear)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceJournalAttributedContactUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Attributed customer set or cleared
+     * 401: Authentication required
+     * 403: Capability ledger.post denied
+     * 404: Workspace, journal or attributed contact not found (or archived)
+     * 422: Missing or invalid attributed contact
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/journals/{journalId}/attributed-contact')]
+    public function setAttributedContact(int $spaceId, int $journalId, ?int $attributedContactId): JSONResponse {
+        return $this->respond(fn(): array => $this->ledger->setJournalAttributedContact($spaceId, $journalId,
+            AttributedCustomerService::requiredId($this->request->getParams())));
     }
 }

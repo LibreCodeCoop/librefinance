@@ -3686,6 +3686,7 @@
                     "active",
                     "logo_version",
                     "user_id",
+                    "default_attributed_contact_id",
                     "profile",
                     "custom_fields"
                 ],
@@ -3718,6 +3719,11 @@
                     },
                     "user_id": {
                         "type": "string",
+                        "nullable": true
+                    },
+                    "default_attributed_contact_id": {
+                        "type": "integer",
+                        "format": "int64",
                         "nullable": true
                     },
                     "profile": {
@@ -3804,6 +3810,7 @@
                     "created_at",
                     "last_used_on",
                     "has_planned",
+                    "default_attributed_contact_id",
                     "profile",
                     "custom_fields"
                 ],
@@ -3855,6 +3862,11 @@
                     },
                     "has_planned": {
                         "type": "boolean"
+                    },
+                    "default_attributed_contact_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "profile": {
                         "$ref": "#/components/schemas/ContactProfile"
@@ -8279,6 +8291,29 @@
                     }
                 }
             },
+            "InvoiceAttributedContactUpdated": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "attributed_contact_id",
+                    "version"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "attributed_contact_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "InvoiceCancelled": {
                 "type": "object",
                 "required": [
@@ -8371,7 +8406,8 @@
                     "subtotalMinor",
                     "taxMinor",
                     "withheldMinor",
-                    "totalMinor"
+                    "totalMinor",
+                    "attributedContactId"
                 ],
                 "properties": {
                     "id": {
@@ -8409,6 +8445,11 @@
                     "totalMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "attributedContactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -8644,7 +8685,8 @@
                     "subtotalMinor",
                     "taxMinor",
                     "withheldMinor",
-                    "totalMinor"
+                    "totalMinor",
+                    "attributedContactId"
                 ],
                 "properties": {
                     "id": {
@@ -8689,6 +8731,11 @@
                     "totalMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "attributedContactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -8912,6 +8959,7 @@
                     "paid_minor",
                     "version",
                     "category_id",
+                    "attributed_contact_id",
                     "created_by",
                     "created_at",
                     "issued_at",
@@ -8990,6 +9038,11 @@
                         "format": "int64"
                     },
                     "category_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "attributed_contact_id": {
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
@@ -9085,7 +9138,8 @@
                     "base_minor",
                     "tax_minor",
                     "withheld_minor",
-                    "total_minor"
+                    "total_minor",
+                    "attributed_contact_id"
                 ],
                 "properties": {
                     "id": {
@@ -9143,6 +9197,11 @@
                     "total_minor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "attributed_contact_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -9180,6 +9239,11 @@
                     "discountMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "attributedContactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -9334,6 +9398,7 @@
                     "paid_minor",
                     "version",
                     "category_id",
+                    "attributed_contact_id",
                     "custom_fields",
                     "origin"
                 ],
@@ -9398,6 +9463,11 @@
                         "format": "int64"
                     },
                     "category_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "attributed_contact_id": {
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
@@ -9529,6 +9599,7 @@
                     "created_at",
                     "reversed_journal_id",
                     "category_id",
+                    "attributed_contact_id",
                     "custom_fields",
                     "postings"
                 ],
@@ -9569,6 +9640,11 @@
                         "format": "int64",
                         "nullable": true
                     },
+                    "attributed_contact_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
                     "custom_fields": {
                         "oneOf": [
                             {
@@ -9605,6 +9681,24 @@
                         "items": {
                             "$ref": "#/components/schemas/JournalPosting"
                         }
+                    }
+                }
+            },
+            "JournalAttributedContactUpdated": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "attributed_contact_id"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "attributed_contact_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -29455,6 +29549,13 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Optional Nextcloud account of the contact, whose photo represents it"
+                                    },
+                                    "defaultAttributedContactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional customer whose cost this supplier's new bills are by default"
                                     }
                                 }
                             }
@@ -29634,6 +29735,13 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Nextcloud account of the contact; omitted leaves it unchanged, empty removes it"
+                                    },
+                                    "defaultAttributedContactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Customer whose cost this supplier's new bills are by default; omitted leaves it unchanged, null removes it"
                                     }
                                 }
                             }
@@ -29729,7 +29837,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid name, kind, e-mail, tax identifier, profile or custom-field value",
+                        "description": "Invalid name, kind, e-mail, tax identifier, profile, custom-field value or default attributed customer",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -41824,6 +41932,13 @@
                                         "$ref": "#/components/schemas/CustomFieldValues",
                                         "default": [],
                                         "description": "Custom field values keyed by field identifier"
+                                    },
+                                    "attributedContactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Customer whose cost (bill) or revenue (invoice) this document is, when not its own contact; omitted, a bill takes the supplier's default customer"
                                     }
                                 }
                             }
@@ -41919,7 +42034,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid number, kind, jurisdiction, dates, lines, totals or custom fields",
+                        "description": "Invalid number, kind, jurisdiction, dates, lines, totals, custom fields or attributed customer (attributed_contact_same_as_document when it is the document's own contact)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -42334,6 +42449,13 @@
                                         "$ref": "#/components/schemas/CustomFieldValues",
                                         "default": [],
                                         "description": "Custom field values keyed by field identifier"
+                                    },
+                                    "attributedContactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Customer whose cost or revenue this document is, or null for none; omitted keeps the current one"
                                     }
                                 }
                             }
@@ -42728,6 +42850,159 @@
                     },
                     "422": {
                         "description": "Invalid expectedVersion or category of the other kind",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/attributed-contact": {
+            "put": {
+                "operationId": "invoice-set-attributed-contact",
+                "summary": "Attribute an invoice or bill to a customer other than its own contact, or clear it",
+                "description": "The attributed customer is the one whose cost (bill) or revenue (sales invoice) the document is, for example a hosting bill demanded by one customer. Management information only: no amount, status, obligation, allocation or journal changes. Lines keep their own exceptions. Any status except a removed draft or archived history; bound to the revision the caller reviewed.",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Document revision the caller reviewed (required; validated from the raw request)"
+                                    },
+                                    "attributedContactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "description": "Active contact of the workspace other than the document's own, or null to clear; required (a missing key is refused, not a clear)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Attributed customer set or cleared",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoiceAttributedContactUpdated"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, document or attributed contact not found (or archived)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "invoice_concurrent_change for a stale revision; invoice_archived for read-only archived history",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid expectedVersion, missing or invalid attributed contact; attributed_contact_same_as_document when it is the document's own contact",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -46013,6 +46288,141 @@
                     },
                     "422": {
                         "description": "Original journal has invalid postings",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/attributed-contact": {
+            "put": {
+                "operationId": "journal-set-attributed-contact",
+                "summary": "Attribute a movement to the customer whose cost or revenue it is, or clear it",
+                "description": "Management information beside the posting: amounts, accounts and the posted journal never change.",
+                "tags": [
+                    "journal"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "attributedContactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "description": "Active contact of the workspace, or null to clear; required (a missing key is refused, not a clear)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "journalId",
+                        "in": "path",
+                        "description": "Journal identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Attributed customer set or cleared",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JournalAttributedContactUpdated"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, journal or attributed contact not found (or archived)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing or invalid attributed contact",
                         "content": {
                             "application/json": {
                                 "schema": {
