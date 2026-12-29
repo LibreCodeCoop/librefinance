@@ -105,7 +105,12 @@ test('ageing report states its cutoff, drills down and exports the same scope', 
   await view.getByRole('button', { name: 'Aplicar data de corte' }).click()
   await expect(view.locator('[data-verified-cancelled]')).toHaveAttribute('data-count', '1')
   await expect(view.locator('[data-unavailable]')).toHaveCount(0)
+  // By default the list shows only what is still open; the switch brings the rest.
+  await expect(view.locator('tr[data-state="verified_cancelled"]')).toHaveCount(0)
+  await view.getByText('Só títulos em aberto', { exact: true }).click()
   await expect(view.locator('tr[data-state="verified_cancelled"]')).toHaveCount(1)
+  await view.getByText('Só títulos em aberto', { exact: true }).click()
+  await expect(view.locator('tr[data-state="verified_cancelled"]')).toHaveCount(0)
   await expect(view.locator('tr[data-state="evidence_unavailable"]')).toHaveCount(0)
   await view.locator('#lf-ageing-as-of').fill('2026-03-31')
   await view.getByRole('button', { name: 'Aplicar data de corte' }).click()

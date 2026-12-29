@@ -76,6 +76,7 @@ const ageingSummaryData = ref(null)
 const ageingRows = ref([])
 const ageingNext = ref(null)
 const ageingBusy = ref(false)
+const ageingOpenOnly = ref(true)
 const ageingExporting = ref(false)
 const ageingError = ref('')
 let ageingGeneration = 0
@@ -85,6 +86,10 @@ const ageingDirectionOptions = [
   { value: 'payable', label: t('librefinance', 'Payables') },
 ]
 const ageingAmount = (minor, currency) => money(minor, { currency })
+/** Oldest due date first: who has been late the longest comes on top. */
+const ageingSortedRows = computed(() => [...ageingRows.value].sort((a, b) =>
+  a.dueOn.localeCompare(b.dueOn) || a.id - b.id))
+const ageingDetailScope = scope => ({ ...scope, openOnly: ageingOpenOnly.value })
 function ageingScope() {
   return { asOf: ageingAsOf.value, direction: ageingDirection.value,
     partyId: Number(ageingPartyId.value) || 0, currency: ageingCurrency.value.trim().toUpperCase() }
@@ -109,7 +114,7 @@ async function applyAgeing() {
   try {
     // Sequential: concurrent reads of one workspace compete for the report budget and can be refused as busy.
     const summary = await ageingSummary(spaceId, scope)
-    const page = await ageingDetail(spaceId, scope)
+    const page = await ageingDetail(spaceId, ageingDetailScope(scope))
     if (token !== ageingGeneration) return
     ageingApplied = { spaceId, scope }
     ageingSummaryData.value = summary
@@ -124,7 +129,7 @@ async function moreAgeing() {
   ageingBusy.value = true
   try {
     // The cursor continues the SAME applied scope and cutoff, never the form.
-    const page = await ageingDetail(ageingApplied.spaceId, ageingApplied.scope, ageingNext.value)
+    const page = await ageingDetail(ageingApplied.spaceId, ageingDetailScope(ageingApplied.scope), ageingNext.value)
     if (token !== ageingGeneration) return
     ageingRows.value = [...ageingRows.value, ...page.items]
     ageingNext.value = page.nextAfterId
@@ -173,6 +178,11 @@ async function exportAgeing() {
   finally { if (token === ageingGeneration) ageingExporting.value = false }
 }
 watch([activeId, ageingAsOf, ageingDirection, ageingCurrency, ageingPartyId], resetAgeing, { flush: 'sync' })
+watch(ageingOpenOnly, () => {
+  if (!ageingApplied) return
+  resetAgeing()
+  applyAgeing()
+})
 
 // Financial summaries: read-only; ledger and invoice sources are never added together.
 const summaryReportOptions = [
@@ -841,6 +851,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
               <NcButton :disabled="ageingBusy || ageingExporting" @click="exportAgeing">{{ t('librefinance', 'Export CSV') }}</NcButton>
             </div>
             <h3>{{ t('librefinance', 'Titles at the cutoff') }}</h3>
+            <NcCheckboxRadioSwitch v-model="ageingOpenOnly" type="switch">{{ t('librefinance', 'Only open titles') }}</NcCheckboxRadioSwitch>
             <div v-if="ageingRows.length" class="lf-table-scroll"><table class="lf-data-table">
               <thead><tr>
                 <th>{{ t('librefinance', 'Reference') }}</th>
@@ -851,7 +862,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
                 <th>{{ t('librefinance', 'Bucket') }}</th>
                 <th>{{ t('librefinance', 'Status') }}</th>
               </tr></thead>
-              <tbody><tr v-for="row in ageingRows" :key="row.id" :data-state="row.state">
+              <tbody><tr v-for="row in ageingSortedRows" :key="row.id" :data-state="row.state">
                 <td><strong>{{ row.description || row.reference }}</strong><small v-if="row.partyId" class="lf-activity-sub"><LfContactName :id="row.partyId" /></small></td>
                 <td><time :datetime="row.dueOn">{{ formatLedgerDate(row.dueOn) }}</time></td>
                 <td>{{ row.currency }}</td>
@@ -861,7 +872,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
                 <td>{{ ageingStateLabels[row.state] }}<small v-if="row.unavailableReason"> {{ ageingReasonLabels[row.unavailableReason] }}</small></td>
               </tr></tbody>
             </table></div>
-            <NcEmptyContent v-else :name="t('librefinance', 'No obligations effective at this cutoff')" />
+            <NcEmptyContent v-else :name="ageingOpenOnly ? t('librefinance', 'No open titles at this cutoff') : t('librefinance', 'No obligations effective at this cutoff')" />
             <div v-if="ageingNext" class="lf-table-footer"><NcButton :disabled="ageingBusy" @click="moreAgeing">{{ t('librefinance', 'More titles') }}</NcButton></div>
           </template>
         </section>

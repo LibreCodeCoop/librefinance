@@ -485,6 +485,7 @@ function ageingQuery(scope, extra = {}) {
   })
   if (Number(scope.partyId) > 0) query.set('partyId', String(Number(scope.partyId)))
   if (scope.currency) query.set('currency', scope.currency)
+  if (scope.openOnly) query.set('openOnly', '1')
   for (const [name, value] of Object.entries(extra)) query.set(name, String(value))
   return query.toString()
 }
