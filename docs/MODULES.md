@@ -558,7 +558,9 @@ public function handle(Event $event): void {
   `PUT /api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}`
   `{values: {fieldId: value}}` (module fields only; the capability that
   changes the record, for example `ledger.post` for a journal and
-  `invoice.manage` for documents and their items).
+  `invoice.manage` for documents and their items). A removed draft and its
+  items are not found (404), archived history and its items are refused (422
+  `invoice_archived`).
 - Lists show custom fields as optional columns (hidden by default, kept in the
   user's list preferences) and filter by them: see `customField[]` in
   docs/API.md.

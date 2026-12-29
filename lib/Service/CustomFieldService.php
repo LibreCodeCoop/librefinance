@@ -802,7 +802,13 @@ final class CustomFieldService {
         }
     }
 
-    /** @param list<int> $ids records of one kind that must exist in the workspace */
+    /**
+     * The records of one kind must exist in the workspace. A removed draft (a tombstone) and its
+     * items are not found; archived history and its items take no new values (invoice_archived),
+     * as the native document attribution refused them.
+     *
+     * @param list<int> $ids
+     */
     private function requireRecords(int $spaceId, string $entityKind, array $ids): void {
         [$table, $documentKind] = self::RECORD_TABLES[$entityKind];
         $q = $this->db->getQueryBuilder();
@@ -810,13 +816,19 @@ final class CustomFieldService {
             ->where($q->expr()->eq('r.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('r.id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
         if ($table === 'lfi_invoices') {
-            $q->andWhere($q->expr()->eq('r.kind', $q->createNamedParameter($documentKind)));
+            $q->addSelect('r.status')->andWhere($q->expr()->eq('r.kind', $q->createNamedParameter($documentKind)));
         } elseif ($table === 'lfi_invoice_lines') {
-            $q->innerJoin('r', 'lfi_invoices', 'd', 'd.id = r.invoice_id AND d.space_id = r.space_id')
+            $q->addSelect('d.status')
+                ->innerJoin('r', 'lfi_invoices', 'd', 'd.id = r.invoice_id AND d.space_id = r.space_id')
                 ->andWhere($q->expr()->eq('d.kind', $q->createNamedParameter($documentKind)));
         }
-        if (count($q->executeQuery()->fetchFirstColumn()) !== count(array_unique($ids))) {
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $statuses = array_map(static fn(array $r): ?string => isset($r['status']) ? (string)$r['status'] : null, $rows);
+        if (count($rows) !== count(array_unique($ids)) || in_array('removed', $statuses, true)) {
             throw new DomainException('custom_field_entity_not_found');
+        }
+        if (in_array('archived', $statuses, true)) {
+            throw new DomainException('invoice_archived');
         }
     }
 
@@ -978,11 +990,21 @@ final class CustomFieldService {
             }
             $contactValues ??= $this->valuesForEntities($spaceId, 'contact', [$contactId], true)[$contactId] ?? [];
             $value = $contactValues[(string)$source['id']] ?? null;
-            if ($value !== null) {
+            // A default naming an archived contact is not carried to a new document.
+            if ($value !== null && ($field['type'] !== 'contact' || $this->activeContact($spaceId, (int)$value))) {
                 $submitted[(string)$field['id']] = $value;
             }
         }
         return $submitted;
+    }
+
+    private function activeContact(int $spaceId, int $contactId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_contacts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     /**

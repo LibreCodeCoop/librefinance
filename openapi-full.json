@@ -31818,7 +31818,7 @@
                         }
                     },
                     "404": {
-                        "description": "Workspace, record or module field not found",
+                        "description": "Workspace, record (a removed draft included) or module field not found",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -31828,7 +31828,7 @@
                         }
                     },
                     "422": {
-                        "description": "Unsupported entity kind, invalid value, or a movement the field does not apply to (custom_field_not_applicable)",
+                        "description": "Unsupported entity kind, invalid value, a movement the field does not apply to (custom_field_not_applicable) or archived document history (invoice_archived)",
                         "content": {
                             "application/json": {
                                 "schema": {

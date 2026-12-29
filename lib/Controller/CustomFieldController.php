@@ -211,8 +211,8 @@ final class CustomFieldController extends ApiController {
      * 200: Values saved; the record's values the reader sees
      * 401: Authentication required
      * 403: Capability custom_fields.submit or the record's write capability denied
-     * 404: Workspace, record or module field not found
-     * 422: Unsupported entity kind, invalid value, or a movement the field does not apply to (custom_field_not_applicable)
+     * 404: Workspace, record (a removed draft included) or module field not found
+     * 422: Unsupported entity kind, invalid value, a movement the field does not apply to (custom_field_not_applicable) or archived document history (invoice_archived)
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
