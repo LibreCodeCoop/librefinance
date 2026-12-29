@@ -131,7 +131,11 @@ test('pending contact searches do not expose selectable results from an older qu
   try {
     await search.fill(term)
     await requested
-    await expect(row).toHaveCount(0)
+    // They wait dimmed and inert: neither the mouse nor the keyboard reaches them.
+    await expect(row).toHaveCount(1)
+    await expect(page.locator('#lf-contacts-table tbody')).toHaveJSProperty('inert', true)
+    await page.getByRole('button', { name: 'Editar ' + name }).click({ force: true })
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await selectFinanceSpace(page, second)
     await goToView(page, 'Clientes e fornecedores')
     release()
