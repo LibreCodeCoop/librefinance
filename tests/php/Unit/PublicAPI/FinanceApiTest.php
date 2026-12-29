@@ -315,4 +315,23 @@ class FinanceApiTest extends TestCase {
             self::assertSame('invalid_cursor', $e->getMessage());
         }
     }
+
+    /** @return array<string,array{callable(FinanceApi):mixed,string}> */
+    public static function badModuleFieldRequests(): array {
+        return [
+            'unknown kind on read' => [static fn(FinanceApi $api) => $api->moduleFieldValues(1, 'librefinance_example', 'origin', 'payment', [1]), 'invalid_entity_kind'],
+            'unknown kind on write' => [static fn(FinanceApi $api) => $api->setModuleFieldValues(1, 'librefinance_example', 'origin', 'payment', [1 => 2]), 'invalid_entity_kind'],
+            'string id' => [static fn(FinanceApi $api) => $api->moduleFieldValues(1, 'librefinance_example', 'origin', 'bill', ['1']), 'invalid_entity_id'],
+            'zero id' => [static fn(FinanceApi $api) => $api->setModuleFieldValues(1, 'librefinance_example', 'origin', 'journal', [0 => 2]), 'invalid_entity_id'],
+            'too many ids' => [static fn(FinanceApi $api) => $api->moduleFieldValues(1, 'librefinance_example', 'origin', 'bill_line',
+                range(1, FinanceApi::DOCUMENTS_MAX_IDS + 1)), 'too_many_ids'],
+        ];
+    }
+
+    #[DataProvider('badModuleFieldRequests')]
+    public function testModuleFieldRequestsAreValidatedFirst(callable $call, string $error): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage($error);
+        $call($this->api());
+    }
 }

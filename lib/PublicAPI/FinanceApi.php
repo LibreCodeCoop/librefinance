@@ -20,6 +20,7 @@ use OCA\LibreFinance\Service\JournalClaimService;
 use OCA\LibreFinance\Service\CatalogService;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\CompanyService;
+use OCA\LibreFinance\Service\CustomFieldService;
 use OCA\LibreFinance\Service\LedgerService;
 use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\FiscalPeriodService;
@@ -41,7 +42,8 @@ class FinanceApi {
         private FiscalPeriodService $periods,
         private DimensionService $dimensions,
         private ImportSourceRegistry $importSources,
-        private FileStoreService $files) {}
+        private FileStoreService $files,
+        private CustomFieldService $customFields) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -2585,6 +2587,20 @@ class FinanceApi {
         'bill' => ['invoice.read', 'obligations.read'],
         'journal' => ['ledger.read'],
     ];
+    /**
+     * Entity kinds of module fields, with the capabilities to read and to write their values. The write
+     * capability is the one that changes the record (a value never changes amounts or postings).
+     */
+    private const MODULE_FIELD_ENTITIES = [
+        'invoice' => [['invoice.read'], 'invoice.manage'],
+        'bill' => [['invoice.read', 'obligations.read'], 'invoice.manage'],
+        'invoice_line' => [['invoice.read'], 'invoice.manage'],
+        'bill_line' => [['invoice.read', 'obligations.read'], 'invoice.manage'],
+        'journal' => [['ledger.read'], 'ledger.post'],
+        'contact' => [['contacts.read'], 'contacts.manage'],
+        'item' => [['items.read'], 'items.manage'],
+        'company' => [['companies.read'], 'companies.manage'],
+    ];
     /** At most this many field keys per customFieldValues() call (a kind holds at most 30 definitions). */
     public const CUSTOM_FIELD_KEYS_MAX = 30;
     /** At most this many tax ids per contactsByTaxIds() call. */
@@ -2663,6 +2679,59 @@ class FinanceApi {
             }
         }
         return $values;
+    }
+
+    /**
+     * Values of one field the module registered (RegisterModuleFieldsEvent), of records of ONE space by
+     * id (at most DOCUMENTS_MAX_IDS), keyed by entity id; records without a value are absent. Entity
+     * kinds: invoice, bill, invoice_line and bill_line (invoice line ids), journal, contact, item,
+     * company. Values keep their type (a contact field gives a contact id). Authorized by
+     * custom_fields.read plus the record's read capability; the field must be the module's own.
+     *
+     * @param list<int> $entityIds
+     * @return array<int,mixed>
+     */
+    public function moduleFieldValues(int $spaceId, string $moduleId, string $key, string $entityKind,
+        array $entityIds): array {
+        [$read] = self::MODULE_FIELD_ENTITIES[$entityKind] ?? throw new DomainException('invalid_entity_kind');
+        $this->requireModuleCapability($spaceId, $moduleId, 'custom_fields.read');
+        foreach ($read as $capability) {
+            $this->requireModuleCapability($spaceId, $moduleId, $capability);
+        }
+        $entityIds = self::moduleFieldIds($entityIds);
+        return $this->customFields->moduleValues($spaceId, $moduleId, $key, $entityKind, $entityIds);
+    }
+
+    /**
+     * Writes values of one field the module registered, for records of ONE space (at most
+     * DOCUMENTS_MAX_IDS), keyed by entity id; null clears. Meant for the module's own data, such as
+     * moving values it kept elsewhere. Validated like a user's value (a contact of the space, the
+     * scope of a journal field), in one transaction, and returns how many records were written.
+     * Authorized by custom_fields.submit plus the capability that changes the record.
+     *
+     * @param array<int,mixed> $values
+     */
+    public function setModuleFieldValues(int $spaceId, string $moduleId, string $key, string $entityKind,
+        array $values): int {
+        [, $write] = self::MODULE_FIELD_ENTITIES[$entityKind] ?? throw new DomainException('invalid_entity_kind');
+        $this->requireModuleCapability($spaceId, $moduleId, 'custom_fields.submit');
+        $this->requireModuleCapability($spaceId, $moduleId, $write);
+        self::moduleFieldIds(array_keys($values));
+        return $this->customFields->writeModuleValues($spaceId, $moduleId, $key, $entityKind, $values);
+    }
+
+    /** @param list<mixed> $ids @return list<int> */
+    private static function moduleFieldIds(array $ids): array {
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id <= 0) {
+                throw new DomainException('invalid_entity_id');
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if (count($ids) > self::DOCUMENTS_MAX_IDS) {
+            throw new DomainException('too_many_ids');
+        }
+        return $ids;
     }
 
     /**
