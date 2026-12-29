@@ -16,6 +16,7 @@ use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
 use OCP\IUserManager;
+use OCP\Group\ISubAdmin;
 use OCP\Notification\IManager;
 use Psr\Log\LoggerInterface;
 
@@ -30,12 +31,14 @@ class PayeePromptService {
     private const TABLE = 'lf_payee_prompts';
     public const POSTPONED_KEY = 'payee_prompt_postponed_until';
     public const NOTIFIED_KEY = 'payee_prompt_notified';
+    /** '1' while an account holds a notification, so the job finds it again to withdraw it. */
+    public const NOTIFIED_FLAG_KEY = 'payee_prompt_has_notification';
     public const NOTIFICATION_OBJECT = 'payee_prompt';
 
     public function __construct(private IDBConnection $db, private AccessService $access,
         private WriteService $writer, private PortalService $portal, private PayeeDestinationService $destinations,
         private IConfig $config, private IUserManager $users, private IGroupManager $groups,
-        private IManager $notifications, private LoggerInterface $logger) {}
+        private ISubAdmin $subAdmins, private IManager $notifications, private LoggerInterface $logger) {}
 
     /** @return array{mode:string,intervalMonths:int,canManage:bool} */
     public function settings(int $spaceId): array {
@@ -137,7 +140,9 @@ class PayeePromptService {
                     || $this->config->getUserValue($uid, Application::APP_ID, self::NOTIFIED_KEY, '') === $cycle) {
                     continue;
                 }
-                $this->withdraw($uid);
+                if (!$this->withdraw($uid)) {
+                    continue;
+                }
                 $n = $this->notifications->createNotification();
                 $n->setApp(Application::APP_ID)->setUser($uid)
                     ->setObject(self::NOTIFICATION_OBJECT, 'payment-details')
@@ -146,6 +151,7 @@ class PayeePromptService {
                     ->setDateTime(new \DateTime('@' . $now));
                 $this->notifications->notify($n);
                 $this->config->setUserValue($uid, Application::APP_ID, self::NOTIFIED_KEY, $cycle);
+                $this->config->setUserValue($uid, Application::APP_ID, self::NOTIFIED_FLAG_KEY, '1');
                 ++$notified;
             } catch (\Throwable $e) {
                 $this->logger->warning('LibreFinance payment details notification failed',
@@ -199,19 +205,30 @@ class PayeePromptService {
         return ['mode' => (string)$row['mode'], 'intervalMonths' => (int)$row['interval_months']];
     }
 
-    /** @return list<string> accounts holding a grant in a workspace that asks for payment details */
+    /**
+     * Accounts holding a grant in a workspace that asks for payment details, and accounts still holding a
+     * notification (their workspace stopped asking or their grant was revoked: it is withdrawn).
+     * @return list<string>
+     */
     private function promptedAccounts(): array {
         $q = $this->db->getQueryBuilder();
         $q->selectDistinct('g.uid')->from('lf_portal_grants', 'g')
             ->innerJoin('g', self::TABLE, 'p', 'p.space_id = g.space_id')
             ->where($q->expr()->neq('p.mode', $q->createNamedParameter(PayeePrompt::MODE_OFF)))
             ->orderBy('g.uid');
-        // An account whose workspace stopped asking keeps its notification until it opens LibreFinance
-        // (prompt() withdraws it there).
-        return array_map('strval', $q->executeQuery()->fetchFirstColumn());
+        $uids = array_map('strval', $q->executeQuery()->fetchFirstColumn());
+        foreach ($this->config->getUsersForUserValue(Application::APP_ID, self::NOTIFIED_FLAG_KEY, '1') as $uid) {
+            $uids[] = (string)$uid;
+        }
+        return array_values(array_unique($uids));
     }
 
-    /** Direct or group membership of an open workspace: such an account sees workspaces, not the portal. */
+    /**
+     * Whether an account may see workspaces instead of the portal. Without a session the exact listing
+     * (AccessService::accessibleSpaces) cannot be computed, so this errs on the side of not notifying:
+     * direct or group membership of an open workspace, an accepted external invitation that has not expired,
+     * and instance administrators and group subadmins (who may reach governed workspaces) all count.
+     */
     private function hasWorkspaceAccess(string $uid): bool {
         $q = $this->db->getQueryBuilder();
         $q->select('m.space_id')->from('lf_members', 'm')
@@ -222,8 +239,22 @@ class PayeePromptService {
         if ($q->executeQuery()->fetchOne() !== false) {
             return true;
         }
+        $x = $this->db->getQueryBuilder();
+        $x->select('x.space_id')->from('lf_saas_external_grants', 'x')
+            ->innerJoin('x', 'lf_spaces', 's', 's.id = x.space_id')
+            ->where($x->expr()->eq('x.recipient_uid', $x->createNamedParameter($uid)))
+            ->andWhere($x->expr()->eq('x.status', $x->createNamedParameter('accepted')))
+            ->andWhere($x->expr()->gt('x.expires_at', $x->createNamedParameter(time(), IQueryBuilder::PARAM_INT)))
+            ->andWhere($x->expr()->eq('s.archived', $x->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        if ($x->executeQuery()->fetchOne() !== false) {
+            return true;
+        }
         $user = $this->users->get($uid);
-        $gids = $user === null ? [] : $this->groups->getUserGroupIds($user);
+        if ($user === null || $this->groups->isAdmin($uid) || $this->subAdmins->isSubAdmin($user)) {
+            return true;
+        }
+        $gids = $this->groups->getUserGroupIds($user);
         if ($gids === []) {
             return false;
         }
@@ -254,24 +285,33 @@ class PayeePromptService {
         return new DateTimeZone('UTC');
     }
 
-    /** Withdraw the notification of a finished cycle; true when there was one. */
+    /**
+     * Withdraw the notification of a finished cycle; true when there was one and it is gone. The markers stay
+     * when the withdrawal fails, so a later run tries again.
+     */
     private function forgetNotification(string $uid): bool {
-        if ($this->config->getUserValue($uid, Application::APP_ID, self::NOTIFIED_KEY, '') === '') {
+        if ($this->config->getUserValue($uid, Application::APP_ID, self::NOTIFIED_KEY, '') === ''
+            && $this->config->getUserValue($uid, Application::APP_ID, self::NOTIFIED_FLAG_KEY, '') === '') {
+            return false;
+        }
+        if (!$this->withdraw($uid)) {
             return false;
         }
         $this->config->deleteUserValue($uid, Application::APP_ID, self::NOTIFIED_KEY);
-        $this->withdraw($uid);
+        $this->config->deleteUserValue($uid, Application::APP_ID, self::NOTIFIED_FLAG_KEY);
         return true;
     }
 
-    private function withdraw(string $uid): void {
+    private function withdraw(string $uid): bool {
         try {
             $n = $this->notifications->createNotification();
             $n->setApp(Application::APP_ID)->setUser($uid)->setObject(self::NOTIFICATION_OBJECT, 'payment-details');
             $this->notifications->markProcessed($n);
+            return true;
         } catch (\Throwable $e) {
-            $this->logger->debug('LibreFinance payment details notification cleanup failed',
+            $this->logger->warning('LibreFinance payment details notification cleanup failed',
                 ['app' => Application::APP_ID, 'exception' => $e]);
+            return false;
         }
     }
 }
