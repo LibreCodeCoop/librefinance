@@ -1438,7 +1438,7 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
             {{ kind === 'in' ? t('librefinance', 'No income category is configured yet. Configure one in Manage to record this movement.') : t('librefinance', 'No expense category is configured yet. Configure one in Manage to record this movement.') }}
           </NcNoteCard>
           <CustomFieldsPanel :key="w.activeId.value+':'+formOpen" v-model="form.customFields"
-            entity-kind="journal" />
+            entity-kind="journal" :direction="kind" />
         </template>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" :disabled="formSaving" @click="formOpen=false">

@@ -279,9 +279,13 @@ test('invoice line payload and normalize helpers keep legacy and component shape
     { description: 'Service', quantity: 2, unitPriceMinor: 5000, discountMinor: 1000, taxRuleIds: [3, 4] })
   assert.equal('taxRuleId' in buildInvoiceLinePayload(component, options), false)
   assert.deepEqual(buildInvoiceLinePayload({ ...component, discount: '', taxRuleIds: [] }, options).taxRuleIds, [])
-  // A line names its own attributed customer only when it has one; otherwise it inherits the document's.
+  // The stored per-line customer (native column) is sent back unchanged, never cleared by a save.
   assert.equal(buildInvoiceLinePayload({ ...legacy, attributedContactId: '15' }, options).attributedContactId, 15)
   assert.equal('attributedContactId' in buildInvoiceLinePayload({ ...legacy, attributedContactId: 0 }, options), false)
+  // A line names the stored line it edits and carries its item field values.
+  assert.deepEqual(buildInvoiceLinePayload({ ...legacy, id: 31, customFields: { 5: 12 } }, options),
+    { description: 'Service', quantity: 2, unitPriceMinor: 5000, taxRuleId: 7, id: 31, customFields: { 5: 12 } })
+  assert.equal('customFields' in buildInvoiceLinePayload({ ...legacy, customFields: {} }, options), false)
 
   const helpers = { amountInput: minor => String(minor), discountInput: minor => 'd' + minor }
   const stored = normalizeInvoiceLine({ description: 'A', quantity: 1, unit_price_minor: 10000,
@@ -290,6 +294,10 @@ test('invoice line payload and normalize helpers keep legacy and component shape
   assert.equal(stored.taxRuleId, 9)
   assert.equal(stored.persisted, null)
   assert.equal(stored.attributedContactId, 0)
+  assert.equal(stored.id, 0)
+  assert.deepEqual(stored.customFields, {})
+  assert.deepEqual(normalizeInvoiceLine({ id: 4, description: 'A', quantity: 1, unit_price_minor: 1, custom_fields: { 5: 12 } },
+    helpers).customFields, { 5: 12 })
   assert.equal(normalizeInvoiceLine({ description: 'A', quantity: 1, unit_price_minor: 1, attributed_contact_id: 15 },
     helpers).attributedContactId, 15)
   const snapshot = { grossMinor: 10000, discountMinor: 1000, rules: [{ id: 3 }, { id: 4 }],

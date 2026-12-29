@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyInvoiceTax, clearLineAttribution, hasLineAttribution, invoiceLineAmount, invoiceTaxOf,
-  newDocumentAttribution, toggleLineComponents } from '../../src/invoiceLines.js'
+import { applyInvoiceTax, invoiceLineAmount, invoiceTaxOf, toggleLineComponents } from '../../src/invoiceLines.js'
 
 const parse = text => {
   if (!/^\d+(,\d{2})?$/.test(text)) throw new Error('invalid')
@@ -49,20 +48,3 @@ test('the invoice tax reaches the items that follow it and keeps the exceptions'
   assert.deepEqual(lines[2].taxRuleIds, [1, 2])
 })
 
-test('items attributed to another customer turn the advanced mode on, and turning it off makes them inherit', () => {
-  assert.equal(hasLineAttribution([{ attributedContactId: 0 }, {}]), false)
-  const lines = [{ attributedContactId: 0 }, { attributedContactId: '12' }]
-  assert.equal(hasLineAttribution(lines), true)
-  clearLineAttribution(lines)
-  assert.deepEqual(lines.map(line => line.attributedContactId), [0, 0])
-  assert.equal(hasLineAttribution(lines), false)
-})
-
-test('a new document sends the attributed customer only when the user chose it', () => {
-  // The prefilled supplier default is a hint: the server applies the default itself.
-  assert.deepEqual(newDocumentAttribution({ attributedContactId: 9, attributedContactTouched: false }), {})
-  assert.deepEqual(newDocumentAttribution({ attributedContactId: 0 }), {})
-  assert.deepEqual(newDocumentAttribution({ attributedContactId: '9', attributedContactTouched: true }), { attributedContactId: 9 })
-  // Choosing none is an explicit none, overriding the supplier default.
-  assert.deepEqual(newDocumentAttribution({ attributedContactId: 0, attributedContactTouched: true }), { attributedContactId: null })
-})

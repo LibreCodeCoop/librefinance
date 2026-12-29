@@ -995,7 +995,12 @@ export function buildInvoiceLinePayload(line, { parsePrice, parseDiscount }) {
     description: line.description.trim(), quantity: Number(line.quantity),
     unitPriceMinor: parsePrice(line.price),
   }
-  // A line attributed to its own customer; without one it inherits the document's.
+  // The stored line this line edits: its item field values follow it when the draft is saved.
+  if (Number(line.id) > 0) base.id = Number(line.id)
+  const customFields = line.customFields && !Array.isArray(line.customFields) ? line.customFields : {}
+  if (Object.keys(customFields).length) base.customFields = { ...customFields }
+  // Transitional: the stored per-line customer of the native column is sent back unchanged (no
+  // screen edits it any more), so saving a draft never clears it.
   if (Number(line.attributedContactId) > 0) base.attributedContactId = Number(line.attributedContactId)
   if (!line.components) return { ...base, taxRuleId: Number(line.taxRuleId) || null }
   return {
@@ -1014,6 +1019,8 @@ export function normalizeInvoiceLine(line, { amountInput, discountInput }) {
     description: line.description, quantity: line.quantity,
     price: amountInput(Number(line.unit_price_minor)), taxRuleId: line.tax_rule_id || 0,
     components: false, discount: '', taxRuleIds: [], persisted: null,
+    id: Number(line.id) || 0,
+    customFields: line.custom_fields && !Array.isArray(line.custom_fields) ? { ...line.custom_fields } : {},
     attributedContactId: Number(line.attributed_contact_id) || 0,
   }
   const snapshot = line.tax_snapshot
