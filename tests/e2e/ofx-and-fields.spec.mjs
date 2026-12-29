@@ -76,7 +76,8 @@ test('OFX 1.x bank file imports inline without posting a second journal', async 
   await repeated.getByRole('button',{name:'Confirmar importação',exact:true}).click()
   await expect(repeated).toHaveCount(0)
   await expect(pending).toHaveCount(1)
-  await expect(page.getByRole('status')).toContainText('Movimentações importadas: 0;')
+  // The search spinner is a status too while the list is read again.
+  await expect(page.getByRole('status').filter({hasText:'Movimentações importadas:'})).toContainText('Movimentações importadas: 0;')
 })
 
 test('field creation first chooses its area; internal fields remain editable to managers', async ({page})=>{
