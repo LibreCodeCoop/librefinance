@@ -1035,7 +1035,6 @@ OC.L10N.register(
     "Legal registration and visual identity (including color and logo). Companies in this workspace share the ledger, cash and access rights; there is no accounting segregation by tax ID. For independent balances, create another financial workspace." : "Cadastro jurídico e identidade visual (inclusive cor e logotipo). Empresas nesta gestão compartilham o mesmo livro, caixa e acessos; não há segregação contábil por CNPJ. Para saldos independentes, crie outra gestão financeira.",
     "Search companies" : "Pesquisar empresas",
     "Search all companies" : "Buscar em todas as empresas",
-    "Searching companies…" : "Buscando empresas…",
     "Legal entity name" : "Nome legal",
     "Country" : "País",
     "Tax identifier" : "Identificador fiscal",

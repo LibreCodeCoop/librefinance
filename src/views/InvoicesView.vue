@@ -38,7 +38,7 @@ import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
-import { buildInvoiceLinePayload, cancelInvoice, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
+import { buildInvoiceLinePayload, cancelInvoice, financeApi, financeError, financeRead, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 import { newDocumentAttribution } from '../invoiceLines.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
@@ -61,6 +61,8 @@ const linePayloadOptions = {
 import { businessToday, formatLedgerDate } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
+import { latestRequest } from '../latestRequest.js'
+import { useKeptVisible } from '../composables/useKeptVisible.js'
 import LfFilterBar from '../components/LfFilterBar.vue'
 import { categoryOptions } from '../categories.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
@@ -448,14 +450,21 @@ function invoiceQuery(afterId = 0) {
   const query = params.toString()
   return '/invoices' + (query ? '?' + query : '')
 }
+const request=latestRequest()
+// The list is being read again (not one more page, nor another operation).
+const refreshing=ref(false)
+// The shown rows belong to the previous filters: they go away if the new read fails.
+let outdated=false
 async function load() {
-  const token=++generation;const release=acquireBusy();error.value=''
+  const token=++generation;const signal=request.start();const release=acquireBusy();error.value=''
+  refreshing.value=true
   try{
     const [docs,tax]=await Promise.all([
-      financeApi(current,activeId.value,invoiceQuery()),
-      financeApi(current,activeId.value,'/tax-rules'),
+      financeRead(current,activeId.value,invoiceQuery(),signal),
+      financeRead(current,activeId.value,'/tax-rules',signal),
     ])
-    if(token!==generation)return
+    if(token!==generation||signal.aborted)return
+    outdated=false
     invoices.value=docs.invoices;invoiceNext.value=docs.nextAfterId;invoiceNextKey.value=docs.nextAfterKey??null
     if (docs.invoices.length) {
       hasListedInvoices.value=true
@@ -466,14 +475,29 @@ async function load() {
     // When a filtered list is empty but another kind exists, keep the filter
     // available; never hide purchases merely because only sales were loaded.
     if (!docs.invoices.length && invoiceFilter.value!=='all' && tab.value==='invoices') {
-      const other=await financeApi(current,activeId.value,
-        '/invoices?kind='+(invoiceFilter.value==='invoice'?'bill':'invoice'))
-      if(token!==generation)return
+      const other=await financeRead(current,activeId.value,
+        '/invoices?kind='+(invoiceFilter.value==='invoice'?'bill':'invoice'),signal)
+      if(token!==generation||signal.aborted)return
       hasOtherDocs.value=other.invoices.length>0
       if(hasOtherDocs.value)filterAvailable.value=true
     }
-  }catch(e){if(token===generation)error.value=financeError(e)}
-  finally{release()}
+  }catch(e){
+    if(token===generation&&!signal.aborted){
+      if(outdated)invoices.value=[]
+      error.value=financeError(e)
+    }
+  }finally{
+    if(token===generation&&!signal.aborted)refreshing.value=false
+    release()
+  }
+}
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if(refreshing.value)request.stop()
+}
+function applySearch(value) {
+  if(value!==invoiceSearch.value)invoiceSearch.value=value
+  else if(refreshing.value)load()
 }
 async function more(kind) {
   const cursor=kind==='invoice'?invoiceNext.value:taxNext.value
@@ -951,6 +975,7 @@ watch(activeId, () => {
 // On the Invoices page the applied filters live in the URL (reload and shared
 // links keep them); embedded copies elsewhere do not sync.
 const urlFiltersOwner=inject('lfInvoiceUrlFilters',false)
+const filterBarShown=useKeptVisible(showInvoiceFilters,()=>activeId.value)
 const rangeEnd=(target,key)=>({get:()=>target.value[key],set:value=>{target.value={...target.value,[key]:value}}})
 const rangeOp=target=>({get:()=>target.value.op||'between',set:value=>{target.value={...target.value,op:value}}})
 useUrlFilters({
@@ -1027,8 +1052,10 @@ function updateFilter(id,value){
 function negateFilter(id,value){
   negated.value={...negated.value,[id]:value}
 }
-watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order],async()=>{
-  invoices.value=[]
+watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order],async([space],[previousSpace])=>{
+  // The rows stay, dimmed, until the new ones arrive; never those of another workspace.
+  if(space!==previousSpace)invoices.value=[]
+  outdated=true
   invoiceNext.value=null
   invoiceNextKey.value=null
   closeDetails(false)
@@ -1053,7 +1080,7 @@ watch(() => flow?.newDetailed.value, requested => {
   newInvoice.value=true
   flow.newDetailed.value=false
 }, { immediate:true })
-onBeforeUnmount(()=>{++generation;++detailVersion})
+onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
 function openLinkedObligation() {
   if(!canReadObligations.value||!chosenObligationId.value||!chosen.value)return
   focusedObligation.value={spaceId:Number(activeId.value),
@@ -1085,21 +1112,22 @@ function openLinkedObligation() {
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
     <NcNoteCard v-if="success" type="success" role="status">{{success}}</NcNoteCard>
     <section v-if="tab==='invoices'" :class="{ 'lf-surface': !embedded }">
-      <div v-if="showInvoiceFilters" class="lf-section-heading">
+      <div v-if="filterBarShown" class="lf-section-heading">
         <h2>{{ invoiceFilter === 'all' ? t('librefinance', 'Registered invoices')
           : invoiceFilter === 'bill' ? t('librefinance', 'Registered purchases') : t('librefinance', 'Registered sales') }}</h2>
       </div>
-      <LfFilterBar v-if="showInvoiceFilters" id="lf-invoice" :search="invoiceSearch"
+      <LfFilterBar v-if="filterBarShown" id="lf-invoice" :search="invoiceSearch"
         :search-label="t('librefinance', 'Search invoices')"
         :placeholder="t('librefinance', 'Number or contact')"
-        :filters="filterDescriptors" :disabled="busy && !invoices.length"
-        @update:search="value => { invoiceSearch = value }"
+        :filters="filterDescriptors" :searching="refreshing"
+        @typing="interruptSearch" @update:search="applySearch"
         @open-filter="id => { if (id === 'contact') loadOtherContacts() }"
         @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
-      <div v-if="busy && !invoices.length" class="lf-loading" role="status">
+      <div v-if="(busy || refreshing) && !invoices.length" class="lf-loading" role="status">
         {{ t('librefinance', 'Loading invoices…') }}
       </div>
-      <LfDataTable v-else-if="invoices.length" id="lf-invoice-table" :columns="tableColumns" :rows="invoices"
+      <LfDataTable v-else-if="invoices.length" id="lf-invoice-table"
+        :refreshing="refreshing" :columns="tableColumns" :rows="invoices"
         :row-key="invoice => invoice.id" :layout="table.layout.value"
         :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
         @update:layout="value => { table.layout.value = value }" @sort="table.sort">

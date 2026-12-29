@@ -31,13 +31,15 @@ import StatementRecordPanel from '../components/StatementRecordPanel.vue'
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { bothSidesReviewed, bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+import { bothSidesReviewed, bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError, financeRead,
   listBankConnections, listLivePix, loadBankBalance, loadStatementBalance, loadStatementClosings, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { businessToday, formatInstant, formatLedgerDate } from '../date.js'
 import { formatLedgerMoney, parseContextMoney } from '../money.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
+import { latestRequest } from '../latestRequest.js'
+import { useKeptVisible } from '../composables/useKeptVisible.js'
 import LfFilterBar from '../components/LfFilterBar.vue'
 import { amountParser } from '../listFilterOptions.js'
 import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionParam } from '../filterOperators.js'
@@ -455,20 +457,29 @@ function clearFilters() {
   if (period.value.from || period.value.through || period.value.op) period.value={from:'',through:''}
   if (amountRange.value.min || amountRange.value.max || amountRange.value.op) amountRange.value={min:0,max:0}
 }
+const request=latestRequest()
+// The statement is being read again (not one more page, nor another operation).
+const refreshing=ref(false)
+// The shown rows belong to the previous filters: they go away if the new read fails.
+let outdated=false
+const filterBarShown=useKeptVisible(computed(()=>rows.value.length>0||!!next.value||hasFilters.value),()=>activeId.value)
 async function load() {
   const token=++generation
+  const signal=request.start()
   busy.value=true
+  refreshing.value=true
   error.value=''
   try {
     const query=transactionQuery()
     const [entryResult,providerResult,transferResult]=await Promise.allSettled([
-      financeApi('librefinance_banking',activeId.value,query),
-      financeApi('librefinance_banking',activeId.value,'/providers'),
-      financeApi('librefinance_banking',activeId.value,'/transfers'),
+      financeRead('librefinance_banking',activeId.value,query,signal),
+      financeRead('librefinance_banking',activeId.value,'/providers',signal),
+      financeRead('librefinance_banking',activeId.value,'/transfers',signal),
     ])
-    if(token!==generation)return
+    if(token!==generation||signal.aborted)return
     if (entryResult.status==='rejected') throw entryResult.reason
     rows.value=entryResult.value.transactions
+    outdated=false
     sources.value={}
     rememberSources(entryResult.value.sources)
     next.value=entryResult.value.nextAfterId
@@ -478,8 +489,25 @@ async function load() {
     if (providerResult.status==='rejected' || transferResult.status==='rejected') {
       error.value=t('librefinance', 'Some banking queries are unavailable. Loaded statements remain visible.')
     }
-  }catch(e){if(token===generation)error.value=financeError(e)}
-  finally{if(token===generation)busy.value=false}
+  }catch(e){
+    if(token===generation&&!signal.aborted){
+      if(outdated)rows.value=[]
+      error.value=financeError(e)
+    }
+  }finally{
+    if(token===generation){
+      busy.value=false
+      if(!signal.aborted)refreshing.value=false
+    }
+  }
+}
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if(refreshing.value)request.stop()
+}
+function applySearch(value) {
+  if(value!==search.value)search.value=value
+  else if(refreshing.value)load()
 }
 async function more() {
   if (!next.value || busy.value) return
@@ -615,7 +643,8 @@ const closingStatus=row=>row.status==='matched'
   ? t('librefinance', 'Matches the ledger')
   : (row.status==='difference' ? t('librefinance', 'Differs from the ledger') : t('librefinance', 'Unknown'))
 watch([chosenAccount,filter,period,search,direction,amountRange],()=>{
-  rows.value=[]
+  // The rows stay, dimmed, until the new ones arrive.
+  outdated=true
   next.value=null
   load()
 })
@@ -1132,7 +1161,7 @@ const transferSections = computed(() => [
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog })
 onMounted(() => { load(); loadConnections(); livePixTimer=setInterval(()=>{ if (!document.hidden) loadLivePix() }, 60000) })
-onBeforeUnmount(() => { ++generation; ++formatPolicySequence; clearInterval(livePixTimer) })
+onBeforeUnmount(() => { ++generation; request.stop(); ++formatPolicySequence; clearInterval(livePixTimer) })
 // List columns that leave first when space is short (see style.css).
 const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detail' }
 </script>
@@ -1167,11 +1196,11 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
     <NcNoteCard v-if="success" type="success" role="status">{{success}}</NcNoteCard>
     <section class="lf-surface">
-      <LfFilterBar v-if="banks.length && (rows.length || next || hasFilters)" id="lf-bank" :search="search"
+      <LfFilterBar v-if="banks.length && filterBarShown" id="lf-bank" :search="search"
         :search-label="t('librefinance', 'Search statement')"
         :placeholder="t('librefinance', 'Search by description')"
-        :filters="filterDescriptors" :disabled="busy && !rows.length"
-        @update:search="value => { search = value }"
+        :filters="filterDescriptors" :searching="refreshing"
+        @typing="interruptSearch" @update:search="applySearch"
         @update="updateFilter" @clear="clearFilters" />
       <div v-if="canExport" class="lf-form-actions">
         <NcButton id="lf-bank-export-ofx" variant="tertiary" type="button"
@@ -1190,7 +1219,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         </p>
         <NcNoteCard v-if="exportError" id="lf-bank-export-error" type="error" role="alert">{{ exportError }}</NcNoteCard>
       </template>
-      <div v-if="banks.length && !(rows.length || next || hasFilters)" id="lf-bank-review-accounts"
+      <div v-if="banks.length && !filterBarShown" id="lf-bank-review-accounts"
         class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Filter by financial account')">
         <NcButton v-for="choice in bankChoices.filter(option => Number(option.value) > 0)" :key="choice.value"
           variant="tertiary" :aria-pressed="Number(chosenAccount)===Number(choice.value)"
@@ -1312,7 +1341,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
           : t('librefinance', 'Movements loaded for this filter: {count}.', { count: rows.length }, { escape: false, sanitize: false }) }}
         {{ t('librefinance', 'This list is not used to estimate full statement totals.') }}
       </p>
-      <div v-if="busy && !rows.length"
+      <div v-if="(busy || refreshing) && !rows.length"
         class="lf-loading" role="status">
         <NcLoadingIcon :size="44" /> {{ t('librefinance', 'Loading banking data…') }}
       </div>
@@ -1332,7 +1361,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         </template>
       </NcEmptyContent>
       <div v-else class="lf-table-scroll">
-        <table class="lf-data-table">
+        <table class="lf-data-table" :aria-busy="refreshing">
           <thead><tr>
             <th v-for="col in [
               {key:'booking_date',label:t('librefinance', 'Date')}, {key:'bank_account_id',label:t('librefinance', 'Account')},
@@ -1346,7 +1375,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
             </th><th class="lf-col-secondary">{{ t('librefinance', 'Original statement') }}</th>
             <th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
-          <tbody><tr v-for="row in orderedRows" :key="row.id">
+          <tbody :class="{ 'lf-refreshing': refreshing }" :inert="refreshing"><tr v-for="row in orderedRows" :key="row.id">
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
             <td :class="columnClass.bank_account_id"><LfAccountName :id="row.bank_account_id" :name="bankName(row.bank_account_id)" /></td>
             <td class="lf-col-wrap"><strong>{{row.description}}</strong>

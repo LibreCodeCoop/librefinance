@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
-import { SEARCH_DELAY_MS } from '../searchDelay.js'
+import { latestRequest } from '../latestRequest.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -15,11 +15,12 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
+import LfSearchField from '../components/LfSearchField.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, financeRead } from '../services/api.js'
 import { parseContextMoney } from '../money.js'
 
 // Products and services catalog. Unit and the sale/purchase prices are
@@ -51,14 +52,13 @@ const priceText = (minor, record) => (minor === null || minor === undefined ? ''
 const priceCell = (minor, record) => (minor === null || minor === undefined ? missing : money(minor, record))
 const unitText = (row) => row.unit_label || row.unit_code || missing
 
-const search = ref(new URLSearchParams(window.location.search).get('search') || '')
-const searchTerm = ref(search.value.trim())
+const searchTerm = ref((new URLSearchParams(window.location.search).get('search') || '').trim())
 const searchResults = ref([])
 const searchNext = ref(null)
 const searchLoading = ref(false)
 const searchProblem = ref('')
 let searchSequence = 0
-let searchTimer = null
+const searchRequest = latestRequest()
 const localSort = useLoadedSort('')
 // Sort Unit by what the table displays (label, else code); missing sorts last.
 const sortAccessors = { unit_label: row => row.unit_label || row.unit_code || null }
@@ -66,6 +66,7 @@ const shownItems = computed(() => localSort.order(searchTerm.value ? searchResul
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
   const token = ++searchSequence
+  const signal = searchRequest.start()
   if (!term || !activeId.value) {
     searchResults.value = []
     searchNext.value = null
@@ -80,37 +81,46 @@ async function loadSearch(append = false) {
     const params = new URLSearchParams({ search: term })
     if (afterId) params.set('afterId', String(Number(afterId)))
     const url = '/items?' + params.toString().replace(/[!'().*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
-    const result = await financeApi('librefinance', Number(activeId.value), url)
+    const result = await financeRead('librefinance', Number(activeId.value), url, signal)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...result.items] : result.items
     searchNext.value = result.nextAfterId
   } catch (error) {
-    if (token === searchSequence) searchProblem.value = financeError(error)
+    if (token === searchSequence) {
+      // Rows of the previous search are not an answer to this one.
+      if (!append) searchResults.value = []
+      searchProblem.value = financeError(error)
+    }
   } finally {
     if (token === searchSequence) searchLoading.value = false
   }
 }
-function scheduleSearch() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    searchTerm.value = search.value.trim().slice(0, 120)
-    const url = new URL(window.location.href)
-    if (searchTerm.value) url.searchParams.set('search', searchTerm.value)
-    else url.searchParams.delete('search')
-    window.history.replaceState(null, '', url.pathname + url.search)
-  }, SEARCH_DELAY_MS)
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!searchLoading.value) return
+  ++searchSequence
+  searchRequest.stop()
+}
+function applySearch(value) {
+  const term = value.trim().slice(0, 120)
+  // The same text again after an abandoned search: read the list anew.
+  if (term === searchTerm.value && searchLoading.value) loadSearch()
+  searchTerm.value = term
+  const url = new URL(window.location.href)
+  if (term) url.searchParams.set('search', term)
+  else url.searchParams.delete('search')
+  window.history.replaceState(null, '', url.pathname + url.search)
 }
 function clearSearchResults() {
   ++searchSequence
+  searchRequest.stop()
   searchResults.value = []
   searchNext.value = null
   searchProblem.value = ''
   searchLoading.value = false
 }
 watch(activeId, () => {
-  if (searchTimer) clearTimeout(searchTimer)
   clearSearchResults()
-  search.value = ''
   searchTerm.value = ''
   const url = new URL(window.location.href)
   if (url.searchParams.has('search')) {
@@ -118,9 +128,15 @@ watch(activeId, () => {
     window.history.replaceState(null, '', url.pathname + url.search)
   }
 }, { flush: 'sync' })
-watch(searchTerm, () => { clearSearchResults(); loadSearch() }, { flush: 'sync' })
+// The rows on screen stay, dimmed and not clickable, until the new search answers.
+watch(searchTerm, (term, previous) => {
+  const shown = previous ? searchResults.value : items.value
+  clearSearchResults()
+  if (term) searchResults.value = shown
+  loadSearch()
+}, { flush: 'sync' })
 onMounted(() => { if (searchTerm.value) loadSearch() })
-onBeforeUnmount(() => { ++searchSequence; ++dialogGeneration; dialogOpener = null; if (searchTimer) clearTimeout(searchTimer) })
+onBeforeUnmount(() => { ++searchSequence; ++dialogGeneration; dialogOpener = null; searchRequest.stop() })
 
 function rememberDialogOpener(event) {
   dialogOpener = event?.currentTarget instanceof HTMLElement
@@ -276,14 +292,13 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
     <section class="lf-surface">
       <div class="lf-section-heading">
         <h2>{{ t('librefinance', 'Item catalog') }}</h2>
-        <NcTextField v-model="search" :label="t('librefinance', 'Search products and services')"
-          type="search" :placeholder="t('librefinance', 'Search all records')" class="lf-search-field"
-          maxlength="120" @update:model-value="scheduleSearch" />
+        <LfSearchField :model-value="searchTerm" :searching="searchLoading" :label="t('librefinance', 'Search products and services')"
+          :placeholder="t('librefinance', 'Search all records')" class="lf-search-field"
+          @typing="interruptSearch" @search="applySearch" />
       </div>
       <NcNoteCard v-if="searchProblem" type="error">{{ searchProblem }}</NcNoteCard>
-      <p v-if="searchLoading" class="lf-muted" role="status">{{ t('librefinance', 'Searching all records…') }}</p>
       <div v-if="shownItems.length" class="lf-table-scroll">
-        <table class="lf-data-table" data-testid="item-table">
+        <table class="lf-data-table" :aria-busy="searchLoading" data-testid="item-table">
           <thead><tr>
             <th v-for="col in [
               {key:'sku',label:t('librefinance', 'Code')}, {key:'name',label:t('librefinance', 'Name')},
@@ -300,7 +315,7 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
             <th class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Purchase price') }}</th>
             <th>{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
-          <tbody><tr v-for="i in shownItems" :key="i.id" :data-item-sku="i.sku">
+          <tbody :class="{ 'lf-refreshing': searchLoading }" :inert="searchLoading"><tr v-for="i in shownItems" :key="i.id" :data-item-sku="i.sku">
             <td class="lf-code" :class="columnClass.sku">{{ i.sku }}</td><td><strong>{{ i.name }}</strong></td>
             <td :class="columnClass.kind">{{ i.kind==='service'?t('librefinance', 'Service'):t('librefinance', 'Product') }}</td>
             <td :class="columnClass.unit_label">{{ unitText(i) }}</td>

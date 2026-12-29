@@ -7,10 +7,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // list's filters, as in the Nextcloud unified search; every applied filter is
 // shown as a removable chip, as in the Files app. The parent owns the values
 // (and keeps them in the URL); this component only edits and displays them.
-import { debounced } from '../searchDelay.js'
 import { searchText } from '../listFilterOptions.js'
 import { contactRows } from '../contactChoices.js'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { t, n } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcChip from '@nextcloud/vue/components/NcChip'
@@ -21,6 +20,7 @@ import { mdiFilterVariant } from '@mdi/js'
 import LfDateField from './LfDateField.vue'
 import LfColorDot from './LfColorDot.vue'
 import LfRecordLogo from './LfRecordLogo.vue'
+import LfSearchField from './LfSearchField.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { matchingPreset, periodPresets } from '../filterPresets.js'
 import { AMOUNT_OPERATORS, PERIOD_OPERATORS, amountFromInput, amountInput, periodFromInput, periodInput } from '../filterOperators.js'
@@ -38,26 +38,19 @@ const props = defineProps({
   // Period values are { from, through, op? } and amounts { min, max, op? }: the
   // range the server filters on plus the operator the user chose (filterOperators.js).
   filters: { type: Array, default: () => [] },
-  disabled: { type: Boolean, default: false },
+  // The list is being read: the field shows it and stays usable.
+  searching: { type: Boolean, default: false },
 })
 // 'negate' (id, boolean) switches a choice filter between "is" and "is not".
-const emit = defineEmits(['update:search', 'update', 'negate', 'clear', 'open-filter'])
+const emit = defineEmits(['typing', 'update:search', 'update', 'negate', 'clear', 'open-filter'])
 
 const root = ref(null)
 const open = ref(false)
 const shown = reactive({})
-const draftSearch = ref(props.search)
-watch(() => props.search, value => { if (value !== draftSearch.value.trim()) draftSearch.value = value })
-// The list searches once the user stops typing, or at once on Enter.
-const searchLater = debounced(() => emit('update:search', draftSearch.value.trim()))
-function onSearchInput(value) {
-  draftSearch.value = value
-  searchLater.schedule()
-}
-function clearSearch() {
-  searchLater.cancel()
-  draftSearch.value = ''
-  emit('update:search', '')
+// The panel floats over the first rows: it steps aside once the user types.
+function onTyping() {
+  open.value = false
+  emit('typing')
 }
 
 const presets = computed(() => periodPresets(businessToday()))
@@ -181,21 +174,16 @@ function onDocumentPointer(event) {
   open.value = false
 }
 onMounted(() => document.addEventListener('mousedown', onDocumentPointer))
-onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocumentPointer)
-  searchLater.cancel()
-})
+onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentPointer))
 </script>
 
 <template>
   <div ref="root" class="lf-filter-bar" @keydown.esc="open = false">
     <div class="lf-filter-bar__field" role="search">
-      <NcTextField :id="id + '-search'" :model-value="draftSearch" :label="searchLabel"
-        :placeholder="placeholder" type="search" :disabled="disabled"
-        :show-trailing-button="!!draftSearch" trailing-button-icon="close"
-        :trailing-button-label="t('librefinance', 'Clear search')"
-        @update:model-value="onSearchInput" @trailing-button-click="clearSearch"
-        @keydown.enter.prevent="searchLater.flush()" @focus="open = true" />
+      <LfSearchField :id="id + '-search'" :model-value="search" :label="searchLabel"
+        :placeholder="placeholder" :searching="searching"
+        @typing="onTyping" @search="value => emit('update:search', value)"
+        @focus="open = true" @click="open = true" />
       <span v-if="filters.length" class="lf-filter-bar__toggle">
         <NcButton :id="id + '-toggle'" variant="tertiary"
           :pressed="open" :aria-expanded="open ? 'true' : 'false'" :aria-controls="id + '-panel'"
@@ -222,7 +210,7 @@ onBeforeUnmount(() => {
           popup-role="dialog" @update:shown="value => onShown(filter, value)">
           <template #trigger>
             <NcButton :id="id + '-' + filter.id" :variant="isActive(filter) ? 'primary' : 'secondary'"
-              :disabled="disabled" class="lf-filter-bar__trigger">
+              class="lf-filter-bar__trigger">
               <template #icon><NcIconSvgWrapper :path="filter.icon" :size="20" /></template>
               {{ filter.label }}
             </NcButton>

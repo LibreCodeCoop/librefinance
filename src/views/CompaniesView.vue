@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { SEARCH_DELAY_MS } from '../searchDelay.js'
+import { latestRequest } from '../latestRequest.js'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -17,12 +17,13 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline } from '@mdi/js'
 import LfLogoField from '../components/LfLogoField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
+import LfSearchField from '../components/LfSearchField.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
 import LfSelect from '../components/LfSelect.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, financeRead } from '../services/api.js'
 import { generateUrl } from '@nextcloud/router'
 import { countryOptions } from '../countries.js'
 import { ledgerLocale } from '../money.js'
@@ -35,55 +36,73 @@ const { companies, companyNextAfterId, manager, busy, companyEditId,
 const dialog = ref(false)
 const onboarding=inject('lfCompanyOnboarding',ref(false))
 const saveError = ref('')
-const search = ref(new URLSearchParams(window.location.search).get('search') || '')
-const searchTerm = ref(search.value.trim())
+const searchTerm = ref((new URLSearchParams(window.location.search).get('search') || '').trim())
 const searchResults = ref([])
 const searchNext = ref(null)
 const searchLoading = ref(false)
 const searchProblem = ref('')
 let searchSequence = 0
-let searchTimer = null
+const searchRequest = latestRequest()
 const localSort = useLoadedSort('')
 const listedCompanies = computed(() => localSort.order(
   searchTerm.value ? searchResults.value : companies.value))
 async function loadSearch(append = false) {
   const token = ++searchSequence
+  const signal = searchRequest.start()
   const term = searchTerm.value.trim().slice(0,120)
   if (!term || !w.activeId.value) {
     searchResults.value = []
     searchNext.value = null
     searchProblem.value = ''
+    searchLoading.value = false
     return
   }
   searchLoading.value = true
   searchProblem.value = ''
   try {
     const next = append ? searchNext.value : null
-    const data = await financeApi('librefinance', Number(w.activeId.value),
+    const data = await financeRead('librefinance', Number(w.activeId.value),
       '/companies?search=' + encodeURIComponent(term)
-        + (next ? '&afterId=' + Number(next) : ''))
+        + (next ? '&afterId=' + Number(next) : ''), signal)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...data.companies] : data.companies
     searchNext.value = data.nextAfterId
   } catch (error) {
-    if (token === searchSequence) searchProblem.value = financeError(error)
+    if (token === searchSequence) {
+      // Rows of the previous search are not an answer to this one.
+      if (!append) searchResults.value = []
+      searchProblem.value = financeError(error)
+    }
   } finally {
     if (token === searchSequence) searchLoading.value = false
   }
 }
-function scheduleSearch() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    searchTerm.value = search.value.trim().slice(0,120)
-    const url = new URL(window.location.href)
-    if (searchTerm.value) url.searchParams.set('search',searchTerm.value)
-    else url.searchParams.delete('search')
-    window.history.replaceState(null,'',url.pathname+url.search)
-  },SEARCH_DELAY_MS)
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!searchLoading.value) return
+  ++searchSequence
+  searchRequest.stop()
 }
-watch([searchTerm, () => w.activeId.value], () => loadSearch())
+function applySearch(value) {
+  const term = value.trim().slice(0,120)
+  // The same text again after an abandoned search: read the list anew.
+  if (term === searchTerm.value && searchLoading.value) loadSearch()
+  searchTerm.value = term
+  const url = new URL(window.location.href)
+  if (term) url.searchParams.set('search',term)
+  else url.searchParams.delete('search')
+  window.history.replaceState(null,'',url.pathname+url.search)
+}
+// The rows on screen stay, dimmed and not clickable, until the new search answers;
+// never those of another workspace.
+watch([searchTerm, () => w.activeId.value], ([, space], [previous, previousSpace]) => {
+  if (space !== previousSpace) searchResults.value = []
+  else if (!previous) searchResults.value = companies.value
+  searchNext.value = null
+  loadSearch()
+}, { flush: 'sync' })
 onMounted(() => { if (searchTerm.value) loadSearch() })
-onBeforeUnmount(() => { ++searchSequence; if (searchTimer) clearTimeout(searchTimer) })
+onBeforeUnmount(() => { ++searchSequence; searchRequest.stop() })
 const logoBusy = ref(false)
 const logoError = ref('')
 const logoVersion = ref(null)
@@ -161,14 +180,14 @@ async function save() {
       <div class="lf-section-heading">
         <div><h2>{{ t('librefinance', 'Companies in this workspace') }}</h2>
           <p>{{ t('librefinance', 'Legal registration and visual identity (including color and logo). Companies in this workspace share the ledger, cash and access rights; there is no accounting segregation by tax ID. For independent balances, create another financial workspace.') }}</p></div>
-        <NcTextField v-if="companies.length || searchTerm" v-model="search" :label="t('librefinance', 'Search companies')" type="search"
-          :placeholder="t('librefinance', 'Search all companies')" maxlength="120"
-          class="lf-search-field" @update:model-value="scheduleSearch" />
+        <LfSearchField v-if="companies.length || searchTerm" :model-value="searchTerm" :label="t('librefinance', 'Search companies')"
+          :searching="searchLoading"
+          :placeholder="t('librefinance', 'Search all companies')"
+          class="lf-search-field" @typing="interruptSearch" @search="applySearch" />
       </div>
       <NcNoteCard v-if="searchProblem" type="error">{{searchProblem}}</NcNoteCard>
-      <p v-if="searchLoading" role="status" class="lf-muted">{{ t('librefinance', 'Searching companies…') }}</p>
       <div v-if="listedCompanies.length" class="lf-table-scroll">
-        <table class="lf-data-table">
+        <table class="lf-data-table" :aria-busy="searchLoading">
           <thead><tr>
             <th v-for="col in [
               {key:'legal_name',label:t('librefinance', 'Legal entity name')}, {key:'country',label:t('librefinance', 'Country')},
@@ -179,7 +198,7 @@ async function save() {
                 scope="loaded" @sort="localSort.sort" />
             </th>
             <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
-          <tbody><tr v-for="company in listedCompanies" :key="company.id">
+          <tbody :class="{ 'lf-refreshing': searchLoading }" :inert="searchLoading"><tr v-for="company in listedCompanies" :key="company.id">
             <td><span class="lf-company-list-identity">
               <span class="lf-category-dot" :style="{backgroundColor: company.brand_color || '#64748B'}"
                 aria-hidden="true" />
