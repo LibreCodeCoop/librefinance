@@ -8,6 +8,7 @@ import { t } from '@nextcloud/l10n'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import { financeError, invoicePartySnapshot } from '../services/api.js'
+import { formatTaxId } from '../taxId.js'
 import { formatInstantDate } from '../date.js'
 
 const props = defineProps({
@@ -54,7 +55,6 @@ onBeforeUnmount(() => { alive = false })
 
 <template>
   <section v-if="status !== 'draft'" :aria-label="t('librefinance', 'Party identity at issue')" data-party-snapshot>
-    <h4>{{ t('librefinance', 'Party identity at issue') }}</h4>
     <NcLoadingIcon v-if="busy" :size="24" />
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
     <NcNoteCard v-else-if="result?.status === 'unknown'" type="info" role="status" data-party-snapshot-status="unknown">
@@ -67,10 +67,8 @@ onBeforeUnmount(() => { alive = false })
       <dl class="lf-party-snapshot">
         <dt>{{ t('librefinance', 'Name') }}</dt>
         <dd data-snapshot-name>{{ result.snapshot.name }}</dd>
-        <dt>{{ t('librefinance', 'Contact reference') }}</dt>
-        <dd>#{{ result.snapshot.contactId }}</dd>
         <dt>{{ t('librefinance', 'Tax ID') }}</dt>
-        <dd data-snapshot-tax-id>{{ result.snapshot.taxId || '—' }}</dd>
+        <dd data-snapshot-tax-id>{{ formatTaxId(result.snapshot.taxId) || '—' }}</dd>
         <dt>{{ t('librefinance', 'Email') }}</dt>
         <dd data-snapshot-email>{{ result.snapshot.email || '—' }}</dd>
         <dt>{{ t('librefinance', 'Billing address') }}</dt>
@@ -84,6 +82,7 @@ onBeforeUnmount(() => { alive = false })
 </template>
 
 <style scoped>
-.lf-party-snapshot { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; overflow-wrap: anywhere; }
+.lf-party-snapshot { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 12px; overflow-wrap: anywhere; }
+.lf-party-snapshot dt { white-space: nowrap; }
 .lf-party-snapshot dd { margin: 0; }
 </style>

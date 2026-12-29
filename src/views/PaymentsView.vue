@@ -36,7 +36,7 @@ const canPrepare = computed(() => ['owner', 'manager', 'operator'].includes(role
 const canManageRules = computed(() => role.value === 'owner')
 
 const filters = [
-  { id: '', label: t('librefinance', 'All') },
+  { id: '', label: t('librefinance', 'All batches') },
   { id: 'draft', label: batchStatusLabel('draft') },
   { id: 'pending_approval', label: batchStatusLabel('pending_approval') },
   { id: 'approved', label: t('librefinance', 'Approved') },

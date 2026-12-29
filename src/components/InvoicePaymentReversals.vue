@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
 import { formatInstantDate, formatLedgerDate } from '../date.js'
-import { inject, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
@@ -40,8 +40,11 @@ const errors = () => ({
   invalid_reason: t('librefinance', 'Give a reason of up to 255 characters.'),
 })
 const purchase = () => props.record?.kind === 'bill'
+// The day the money moved; the day it was recorded only when that is all there is.
+const paidOn = allocation => allocation.paid_on ? formatLedgerDate(allocation.paid_on) : when(allocation.created_at)
+const payments = computed(() => [...props.allocations]
+  .sort((a, b) => String(a.paid_on || '').localeCompare(String(b.paid_on || '')) || a.id - b.id))
 const when = seconds => formatInstantDate(seconds)
-const paidOn = a => a.paid_on ? formatLedgerDate(a.paid_on) : when(a.created_at)
 
 watch(() => props.record?.id, () => close())
 function begin(allocation) {
@@ -111,7 +114,7 @@ async function confirm() {
   <section v-if="allocations.length || reversals.length" class="lf-muted" data-testid="invoice-payments">
     <h4>{{ purchase() ? t('librefinance', 'Recorded payments') : t('librefinance', 'Recorded receipts') }}</h4>
     <ul>
-      <li v-for="a in allocations" :key="'a' + a.id" data-testid="invoice-payment">
+      <li v-for="a in payments" :key="'a' + a.id" data-testid="invoice-payment">
         {{ paidOn(a) }} — {{ money(a.amount_minor, record) }}
         · {{ t('librefinance', 'Journal entry #{id}', { id: a.journal_id }, { escape: false, sanitize: false }) }}
         <NcButton v-if="canUnlink && !target && !unlinking" variant="tertiary" data-testid="invoice-payment-unlink"
