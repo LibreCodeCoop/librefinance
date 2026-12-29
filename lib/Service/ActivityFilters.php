@@ -17,6 +17,8 @@ final class ActivityFilters {
         public readonly int $amountMax = 0,
         /** @var list<string> Inverted filters: category, contact or amount */
         public readonly array $exclude = [],
+        /** Only money in or out that settles nothing yet */
+        public readonly bool $unlinked = false,
     ) {}
 
     public function excludes(string $filter): bool {

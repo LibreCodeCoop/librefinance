@@ -1216,7 +1216,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 32)
+  assert.equal(routes.length, 33)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -1380,7 +1380,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.activity.index': ['200', importErrors, ['items', 'nextCursor'],
       [['spaceId', true], ['cursor', false], ['direction', false], ['state', false], ['accountId', false],
         ['search', false], ['from', false], ['through', false], ['categoryId', false],
-        ['contactId', false], ['amountMin', false], ['amountMax', false], ['exclude', false], ['order', false]], null],
+        ['contactId', false], ['amountMin', false], ['amountMax', false], ['exclude', false], ['order', false],
+        ['unlinked', false]], null],
     'librefinance.movement.preview': ['200', importErrors, movement, [['spaceId', true]], importBody],
     'librefinance.movement.apply': ['200', importApplyErrors,
       ['created', 'skipped', 'total', 'source', 'bankEntriesPending', 'ledgerEntriesPosted', 'transfersImported', 'sourceInventoryVerified'],
@@ -2177,7 +2178,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || fileLayoutPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 48)
+  assert.equal(routes.length, 49)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2297,6 +2298,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.paymentworkflow.reverseinvoice': ['200', write,
       ['replayed', 'invoiceId', 'allocationId', 'journalId', 'reversalJournalId', 'amountMinor', 'status', 'paidMinor'],
       [['spaceId', true], ['invoiceId', true], ['allocationId', true]], [['reason', true], ['operationKey', true]]],
+    'librefinance.paymentworkflow.unlinkinvoice': ['200', write,
+      ['replayed', 'invoiceId', 'allocationId', 'journalId', 'amountMinor', 'status', 'paidMinor'],
+      [['spaceId', true], ['invoiceId', true], ['allocationId', true]], [['operationKey', true]]],
     'librefinance.paymentworkflow.obligation': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['obligationId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],

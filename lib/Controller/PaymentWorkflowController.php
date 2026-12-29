@@ -21,6 +21,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentRecorded from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentReversed from ResponseDefinitions
+ * @psalm-import-type LibreFinancePaymentUnlinked from ResponseDefinitions
  * @psalm-import-type LibreFinanceReceiptNumberSettings from ResponseDefinitions
  * @psalm-import-type LibreFinanceReceiptNumber from ResponseDefinitions
  */
@@ -90,6 +91,34 @@ final class PaymentWorkflowController extends ApiController {
         string $operationKey): JSONResponse {
         return $this->respond(fn() => $this->payments->reverseInvoicePayment($spaceId, $invoiceId,
             $allocationId, $reason, $operationKey));
+    }
+
+    /**
+     * Unlink a movement from an invoice or bill, keeping the movement
+     *
+     * For a movement linked to the wrong document: the document is open again for that amount and the movement
+     * stays in the ledger, with its bank match and balances, free to be linked again. Nothing is posted, except
+     * that the transfer of a document posted on the accrual basis is reversed. An exact retry is replayed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Document identifier
+     * @param int $allocationId Payment allocation identifier, from the document's allocations
+     * @param string $operationKey Idempotency key, 12 to 64 characters of A-Z a-z 0-9 _ . : -
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePaymentUnlinked, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Movement unlinked or replayed
+     * 401: Authentication required
+     * 403: Capability invoice.manage or ledger.post denied (also ledger.reverse for a document posted on the accrual basis), or module disabled
+     * 404: Workspace, module, document or allocation not found
+     * 409: Payment period closed, payment made by a charge, a batch or straight to a receivable or payable (payment_unlink_unavailable), concurrent change or idempotency conflict
+     * 422: Invalid idempotency key
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/unlink')]
+    public function unlinkInvoice(int $spaceId, int $invoiceId, int $allocationId, string $operationKey): JSONResponse {
+        return $this->respond(fn() => $this->payments->unlinkInvoicePayment($spaceId, $invoiceId,
+            $allocationId, $operationKey));
     }
 
     /**

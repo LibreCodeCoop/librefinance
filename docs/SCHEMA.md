@@ -36,6 +36,16 @@ de documentos "na data" (vencidos, resumo em regime de caixa) passam a mostrar o
 também em datas anteriores ao estorno; o razão continua com o pagamento na data dele e o inverso na data
 do estorno, e o histórico fica em `lfi_allocation_reversals`.
 
+Desassociar (`.../allocations/{allocationId}/unlink`) desfaz só o vínculo, para uma movimentação ligada ao
+documento errado: remove a alocação e a baixa como o estorno, mas não lança o inverso, porque o dinheiro de
+fato se moveu. A linha de histórico fica com `reversal_journal_id = 0` e `reason = 'unlinked'`, e o lançamento pode
+ser ligado a outro documento. Num documento lançado por competência, a transferência que levou o pagamento
+para contas a receber ou a pagar é estornada e a linha de `lf_accrual_payments` sai;
+o estorno da transferência tem a data de hoje, como no estorno de um pagamento, então desassociar num mês
+seguinte move o resultado entre os meses, e exige `ledger.reverse`. É recusado
+(`payment_unlink_unavailable`) quando uma cobrança ou um lote de pagamento liquidou com o lançamento, ou
+quando ele foi lançado direto em contas a receber ou a pagar.
+
 ## Lançamento por competência (`lf_accrual_settings`, `lf_accruals`, `lf_accrual_payments`)
 
 - `lf_accrual_settings`: uma linha por workspace, com a data de início, as contas de controle e de impostos, a conta de patrimônio do saldo de abertura (`opening_account_id`, opcional) e a versão. Sem linha, receita e despesa são reconhecidas no pagamento.

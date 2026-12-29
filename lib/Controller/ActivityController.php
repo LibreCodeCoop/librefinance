@@ -47,6 +47,7 @@ final class ActivityController extends Controller {
      * @param int $amountMax Maximum amount magnitude in minor units, 0 for none
      * @param string $exclude Comma-separated filters to invert (is not, not between): category, contact, amount
      * @param string $order Sort: date_desc (default), date_asc, amount_desc or amount_asc (signed amount shown); the cursor belongs to one order
+     * @param bool $unlinked Only money in or out that may still be linked to a document: no planned item, transfer, reversal or movement that already settles something
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceActivityList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of activity items
@@ -62,11 +63,11 @@ final class ActivityController extends Controller {
         string $direction = 'all', string $state = 'all',
         int $accountId = 0, string $search = '', string $from = '', string $through = '',
         int $categoryId = 0, int $contactId = 0, int $amountMin = 0, int $amountMax = 0,
-        string $exclude = '', string $order = 'date_desc'): JSONResponse {
+        string $exclude = '', string $order = 'date_desc', bool $unlinked = false): JSONResponse {
         try {
             return new JSONResponse($this->feed->list($spaceId, $cursor,
                 $direction, $state, $accountId, $search, $from, $through,
-                $categoryId, $contactId, $amountMin, $amountMax, $exclude, $order));
+                $categoryId, $contactId, $amountMin, $amountMax, $exclude, $order, $unlinked));
         } catch (DomainException $e) {
             return new JSONResponse(['error' => $e->getMessage()], match ($e->getMessage()) {
                 'authentication_required' => 401,

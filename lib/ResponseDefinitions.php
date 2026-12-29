@@ -3743,6 +3743,7 @@ namespace OCA\LibreFinance;
  *     journal_id: int,
  *     amount_minor: int,
  *     created_at: int,
+ *     paid_on: ?string,
  * }
  *
  * @psalm-type LibreFinanceInvoicePaymentReversal = array{
@@ -4074,6 +4075,16 @@ namespace OCA\LibreFinance;
  *     allocationId: int,
  *     journalId: int,
  *     reversalJournalId: int,
+ *     amountMinor: int,
+ *     status: string,
+ *     paidMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentUnlinked = array{
+ *     replayed: bool,
+ *     invoiceId: int,
+ *     allocationId: int,
+ *     journalId: int,
  *     amountMinor: int,
  *     status: string,
  *     paidMinor: int,
