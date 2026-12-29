@@ -42,8 +42,35 @@ CPF/CNPJ completos no portal. Até 5 dados podem aguardar confirmação ao mesmo
 - Corrigir um dado enviado pelo cooperado confirma-o em nome de quem corrigiu.
 - Cada envio, pedido de preferência e remoção do cooperado, e cada confirmação e recusa, fica na auditoria
   (`lf_audit`) com a conta e o horário.
-- Avisos (notificações do Nextcloud) ainda não são enviados: o aplicativo ainda não tem notificações. Consulte a
-  fila de confirmação.
+- Avisos ao financeiro (notificações do Nextcloud) ainda não são enviados. Consulte a fila de confirmação.
+
+## Pedir os dados aos cooperados (assistente)
+
+Em Equipe e personalização > Portal e widgets da página inicial, **Pedir aos cooperados seus dados de pagamento**
+(quem tem `payees.manage` altera; `payees.read` vê; cada alteração fica na auditoria como
+`space.payee_prompt_changed`). Por espaço, em `lf_payee_prompts`:
+
+- `off` (padrão): não pede nada;
+- `missing`: pede a quem não tem dado preferencial utilizável e nada aguardando confirmação;
+- `missing_and_confirm`: também pede que o cooperado confirme o dado usado nos pagamentos (o preferencial) se
+  ele nunca o confirmou ou se a confirmação tem mais que o intervalo escolhido (0 = basta uma vez; até 60 meses).
+  Enquanto um dado que o cooperado pediu para usar aguarda o financeiro, nada é pedido.
+
+Quando uma conta com acesso de portal e **sem acesso a nenhum espaço** abre o LibreFinance, um assistente passo a
+passo mostra os dados cadastrados mascarados e permite **Está correto** (grava `user_confirmed_at`/`user_confirmed_by`
+no destino e audita `payee_destination.user_confirmed`) ou **Informar outros dados** (o mesmo formulário do quadro,
+origem `portal`, que continua aguardando a confirmação do financeiro). Dados enviados pelo cooperado já contam como
+confirmados por ele; se o financeiro alterar a chave ou conta, a confirmação do cooperado é apagada. **Agora não**
+adia até o início do dia seguinte no fuso da conta (valor de usuário `payee_prompt_postponed_until`).
+
+Uma tarefa em segundo plano (a cada 6 horas) envia uma notificação do Nextcloud "Complete/Confirme seus dados de
+pagamento" às contas que veriam o assistente, uma vez por ciclo de pedido (valor de usuário `payee_prompt_notified`),
+e a retira quando não há mais nada a pedir. Contas com acesso a espaço, desativadas ou que escolheram "Agora não"
+hoje não recebem. Quando o espaço volta a `off`, a notificação sai quando a conta abre o LibreFinance.
+
+API: `GET`/`PUT /api/spaces/{spaceId}/payment-details-prompt`, `GET /api/portal/payment-details/prompt`,
+`POST /api/portal/payment-details/postpone` e
+`POST /api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm`.
 
 ## LGPD
 
