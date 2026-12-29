@@ -1381,7 +1381,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['cursor', false], ['direction', false], ['state', false], ['accountId', false],
         ['search', false], ['from', false], ['through', false], ['categoryId', false],
         ['contactId', false], ['amountMin', false], ['amountMax', false], ['exclude', false], ['order', false],
-        ['unlinked', false]], null],
+        ['unlinked', false], ['customField[]', false]], null],
     'librefinance.movement.preview': ['200', importErrors, movement, [['spaceId', true]], importBody],
     'librefinance.movement.apply': ['200', importApplyErrors,
       ['created', 'skipped', 'total', 'source', 'bankEntriesPending', 'ledgerEntriesPosted', 'transfersImported', 'sourceInventoryVerified'],
@@ -1653,7 +1653,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 108)
+  assert.equal(routes.length, 109)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -1667,7 +1667,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const conflict = '401,403,404,409,422'
   const invitation = 'id,spaceId,recipientUid,role,status,expiresAt,revision,createdAt,acceptedAt,revokedAt'
   const policy = 'key,type,contractVersion,supportedScopes,allowChildOverride,effectiveValue,sourceScope,sourceIdentifier,blockedBy,allowedValues,maxAllowed,editableByCurrentActor,revision,inherited'
-  const customField = 'id,entityKind,key,label,type,required,active,visible,apiVisible,help,sortOrder,columnSpan,options'
+  const customField = 'id,entityKind,key,label,type,required,active,visible,apiVisible,help,sortOrder,columnSpan,options,ownerApp,sectionLabel,appliesTo,defaultFrom'
   const fieldBody = 'key,label,type,required?,options?,visible?,help?,sortOrder?,columnSpan?,apiVisible?'
   const fieldUpdate = 'label,required?,active?,visible?,help?,sortOrder?,columnSpan?,apiVisible?'
   const contactFields = 'id,name,kind,email,tax_id,active,profile,custom_fields'
@@ -1705,10 +1705,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.contact.merge': ['200', std, 'contact,mergedIds', 'spaceId,contactId', 'contactIds?'],
     'librefinance.customfield.index': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId', null],
     'librefinance.customfield.create': ['201', conflict, customField, 'spaceId', fieldBody],
-    'librefinance.customfield.update': ['200', std, customField, 'spaceId,fieldId', fieldUpdate],
+    'librefinance.customfield.update': ['200', conflict, customField, 'spaceId,fieldId', fieldUpdate],
     'librefinance.customfield.indexforentity': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId,entityKind', null],
     'librefinance.customfield.createforentity': ['201', conflict, customField, 'spaceId,entityKind', fieldBody],
-    'librefinance.customfield.updateforentity': ['200', std, customField, 'spaceId,entityKind,fieldId', fieldUpdate],
+    'librefinance.customfield.updateforentity': ['200', conflict, customField, 'spaceId,entityKind,fieldId', fieldUpdate],
+    'librefinance.customfield.setvalues': ['200', std, 'entityKind,entityId,customFields', 'spaceId,entityKind,entityId', 'values?'],
     'librefinance.dashboardlayout.index': ['200', std, 'widgets', 'spaceId', null],
     'librefinance.listpreferences.index': ['200', '401', 'lists', '', null],
     'librefinance.listpreferences.save': ['200', std, 'lists', 'list', 'columns?,sortKey?,sortDirection?,spaceId?,filters?'],
@@ -2196,7 +2197,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.invoice.index': ['200', read, ['invoices', 'nextAfterId', 'nextAfterDue', 'nextAfterKey'],
       [['spaceId', true], ['afterId', false], ['kind', false], ['status', false], ['issueFrom', false], ['issueThrough', false],
         ['search', false], ['contactId', false], ['categoryId', false], ['dueFrom', false], ['dueThrough', false],
-        ['amountMin', false], ['amountMax', false], ['order', false], ['afterDue', false], ['exclude', false], ['afterKey', false]], null],
+        ['amountMin', false], ['amountMax', false], ['order', false], ['afterDue', false], ['exclude', false], ['afterKey', false],
+        ['customField[]', false]], null],
     'librefinance.invoice.duplicatecandidates': ['200', read,
       ['contractVersion', 'knownDocumentId', 'originIdentityStatus', 'evidence', 'status', 'candidates', 'nextAfterId'],
       [['spaceId', true], ['invoiceId', false], ['kind', false], ['contactId', false], ['reference', false],

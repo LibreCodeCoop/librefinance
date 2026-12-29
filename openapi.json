@@ -947,7 +947,8 @@
                     "accountId",
                     "obligationId",
                     "invoiceId",
-                    "categoryId"
+                    "categoryId",
+                    "customFields"
                 ],
                 "properties": {
                     "source": {
@@ -1020,6 +1021,9 @@
                     "toAccountId": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "customFields": {
+                        "$ref": "#/components/schemas/CustomFieldValues"
                     },
                     "reversal": {
                         "type": "boolean"
@@ -3992,7 +3996,11 @@
                     "help",
                     "sortOrder",
                     "columnSpan",
-                    "options"
+                    "options",
+                    "ownerApp",
+                    "sectionLabel",
+                    "appliesTo",
+                    "defaultFrom"
                 ],
                 "properties": {
                     "id": {
@@ -4040,6 +4048,45 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    "ownerApp": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "sectionLabel": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "appliesTo": {
+                        "type": "string"
+                    },
+                    "defaultFrom": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/CustomFieldDefault"
+                            }
+                        ]
+                    }
+                }
+            },
+            "CustomFieldDefault": {
+                "type": "object",
+                "required": [
+                    "entity",
+                    "key"
+                ],
+                "properties": {
+                    "entity": {
+                        "type": "string"
+                    },
+                    "key": {
+                        "type": "string"
+                    },
+                    "fieldId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -4092,11 +4139,35 @@
                                 },
                                 {
                                     "type": "boolean"
+                                },
+                                {
+                                    "type": "integer",
+                                    "format": "int64"
                                 }
                             ]
                         }
                     }
                 ]
+            },
+            "CustomFieldValuesUpdated": {
+                "type": "object",
+                "required": [
+                    "entityKind",
+                    "entityId",
+                    "customFields"
+                ],
+                "properties": {
+                    "entityKind": {
+                        "type": "string"
+                    },
+                    "entityId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "customFields": {
+                        "$ref": "#/components/schemas/CustomFieldValues"
+                    }
+                }
             },
             "CustomValues": {
                 "oneOf": [
@@ -4109,6 +4180,10 @@
                                 },
                                 {
                                     "type": "boolean"
+                                },
+                                {
+                                    "type": "integer",
+                                    "format": "int64"
                                 }
                             ]
                         }
@@ -4130,6 +4205,10 @@
                         },
                         {
                             "type": "boolean"
+                        },
+                        {
+                            "type": "integer",
+                            "format": "int64"
                         }
                     ]
                 }
@@ -9162,7 +9241,8 @@
                     "tax_minor",
                     "withheld_minor",
                     "total_minor",
-                    "attributed_contact_id"
+                    "attributed_contact_id",
+                    "custom_fields"
                 ],
                 "properties": {
                     "id": {
@@ -9225,6 +9305,9 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "custom_fields": {
+                        "$ref": "#/components/schemas/CustomFieldValues"
                     }
                 }
             },
@@ -9267,6 +9350,13 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "customFields": {
+                        "$ref": "#/components/schemas/CustomValuesInput"
                     }
                 }
             },
@@ -23136,6 +23226,18 @@
                         }
                     },
                     {
+                        "name": "customField[]",
+                        "in": "query",
+                        "description": "Filters by custom field of the posted movements (journal), each \"<fieldId>:<value>\": __any__ (some value), __none__ (no value; planned items and statement lines included) or a value of the field's type (true or false, a contact by id); at most 5",
+                        "schema": {
+                            "type": "array",
+                            "default": [],
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -30915,6 +31017,16 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "The field belongs to a module app (module_field_locked)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "422": {
                         "description": "Invalid field definition",
                         "content": {
@@ -30957,7 +31069,7 @@
                     {
                         "name": "entityKind",
                         "in": "path",
-                        "description": "Entity kind: company, contact, item, journal, invoice or bill",
+                        "description": "Entity kind: company, contact, item, journal, invoice, bill, invoice_line or bill_line (items of a document carry only module fields)",
                         "required": true,
                         "schema": {
                             "type": "string"
@@ -31410,8 +31522,164 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "The field belongs to a module app (module_field_locked)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "422": {
                         "description": "Unsupported entity kind or invalid field definition",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}": {
+            "put": {
+                "operationId": "custom_field-set-values",
+                "summary": "Set the values of module fields beside an existing record",
+                "description": "For fields that a module app owns (ownerApp): beside a posted movement, an issued document, one of its items or a contact, never changing amounts or postings. Workspace fields are filled in through the record's own form.",
+                "tags": [
+                    "custom_field"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "values": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Values by field identifier (1 to 30); null clears",
+                                        "additionalProperties": {
+                                            "type": "object"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "entityKind",
+                        "in": "path",
+                        "description": "Entity kind: company, contact, item, journal, invoice, bill, invoice_line or bill_line",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "entityId",
+                        "in": "path",
+                        "description": "Record identifier (an invoice line identifier for the items)",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Values saved; the record's values the reader sees",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CustomFieldValuesUpdated"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability custom_fields.submit or the record's write capability denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, record or module field not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unsupported entity kind, invalid value, or a movement the field does not apply to (custom_field_not_applicable)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -41876,6 +42144,18 @@
                         }
                     },
                     {
+                        "name": "customField[]",
+                        "in": "query",
+                        "description": "Filters by custom field of sales invoices or bills, each \"<fieldId>:<value>\": __any__ (some value), __none__ (no value; documents of the other kind included) or a value of the field's type (true or false, a contact by id); at most 5",
+                        "schema": {
+                            "type": "array",
+                            "default": [],
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -42524,7 +42804,7 @@
                                     },
                                     "lines": {
                                         "type": "array",
-                                        "description": "Document lines; quantities and amounts are integers in minor units",
+                                        "description": "Document lines; quantities and amounts are integers in minor units. A line names the stored line it edits by id so its item field values follow it (by position when no line has an id); customFields sets item field values",
                                         "items": {
                                             "$ref": "#/components/schemas/InvoiceLineInput"
                                         }

@@ -136,6 +136,11 @@
       "route": "librefinance.customfield.updateforentity"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}",
+      "request": "PUT",
+      "route": "librefinance.customfield.setvalues"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/search",
       "request": "GET",
       "route": "librefinance.search.index"
