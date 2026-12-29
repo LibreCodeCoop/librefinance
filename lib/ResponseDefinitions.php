@@ -2450,6 +2450,7 @@ namespace OCA\LibreFinance;
  *     categoryId: ?int,
  *     fromAccountId?: int,
  *     toAccountId?: int,
+ *     customFields: LibreFinanceCustomFieldValues,
  *     reversal?: bool,
  *     reference?: string,
  * }
@@ -2705,10 +2706,10 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceNullableString = ?string
   *
-  * @psalm-type LibreFinanceCustomValues = array<string, LibreFinanceNullableString|bool>|list<string>
+  * @psalm-type LibreFinanceCustomValues = array<string, LibreFinanceNullableString|bool|int>|list<string>
   *
   * Request-only form: a map keyed by field identifier, never a list.
-  * @psalm-type LibreFinanceCustomValuesInput = array<string, LibreFinanceNullableString|bool>
+  * @psalm-type LibreFinanceCustomValuesInput = array<string, LibreFinanceNullableString|bool|int>
  *
  * @psalm-type LibreFinanceCategory = array{
  *     id: int,
@@ -3104,6 +3105,22 @@ namespace OCA\LibreFinance;
  *     sortOrder: int,
  *     columnSpan: int,
  *     options: list<string>,
+ *     ownerApp: ?string,
+ *     sectionLabel: ?string,
+ *     appliesTo: string,
+ *     defaultFrom: ?LibreFinanceCustomFieldDefault,
+ * }
+ *
+ * @psalm-type LibreFinanceCustomFieldDefault = array{
+ *     entity: string,
+ *     key: string,
+ *     fieldId?: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceCustomFieldValuesUpdated = array{
+ *     entityKind: string,
+ *     entityId: int,
+ *     customFields: LibreFinanceCustomFieldValues,
  * }
  *
  * @psalm-type LibreFinanceCustomFieldList = array{
@@ -3500,7 +3517,7 @@ namespace OCA\LibreFinance;
  *     nextBeforeId: ?int,
  * }
  *
- * @psalm-type LibreFinanceCustomFieldValues = list<string>|array<string, LibreFinanceNullableString|bool>
+ * @psalm-type LibreFinanceCustomFieldValues = list<string>|array<string, LibreFinanceNullableString|bool|int>
  *
  * @psalm-type LibreFinanceTaxRule = array{
  *     id: int,
@@ -3587,6 +3604,8 @@ namespace OCA\LibreFinance;
  *     taxRuleIds?: list<int>,
  *     discountMinor?: int,
  *     attributedContactId?: ?int,
+ *     id?: int,
+ *     customFields?: LibreFinanceCustomValuesInput,
  * }
  *
  * @psalm-type LibreFinanceInvoiceSummary = array{
@@ -3738,6 +3757,7 @@ namespace OCA\LibreFinance;
  *     withheld_minor: int,
  *     total_minor: int,
  *     attributed_contact_id: ?int,
+ *     custom_fields: LibreFinanceCustomFieldValues,
  * }
  *
  * @psalm-type LibreFinanceInvoiceAllocation = array{
