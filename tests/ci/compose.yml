@@ -70,6 +70,8 @@ services:
       - ./.runtime-config:/var/www/html/config
       - nc_data:/var/www/html/data
       - ../../:/var/www/html/custom_apps/librefinance:ro
+      # Synthetic module of module-fields.php; installed, enabled only by that suite.
+      - ../integration/fixtures/librefinance_fieldtest:/var/www/html/custom_apps/librefinance_fieldtest:ro
 volumes:
   db_data:
   mariadb_data:

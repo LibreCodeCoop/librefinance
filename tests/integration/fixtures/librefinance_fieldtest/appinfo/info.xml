@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+  <id>librefinance_fieldtest</id>
+  <name>LibreFinance module fields test fixture</name>
+  <summary>Synthetic module that only registers module fields, for the integration tests.</summary>
+  <description>Never installed outside the disposable integration lab.</description>
+  <version>0.0.1</version>
+  <licence>agpl</licence>
+  <author>LibreCode Coop</author>
+  <namespace>LibreFinanceFieldTest</namespace>
+  <category>office</category>
+  <bugs>https://github.com/LibreCodeCoop/librefinance/issues</bugs>
+  <dependencies><php min-version="8.3" max-version="8.5"/><nextcloud min-version="35" max-version="36"/></dependencies>
+</info>
