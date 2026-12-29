@@ -13,6 +13,8 @@ require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
 use OCP\IUserManager;
 use OCP\IUserSession;
 use OCP\Server;
@@ -20,7 +22,7 @@ use OCP\Server;
 // Run again in a child process (which boots with the fixture enabled), it calls FinanceApi as the
 // module that the fixture's 'note' field names, and as others, and prints the outcomes as JSON.
 if (($argv[1] ?? '') === '--module-values') {
-    [$spaceId, $supplier, $other] = array_map('intval', array_slice($argv, 3, 3));
+    [$spaceId, $supplier, $other, $billId] = array_map('intval', array_slice($argv, 3, 4));
     Server::get(IUserSession::class)->setUser(Server::get(IUserManager::class)->get($argv[2]));
     $api = Server::get(FinanceApi::class);
     $run = static function (callable $fn): mixed {
@@ -41,6 +43,8 @@ if (($argv[1] ?? '') === '--module-values') {
             [$supplier => 'x'])),
         'ownFieldOfTheApp' => $run(fn() => $api->moduleFieldValues($spaceId, 'librefinance_reports', 'default_sector',
             'contact', [$supplier])),
+        'workspaceRead' => $run(fn() => $api->customFieldValues($spaceId, 'librefinance_reports', 'bill', [$billId],
+            ['sector', 'tier'])),
     ]), "\n";
     exit(0);
 }
@@ -102,21 +106,6 @@ try {
     $t->check('a missing record is not found', $a, 'PUT', $values('contact', 999999999),
         ['values' => [(string)$contactField['id'] => $sectorA]], 404);
 
-    // The fixture declares 'note' for librefinance_reports: that module reads and writes it through
-    // FinanceApi, no other module finds it.
-    $t->check('the field declared for another module is listed with its app', $a, 'GET', $base . '/custom-fields/contact',
-        null, 200, static fn(array $v): bool => ($byKey($v, 'note')['sectionLabel'] ?? null) === 'Field test');
-    exec('php ' . escapeshellarg(__FILE__) . ' --module-values ' . escapeshellarg($a) . ' '
-        . implode(' ', array_map('intval', [$space['id'], $supplier, $sectorA])) . ' 2>&1', $lines, $code);
-    $api = json_decode((string)end($lines), true) ?? [];
-    $expect = static fn(string $name, string $outcome, mixed $want) => $t->record($name,
-        $code === 0 && array_key_exists($outcome, $api) && $api[$outcome] === $want,
-        json_encode($api[$outcome] ?? implode(' ', $lines), JSON_UNESCAPED_UNICODE));
-    $expect('the module it names writes it', 'write', 1);
-    $expect('and reads it', 'read', [(string)$supplier => 'Kept by reports']);
-    $expect('another module does not find it', 'otherRead', 'custom_field_not_found');
-    $expect('nor can it write it', 'otherWrite', 'custom_field_not_found');
-    $expect('the named module does not reach the app\'s other fields', 'ownFieldOfTheApp', 'custom_field_not_found');
 
     $line = static fn(string $description, array $extra = []): array => ['description' => $description,
         'quantity' => 1, 'unitPriceMinor' => 1000, 'taxRuleId' => null] + $extra;
@@ -158,6 +147,51 @@ try {
     $t->checkModule('the cleared item has no value', $a, $app, 'GET', $base . '/invoices/' . $billId, null, 200,
         static fn(array $v): bool => count($v['lines']) === 2 && $v['lines'][0]['custom_fields'] === []
             && ($v['lines'][1]['custom_fields'][(string)$lineField] ?? null) === $sectorA);
+
+    // The fixture declares 'note' for librefinance_reports: that module reads and writes it through
+    // FinanceApi, no other module finds it.
+    $t->check('the field declared for another module is listed with its app', $a, 'GET', $base . '/custom-fields/contact',
+        null, 200, static fn(array $v): bool => ($byKey($v, 'note')['sectionLabel'] ?? null) === 'Field test');
+    exec('php ' . escapeshellarg(__FILE__) . ' --module-values ' . escapeshellarg($a) . ' '
+        . implode(' ', array_map('intval', [$space['id'], $supplier, $sectorA, $billId])) . ' 2>&1', $lines, $code);
+    $api = json_decode((string)end($lines), true) ?? [];
+    $expect = static fn(string $name, string $outcome, mixed $want) => $t->record($name,
+        $code === 0 && array_key_exists($outcome, $api) && $api[$outcome] === $want,
+        json_encode($api[$outcome] ?? implode(' ', $lines), JSON_UNESCAPED_UNICODE));
+    $expect('the module it names writes it', 'write', 1);
+    $expect('and reads it', 'read', [(string)$supplier => 'Kept by reports']);
+    $expect('another module does not find it', 'otherRead', 'custom_field_not_found');
+    $expect('nor can it write it', 'otherWrite', 'custom_field_not_found');
+    $expect('the named module does not reach the app\'s other fields', 'ownFieldOfTheApp', 'custom_field_not_found');
+    $expect('workspace field values leave the module fields out', 'workspaceRead', []);
+
+    // A default naming an archived contact is not carried to a new document.
+    $supplierB = (int)$t->check('create a second supplier', $a, 'POST', $base . '/contacts',
+        ['name' => 'Synthetic supplier B ' . $tag, 'kind' => 'vendor'], 201)['id'];
+    $sectorC = (int)$t->check('create sector C', $a, 'POST', $base . '/contacts',
+        ['name' => 'Synthetic sector C ' . $tag, 'kind' => 'customer'], 201)['id'];
+    $t->check('the second supplier defaults to sector C', $a, 'PUT', $values('contact', $supplierB),
+        ['values' => [(string)$contactField['id'] => $sectorC]], 200);
+    $t->check('archive sector C', $a, 'PUT', $base . '/contacts/' . $sectorC,
+        ['name' => 'Synthetic sector C ' . $tag, 'kind' => 'customer', 'active' => false], 200);
+    $archivedDefault = (int)$t->checkModule('a bill of the second supplier', $a, $app, 'POST', $base . '/invoices',
+        ['number' => 'MF-B-' . $tag, 'kind' => 'bill', 'contactId' => $supplierB, 'issueOn' => '2026-11-20',
+         'dueOn' => '2026-12-20', 'country' => 'BR', 'lines' => [$line('Item')]], 201)['id'];
+    $t->checkModule('does not take the archived default sector', $a, $app, 'GET', $base . '/invoices/' . $archivedDefault,
+        null, 200, static fn(array $v): bool => !isset($v['invoice']['custom_fields'][(string)$billField]));
+
+    // A removed draft and its items take no values beside the record.
+    $removed = $t->checkModule('create a draft to remove', $a, $app, 'POST', $base . '/invoices',
+        ['number' => 'MF-R-' . $tag, 'kind' => 'bill', 'contactId' => $supplier, 'issueOn' => '2026-11-20',
+         'dueOn' => '2026-12-20', 'country' => 'BR', 'lines' => [$line('Removed item')]], 201);
+    $removedLine = (int)$t->checkModule('read the draft to remove', $a, $app, 'GET', $base . '/invoices/' . (int)$removed['id'],
+        null, 200)['lines'][0]['id'];
+    $t->checkModule('remove the draft', $a, $app, 'DELETE', $base . '/invoices/' . (int)$removed['id'] . '?expectedVersion=0',
+        null, 200);
+    $t->check('a removed draft takes no module values', $a, 'PUT', $values('bill', (int)$removed['id']),
+        ['values' => [(string)$billField => $sectorA]], 404);
+    $t->check('nor do its items', $a, 'PUT', $values('bill_line', $removedLine),
+        ['values' => [(string)$lineField => $sectorA]], 404);
 
     $filter = static fn(int $field, string $value): string => 'customField%5B%5D=' . rawurlencode($field . ':' . $value);
     $listed = static fn(array $v): array => array_map(static fn(array $row): int => (int)$row['id'], $v['invoices'] ?? []);
@@ -216,6 +250,21 @@ $t->check('a disabled module hides its fields', $a, 'GET', $base . '/custom-fiel
     static fn(array $v): bool => $byKey($v, 'sector') === null && $byKey($v, 'tier') === null);
 $t->check('nor the field it declared for another module', $a, 'GET', $base . '/custom-fields/contact', null, 200,
     static fn(array $v): bool => $byKey($v, 'note') === null);
+// A form that still holds an item value of the disabled app sends it back: the draft saves and the
+// stored value is carried.
+$stale = $t->checkModule('read the draft while the module is disabled', $a, $app, 'GET', $base . '/invoices/' . $billId, null, 200);
+$t->checkModule('a draft edit sending a value of the disabled module saves', $a, $app, 'PUT', $base . '/invoices/' . $billId,
+    $edit(array_map(static fn(array $l): array => $line((string)$l['description'],
+        ['id' => (int)$l['id'], 'customFields' => [(string)$lineField => $sectorB]]), $stale['lines']), $stale['invoice']), 200);
+$saved = $t->checkModule('read the saved draft', $a, $app, 'GET', $base . '/invoices/' . $billId, null, 200);
+$q = Server::get(IDBConnection::class)->getQueryBuilder();
+$q->select('value_json')->from('lf_custom_values')
+    ->where($q->expr()->eq('entity_kind', $q->createNamedParameter('bill_line')))
+    ->andWhere($q->expr()->eq('field_id', $q->createNamedParameter($lineField, IQueryBuilder::PARAM_INT)))
+    ->andWhere($q->expr()->in('entity_id', $q->createNamedParameter(array_map(static fn(array $l): int => (int)$l['id'],
+        $saved['lines']), IQueryBuilder::PARAM_INT_ARRAY)));
+$kept = $q->executeQuery()->fetchFirstColumn();
+$t->record('the stored item value is carried, not the one sent', $kept === [json_encode($sectorA)], json_encode($kept));
 $t->checkModule('its values stay stored but out of the record', $a, $app, 'GET', $base . '/invoices/' . $billId, null, 200,
     static fn(array $v): bool => !isset($v['invoice']['custom_fields'][(string)$billField]));
 $t->finish();
