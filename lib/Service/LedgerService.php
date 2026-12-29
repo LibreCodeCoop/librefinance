@@ -2849,6 +2849,87 @@ final class LedgerService {
         }
     }
 
+    /**
+     * Classify a posted cash movement, or clear its category with null. Classification only: the posted
+     * amounts and accounts never change, so the category must resolve to an account the movement was
+     * already posted to. A reversal always follows the movement it reverses, so both leave the same
+     * category; a transfer between own accounts has none.
+     *
+     * @return array{id:int,category_id:?int}
+     */
+    public function setJournalCategory(int $spaceId, int $journalId, ?int $categoryId): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        if ($categoryId !== null && $categoryId < 1) {
+            throw new DomainException('category_not_found');
+        }
+        $this->db->beginTransaction();
+        try {
+            if ($categoryId !== null) {
+                // Same lock order as posting: the category first, then the journal.
+                $this->categories->lockRow($spaceId, $categoryId);
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->select('category_id', 'reversed_journal_id')->from('lf_journals')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                // A concurrent reversal copies the category: one waits for the other.
+                $q->forUpdate();
+            }
+            $current = $q->executeQuery()->fetchAssociative();
+            if ($current === false) {
+                throw new DomainException('journal_not_found');
+            }
+            if ($current['reversed_journal_id'] !== null) {
+                throw new DomainException('journal_is_reversal');
+            }
+            $before = $current['category_id'] === null ? null : (int)$current['category_id'];
+            if ($before !== $categoryId) {
+                [$cashMinor, $counterIds] = $this->cashSides($spaceId, $journalId);
+                if ($cashMinor === 0) {
+                    throw new DomainException('journal_without_category');
+                }
+                if ($categoryId !== null && !in_array(
+                    $this->categories->resolveForMovement($spaceId, $categoryId, $cashMinor > 0), $counterIds, true)) {
+                    throw new DomainException('category_account_mismatch');
+                }
+                $this->writer->update('lf_journals', ['category_id' => $categoryId],
+                    ['id' => $journalId, 'space_id' => $spaceId]);
+                $this->writer->update('lf_journals', ['category_id' => $categoryId],
+                    ['reversed_journal_id' => $journalId, 'space_id' => $spaceId]);
+                $this->audit($spaceId, 'journal.category_changed', 'journal', $journalId);
+            }
+            $this->db->commit();
+            return ['id' => $journalId, 'category_id' => $categoryId];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The net money of a journal in bank accounts and the other accounts it was posted to.
+     *
+     * @return array{int,list<int>}
+     */
+    private function cashSides(int $spaceId, int $journalId): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('p.account_id', 'p.amount_minor', 'a.is_bank')->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('p.journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $cashMinor = 0;
+        $counterIds = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $posting) {
+            if ((bool)$posting['is_bank']) {
+                $cashMinor += (int)$posting['amount_minor'];
+            } else {
+                $counterIds[] = (int)$posting['account_id'];
+            }
+        }
+        return [$cashMinor, $counterIds];
+    }
+
     private function attribution(): AttributedCustomerService {
         return $this->attribution ??= new AttributedCustomerService($this->db);
     }
