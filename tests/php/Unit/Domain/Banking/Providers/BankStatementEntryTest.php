@@ -31,6 +31,19 @@ final class BankStatementEntryTest extends TestCase {
         ];
     }
 
+    public function testCounterpartyIsOptionalAndBounded(): void {
+        self::assertNull((new BankStatementEntry('E', '2026-06-06', 1, 'D'))->counterparty);
+        self::assertSame('Synthetic Payee', (new BankStatementEntry('E', '2026-06-06', 1, 'D', 'Synthetic Payee'))->counterparty);
+        foreach (['', '  ', str_repeat('a', 161)] as $invalid) {
+            try {
+                new BankStatementEntry('E', '2026-06-06', 1, 'D', $invalid);
+                self::fail('expected an InvalidArgumentException');
+            } catch (InvalidArgumentException $e) {
+                self::assertSame('invalid_bank_statement_entry', $e->getMessage());
+            }
+        }
+    }
+
     #[DataProvider('invalidProvider')]
     public function testInvalidEntry(string $externalId, string $date, int $amountMinor, string $description): void {
         $this->expectException(InvalidArgumentException::class);

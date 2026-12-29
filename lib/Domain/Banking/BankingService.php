@@ -68,7 +68,7 @@ class BankingService {
         $excludeAmount = ListExclusions::parse($exclude, ['amount'], 'invalid_transaction_filter') !== [];
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'bank_account_id', 'external_id', 'booking_date', 'amount_minor',
-            'description', 'status', 'matched_journal_id', 'source_id')
+            'description', 'counterparty', 'status', 'matched_journal_id', 'source_id')
             ->from('lfb_transactions')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
@@ -86,8 +86,8 @@ class BankingService {
             $q->andWhere($q->expr()->lte('booking_date', $q->createNamedParameter($through)));
         }
         if ($term !== '') {
-            $q->andWhere($q->expr()->iLike('description',
-                $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')));
+            $like = $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%');
+            $q->andWhere($q->expr()->orX($q->expr()->iLike('description', $like), $q->expr()->iLike('counterparty', $like)));
         }
         if ($direction !== 'all') {
             $q->andWhere($direction === 'in'
