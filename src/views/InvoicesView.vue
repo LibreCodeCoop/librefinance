@@ -39,6 +39,9 @@ import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
+import LfCustomFieldCell from '../components/LfCustomFieldCell.vue'
+import { useCustomFieldList } from '../composables/useCustomFieldList.js'
+import { fieldFiltersParam, parseFieldFilters, serializeFieldFilters } from '../customFields.js'
 import { buildInvoiceLinePayload, cancelInvoice, financeApi, financeError, financeRead, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 import { loadFieldDefinitions } from '../customFieldDefinitions.js'
@@ -131,6 +134,8 @@ const invoiceSearch=ref('')
 const contactFilter=ref(0)
 const categoryFilter=ref(0)
 const amountRange=ref({min:0,max:0})
+// Custom fields of the listed documents: optional columns and one filter each.
+const fieldList=useCustomFieldList(w,()=>['invoice','bill'].includes(invoiceFilter.value)?[invoiceFilter.value]:['invoice','bill'])
 // Choice filters inverted to "is not".
 const negatable=['contact','category']
 const negated=ref(negatedFromList('',negatable))
@@ -138,7 +143,8 @@ const exclude=computed(()=>exclusionParam(negated.value,
   {contact:contactFilter.value,category:categoryFilter.value},amountRange.value))
 const hasFilters=computed(() => !!invoiceStatus.value || !!invoiceSearch.value
   || !!issuePeriod.value.from || !!issuePeriod.value.through || !!duePeriod.value.from || !!duePeriod.value.through
-  || !!contactFilter.value || !!categoryFilter.value || !!amountRange.value.min || !!amountRange.value.max)
+  || !!contactFilter.value || !!categoryFilter.value || !!amountRange.value.min || !!amountRange.value.max
+  || fieldList.active.value)
 const hasOtherDocs=ref(false)
 const hasListedInvoices=ref(false)
 const showInvoiceFilters=computed(() => invoices.value.length > 0 || !!invoiceNext.value
@@ -153,6 +159,9 @@ const invoiceUrlOwner=inject('lfInvoiceUrlFilters',false)
 const table=useListTable('invoices',tableColumns,{sortKey:'due_on',sortDirection:'desc',
   spaceId:()=>invoiceUrlOwner?w.activeId.value:0})
 const order=computed(()=>(serverOrder[table.sortKey.value]||'due')+'_'+table.sortDirection.value)
+const listColumns=computed(()=>[...tableColumns,...fieldList.columns.value])
+watch(listColumns,columns=>table.setColumns(columns))
+const cellSlot=column=>'cell-'+column.key
 // Document classification: only leaf categories (without subcategories) of the document's nature.
 const categoryRecords=w.categoryRecords
 function lineTaxLabel(line){
@@ -413,6 +422,7 @@ function clearFilters() {
   contactFilter.value = 0
   categoryFilter.value = 0
   amountRange.value = {min:0,max:0}
+  fieldList.clear()
   if (negatable.some(name => negated.value[name])) negated.value = negatedFromList('',negatable)
 }
 function invoiceQuery(afterId = 0) {
@@ -429,6 +439,7 @@ function invoiceQuery(afterId = 0) {
   if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
   if (exclude.value) params.set('exclude', exclude.value)
+  fieldList.apply(params)
   params.set('order', order.value)
   if (afterId) {
     params.set('afterId', String(afterId))
@@ -977,6 +988,7 @@ useUrlFilters({
   dueOp:{default:'between',parse:oneOf(PERIOD_OPERATORS)},
   amountOp:{default:'between',parse:oneOf(AMOUNT_OPERATORS)},
   not:{default:'',parse:exclusionList(negatable)},
+  fields:{default:'',parse:fieldFiltersParam},
 },{
   status:invoiceStatus,
   search:invoiceSearch,
@@ -993,6 +1005,8 @@ useUrlFilters({
   amountOp:rangeOp(amountRange),
   not:{get:()=>negatable.filter(name=>negated.value[name]).join(','),
     set:value=>{negated.value=negatedFromList(value,negatable)}},
+  fields:{get:()=>serializeFieldFilters(fieldList.filters.value),
+    set:value=>{fieldList.filters.value=parseFieldFilters(value)}},
 },{enabled:()=>urlFiltersOwner&&tab.value==='invoices',
   ranges:[['issueFrom','issueThrough'],['dueFrom','dueThrough'],['amountMin','amountMax']],
   saved:urlFiltersOwner&&tab.value==='invoices'?table.savedFilters():'',
@@ -1023,8 +1037,10 @@ const filterDescriptors=computed(()=>[
   {id:'amount',label:t('librefinance', 'Total'),icon:mdiCashMultiple,type:'amount',
     value:{...amountRange.value},defaultValue:{min:0,max:0},
     parse:parseFilterAmount,format:minor=>w.amountInput(minor)},
+  ...fieldList.descriptors.value,
 ])
 function updateFilter(id,value){
+  if(fieldList.update(id,value))return
   if(id==='kind')invoiceFilter.value=value
   else if(id==='status')invoiceStatus.value=value
   else if(id==='issue')issuePeriod.value={...value}
@@ -1036,7 +1052,7 @@ function updateFilter(id,value){
 function negateFilter(id,value){
   negated.value={...negated.value,[id]:value}
 }
-watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order],async([space],[previousSpace])=>{
+watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order,fieldList.filters],async([space],[previousSpace])=>{
   // The rows stay, dimmed, until the new ones arrive; never those of another workspace.
   if(space!==previousSpace)invoices.value=[]
   outdated=true
@@ -1099,11 +1115,13 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         {{ t('librefinance', 'Loading invoices…') }}
       </div>
       <LfDataTable v-else-if="invoices.length" id="lf-invoice-table"
-        :refreshing="refreshing" :columns="tableColumns" :rows="invoices"
+        :refreshing="refreshing" :columns="listColumns" :rows="invoices"
         :row-key="invoice => invoice.id" :layout="table.layout.value"
         :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
         @update:layout="value => { table.layout.value = value }" @sort="table.sort">
         <template #cell-number="{ row: invoice }"><a href="#" class="lf-record-link" @click.prevent="showInvoice(invoice.id)">{{invoice.number}}</a><span v-if="invoice.contact_id" class="lf-narrow-only lf-cell-contact"><LfContactName :id="invoice.contact_id" /></span><span class="lf-phone-only lf-cell-contact lf-muted">{{ t('librefinance', 'Due on {date}', { date: formatLedgerDate(invoice.due_on) }) }}</span></template>
+        <template v-for="column in fieldList.columns.value" :key="column.key" #[cellSlot(column)]="{ row: invoice }">
+          <LfCustomFieldCell :field="column.field" :value="fieldList.value(column.field, invoice)" /></template>
         <template #cell-kind="{ row: invoice }">{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</template>
         <template #cell-contact="{ row: invoice }"><LfContactName v-if="invoice.contact_id" :id="invoice.contact_id" /><template v-else>—</template></template>
         <template #cell-status="{ row: invoice }"><span :class="['lf-state', documentStatusClass(invoice)]">{{documentStatusLabel(invoice)}}</span></template>
