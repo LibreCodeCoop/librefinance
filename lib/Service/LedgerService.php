@@ -2624,6 +2624,17 @@ final class LedgerService {
 
     /** @return array<string,mixed> */
     /** @param list<string> $keptClaimModules */
+    /** Effective date of a year-end closing journal; null for any other journal. */
+    private function yearClosingDate(int $spaceId, int $journalId): ?string {
+        $q = $this->db->getQueryBuilder();
+        $q->select('effective_on', 'external_key')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row !== false && str_starts_with((string)$row['external_key'], self::CLOSING_KEY_PREFIX)
+            ? (string)$row['effective_on'] : null;
+    }
+
     private function reverseOnce(int $spaceId, int $journalId, bool $sqlite, array $keptClaimModules): array {
         // Read-only replay probe before any lock: an already committed
         // reversal is returned without contending for the period lock. The
@@ -2639,7 +2650,10 @@ final class LedgerService {
             // posting and InvoiceService::allocate(). The original closed entry
             // is never mutated.
             // Today in the space's calendar (docs/DATES.md), never the server's UTC day.
-            $reversalDate = $this->clock()->today($spaceId);
+            // A year-end closing is undone on its own date: dated today, the result
+            // would stay out of the closed year and come back in the current one.
+            $closingDate = $this->yearClosingDate($spaceId, $journalId);
+            $reversalDate = $closingDate ?? $this->clock()->today($spaceId);
             $reversalPeriodClosed = $this->periods->lockPeriodClosed($spaceId, $reversalDate);
             // Postings are immutable, so the account ids can be read without a
             // lock; they are rechecked under the journal lock below.
@@ -2701,7 +2715,7 @@ final class LedgerService {
             // The day may have rolled over while waiting for locks: the stored
             // date must be the one whose period was locked and checked. Retry
             // from a fresh transaction (retryable busy, no database cause).
-            if ($this->clock()->today($spaceId) !== $reversalDate) {
+            if ($closingDate === null && $this->clock()->today($spaceId) !== $reversalDate) {
                 throw new DomainException('account_reference_busy');
             }
 

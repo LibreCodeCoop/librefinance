@@ -19839,6 +19839,34 @@
                     }
                 }
             },
+            "YearEndClosingBlocker": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "id",
+                    "reference",
+                    "date",
+                    "reason"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reference": {
+                        "type": "string"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                }
+            },
             "YearEndClosingLine": {
                 "type": "object",
                 "required": [
@@ -19878,6 +19906,8 @@
                     "remainingAccounts",
                     "finalStep",
                     "unresolved",
+                    "blockers",
+                    "blockerCount",
                     "canConfirm",
                     "previewHash"
                 ],
@@ -19926,6 +19956,16 @@
                         "items": {
                             "$ref": "#/components/schemas/YearEndClosingUnresolved"
                         }
+                    },
+                    "blockers": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/YearEndClosingBlocker"
+                        }
+                    },
+                    "blockerCount": {
+                        "type": "integer",
+                        "format": "int64"
                     },
                     "canConfirm": {
                         "type": "boolean"
@@ -37277,7 +37317,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Year is a draft again",
+                        "description": "Year is a draft again; its result closing, if any, was reversed on the last day of the year",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -37312,7 +37352,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability workspace.configure denied",
+                        "description": "Capability workspace.configure denied, or ledger.reverse when the year has a result closing",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -69204,7 +69244,7 @@
                         }
                     },
                     "422": {
-                        "description": "Stale preview, nothing to close, unresolved accounts or confirmation missing",
+                        "description": "Stale preview, nothing to close, unresolved accounts, blocking items (closing_blocked) or confirmation missing",
                         "content": {
                             "application/json": {
                                 "schema": {
