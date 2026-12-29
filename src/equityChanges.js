@@ -16,6 +16,20 @@ export function equityLines(data, titles) {
   ]
 }
 
+/** Sheet of the statement for xlsxFile(). `texts` has the title, the headings and the period. */
+export function equitySheet(lines, texts, precision) {
+  const bold = text => ({ text, bold: true })
+  return { name: texts.title, precision, widths: [16, 48, ...equityColumns.map(() => 20)], rows: [
+    [bold(texts.title)], [texts.period], [texts.currency], [],
+    [bold(texts.code), bold(texts.account), ...equityColumns.map(column => bold(texts.columns[column]))],
+    ...lines.map(line => {
+      const strong = line.type === 'total' || line.group
+      return [line.code ?? '', { text: '  '.repeat(line.depth ?? 0) + line.name, bold: line.type === 'total' },
+        ...equityColumns.map(column => ({ minor: line[column], bold: strong }))]
+    }),
+  ] }
+}
+
 const cell = value => {
   const text = String(value ?? '')
   return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text

@@ -2006,6 +2006,8 @@ OC.L10N.register(
     "Year-end closing" : "Encerramento do exercício",
     "Other movements" : "Outras movimentações",
     "The totals match the equity of the balance sheet at the start and at the end of the period." : "Os totais são iguais ao patrimônio líquido do balanço no início e no fim do período.",
+    "Export XLSX" : "Exportar XLSX",
+    "Amounts in {currency}" : "Valores em {currency}",
     "Cash flow statement" : "Demonstração dos fluxos de caixa (DFC)",
     "From the result to the change in cash, by operating, investing and financing activity" : "Do resultado à variação do caixa, por atividade operacional, de investimento e de financiamento",
     "Operating" : "Operacional",

@@ -11,9 +11,10 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfDateField from './LfDateField.vue'
-import { businessToday } from '../date.js'
-import { equityColumns, equityCsv, equityLines } from '../equityChanges.js'
+import { businessToday, formatLedgerDate } from '../date.js'
+import { equityColumns, equityCsv, equityLines, equitySheet } from '../equityChanges.js'
 import { formatLedgerMoney } from '../money.js'
+import { saveCsv, saveXlsx } from '../saveFile.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const props = defineProps({
@@ -76,16 +77,18 @@ function openLedger(line) {
   emit('open-ledger', { accountId: line.accountId, from: period.from, through: period.to,
     statement: { kind: 'equity_changes', ...period } })
 }
-function download() {
-  const url = URL.createObjectURL(new Blob([equityCsv(lines.value, shown.value)], { type: 'text/csv;charset=utf-8' }))
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'librefinance-equity-changes-' + shown.value.from + '-' + shown.value.to + '.csv'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-  } finally { URL.revokeObjectURL(url) }
+function download(spreadsheet) {
+  const name = 'librefinance-equity-changes-' + shown.value.from + '-' + shown.value.to
+  if (!spreadsheet) {
+    saveCsv(name, equityCsv(lines.value, shown.value))
+    return
+  }
+  saveXlsx(name, equitySheet(lines.value, {
+    title: t('librefinance', 'Statement of changes in equity'),
+    period: t('librefinance', '{start} to {end}', { start: formatLedgerDate(shown.value.from), end: formatLedgerDate(shown.value.to) }, { escape: false, sanitize: false }),
+    currency: t('librefinance', 'Amounts in {currency}', { currency: shown.value.currency }),
+    code: t('librefinance', 'Code'), account: t('librefinance', 'Account'), columns,
+  }, shown.value.currencyPrecision))
 }
 </script>
 <template>
@@ -94,7 +97,8 @@ function download() {
       <LfDateField id="lf-equity-from" v-model="from" :label="t('librefinance', 'Starts on')" />
       <LfDateField id="lf-equity-to" v-model="to" :label="t('librefinance', 'Ends on')" />
       <NcButton variant="secondary" type="submit" :disabled="busy || !valid">{{ t('librefinance', 'Apply') }}</NcButton>
-      <NcButton v-if="shown && hasAmounts" variant="tertiary" :disabled="busy" @click="download">{{ t('librefinance', 'Export CSV') }}</NcButton>
+      <NcButton v-if="shown && hasAmounts" variant="tertiary" :disabled="busy" @click="download(false)">{{ t('librefinance', 'Export CSV') }}</NcButton>
+      <NcButton v-if="shown && hasAmounts" variant="tertiary" :disabled="busy" @click="download(true)">{{ t('librefinance', 'Export XLSX') }}</NcButton>
     </form>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
     <div v-if="busy" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>

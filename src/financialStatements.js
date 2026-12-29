@@ -71,6 +71,20 @@ export function statementLines(kind, data, other, titles) {
   return lines
 }
 
+/** Sheet of a statement for xlsxFile(). `texts` has the title, the account heading and the period labels. */
+export function statementSheet(lines, texts, precision) {
+  const compared = texts.periods.length > 1
+  const amounts = (line, bold) => [line.amountMinor, ...(compared ? [line.otherMinor] : [])].map(minor => ({ minor, bold }))
+  const bold = text => ({ text, bold: true })
+  return { name: texts.title, precision, widths: [16, 48, ...texts.periods.map(() => 24)], rows: [
+    [bold(texts.title)], [texts.currency], [],
+    [bold(texts.code), bold(texts.account), ...texts.periods.map(bold)],
+    ...lines.map(line => line.type === 'heading' ? [bold(line.name)]
+      : line.type === 'total' ? ['', bold(line.name), ...amounts(line, true)]
+        : [line.code, '  '.repeat(line.depth) + line.name, ...amounts(line, line.group)]),
+  ] }
+}
+
 const cell = value => {
   const text = String(value ?? '')
   return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text

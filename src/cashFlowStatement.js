@@ -27,6 +27,18 @@ export function cashFlowLines(data, titles) {
 export const classifiableAccounts = accounts => (accounts ?? []).filter(account => account.kind !== 'group' && !account.is_bank
   && !['memorandum', 'other'].includes(account.nature))
 
+/** Sheet of the statement for xlsxFile(). `texts` has the title, the headings and the period. */
+export function cashFlowSheet(lines, texts, precision) {
+  const bold = text => ({ text, bold: true })
+  return { name: texts.title, precision, widths: [16, 60, 20], rows: [
+    [bold(texts.title)], [texts.period], [texts.currency], [],
+    [bold(texts.code), bold(texts.account), bold(texts.amount)],
+    ...lines.map(line => line.type === 'heading' ? [bold(line.name)]
+      : line.type === 'total' ? ['', bold(line.name), { minor: line.amountMinor, bold: true }]
+        : [line.code, line.reclassified ? texts.moved(line.name) : line.name, { minor: line.amountMinor }]),
+  ] }
+}
+
 const cell = value => {
   const text = String(value ?? '')
   return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text

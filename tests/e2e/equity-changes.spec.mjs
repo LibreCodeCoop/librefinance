@@ -49,4 +49,12 @@ test('the changes in equity follow a period, open the ledger and are exported', 
   const rows = (await readFile(await file.path(), 'utf8')).trimEnd().split('\r\n')
   expect(rows).toHaveLength(4)
   expect(rows[3]).toContain(',120000,50000,0,40000,210000')
+
+  const spreadsheet = page.waitForEvent('download')
+  await report.getByRole('button', { name: 'Exportar XLSX' }).click()
+  const workbook = await spreadsheet
+  expect(workbook.suggestedFilename()).toMatch(/^librefinance-equity-changes-.*\.xlsx$/)
+  // Always a zip package.
+  expect((await readFile(await workbook.path())).subarray(0, 2).toString()).toBe('PK')
+  await workbook.saveAs('test-results/equity-changes.xlsx')
 })

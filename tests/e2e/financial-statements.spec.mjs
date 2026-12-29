@@ -60,4 +60,12 @@ test('the balance sheet and the income statement are read, compared and exported
   expect(file.suggestedFilename()).toBe('librefinance-balance-sheet-2020-12-31.csv')
   const csv = await readFile(await file.path(), 'utf8')
   expect(csv).toContain('BRL,2,2020-12-31,170000,2019-12-31,120000')
+
+  const spreadsheet = page.waitForEvent('download')
+  await report.getByRole('button', { name: 'Exportar XLSX' }).click()
+  const workbook = await spreadsheet
+  expect(workbook.suggestedFilename()).toMatch(/^librefinance-balance-sheet-.*\.xlsx$/)
+  // Always a zip package.
+  expect((await readFile(await workbook.path())).subarray(0, 2).toString()).toBe('PK')
+  await workbook.saveAs('test-results/balance-sheet.xlsx')
 })

@@ -12,9 +12,10 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import CashFlowActivitiesDialog from './CashFlowActivitiesDialog.vue'
 import LfDateField from './LfDateField.vue'
-import { cashFlowCsv, cashFlowLines } from '../cashFlowStatement.js'
-import { businessToday } from '../date.js'
+import { cashFlowCsv, cashFlowLines, cashFlowSheet } from '../cashFlowStatement.js'
+import { businessToday, formatLedgerDate } from '../date.js'
 import { formatLedgerMoney } from '../money.js'
+import { saveCsv, saveXlsx } from '../saveFile.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const props = defineProps({
@@ -88,16 +89,19 @@ function openLedger(line) {
   emit('open-ledger', { accountId: line.accountId, from: period.from, through: period.to,
     statement: { kind: 'cash_flow_statement', ...period } })
 }
-function download() {
-  const url = URL.createObjectURL(new Blob([cashFlowCsv(lines.value, shown.value)], { type: 'text/csv;charset=utf-8' }))
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'librefinance-cash-flow-statement-' + shown.value.from + '-' + shown.value.to + '.csv'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-  } finally { URL.revokeObjectURL(url) }
+const movedText = account => t('librefinance', '{account} (moved to another activity)', { account }, { escape: false, sanitize: false })
+function download(spreadsheet) {
+  const name = 'librefinance-cash-flow-statement-' + shown.value.from + '-' + shown.value.to
+  if (!spreadsheet) {
+    saveCsv(name, cashFlowCsv(lines.value, shown.value))
+    return
+  }
+  saveXlsx(name, cashFlowSheet(lines.value, {
+    title: t('librefinance', 'Cash flow statement'),
+    period: t('librefinance', '{start} to {end}', { start: formatLedgerDate(shown.value.from), end: formatLedgerDate(shown.value.to) }, { escape: false, sanitize: false }),
+    currency: t('librefinance', 'Amounts in {currency}', { currency: shown.value.currency }),
+    code: t('librefinance', 'Code'), account: t('librefinance', 'Account'), amount: t('librefinance', 'Amount'), moved: movedText,
+  }, shown.value.currencyPrecision))
 }
 </script>
 <template>
@@ -107,7 +111,8 @@ function download() {
       <LfDateField id="lf-cash-statement-to" v-model="to" :label="t('librefinance', 'Ends on')" />
       <NcButton variant="secondary" type="submit" :disabled="busy || !valid">{{ t('librefinance', 'Apply') }}</NcButton>
       <NcButton v-if="manager" variant="tertiary" @click="choosing = true">{{ t('librefinance', 'Activity of the accounts') }}</NcButton>
-      <NcButton v-if="shown && hasAmounts" variant="tertiary" :disabled="busy" @click="download">{{ t('librefinance', 'Export CSV') }}</NcButton>
+      <NcButton v-if="shown && hasAmounts" variant="tertiary" :disabled="busy" @click="download(false)">{{ t('librefinance', 'Export CSV') }}</NcButton>
+      <NcButton v-if="shown && hasAmounts" variant="tertiary" :disabled="busy" @click="download(true)">{{ t('librefinance', 'Export XLSX') }}</NcButton>
     </form>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
     <div v-if="busy" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
@@ -125,7 +130,7 @@ function download() {
               <td>
                 <NcButton v-if="line.type === 'account'" variant="tertiary" size="small"
                   :title="t('librefinance', 'Show the entries of this account')" @click="openLedger(line)">{{ line.reclassified
-                    ? t('librefinance', '{account} (moved to another activity)', { account: line.code + ' · ' + line.name }, { escape: false, sanitize: false })
+                    ? movedText(line.code + ' · ' + line.name)
                     : line.code + ' · ' + line.name }}</NcButton>
                 <strong v-else>{{ line.name }}</strong></td>
               <td class="lf-numeric"><component :is="line.type === 'total' ? 'strong' : 'span'">{{ amount(line.amountMinor) }}</component></td>

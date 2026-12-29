@@ -44,4 +44,12 @@ test('the journal book lists every entry in order and exports the whole period',
   const lines = (await readFile(await file.path(), 'utf8')).trimEnd().split('\r\n')
   expect(lines).toHaveLength(1 + 51 * 2)
   expect(lines.at(-1)).toMatch(/^51,\d+,2020-12-31,Synthetic last,,4000,.*,BRL,2,0,150000$/)
+
+  const spreadsheet = page.waitForEvent('download')
+  await report.getByRole('button', { name: 'Exportar XLSX' }).click()
+  const workbook = await spreadsheet
+  expect(workbook.suggestedFilename()).toMatch(/^librefinance-journal-book-.*\.xlsx$/)
+  // Always a zip package.
+  expect((await readFile(await workbook.path())).subarray(0, 2).toString()).toBe('PK')
+  await workbook.saveAs('test-results/journal-book.xlsx')
 })
