@@ -83,6 +83,23 @@ $t->check('reversed period is 422', $a, 'GET', $root . '/income-statement?from=2
     static fn (array $r): bool => $r['error'] === 'invalid_period');
 $t->check('outsider cannot read the income statement', $b, 'GET', $income, null, 404);
 
+// --- Changes in equity, before and after a year-end closing ---------------------------
+$changes = $root . '/equity-changes?from=2026-02-01&to=2026-12-31';
+$amounts = static fn (array $line): array => [$line['openingMinor'], $line['resultMinor'], $line['transferredMinor'],
+    $line['otherMinor'], $line['closingMinor']];
+$t->check('the open result is a line of its own in the changes in equity', $a, 'GET', $changes, null, 200,
+    static fn (array $r): bool => array_column($r['accounts'], 'id') === [$acc['EQCAP']]
+        && $amounts($r['accounts'][0]) === [500000, 0, 0, 0, 500000]
+        && $amounts($r['unclosedResult']) === [0, 70000, 0, 0, 70000]
+        && $amounts($r['totals']) === [500000, 70000, 0, 0, 570000]);
+$t->check('capital paid in the period is another movement', $a, 'GET', $root . '/equity-changes?from=2026-01-01&to=2026-01-31', null, 200,
+    static fn (array $r): bool => $amounts($r['totals']) === [0, 0, 0, 500000, 500000]);
+$t->check('changes in equity of a reversed period are 422', $a, 'GET', $root . '/equity-changes?from=2026-12-31&to=2026-01-01', null, 422,
+    static fn (array $r): bool => $r['error'] === 'invalid_period');
+$t->check('changes in equity of an invalid date are 422', $a, 'GET', $root . '/equity-changes?from=2026-02-30&to=2026-12-31', null, 422,
+    static fn (array $r): bool => $r['error'] === 'invalid_date');
+$t->check('outsider cannot read the changes in equity', $b, 'GET', $changes, null, 404);
+
 $year = $t->check('create year 2026', $a, 'POST', $root . '/fiscal-years',
     ['key' => 'y2026', 'label' => '2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31'], 201)['year'];
 $yearRoot = $root . '/fiscal-years/' . (int)$year['id'];
@@ -103,6 +120,18 @@ $t->check('after closing the result sits in equity', $a, 'GET', $sheet . '?date=
         return $r['unclosedResultMinor'] === 0 && ($equity[$acc['EQRES']] ?? null) === 70000
             && $r['sections']['equity']['totalMinor'] === 570000 && $r['balanced'] === true;
     });
+
+$t->check('the closing takes the result to retained earnings', $a, 'GET', $changes, null, 200,
+    static function (array $r) use ($acc, $amounts): bool {
+        $lines = array_column($r['accounts'], null, 'id');
+        return $amounts($lines[$acc['EQCAP']]) === [500000, 0, 0, 0, 500000]
+            && $amounts($lines[$acc['EQRES']]) === [0, 0, 70000, 0, 70000]
+            && $amounts($r['unclosedResult']) === [0, 70000, -70000, 0, 0]
+            && $amounts($r['totals']) === [500000, 70000, 0, 0, 570000];
+    });
+$t->check('the next year opens with the closed equity', $a, 'GET', $root . '/equity-changes?from=2027-01-01&to=2027-12-31', null, 200,
+    static fn (array $r): bool => $amounts($r['unclosedResult']) === [0, 0, 0, 0, 0]
+        && $amounts($r['totals']) === [570000, 0, 0, 0, 570000]);
 
 // --- Journal book ---------------------------------------------------------------------
 $book = $root . '/journal-book?from=2026-01-01&through=2026-12-31';

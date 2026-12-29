@@ -18,7 +18,7 @@ use OCP\IDBConnection;
 /**
  * Read-only financial statements (reports module, reports.read) in the
  * workspace functional currency: the statement of financial position at a
- * date and the income statement of a period.
+ * date, the income statement and the changes in equity of a period.
  */
 class FinancialStatementService {
     private const REPORTS_MODULE = 'librefinance_reports';
@@ -47,11 +47,7 @@ class FinancialStatementService {
      */
     public function incomeStatement(int $spaceId, string $from, string $to): array {
         $this->finance->requireModuleCapability($spaceId, self::REPORTS_MODULE, 'reports.read');
-        $start = self::date($from);
-        $end = self::date($to);
-        if ($end < $start || (int)$start->diff($end)->days >= self::MAX_PERIOD_DAYS) {
-            throw new DomainException('invalid_period');
-        }
+        self::period($from, $to);
         $currency = $this->currency($spaceId);
         $movements = $this->movements($spaceId, $from, $to, true);
         $accounts = [];
@@ -59,6 +55,37 @@ class FinancialStatementService {
             $accounts[] = $row + ['movementMinor' => $movements[$row['id']] ?? 0];
         }
         return $currency + ['from' => $from, 'to' => $to] + IncomeStatement::build($accounts);
+    }
+
+    /**
+     * Equity accounts from their opening to their closing balance in [$from, $to].
+     *
+     * @return array<string, mixed>
+     */
+    public function equityChanges(int $spaceId, string $from, string $to): array {
+        $this->finance->requireModuleCapability($spaceId, self::REPORTS_MODULE, 'reports.read');
+        $start = self::period($from, $to);
+        $currency = $this->currency($spaceId);
+        $opening = $this->movements($spaceId, null, $start->modify('-1 day')->format('Y-m-d'), false);
+        $all = $this->movements($spaceId, $from, $to, false);
+        $other = $this->movements($spaceId, $from, $to, true);
+        $accounts = [];
+        foreach ($this->accounts($spaceId) as $row) {
+            $id = $row['id'];
+            $accounts[] = $row + ['openingMinor' => $opening[$id] ?? 0,
+                'closingMinor' => ($all[$id] ?? 0) - ($other[$id] ?? 0), 'otherMinor' => $other[$id] ?? 0];
+        }
+        return $currency + ['from' => $from, 'to' => $to] + EquityChanges::build($accounts);
+    }
+
+    /** Validates an inclusive period and returns its first day. */
+    private static function period(string $from, string $to): DateTimeImmutable {
+        $start = self::date($from);
+        $end = self::date($to);
+        if ($end < $start || (int)$start->diff($end)->days >= self::MAX_PERIOD_DAYS) {
+            throw new DomainException('invalid_period');
+        }
+        return $start;
     }
 
     private static function date(string $value): DateTimeImmutable {
