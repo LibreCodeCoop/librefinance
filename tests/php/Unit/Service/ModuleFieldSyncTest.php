@@ -46,10 +46,21 @@ final class ModuleFieldSyncTest extends TestCase {
     public function testUpdatesWhatTheModuleChanged(): void {
         $rows = [self::stored(7, ['entity_kind' => 'bill', 'field_key' => 'origin', 'owner_app' => 'librefinance_example',
             'field_type' => 'contact', 'label' => 'Old', 'help_text' => 'Who asked for it.', 'section_label' => 'Example',
-            'default_from' => '{"entity":"contact","key":"default_origin"}'])];
+            'default_from' => '{"entity":"contact","key":"default_origin"}', 'module_id' => 'librefinance_example'])];
         $plan = ModuleFieldSync::plan([self::origin('New', ['bill'])], $rows);
         self::assertSame([], $plan['insert']);
         self::assertSame([['id' => 7, 'values' => ['label' => 'New']]], $plan['update']);
+    }
+
+    public function testStoresTheModuleThatHandlesTheValues(): void {
+        $field = new ModuleFieldDescriptor('librefinance_example_provider', 'origin', ['bill'], 'text', 'Origin',
+            sectionLabel: 'Example', moduleId: 'librefinance_example');
+        self::assertSame('librefinance_example', ModuleFieldSync::wanted([$field])['bill:origin']['module_id']);
+        self::assertSame('librefinance_example_provider', ModuleFieldSync::wanted([$field])['bill:origin']['owner_app']);
+        // A row stored before module_id existed takes it on the next sync.
+        $row = ['id' => 4, 'module_id' => null] + ModuleFieldSync::wanted([$field])['bill:origin'];
+        self::assertSame([['id' => 4, 'values' => ['module_id' => 'librefinance_example']]],
+            ModuleFieldSync::plan([$field], [$row])['update']);
     }
 
     public function testNeverChangesTheTypeNorAnotherOwnersField(): void {

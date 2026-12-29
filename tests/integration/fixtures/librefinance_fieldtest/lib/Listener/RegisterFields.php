@@ -27,5 +27,8 @@ class RegisterFields implements IEventListener {
             defaultFrom: ['entity' => 'contact', 'key' => 'default_sector']));
         $event->register(new ModuleFieldDescriptor($app, 'tier', ['bill'], 'select', 'Tier',
             sectionLabel: $section, options: ['Gold', 'Silver'], sortOrder: 1));
+        // Declared here, handled by another module: that module reads and writes it through FinanceApi.
+        $event->register(new ModuleFieldDescriptor($app, 'note', ['contact'], 'text', 'Note',
+            sectionLabel: $section, sortOrder: 2, moduleId: 'librefinance_reports'));
     }
 }

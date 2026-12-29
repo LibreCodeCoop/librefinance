@@ -28,6 +28,22 @@ final class ModuleFieldDescriptorsTest extends TestCase {
         self::assertSame('First', $all[0]->label);
     }
 
+    public function testAKeyOfAModuleBelongsToOneApp(): void {
+        $fields = new ModuleFieldDescriptors();
+        $fields->add(new ModuleFieldDescriptor('librefinance_provider', 'origin', ['bill'], 'text', 'Origin',
+            sectionLabel: 'Section', moduleId: 'librefinance_alpha'));
+        // The same app again keeps the first; another key or another module is fine.
+        $fields->add(new ModuleFieldDescriptor('librefinance_provider', 'origin', ['bill'], 'text', 'Again',
+            sectionLabel: 'Section', moduleId: 'librefinance_alpha'));
+        $fields->add(self::field('librefinance_alpha', 'other'));
+        $fields->add(self::field('librefinance_beta', 'origin'));
+        self::assertCount(3, $fields->all());
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Module field "origin" of module librefinance_alpha is already declared by librefinance_provider');
+        $fields->add(self::field('librefinance_alpha', 'origin'));
+    }
+
     public function testAtMostTheLimit(): void {
         $fields = new ModuleFieldDescriptors();
         for ($i = 0; $i < ModuleFieldDescriptors::MAX_FIELDS + 3; $i++) {

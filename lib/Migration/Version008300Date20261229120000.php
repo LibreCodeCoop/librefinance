@@ -15,19 +15,22 @@ use OCP\Migration\SimpleMigrationStep;
 /**
  * Custom fields that a module app owns (RegisterModuleFieldsEvent): the owner app, the heading of the
  * module's fields, where the field applies and where its default comes from. Additive and nullable:
- * a field without an owner app is a workspace field, as before.
+ * a field without an owner app is a workspace field, as before. module_id is the module whose identity
+ * reads and writes the values through FinanceApi (NULL: the owner app).
  */
 final class Version008300Date20261229120000 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         $table = $schema->getTable('lf_custom_fields');
-        if ($table->hasColumn('owner_app')) {
-            return null;
+        $columns = ['owner_app' => 64, 'section_label' => 100, 'applies_to' => 16, 'default_from' => 120,
+            'module_id' => 64];
+        $changed = false;
+        foreach ($columns as $name => $length) {
+            if (!$table->hasColumn($name)) {
+                $table->addColumn($name, 'string', ['notnull' => false, 'length' => $length]);
+                $changed = true;
+            }
         }
-        $table->addColumn('owner_app', 'string', ['notnull' => false, 'length' => 64]);
-        $table->addColumn('section_label', 'string', ['notnull' => false, 'length' => 100]);
-        $table->addColumn('applies_to', 'string', ['notnull' => false, 'length' => 16]);
-        $table->addColumn('default_from', 'string', ['notnull' => false, 'length' => 120]);
-        return $schema;
+        return $changed ? $schema : null;
     }
 }

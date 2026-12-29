@@ -144,7 +144,8 @@ final class CustomFieldService {
     private function storedRows(int $spaceId, bool $lock = false): array {
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'entity_kind', 'field_key', 'owner_app', 'field_type', 'label', 'help_text',
-            'section_label', 'applies_to', 'default_from', 'options_json', 'sort_order', 'active')
+            'section_label', 'applies_to', 'default_from', 'options_json', 'sort_order', 'active',
+            'module_id')
             ->from('lf_custom_fields')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->orderBy('id', 'ASC');
@@ -156,6 +157,12 @@ final class CustomFieldService {
 
     /** @return list<array<string,mixed>> */
     private function definitions(int $spaceId, string $entityKind, bool $lock = false): array {
+        return array_map(static fn(array $r): array => self::definitionOf($r),
+            $this->definitionRows($spaceId, $entityKind, $lock));
+    }
+
+    /** @return list<array<string,mixed>> the stored rows behind definitions() */
+    private function definitionRows(int $spaceId, string $entityKind, bool $lock = false): array {
         $this->syncModuleFields($spaceId);
         $q = $this->db->getQueryBuilder();
         $q->select('*')->from('lf_custom_fields')
@@ -170,9 +177,8 @@ final class CustomFieldService {
         $rows = $q->executeQuery()->fetchAllAssociative();
         if (count($rows) > 30) { throw new DomainException('custom_field_limit'); }
         // A module field exists only while its app is enabled for the user; its values are kept.
-        $rows = array_filter($rows, fn(array $r): bool => ($r['owner_app'] ?? null) === null
-            || $this->moduleFields->ownerEnabled((string)$r['owner_app']));
-        return array_values(array_map(static fn(array $r): array => self::definitionOf($r), $rows));
+        return array_values(array_filter($rows, fn(array $r): bool => ($r['owner_app'] ?? null) === null
+            || $this->moduleFields->ownerEnabled((string)$r['owner_app'])));
     }
 
     /** @return array<string,mixed> the API shape of one definition row */
@@ -856,25 +862,36 @@ final class CustomFieldService {
         };
     }
 
-    /** The definition of the module field $key of the app on that kind (active), or an error. */
-    private function moduleField(int $spaceId, string $appId, string $key, string $entityKind): array {
+    /** The active module field $key on that kind that the module may handle, or an error. */
+    private function moduleField(int $spaceId, string $moduleId, string $key, string $entityKind): array {
         self::entity($entityKind);
-        $field = self::moduleFieldIn($this->definitions($spaceId, $entityKind), $appId, $key);
-        if ($field === null || !$field['active']) {
-            throw new DomainException('custom_field_not_found');
+        // One row per kind and key (unique index), so a module finds at most one field.
+        foreach ($this->definitionRows($spaceId, $entityKind) as $row) {
+            if ((string)$row['field_key'] === $key && (bool)$row['active']
+                && self::servesModule($row['owner_app'] ?? null, $row['module_id'] ?? null, $moduleId)) {
+                return self::definitionOf($row);
+            }
         }
-        return $field;
+        throw new DomainException('custom_field_not_found');
     }
 
     /**
-     * Values of one module field of the app, keyed by entity id; records without a value are absent.
-     * The caller (FinanceApi) authorized the module and the records.
+     * Whether a module may read and write the values of a field through FinanceApi: the field is
+     * owned by an app and the module is that app or the module the app declared (moduleId).
+     */
+    public static function servesModule(?string $ownerApp, ?string $storedModuleId, string $moduleId): bool {
+        return $ownerApp !== null && ($ownerApp === $moduleId || ($storedModuleId ?? $ownerApp) === $moduleId);
+    }
+
+    /**
+     * Values of one module field that the module may handle (servesModule), keyed by entity id;
+     * records without a value are absent. The caller (FinanceApi) authorized the module and the records.
      *
      * @param list<int> $entityIds
      * @return array<int,mixed>
      */
-    public function moduleValues(int $spaceId, string $appId, string $key, string $entityKind, array $entityIds): array {
-        $field = $this->moduleField($spaceId, $appId, $key, $entityKind);
+    public function moduleValues(int $spaceId, string $moduleId, string $key, string $entityKind, array $entityIds): array {
+        $field = $this->moduleField($spaceId, $moduleId, $key, $entityKind);
         if ($entityIds === []) {
             return [];
         }
@@ -896,14 +913,14 @@ final class CustomFieldService {
     }
 
     /**
-     * Writes values of one module field of the app (null clears), validated like a user's. The
-     * caller (FinanceApi) authorized the module and its write capability.
+     * Writes values of one module field that the module may handle (null clears), validated like a
+     * user's. The caller (FinanceApi) authorized the module and its write capability.
      *
      * @param array<int,mixed> $values by entity id
      * @return int the number of records written
      */
-    public function writeModuleValues(int $spaceId, string $appId, string $key, string $entityKind, array $values): int {
-        $field = $this->moduleField($spaceId, $appId, $key, $entityKind);
+    public function writeModuleValues(int $spaceId, string $moduleId, string $key, string $entityKind, array $values): int {
+        $field = $this->moduleField($spaceId, $moduleId, $key, $entityKind);
         $validated = [];
         foreach ($values as $entityId => $value) {
             if (!is_int($entityId) || $entityId <= 0) {

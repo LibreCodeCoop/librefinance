@@ -7,10 +7,43 @@ declare(strict_types=1);
 // Module fields end to end: a synthetic module app (tests/integration/fixtures/librefinance_fieldtest,
 // mounted beside the core app) registers fields; core keeps them as locked custom fields, fills
 // document defaults from the contact, carries item values over draft edits, scopes a movement field
-// to outflows, filters lists by them, and hides them while the app is disabled.
+// to outflows, filters lists by them, and hides them while the app is disabled. A field the app
+// declares for another module (moduleId) is read and written through FinanceApi by that module only.
 require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Server;
+
+// Run again in a child process (which boots with the fixture enabled), it calls FinanceApi as the
+// module that the fixture's 'note' field names, and as others, and prints the outcomes as JSON.
+if (($argv[1] ?? '') === '--module-values') {
+    [$spaceId, $supplier, $other] = array_map('intval', array_slice($argv, 3, 3));
+    Server::get(IUserSession::class)->setUser(Server::get(IUserManager::class)->get($argv[2]));
+    $api = Server::get(FinanceApi::class);
+    $run = static function (callable $fn): mixed {
+        try {
+            return $fn();
+        } catch (\DomainException $e) {
+            return $e->getMessage();
+        }
+    };
+    echo json_encode([
+        'write' => $run(fn() => $api->setModuleFieldValues($spaceId, 'librefinance_reports', 'note', 'contact',
+            [$supplier => 'Kept by reports'])),
+        'read' => $run(fn() => $api->moduleFieldValues($spaceId, 'librefinance_reports', 'note', 'contact',
+            [$supplier, $other])),
+        'otherRead' => $run(fn() => $api->moduleFieldValues($spaceId, 'librefinance_banking', 'note', 'contact',
+            [$supplier])),
+        'otherWrite' => $run(fn() => $api->setModuleFieldValues($spaceId, 'librefinance_banking', 'note', 'contact',
+            [$supplier => 'x'])),
+        'ownFieldOfTheApp' => $run(fn() => $api->moduleFieldValues($spaceId, 'librefinance_reports', 'default_sector',
+            'contact', [$supplier])),
+    ]), "\n";
+    exit(0);
+}
 
 $fixture = 'librefinance_fieldtest';
 $occ = static function (string ...$args): array {
@@ -68,6 +101,22 @@ try {
         static fn(array $v): bool => ($v['customFields'][(string)$contactField['id']] ?? null) === $sectorA);
     $t->check('a missing record is not found', $a, 'PUT', $values('contact', 999999999),
         ['values' => [(string)$contactField['id'] => $sectorA]], 404);
+
+    // The fixture declares 'note' for librefinance_reports: that module reads and writes it through
+    // FinanceApi, no other module finds it.
+    $t->check('the field declared for another module is listed with its app', $a, 'GET', $base . '/custom-fields/contact',
+        null, 200, static fn(array $v): bool => ($byKey($v, 'note')['sectionLabel'] ?? null) === 'Field test');
+    exec('php ' . escapeshellarg(__FILE__) . ' --module-values ' . escapeshellarg($a) . ' '
+        . implode(' ', array_map('intval', [$space['id'], $supplier, $sectorA])) . ' 2>&1', $lines, $code);
+    $api = json_decode((string)end($lines), true) ?? [];
+    $expect = static fn(string $name, string $outcome, mixed $want) => $t->record($name,
+        $code === 0 && array_key_exists($outcome, $api) && $api[$outcome] === $want,
+        json_encode($api[$outcome] ?? implode(' ', $lines), JSON_UNESCAPED_UNICODE));
+    $expect('the module it names writes it', 'write', 1);
+    $expect('and reads it', 'read', [(string)$supplier => 'Kept by reports']);
+    $expect('another module does not find it', 'otherRead', 'custom_field_not_found');
+    $expect('nor can it write it', 'otherWrite', 'custom_field_not_found');
+    $expect('the named module does not reach the app\'s other fields', 'ownFieldOfTheApp', 'custom_field_not_found');
 
     $line = static fn(string $description, array $extra = []): array => ['description' => $description,
         'quantity' => 1, 'unitPriceMinor' => 1000, 'taxRuleId' => null] + $extra;
@@ -165,6 +214,8 @@ try {
 $t->record('fixture module app disabled', $code === 0, $out);
 $t->check('a disabled module hides its fields', $a, 'GET', $base . '/custom-fields/bill', null, 200,
     static fn(array $v): bool => $byKey($v, 'sector') === null && $byKey($v, 'tier') === null);
+$t->check('nor the field it declared for another module', $a, 'GET', $base . '/custom-fields/contact', null, 200,
+    static fn(array $v): bool => $byKey($v, 'note') === null);
 $t->checkModule('its values stay stored but out of the record', $a, $app, 'GET', $base . '/invoices/' . $billId, null, 200,
     static fn(array $v): bool => !isset($v['invoice']['custom_fields'][(string)$billField]));
 $t->finish();

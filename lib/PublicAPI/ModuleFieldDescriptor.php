@@ -34,6 +34,12 @@ use InvalidArgumentException;
  *   bill field: a new document takes the value of that field of the same app
  *   on the document's contact, unless the request gives the field.
  * - sortOrder: 0..9999, order inside the module's section.
+ * - moduleId: the LibreFinance module whose identity reads and writes the
+ *   values through FinanceApi (moduleFieldValues, setModuleFieldValues), with
+ *   that module's capabilities; same pattern as appId, defaults to appId. An
+ *   app that serves another module (a provider plugin) declares the fields
+ *   but lets that module handle their values. The field still belongs to the
+ *   declaring app: it is listed and locked only while that app is enabled.
  */
 final readonly class ModuleFieldDescriptor {
     public const ENTITY_KINDS = ['company', 'contact', 'item', 'journal', 'invoice', 'bill',
@@ -49,6 +55,8 @@ final readonly class ModuleFieldDescriptor {
 
     /** @var list<string> */
     public array $entityKinds;
+    /** The module that reads and writes the values through FinanceApi. */
+    public string $moduleId;
     /** @var array<string,string> scope per entity kind */
     public array $appliesTo;
 
@@ -70,10 +78,15 @@ final readonly class ModuleFieldDescriptor {
         array $appliesTo = [],
         public ?array $defaultFrom = null,
         public int $sortOrder = 0,
+        ?string $moduleId = null,
     ) {
         if (!preg_match(self::APP_PATTERN, $appId)) {
             throw new InvalidArgumentException('Invalid module field app');
         }
+        if ($moduleId !== null && !preg_match(self::APP_PATTERN, $moduleId)) {
+            throw new InvalidArgumentException('Invalid module field module');
+        }
+        $this->moduleId = $moduleId ?? $appId;
         if (!preg_match(self::KEY_PATTERN, $key)) {
             throw new InvalidArgumentException('Invalid module field key');
         }

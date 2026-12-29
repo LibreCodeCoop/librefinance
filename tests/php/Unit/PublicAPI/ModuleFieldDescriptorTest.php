@@ -26,6 +26,14 @@ final class ModuleFieldDescriptorTest extends TestCase {
         self::assertNull($field->defaultFor('journal'));
     }
 
+    public function testModuleDefaultsToTheApp(): void {
+        $own = new ModuleFieldDescriptor('librefinance_example', 'origin', ['bill'], 'text', 'Origin', sectionLabel: 'Example');
+        self::assertSame('librefinance_example', $own->moduleId);
+        $served = new ModuleFieldDescriptor('librefinance_example_provider', 'origin', ['bill'], 'text', 'Origin',
+            sectionLabel: 'Example', moduleId: 'librefinance_example');
+        self::assertSame(['librefinance_example_provider', 'librefinance_example'], [$served->appId, $served->moduleId]);
+    }
+
     public function testSelectTakesItsOptions(): void {
         $field = new ModuleFieldDescriptor('librefinance_example', 'tier', ['contact'], 'select', 'Tier',
             sectionLabel: 'Example', options: ['Gold', 'Silver']);
@@ -38,10 +46,12 @@ final class ModuleFieldDescriptorTest extends TestCase {
             $over['appId'] ?? 'librefinance_example', $over['key'] ?? 'origin', $over['kinds'] ?? ['bill'],
             $over['type'] ?? 'text', $over['label'] ?? 'Origin', $over['help'] ?? '',
             $over['section'] ?? 'Example', $over['options'] ?? [], $over['appliesTo'] ?? [],
-            $over['defaultFrom'] ?? null, $over['sortOrder'] ?? 0);
+            $over['defaultFrom'] ?? null, $over['sortOrder'] ?? 0, $over['moduleId'] ?? null);
         return [
             'core app' => [$make(['appId' => 'librefinance'])],
             'other app' => [$make(['appId' => 'files'])],
+            'core module' => [$make(['moduleId' => 'librefinance'])],
+            'other module' => [$make(['moduleId' => 'files'])],
             'key upper case' => [$make(['key' => 'Origin'])],
             'key too long' => [$make(['key' => 'a' . str_repeat('b', 40)])],
             'no kinds' => [$make(['kinds' => []])],

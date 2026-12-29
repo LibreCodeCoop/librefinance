@@ -25,7 +25,7 @@ use OCA\LibreFinance\PublicAPI\ModuleFieldDescriptor;
 final class ModuleFieldSync {
     public const MAX_PER_KIND = 30;
     private const MUTABLE = ['label', 'help_text', 'section_label', 'applies_to', 'default_from',
-        'options_json', 'sort_order', 'active'];
+        'options_json', 'sort_order', 'active', 'module_id'];
 
     /**
      * The definition rows the descriptors ask for, keyed "entityKind:key".
@@ -52,6 +52,7 @@ final class ModuleFieldSync {
                     'default_from' => $default !== null ? json_encode($default, JSON_THROW_ON_ERROR) : null,
                     'options_json' => json_encode($field->options, JSON_THROW_ON_ERROR),
                     'sort_order' => $field->sortOrder, 'active' => true,
+                    'module_id' => $field->moduleId,
                 ];
             }
         }

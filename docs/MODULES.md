@@ -557,7 +557,27 @@ public function handle(Event $event): void {
   `FinanceApi::setModuleFieldValues(spaceId, moduleId, key, entityKind, values)`
   writes them (`custom_fields.submit` plus the record's write capability), with
   the same validation, in one transaction, returning how many records were
-  written. Both accept only fields whose `owner_app` is `moduleId`.
+  written. Both accept a field whose declaring app is `moduleId` or that was
+  declared for `moduleId` (below); otherwise `custom_field_not_found`.
+- `moduleId` (optional, same pattern as `appId`, default `appId`): the
+  LibreFinance module whose identity reads and writes the values through
+  FinanceApi. An app that serves another module, such as a provider plugin of
+  a module, declares the fields with that module's id, and the module handles
+  their values with its own capabilities. The field still belongs to the
+  declaring app (`owner_app`; `lf_custom_fields.module_id` keeps the module):
+  it is listed and locked only while the declaring app is enabled. A key is
+  unique per module too: a second app declaring the same key for the same
+  `moduleId` is refused (`register()` throws `InvalidArgumentException`, the
+  listener's failure is logged), so a module and key name one field.
+
+  ```php
+  $event->register(new ModuleFieldDescriptor(
+      appId: 'librefinance_example_provider', key: 'sector', entityKinds: ['bill'],
+      type: 'contact', label: 'Sector', sectionLabel: 'Example production',
+      moduleId: 'librefinance_example'));
+  // later, in librefinance_example:
+  $api->moduleFieldValues($spaceId, 'librefinance_example', 'sector', 'bill', $billIds);
+  ```
 
 ### Payable documents (bills) created by modules
 

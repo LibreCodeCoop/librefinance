@@ -2687,7 +2687,8 @@ class FinanceApi {
      * id (at most DOCUMENTS_MAX_IDS), keyed by entity id; records without a value are absent. Entity
      * kinds: invoice, bill, invoice_line and bill_line (invoice line ids), journal, contact, item,
      * company. Values keep their type (a contact field gives a contact id). Authorized by
-     * custom_fields.read plus the record's read capability; the field must be the module's own.
+     * custom_fields.read plus the record's read capability; the field must be declared by the
+     * module's app or for the module (ModuleFieldDescriptor::$moduleId).
      *
      * @param list<int> $entityIds
      * @return array<int,mixed>
@@ -2708,7 +2709,8 @@ class FinanceApi {
      * DOCUMENTS_MAX_IDS), keyed by entity id; null clears. Meant for the module's own data, such as
      * moving values it kept elsewhere. Validated like a user's value (a contact of the space, the
      * scope of a journal field), in one transaction, and returns how many records were written.
-     * Authorized by custom_fields.submit plus the capability that changes the record.
+     * Authorized by custom_fields.submit plus the capability that changes the record. The field is
+     * found as in moduleFieldValues().
      *
      * @param array<int,mixed> $values
      */

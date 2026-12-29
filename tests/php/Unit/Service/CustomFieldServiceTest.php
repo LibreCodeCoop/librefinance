@@ -19,6 +19,16 @@ final class CustomFieldServiceTest extends TestCase {
         103 => [8 => '"c"'],
     ];
 
+    public function testAModuleFieldServesItsAppAndTheModuleItNames(): void {
+        self::assertTrue(CustomFieldService::servesModule('librefinance_a', null, 'librefinance_a'));
+        self::assertTrue(CustomFieldService::servesModule('librefinance_a', 'librefinance_a', 'librefinance_a'));
+        self::assertTrue(CustomFieldService::servesModule('librefinance_a_plugin', 'librefinance_a', 'librefinance_a'));
+        self::assertTrue(CustomFieldService::servesModule('librefinance_a_plugin', 'librefinance_a', 'librefinance_a_plugin'));
+        self::assertFalse(CustomFieldService::servesModule('librefinance_a_plugin', 'librefinance_a', 'librefinance_b'));
+        self::assertFalse(CustomFieldService::servesModule('librefinance_a_plugin', null, 'librefinance_a'));
+        self::assertFalse(CustomFieldService::servesModule(null, null, 'librefinance_a'));
+    }
+
     public function testItemValuesFollowTheStoredLineTheyName(): void {
         // The second item was removed and the first two swapped places; a new item is added.
         $lines = [['id' => 103], ['id' => 101], ['description' => 'new']];
