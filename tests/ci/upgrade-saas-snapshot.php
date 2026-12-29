@@ -32,6 +32,17 @@ $expectedCounts = [
     'lfr_saved_reports' => 2,
     'lf_items' => 2,
 ];
+// Additive nullable columns created after the reviewed SaaS intermediate (0.18.38): the
+// historical rows must keep NULL, nothing is inferred or backfilled. Only a snapshot taken
+// on an intermediate-phase run may lack them.
+$additiveNullable = [
+    'lf_contacts' => ['logo_version', 'user_id', 'default_attributed_contact_id'],
+    'lf_journals' => ['attributed_contact_id'],
+    'lfb_transactions' => ['counterparty'],
+    'lfi_invoices' => ['attributed_contact_id'],
+    'lfi_invoice_lines' => ['attributed_contact_id'],
+];
+$onTarget = getenv('LF_UPGRADE_PHASE') === 'after' && getenv('LF_UPGRADE_INTERMEDIATE_PHASE') !== 'yes';
 $tables = [...$coreTables, ...array_keys($expectedCounts)];
 foreach ($tables as $table) {
     $qb = $db->getQueryBuilder();
@@ -39,6 +50,50 @@ foreach ($tables as $table) {
     $rowCount = 0;
     while (($row = $result->fetchAssociative()) !== false) {
         ++$rowCount;
+        foreach ($additiveNullable[$table] ?? [] as $column) {
+            if ($onTarget && !array_key_exists($column, $row)) {
+                throw new RuntimeException("Missing additive column $table.$column");
+            }
+            if (($row[$column] ?? null) !== null) {
+                throw new RuntimeException("Invented historical value in $table.$column");
+            }
+            unset($row[$column]);
+        }
+        if ($table === 'lf_journal_claims') {
+            // Version008000: a bank claim covers the posting of its statement line, so it gets
+            // the account of that line; every other claim keeps 0, the whole journal.
+            if ($onTarget && !array_key_exists('account_id', $row)) {
+                throw new RuntimeException('Missing additive column lf_journal_claims.account_id');
+            }
+            if (array_key_exists('account_id', $row)) {
+                $expectedAccount = 0;
+                if ($row['module_id'] === 'librefinance_banking') {
+                    $line = $db->getQueryBuilder();
+                    $expectedAccount = (int)$line->select('bank_account_id')->from('lfb_transactions')
+                        ->where($line->expr()->eq('id', $line->createNamedParameter(
+                            (int)substr((string)$row['reference'], strlen('bank:')), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                        ->andWhere($line->expr()->eq('space_id', $line->createNamedParameter(
+                            (int)$row['space_id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                        ->executeQuery()->fetchOne();
+                    if ($expectedAccount < 1) {
+                        throw new RuntimeException('Historical bank claim lost its statement line');
+                    }
+                }
+                if ((int)$row['account_id'] !== $expectedAccount) {
+                    throw new RuntimeException('Historical claim does not cover the posting of its statement line');
+                }
+            }
+            unset($row['account_id']);
+        }
+        if ($table === 'lfob_obligations') {
+            // Version008200 renames the generated English description of a sale's receivable.
+            // Require exactly that change, then compare the row by its original text.
+            $expectedDescription = $onTarget ? 'Venda UPGRADE-INV' : 'Invoice UPGRADE-INV';
+            if ($row['description'] !== $expectedDescription) {
+                throw new RuntimeException('Unexpected historical obligation description');
+            }
+            $row['description'] = 'Invoice UPGRADE-INV';
+        }
         if ($table === 'lf_spaces') {
             // Additive nullable time zone: historical spaces keep NULL (the
             // owner's/instance zone applies) and no zone is ever invented. The
