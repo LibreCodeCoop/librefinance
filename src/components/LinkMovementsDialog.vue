@@ -12,15 +12,15 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
-import NcTextField from '@nextcloud/vue/components/NcTextField'
 import LfAccountName from './LfAccountName.vue'
 import LfContactName from './LfContactName.vue'
+import LfSearchField from './LfSearchField.vue'
 import LfSelect from './LfSelect.vue'
 import { defaultCounterpart, documentCounterparts } from '../categories.js'
 import { formatLedgerDate } from '../date.js'
 import { chosenTotal, documentOpen, movementChoices, shiftDate } from '../movementLinks.js'
-import { debounced } from '../searchDelay.js'
-import { financeApi, financeError } from '../services/api.js'
+import { latestRequest } from '../latestRequest.js'
+import { financeError, financeRead } from '../services/api.js'
 import { createMovementLinker, movementLinkError, openDocument } from '../services/movementLinks.js'
 
 const props = defineProps({
@@ -49,6 +49,7 @@ const linked = ref(0)
 const confirmed = ref(false)
 const current = ref(null)
 let generation = 0
+const request = latestRequest()
 let link = createMovementLinker()
 
 const purchase = computed(() => current.value?.kind === 'bill')
@@ -75,6 +76,7 @@ const money = minor => w.money(minor, current.value)
 async function look() {
   if (!current.value) return
   const token = ++generation
+  const signal = request.start()
   const spaceId = Number(w.activeId.value)
   const term = search.value.trim()
   const query = new URLSearchParams({ unlinked: '1', direction: purchase.value ? 'out' : 'in',
@@ -87,7 +89,7 @@ async function look() {
     const found = []
     more.value = false
     for (let page = 0; page < MAX_PAGES; page++) {
-      const result = await financeApi('librefinance', spaceId, '/activity?' + query.toString())
+      const result = await financeRead('librefinance', spaceId, '/activity?' + query.toString(), signal)
       if (token !== generation) return
       found.push(...result.items)
       if (!result.nextCursor) break
@@ -101,14 +103,24 @@ async function look() {
     if (token === generation) loading.value = false
   }
 }
-const searchLater = debounced(look)
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!loading.value) return
+  generation++
+  request.stop()
+}
+function applySearch(value) {
+  if (value === search.value && !loading.value) return
+  search.value = value
+  look()
+}
 function lookEverywhere() {
   everywhere.value = true
   look()
 }
 function reset() {
   generation++
-  searchLater.cancel()
+  request.stop()
   link = createMovementLinker()
   items.value = []
   chosen.value = []
@@ -125,7 +137,7 @@ function reset() {
   look()
 }
 watch(() => [Number(w.activeId.value), props.record], reset, { immediate: true })
-onBeforeUnmount(() => { generation++; searchLater.cancel() })
+onBeforeUnmount(() => { generation++; request.stop() })
 
 function toggle(item, on) {
   chosen.value = on ? [...chosen.value.filter(other => other.key !== item.key), item]
@@ -186,11 +198,10 @@ async function submit() {
         {{ t('librefinance', '{count} movements were already linked. Review the one that failed.', { count: linked }) }}
       </NcNoteCard>
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-      <NcTextField v-model="search" type="search" maxlength="120" :disabled="saving"
-        :label="t('librefinance', 'Search by name or description')"
-        @update:model-value="searchLater.schedule()" @keydown.enter.prevent="searchLater.flush()" />
-      <NcLoadingIcon v-if="loading" :size="24" />
-      <template v-else>
+      <LfSearchField :model-value="search" :disabled="saving" :searching="loading"
+        :label="t('librefinance', 'Search by name or description')" @typing="interruptSearch" @search="applySearch" />
+      <NcLoadingIcon v-if="loading && !choices.length" :size="24" />
+      <div v-else :class="{ 'lf-refreshing': loading }" :aria-busy="loading" :inert="loading">
         <p v-if="!choices.length" class="lf-dialog-help" role="status">
           {{ t('librefinance', 'No unlinked movement fits in the outstanding amount.') }}
         </p>
@@ -214,7 +225,7 @@ async function submit() {
         <NcButton v-if="!everywhere && !search.trim()" variant="tertiary" size="small" :disabled="saving" @click="lookEverywhere">
           {{ t('librefinance', 'Show older movements') }}
         </NcButton>
-      </template>
+      </div>
       <LfSelect v-if="needsCounter && counterChoices.length > 1" id="lf-link-counter" v-model="counterId"
         :label="purchase ? t('librefinance', 'Expense account') : t('librefinance', 'Income account')"
         :options="counterChoices" :disabled="saving" />

@@ -33,7 +33,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LinkInvoiceDialog from '../components/LinkInvoiceDialog.vue'
 import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
-import { bothSidesReviewed, approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
+import { bothSidesReviewed, approveRecurrence, changeRecurrence, financeApi, financeError, financeRead, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
 import { categoryOptions as categoryChoiceOptions, movementCounterparts } from '../categories.js'
@@ -41,6 +41,8 @@ import { recordableCategory } from '../statementRecord.js'
 import { businessToday, formatLedgerDate, zonedDateTimeParts } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
+import { latestRequest } from '../latestRequest.js'
+import { useKeptVisible } from '../composables/useKeptVisible.js'
 import { amountParser, categoryFilterOptions, contactFilterOptions } from '../listFilterOptions.js'
 import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionList, exclusionParam, negatedFromList } from '../filterOperators.js'
 import LfCategory from '../components/LfCategory.vue'
@@ -71,6 +73,8 @@ const table = useListTable('activity', tableColumns,
   { sortKey: 'date', sortDirection: 'desc', spaceId: () => w.activeId.value })
 const order = computed(() => (table.sortKey.value || 'date') + '_' + table.sortDirection.value)
 const loading = ref(false)
+// The whole list is being read again (not one more page of it).
+const refreshing = ref(false)
 const error = ref('')
 const moreFailed = ref(false)
 const success = ref('')
@@ -149,6 +153,7 @@ const showFilters = computed(() => everHadRows.value || rows.value.length > 0
   || !!search.value || directionFilter.value !== 'all'
   || statusFilter.value !== 'all' || !!accountFilter.value || hasPeriod.value
   || !!categoryFilter.value || !!contactFilter.value || !!amountRange.value.min || !!amountRange.value.max)
+const filterBarShown = useKeptVisible(showFilters, () => w.activeId.value)
 const filterOptions = [
   { value:'all', label:t('librefinance', 'All') }, {value:'in',label:t('librefinance', 'Inflows')},
   {value:'out',label:t('librefinance', 'Outflows')},
@@ -185,29 +190,50 @@ function query(cursor = '') {
   if (cursor) query.set('cursor', cursor)
   return '/activity?' + query.toString()
 }
+const request = latestRequest()
+let rowsSpace = 0
 async function load() {
   const token = ++requestVersion
-  rows.value = []
+  const signal = request.start()
+  // The rows stay, dimmed, until the new ones arrive; never those of another workspace.
+  if (rowsSpace !== Number(w.activeId.value)) rows.value = []
   nextCursor.value = null
   error.value = ''
   moreFailed.value = false
   if (!w.activeId.value || w.modulesLoadedFor.value !== Number(w.activeId.value)) {
+    rows.value = []
     loading.value = false
+    refreshing.value = false
     return
   }
   const spaceId = Number(w.activeId.value)
+  rowsSpace = spaceId
   loading.value = true
+  refreshing.value = true
   try {
-    const result = await financeApi('librefinance', spaceId, query())
+    const result = await financeRead('librefinance', spaceId, query(), signal)
     if (token !== requestVersion || spaceId !== Number(w.activeId.value)) return
     rows.value = result.items || []
     nextCursor.value = result.nextCursor || null
     if (rows.value.length) everHadRows.value = true
   } catch (cause) {
-    if (token === requestVersion) error.value = financeError(cause)
+    if (token === requestVersion) {
+      rows.value = []
+      error.value = financeError(cause)
+    }
   } finally {
-    if (token === requestVersion) loading.value = false
+    if (token === requestVersion) loading.value = refreshing.value = false
   }
+}
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!refreshing.value) return
+  requestVersion++
+  request.stop()
+}
+function applySearch(value) {
+  if (value !== search.value) search.value = value
+  else if (refreshing.value) load()
 }
 async function more() {
   if (!nextCursor.value || loading.value) return
@@ -1006,6 +1032,7 @@ watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,
 onBeforeUnmount(() => {
   closeRecurrence()
   requestVersion++
+  request.stop()
   ++bankFormatSequence
 })
 const overdue = row => row.state === 'planned' && row.date < today()
@@ -1064,11 +1091,11 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
       </NcButton>
     </div>
 
-    <LfFilterBar v-if="showFilters" id="lf-activity" :search="search"
+    <LfFilterBar v-if="filterBarShown" id="lf-activity" :search="search"
       :search-label="t('librefinance', 'Search movements')"
       :placeholder="t('librefinance', 'Search by description')"
-      :filters="filterDescriptors" :disabled="loading && !rows.length"
-      @update:search="value => { search = value }"
+      :filters="filterDescriptors" :searching="refreshing"
+      @typing="interruptSearch" @update:search="applySearch"
       @open-filter="openFilter"
       @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
     <p v-if="showFilters && selectedBank && !error" class="lf-muted lf-activity-balance">
@@ -1085,6 +1112,7 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
         ? t('librefinance', 'Change the filters to view other movements.')
         : t('librefinance', 'Record your first actual or planned movement.')"/>
     <LfDataTable v-else-if="rows.length" id="lf-activity-table" class="lf-activity-table"
+      :refreshing="refreshing"
       :columns="tableColumns" :rows="rows" :row-key="row => row.source + ':' + row.sourceId"
       :layout="table.layout.value" :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
       :actions-attrs="row => ({ 'data-actions-for': row.source + ':' + row.sourceId })"
@@ -1158,7 +1186,7 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
           </NcActions>
       </template>
     </LfDataTable>
-    <div v-if="loading && rows.length" role="status" class="lf-loading lf-pagination-loading">
+    <div v-if="loading && !refreshing && rows.length" role="status" class="lf-loading lf-pagination-loading">
       <NcLoadingIcon :size="20" /> {{ t('librefinance', 'Loading movements…') }}
     </div>
     <div v-if="nextCursor" class="lf-table-footer">

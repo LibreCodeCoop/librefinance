@@ -19,14 +19,14 @@ export function bindFinanceSelection(reader) {
   }
 }
 
-export async function requestFinancialWorkspace(spaceId, url, method, data) {
+export async function requestFinancialWorkspace(spaceId, url, method, data, { signal } = {}) {
   const reader = readSelection
   const selection = reader?.()
   if (!selection?.context || selection.spaceId !== Number(spaceId)) {
     throw new Error(invalidRequestMessage())
   }
   const response = await axios({
-    url, method, data,
+    url, method, data, signal,
     headers: { Accept: 'application/json', 'X-LibreFinance-Context': selection.context },
   }).finally(() => {
     // A delayed success or conflict must not continue an action in the new
@@ -62,7 +62,7 @@ const accepted = new Set([
  * Scope requests to a trusted installed app and one authorized finance space.
  * Never use a URL from a source document or imported record.
  */
-export async function financeApi(app, spaceId, route, method = 'GET', data) {
+export async function financeApi(app, spaceId, route, method = 'GET', data, options) {
   if (!accepted.has(app)
     || !Number.isSafeInteger(Number(spaceId)) || Number(spaceId) < 1
     // URLSearchParams encodes query spaces as '+'. Never allow it in a path.
@@ -72,7 +72,14 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   }
   const owner = internalDomains.has(app) ? 'librefinance' : app
   const base = '/apps/' + owner + '/api/spaces/' + Number(spaceId) + route
-  return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
+  return requestFinancialWorkspace(spaceId, generateUrl(base), method, data, options)
+}
+
+/**
+ * Reads a list whose request may be dropped when the user changes the search.
+ */
+export function financeRead(app, spaceId, route, signal) {
+  return financeApi(app, spaceId, route, 'GET', undefined, { signal })
 }
 
 /**

@@ -1252,3 +1252,11 @@
 #librefinance-app .lf-cell-contact { font-family: var(--font-face); hyphens: auto; }
 /* Longer month names were cut in the browser's default width. */
 #librefinance-app input[type=month] { min-width: 190px; }
+
+/* A list being searched again keeps its rows, dimmed (and inert), instead of
+   blinking. A quick answer never shows it. Unscoped: dialogs render outside the app root. */
+.lf-refreshing {
+  opacity: .5;
+  pointer-events: none;
+  transition: opacity 120ms ease 200ms;
+}

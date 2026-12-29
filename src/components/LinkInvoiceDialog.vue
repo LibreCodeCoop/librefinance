@@ -11,15 +11,15 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
-import NcTextField from '@nextcloud/vue/components/NcTextField'
 import LfAccountName from './LfAccountName.vue'
 import LfContactName from './LfContactName.vue'
+import LfSearchField from './LfSearchField.vue'
 import LfSelect from './LfSelect.vue'
 import { defaultCounterpart, documentCounterparts } from '../categories.js'
 import { formatLedgerDate } from '../date.js'
 import { documentChoices } from '../movementLinks.js'
-import { debounced } from '../searchDelay.js'
-import { financeApi, financeError } from '../services/api.js'
+import { latestRequest } from '../latestRequest.js'
+import { financeError, financeRead } from '../services/api.js'
 import { createMovementLinker, movementLinkError, openDocument } from '../services/movementLinks.js'
 
 const props = defineProps({
@@ -40,6 +40,7 @@ const counterId = ref(0)
 // A draft was confirmed: the lists behind are out of date even when nothing was linked.
 const confirmed = ref(false)
 let generation = 0
+const request = latestRequest()
 let link = createMovementLinker()
 
 const outgoing = computed(() => props.row?.kind === 'out')
@@ -63,6 +64,7 @@ const money = minor => w.money(minor, props.row)
 async function look() {
   if (!props.row) return
   const token = ++generation
+  const signal = request.start()
   const spaceId = Number(w.activeId.value)
   const term = search.value.trim()
   loading.value = true
@@ -74,7 +76,7 @@ async function look() {
       const query = new URLSearchParams({ kind: outgoing.value ? 'bill' : 'invoice', status,
         amountMin: String(amount.value), order: 'due_desc' })
       if (term) query.set('search', term)
-      return financeApi('librefinance_invoicing', spaceId, '/invoices?' + query.toString())
+      return financeRead('librefinance_invoicing', spaceId, '/invoices?' + query.toString(), signal)
     }))
     if (token !== generation) return
     records.value = pages.flatMap(page => page.invoices)
@@ -85,10 +87,20 @@ async function look() {
     if (token === generation) loading.value = false
   }
 }
-const searchLater = debounced(look)
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!loading.value) return
+  generation++
+  request.stop()
+}
+function applySearch(value) {
+  if (value === search.value && !loading.value) return
+  search.value = value
+  look()
+}
 watch(() => [Number(w.activeId.value), props.row], () => {
   generation++
-  searchLater.cancel()
+  request.stop()
   link = createMovementLinker()
   records.value = []
   more.value = false
@@ -100,7 +112,7 @@ watch(() => [Number(w.activeId.value), props.row], () => {
   error.value = ''
   look()
 }, { immediate: true })
-onBeforeUnmount(() => { generation++; searchLater.cancel() })
+onBeforeUnmount(() => { generation++; request.stop() })
 
 function note(record) {
   return record.leftMinor === 0 ? t('librefinance', 'Same amount')
@@ -150,11 +162,10 @@ async function submit() {
         <span v-if="row.source === 'statement'">{{ t('librefinance', 'From the bank, not reviewed yet: it will be recorded as this payment.') }}</span>
       </div>
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-      <NcTextField v-model="search" type="search" maxlength="120" :disabled="saving"
-        :label="t('librefinance', 'Search by number or contact')"
-        @update:model-value="searchLater.schedule()" @keydown.enter.prevent="searchLater.flush()" />
-      <NcLoadingIcon v-if="loading" :size="24" />
-      <template v-else>
+      <LfSearchField :model-value="search" :disabled="saving" :searching="loading"
+        :label="t('librefinance', 'Search by number or contact')" @typing="interruptSearch" @search="applySearch" />
+      <NcLoadingIcon v-if="loading && !choices.length" :size="24" />
+      <div v-else :class="{ 'lf-refreshing': loading }" :aria-busy="loading" :inert="loading">
         <p v-if="!choices.length" class="lf-dialog-help" role="status">
           {{ t('librefinance', 'No open document has room for this amount.') }}
         </p>
@@ -173,7 +184,7 @@ async function submit() {
           </NcCheckboxRadioSwitch>
         </div>
         <p v-if="more" class="lf-dialog-help">{{ t('librefinance', 'There are more documents. Search by number or contact to find another one.') }}</p>
-      </template>
+      </div>
       <LfSelect v-if="needsCounter && counterChoices.length > 1" id="lf-link-invoice-counter" v-model="counterId"
         :label="outgoing ? t('librefinance', 'Expense account') : t('librefinance', 'Income account')"
         :options="counterChoices" :disabled="saving" />

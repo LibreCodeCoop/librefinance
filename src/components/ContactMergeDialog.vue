@@ -9,10 +9,11 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
-import NcTextField from '@nextcloud/vue/components/NcTextField'
+import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import LfRecordLogo from './LfRecordLogo.vue'
-import { financeApi, financeError } from '../services/api.js'
-import { debounced } from '../searchDelay.js'
+import LfSearchField from './LfSearchField.vue'
+import { financeApi, financeError, financeRead } from '../services/api.js'
+import { latestRequest } from '../latestRequest.js'
 import { formatTaxId } from '../taxId.js'
 import { accountConflict, mergeCandidates } from '../contactMerge.js'
 
@@ -31,15 +32,17 @@ const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 let generation = 0
+const request = latestRequest()
 
 async function load() {
   const token = ++generation
+  const signal = request.start()
   loading.value = true
   error.value = ''
   try {
     const term = search.value.trim()
-    const result = await financeApi('librefinance', props.spaceId,
-      '/contacts?status=all' + (term ? '&search=' + encodeURIComponent(term) : ''))
+    const result = await financeRead('librefinance', props.spaceId,
+      '/contacts?status=all' + (term ? '&search=' + encodeURIComponent(term) : ''), signal)
     if (token !== generation) return
     const list = mergeCandidates(props.contact, result.contacts)
     candidates.value = list
@@ -53,12 +56,22 @@ async function load() {
     if (token === generation) loading.value = false
   }
 }
-const searchLater = debounced(load)
-onBeforeUnmount(() => { generation++; searchLater.cancel() })
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!loading.value) return
+  generation++
+  request.stop()
+}
+function applySearch(value) {
+  if (value === search.value && !loading.value) return
+  search.value = value
+  load()
+}
+onBeforeUnmount(() => { generation++; request.stop() })
 
 watch(() => [props.open, props.contact?.id], ([open]) => {
   generation++
-  searchLater.cancel()
+  request.stop()
   candidates.value = []
   selected.value = []
   error.value = ''
@@ -97,11 +110,11 @@ async function merge() {
     <div class="lf-dialog-form" @keydown.esc.stop>
       <p>{{ t('librefinance', 'The selected contacts are merged into {name} and then deleted. Their invoices, bills, payments, portal access and other records move to {name}, and data {name} lacks is taken from them.', { name: contact?.name || '' }, { escape: false, sanitize: false }) }}</p>
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-      <NcTextField v-model="search" :label="t('librefinance', 'Search contacts')" type="search" maxlength="120"
-        @update:model-value="searchLater.schedule()" @keydown.enter.prevent="searchLater.flush()" />
-      <p v-if="loading" class="lf-muted" role="status">{{ t('librefinance', 'Searching all records…') }}</p>
+      <LfSearchField :model-value="search" :disabled="busy" :searching="loading"
+        :label="t('librefinance', 'Search contacts')" @typing="interruptSearch" @search="applySearch" />
+      <NcLoadingIcon v-if="loading && !candidates.length" :size="24" />
       <p v-else-if="!candidates.length" class="lf-muted">{{ t('librefinance', 'No other contact found') }}</p>
-      <ul v-else class="lf-merge-list" :aria-label="t('librefinance', 'Contacts to merge')">
+      <ul v-else class="lf-merge-list" :class="{ 'lf-refreshing': loading }" :aria-busy="loading" :inert="loading" :aria-label="t('librefinance', 'Contacts to merge')">
         <li v-for="c in candidates" :key="c.contact.id">
           <NcCheckboxRadioSwitch type="checkbox" :model-value="selected.includes(c.contact.id)"
             :disabled="busy || accountConflict(contact, c.contact)"

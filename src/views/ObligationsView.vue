@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { SEARCH_DELAY_MS } from '../searchDelay.js'
+import { latestRequest } from '../latestRequest.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -19,11 +19,13 @@ import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { mdiPlus, mdiLinkVariant, mdiCashCheck, mdiCheckCircleOutline, mdiCancel, mdiFilterVariant } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
+import LfSearchField from '../components/LfSearchField.vue'
 import LfSelect from '../components/LfSelect.vue'
+import { useKeptVisible } from '../composables/useKeptVisible.js'
 import LfContactSelect from '../components/LfContactSelect.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, financeRead } from '../services/api.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 const props=defineProps({
   kind: { type: String, default: 'all' },
@@ -62,21 +64,19 @@ const directionChoices=[
 const dueRange=ref('all')
 const sortBy=ref('due')
 const sortDirection=ref('asc')
-const searchDraft=ref(new URLSearchParams(window.location.search).get('search') || '')
-const searchTerm=ref(searchDraft.value.trim())
-let searchTimer=null
-function applySearch() {
-  const cleaned=searchDraft.value.trim().slice(0,120)
-  if (searchTerm.value === cleaned) return
+const searchTerm=ref((new URLSearchParams(window.location.search).get('search') || '').trim())
+function applySearch(value) {
+  const cleaned=value.trim().slice(0,120)
+  if (searchTerm.value === cleaned) {
+    // The same text again after an abandoned search: read the list anew.
+    if (refreshing.value) load()
+    return
+  }
   searchTerm.value=cleaned
   const url=new URL(window.location.href)
   if (cleaned) url.searchParams.set('search',cleaned)
   else url.searchParams.delete('search')
   window.history.replaceState(null,'',url.pathname+url.search)
-}
-function scheduleSearch() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer=setTimeout(applySearch,SEARCH_DELAY_MS)
 }
 function sort(column) {
   if (!['due','amount','description','reference'].includes(column)) return
@@ -94,6 +94,8 @@ const dueChoices=[
 const signedAmount=(row,minor)=>
   (row.kind==='receivable'?'+':'−')+money(Math.abs(Number(minor)), row)
 const loading=ref(false)
+// The whole list is being read again (not one more page, nor another operation).
+const refreshing=ref(false)
 const error=ref('')
 const success=ref('')
 const formOpen=ref(false)
@@ -116,6 +118,8 @@ const focusedError=ref('')
 const displayedRows=computed(()=>focusedRecord.value
   && !list.value.some(row=>Number(row.id)===Number(focusedRecord.value.id))
   ? [focusedRecord.value,...list.value] : list.value)
+const filterBarShown=useKeptVisible(computed(()=>displayedRows.value.length>0||hasListedRecords.value||hasActiveFilters.value),
+  ()=>activeId.value)
 let focusedSequence=0
 function openLinkedDocument(row) {
   if(!row.linkedInvoiceId||!canReadInvoices.value)return
@@ -174,21 +178,40 @@ const overdue=row=>['open','partial'].includes(row.status)&&row.due_on<businessT
 // crosses midnight while paging through the currently filtered records.
 const referenceDate=ref(businessToday())
 let generation=0
+const request=latestRequest()
+// The shown rows belong to the previous filters: they go away if the new read fails.
+let outdated=false
 async function load() {
   const token=++generation
+  const signal=request.start()
+  refreshing.value=true
   referenceDate.value=businessToday()
   loading.value=true;error.value=''
   try{
-    const data=await financeApi('librefinance_obligations',activeId.value,
+    const data=await financeRead('librefinance_obligations',activeId.value,
       '/obligations?kind='+kindFilter.value+'&status='+filter.value+'&dueRange='+dueRange.value+'&referenceDate='+referenceDate.value
         +'&search='+encodeURIComponent(searchTerm.value)
-        +'&sortBy='+sortBy.value+'&sortDirection='+sortDirection.value)
-    if(token!==generation)return
+        +'&sortBy='+sortBy.value+'&sortDirection='+sortDirection.value,signal)
+    if(token!==generation||signal.aborted)return
+    outdated=false
     list.value=data.obligations
     if (data.obligations.length) hasListedRecords.value=true
     next.value=data.nextAfterId
-  }catch(e){if(token===generation)error.value=financeError(e)}
-  finally{if(token===generation)loading.value=false}
+  }catch(e){
+    if(token===generation&&!signal.aborted){
+      if(outdated)list.value=[]
+      error.value=financeError(e)
+    }
+  }finally{
+    if(token===generation){
+      loading.value=false
+      if(!signal.aborted)refreshing.value=false
+    }
+  }
+}
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if(refreshing.value)request.stop()
 }
 async function more() {
   if(!next.value||loading.value)return
@@ -258,13 +281,15 @@ async function cancel() {
 watch(()=>props.kind, value=>{kindFilter.value=value})
 watch([kindFilter,filter,dueRange,sortBy,sortDirection,searchTerm],()=>{
   focusedRecord.value=null
-  list.value=[]
+  // The rows stay, dimmed, until the new ones arrive.
+  outdated=true
   next.value=null
   load()
 })
 watch(activeId,()=>{
   focusedRecord.value=null
   hasListedRecords.value=false
+  list.value=[]
   directionPopoverShown.value=false
   statusPopoverShown.value=false
   duePopoverShown.value=false
@@ -273,7 +298,7 @@ watch(activeId,()=>{
 })
 watch(focusedObligation,inspectFocusedTitle,{immediate:true})
 onMounted(load)
-onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(searchTimer)})
+onBeforeUnmount(()=>{++generation;++focusedSequence;request.stop()})
 </script>
 <template>
   <div class="lf-view">
@@ -296,15 +321,15 @@ onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(
       {{ t('librefinance', 'Selected record: {description} · {amount} outstanding.', { description: focusedRecord.description, amount: money(outstanding(focusedRecord), focusedRecord) }, { escape: false, sanitize: false }) }}
     </NcNoteCard>
     <section class="lf-surface">
-      <div v-if="displayedRows.length || hasListedRecords" class="lf-section-heading lf-obligation-filters">
+      <div v-if="filterBarShown" class="lf-section-heading lf-obligation-filters">
         <div><h2>{{props.kind==='payable' ? t('librefinance', 'Expected payments')
           : props.kind==='receivable' ? t('librefinance', 'Expected receipts') : t('librefinance', 'Bills and collections')}}</h2>
           <p class="lf-muted">{{ t('librefinance', 'Amounts you need to pay or receive. Bank statements are reviewed separately.') }}</p>
         </div>
         <div class="lf-native-agenda-filters">
-          <NcTextField v-model="searchDraft" class="lf-native-finance-search"
-            type="search" :label="t('librefinance', 'Search the schedule')" :placeholder="t('librefinance', 'Description or reference')"
-            maxlength="120" @update:model-value="scheduleSearch" @keyup.enter="applySearch" />
+          <LfSearchField :model-value="searchTerm" class="lf-native-finance-search"
+            :searching="refreshing" :label="t('librefinance', 'Search the schedule')" :placeholder="t('librefinance', 'Description or reference')"
+            @typing="interruptSearch" @search="applySearch" />
           <NcPopover v-if="props.kind==='all'" v-model:shown="directionPopoverShown" popup-role="dialog">
             <template #trigger>
               <NcButton id="lf-finance-direction" variant="tertiary"
@@ -352,7 +377,7 @@ onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(
           </NcPopover>
         </div>
       </div>
-      <div v-if="loading && !displayedRows.length" class="lf-agenda-empty lf-loading" role="status">
+      <div v-if="(loading || refreshing) && !displayedRows.length" class="lf-agenda-empty lf-loading" role="status">
         <NcLoadingIcon :size="44" />
         <span>{{ t('librefinance', 'Loading financial obligations…') }}</span>
       </div>
@@ -363,14 +388,14 @@ onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(
           ? t('librefinance', 'Change the filters or search to see other records.')
           : t('librefinance', 'Register a bill or collection. Confirmed sales and purchases appear here automatically.')">
         <template v-if="hasActiveFilters" #action>
-          <NcButton @click="kindFilter=props.kind; filter='all'; dueRange='all'; searchDraft=''; applySearch()">{{ t('librefinance', 'Clear filters') }}</NcButton>
+          <NcButton @click="kindFilter=props.kind; filter='all'; dueRange='all'; applySearch('')">{{ t('librefinance', 'Clear filters') }}</NcButton>
         </template>
         <template v-else-if="writable && !embedded" #action>
           <NcButton variant="primary" @click="formOpen=true">{{ t('librefinance', 'New obligation') }}</NcButton>
         </template>
       </NcEmptyContent>
       <div v-else-if="displayedRows.length" class="lf-table-scroll">
-        <table class="lf-data-table">
+        <table class="lf-data-table" :aria-busy="refreshing">
           <thead><tr>
             <th :aria-sort="sortable('reference')">
               <LfSortableHeader :label="t('librefinance', 'Reference')" column="reference" :active-column="sortBy"
@@ -392,7 +417,7 @@ onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(
             <th class="lf-numeric">{{ t('librefinance', 'Expected balance') }}</th><th>{{ t('librefinance', 'Status') }}</th>
             <th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
-          <tbody><tr v-for="row in displayedRows" :key="row.id"
+          <tbody :class="{ 'lf-refreshing': refreshing }" :inert="refreshing"><tr v-for="row in displayedRows" :key="row.id"
             :class="{'lf-row-focused':focusedRecord && Number(focusedRecord.id)===Number(row.id)}">
             <td class="lf-code">{{row.reference}}</td>
             <td><strong>{{row.description}}</strong></td>

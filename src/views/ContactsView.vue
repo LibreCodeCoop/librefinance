@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { SEARCH_DELAY_MS } from '../searchDelay.js'
+import { latestRequest } from '../latestRequest.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -32,9 +32,10 @@ import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
 import ContactMergeDialog from '../components/ContactMergeDialog.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
+import LfSearchField from '../components/LfSearchField.vue'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { oneOf } from '../urlFilters.js'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, financeRead } from '../services/api.js'
 import { formatTaxId } from '../taxId.js'
 import { readLogoFile } from '../recordLogo.js'
 
@@ -151,7 +152,7 @@ const searchNext = ref(null)
 const searchLoading = ref(false)
 const searchProblem = ref('')
 let searchSequence = 0
-let searchTimer = null
+const searchRequest = latestRequest()
 // Products and services are a small catalog sorted in memory; contacts page
 // on the server, so their sort is a server order (name or type).
 const localSort = useLoadedSort('')
@@ -187,10 +188,11 @@ const shownItems = computed(() => localSort.order(querying.value ? (active.value
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
   const token = ++searchSequence
+  const signal = searchRequest.start()
   if (!querying.value || !activeId.value) {
     searchResults.value = []
     searchNext.value = null
-  searchNextKey.value = null
+    searchNextKey.value = null
     searchProblem.value = ''
     searchLoading.value = false
     return
@@ -206,7 +208,7 @@ async function loadSearch(append = false) {
       + (ordered ? '&order=' + contactOrder.value : '')
       + (ordered && afterId ? '&afterKey=' + encodeURIComponent(searchNextKey.value ?? '') : '')
       + (entity === 'contacts' && contactQuery.value ? '&' + contactQuery.value : '')
-    const result = await financeApi('librefinance', Number(activeId.value), url)
+    const result = await financeRead('librefinance', Number(activeId.value), url, signal)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...result[entity]] : result[entity]
     searchNext.value = result.nextAfterId
@@ -214,28 +216,30 @@ async function loadSearch(append = false) {
   } catch (error) {
     if (token === searchSequence) {
       if (active.value === 'contacts' && isContactAccessDenied(error)) invalidateContacts()
+      // Rows of the previous query are not an answer to this one.
+      if (!append) searchResults.value = []
       searchProblem.value = financeError(error)
     }
   } finally {
     if (token === searchSequence) searchLoading.value = false
   }
 }
-function applySearch() {
-  searchTerm.value = search.value.trim().slice(0,120)
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!searchLoading.value) return
+  ++searchSequence
+  searchRequest.stop()
+}
+function applySearch(value) {
+  search.value = value
+  const term = value.trim().slice(0,120)
+  // The same text again after an abandoned search: read the list anew.
+  if (term === searchTerm.value && searchLoading.value) loadSearch()
+  searchTerm.value = term
   const url = new URL(window.location.href)
   if (searchTerm.value) url.searchParams.set('search', searchTerm.value)
   else url.searchParams.delete('search')
   window.history.replaceState(window.history.state,'',url.pathname+url.search)
-}
-function scheduleSearch() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(applySearch, SEARCH_DELAY_MS)
-}
-// The filter bar already waits for the user to stop typing.
-function setContactSearch(value) {
-  if (searchTimer) clearTimeout(searchTimer)
-  search.value = value
-  applySearch()
 }
 const filterDescriptors = computed(() => [
   { id: 'kind', label: t('librefinance', 'Type'), icon: mdiSwapVertical, type: 'choice',
@@ -268,7 +272,7 @@ function updateContactFilter(id, value) {
 function clearContactFilters() {
   contactFilters.value = { kind: 'all', status: 'all', account: 'all', address: 'all', document: 'all' }
   kindNegated.value = false
-  setContactSearch('')
+  applySearch('')
 }
 useUrlFilters({
   kind: { default: 'all', parse: oneOf(['all', 'customer', 'vendor', 'both', 'payee']) },
@@ -288,6 +292,7 @@ useUrlFilters({
   onWrite: query => { if (active.value === 'contacts') contactTable.rememberFilters(query) } })
 function clearSearchResults() {
   ++searchSequence
+  searchRequest.stop()
   searchResults.value = []
   searchNext.value = null
   searchNextKey.value = null
@@ -296,18 +301,21 @@ function clearSearchResults() {
 }
 // Do not send the old search term to a different workspace or catalog.
 watch([activeId, active], () => {
-  if (searchTimer) clearTimeout(searchTimer)
   clearSearchResults()
   search.value = ''
   searchTerm.value = ''
 }, { flush: 'sync' })
-// A new query cannot retain selectable rows or a cursor from the old one.
+// The rows on screen stay, dimmed and not clickable, until the new query answers; its cursor does not.
+let listedByQuery = querying.value
 watch([searchTerm, contactQuery, contactOrder], () => {
+  const shown = listedByQuery ? searchResults.value : (active.value === 'contacts' ? contacts.value : items.value)
   clearSearchResults()
+  listedByQuery = querying.value
+  if (listedByQuery) searchResults.value = shown
   loadSearch()
 }, { flush: 'sync' })
 onMounted(() => { if (querying.value) loadSearch() })
-onBeforeUnmount(() => { ++searchSequence; if (searchTimer) clearTimeout(searchTimer) })
+onBeforeUnmount(() => { ++searchSequence; searchRequest.stop() })
 function newRecord(event) {
   rememberDialogOpener(event)
   dialogGeneration++
@@ -513,20 +521,21 @@ async function merged() {
         <h2>{{ active === 'contacts'
           ? (personal ? t('librefinance', 'Personal contacts') : t('librefinance', 'People and organizations'))
           : t('librefinance', 'Item catalog') }}</h2>
-        <NcTextField v-if="active==='items'" v-model="search"
+        <LfSearchField v-if="active==='items'" :model-value="search" :searching="searchLoading"
           :label="t('librefinance', 'Search products and services')"
-          type="search" :placeholder="t('librefinance', 'Search all records')" class="lf-search-field"
-          maxlength="120" @update:model-value="scheduleSearch" />
+          :placeholder="t('librefinance', 'Search all records')" class="lf-search-field"
+          @typing="interruptSearch" @search="applySearch" />
       </div>
       <LfFilterBar v-if="active==='contacts'" id="lf-contacts" :search="search"
         :search-label="t('librefinance', 'Search contacts')"
         :placeholder="t('librefinance', 'Search all records')"
-        :filters="filterDescriptors" @update:search="setContactSearch"
+        :filters="filterDescriptors" :searching="searchLoading"
+        @typing="interruptSearch" @update:search="applySearch"
         @update="updateContactFilter" @negate="(id, value) => { kindNegated = value }"
         @clear="clearContactFilters" />
       <NcNoteCard v-if="searchProblem" type="error">{{searchProblem}}</NcNoteCard>
-      <p v-if="searchLoading" class="lf-muted" role="status">{{ t('librefinance', 'Searching all records…') }}</p>
-      <LfDataTable v-if="active==='contacts' && shownContacts.length" id="lf-contacts-table" :columns="contactColumns"
+      <LfDataTable v-if="active==='contacts' && shownContacts.length" id="lf-contacts-table"
+        :refreshing="searchLoading" :columns="contactColumns"
         :rows="shownContacts" :row-key="c => c.id" :layout="contactTable.layout.value"
         :sort-key="contactTable.sortKey.value" :sort-direction="contactTable.sortDirection.value"
         @update:layout="value => { contactTable.layout.value = value }" @sort="contactTable.sort">
@@ -545,7 +554,7 @@ async function merged() {
             </NcButton></template>
       </LfDataTable>
       <div v-else-if="active==='items' && shownItems.length" class="lf-table-scroll">
-        <table class="lf-data-table">
+        <table class="lf-data-table" :aria-busy="searchLoading">
           <thead><tr>
             <th v-for="col in [
               {key:'sku',label:t('librefinance', 'Code')}, {key:'name',label:t('librefinance', 'Name')},
@@ -558,7 +567,7 @@ async function merged() {
                 scope="loaded" @sort="localSort.sort" />
             </th><th v-if="manager">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
-          <tbody><tr v-for="i in shownItems" :key="i.id">
+          <tbody :class="{ 'lf-refreshing': searchLoading }" :inert="searchLoading"><tr v-for="i in shownItems" :key="i.id">
             <td class="lf-code">{{ i.sku }}</td><td><strong>{{ i.name }}</strong></td>
             <td>{{ i.kind==='service'?t('librefinance', 'Service'):t('librefinance', 'Product') }}</td>
             <td class="lf-numeric">{{ money(i.unit_price_minor, i) }}</td>
