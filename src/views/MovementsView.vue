@@ -36,7 +36,8 @@ import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
 import { bothSidesReviewed, approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { describeRule, endOptions, frequencyOptions, ruleParams, ruleProblem } from '../recurrenceRule.js'
-import { movementCounterparts } from '../categories.js'
+import { categoryOptions as categoryChoiceOptions, movementCounterparts } from '../categories.js'
+import { recordableCategory } from '../statementRecord.js'
 import { businessToday, formatLedgerDate, zonedDateTimeParts } from '../date.js'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { isoDate, oneOf, positiveId, text } from '../urlFilters.js'
@@ -742,34 +743,60 @@ const kind = ref('out')
 const timing = ref('planned')
 const today = () => businessToday()
 const form = ref({ description:'', amount:'', date:today(), dueOn:today(),
-  accountId:0, categoryId:0, customFields:{} })
+  accountId:0, categoryId:0, counterId:0, customFields:{} })
 const bankOptions = computed(() => banks.value.map(a => ({value:a.id,label:a.name,account:a})))
 const counterpartOptions = computed(() => movementCounterparts(w.accounts.value,
   w.categoryRecords.value, kind.value==='in' ? 'income' : 'expense')
   .map(a => ({value:a.id,label:a.name})))
+const formCategoryOptions = computed(() => {
+  const options = categoryChoiceOptions(w.categoryRecords.value,
+    recordableCategory(w.categoryRecords.value, kind.value==='in' ? 1 : -1))
+  return options.length ? [...options, {value:0,label:t('librefinance', 'No category')}] : []
+})
+// A category already leads to its ledger account; the account is asked only without one,
+// and only when there is a choice.
+const asksCounterpart = computed(() => counterpartOptions.value.length > 1
+  && form.value.categoryId !== '' && !Number(form.value.categoryId))
+const counterpartId = computed(() => {
+  if (form.value.categoryId === '') return 0
+  if (Number(form.value.categoryId)) {
+    return Number(w.categoryRecords.value.find(record =>
+      Number(record.id) === Number(form.value.categoryId))?.effective_account_id) || 0
+  }
+  return Number(form.value.counterId) || 0
+})
+// Without categories the choice is made; with them the person must choose, even "No category".
+const firstCategory = () => formCategoryOptions.value.length ? '' : 0
+const soleCounterpart = () => counterpartOptions.value.length === 1
+  ? Number(counterpartOptions.value[0].value) : 0
 function start() {
   kind.value = 'out'
   timing.value = canPlan.value ? 'planned' : 'posted'
   form.value = {
     description:'', amount:'', date:today(), dueOn:today(),
     accountId:accountFilter.value || (banks.value.length===1?banks.value[0].id:0),
-    categoryId:counterpartOptions.value.length===1
-      ? Number(counterpartOptions.value[0].value) : 0,
+    categoryId:firstCategory(),
+    counterId:soleCounterpart(),
     customFields:{},
   }
   formError.value = ''
   formOpen.value = true
 }
 watch(counterpartOptions, options => {
-  if (!options.some(option => Number(option.value)===Number(form.value.categoryId))) {
-    form.value.categoryId = 0
+  if (!options.some(option => Number(option.value)===Number(form.value.counterId))) {
+    form.value.counterId = soleCounterpart()
   }
 }, { immediate:true })
+watch(formCategoryOptions, options => {
+  if (!options.some(option => option.value === form.value.categoryId)) {
+    form.value.categoryId = firstCategory()
+  }
+})
 // A deliberate direction change starts a new classification choice; a refresh
 // of the existing direction never substitutes another account.
 watch(kind, () => {
-  form.value.categoryId = counterpartOptions.value.length === 1
-    ? Number(counterpartOptions.value[0].value) : 0
+  form.value.categoryId = firstCategory()
+  form.value.counterId = soleCounterpart()
 }, { flush: 'sync' })
 async function save() {
   if (!w.writable.value || formSaving.value) return
@@ -778,13 +805,13 @@ async function save() {
   let amountMinor
   try {
     amountMinor = w.parseMoney(form.value.amount, ...(timing.value === 'posted'
-      ? [w.accountById(form.value.accountId), w.accountById(form.value.categoryId)] : []))
+      ? [w.accountById(form.value.accountId), w.accountById(counterpartId.value)] : []))
   } catch (cause) { formError.value = cause.message; return }
   if (!form.value.description.trim() || !amountMinor || amountMinor <= 0) {
     formError.value = t('librefinance', 'Enter a description and an amount greater than zero.')
     return
   }
-  if (timing.value === 'posted' && (!form.value.accountId || !counterpartOptions.value.some(option => Number(option.value) === Number(form.value.categoryId)))) {
+  if (timing.value === 'posted' && (!form.value.accountId || !counterpartId.value)) {
     formError.value = t('librefinance', 'Select where the money was received or paid and the category.')
     return
   }
@@ -802,8 +829,9 @@ async function save() {
       })
     } else {
       await financeApi('librefinance', spaceId, '/journals', 'POST', {
-        debitId:Number(kind.value==='in'?form.value.accountId:form.value.categoryId),
-        creditId:Number(kind.value==='in'?form.value.categoryId:form.value.accountId),
+        debitId:Number(kind.value==='in'?form.value.accountId:counterpartId.value),
+        creditId:Number(kind.value==='in'?counterpartId.value:form.value.accountId),
+        ...(Number(form.value.categoryId) ? {categoryId:Number(form.value.categoryId)} : {}),
         amountMinor, memo:form.value.description.trim(), date:form.value.date,
         externalKey:'activity:'+crypto.randomUUID(),
         customFields:form.value.customFields,
@@ -1352,8 +1380,11 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
               {{ t('librefinance', 'Add account') }}
             </NcButton>
           </NcNoteCard>
-          <LfSelect v-if="counterpartOptions.length" id="lf-activity-category"
-            v-model="form.categoryId" :options="counterpartOptions" :label="t('librefinance', 'Category')" />
+          <LfSelect v-if="formCategoryOptions.length" id="lf-activity-category"
+            v-model="form.categoryId" :options="formCategoryOptions" :label="t('librefinance', 'Category')" />
+          <LfSelect v-if="asksCounterpart" id="lf-activity-counterpart"
+            v-model="form.counterId" :options="counterpartOptions"
+            :label="kind==='in' ? t('librefinance', 'Income account') : t('librefinance', 'Expense account')" />
           <NcNoteCard v-if="!counterpartOptions.length" type="warning">
             {{ kind === 'in' ? t('librefinance', 'No income category is configured yet. Configure one in Manage to record this movement.') : t('librefinance', 'No expense category is configured yet. Configure one in Manage to record this movement.') }}
           </NcNoteCard>
@@ -1365,7 +1396,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
             {{ t('librefinance', 'Cancel') }}
           </NcButton>
           <NcButton variant="primary" type="submit" :disabled="formSaving
-            || (timing==='posted'&&(!form.accountId||!form.categoryId))">
+            || (timing==='posted'&&(!form.accountId||!counterpartId))">
             {{formSaving?t('librefinance', 'Saving…'):t('librefinance', 'Save')}}
           </NcButton>
         </div>
