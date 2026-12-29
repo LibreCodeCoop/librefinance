@@ -32,6 +32,9 @@ test('new SaaS administrator can open environment setup without creating a ledge
       || !pathname.endsWith('/api/saas/v1/environments')) return route.continue()
     return route.fulfill({ status: 200, json: { environments: [], nextCursor: null } })
   })
+  // Other specs link contacts to this account; a new administrator has no portal to open instead.
+  await page.route('**/apps/librefinance/api/portal', route => route.request().method() === 'GET'
+    ? route.fulfill({ status: 200, json: { grants: [] } }) : route.continue())
   await login(page)
   const entry = page.getByRole('button', { name: 'Gerenciar ou criar gestões', exact: true })
   await expect(entry).toBeVisible()
