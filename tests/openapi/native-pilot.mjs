@@ -291,7 +291,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.report.ageingdetail': ['200', ['403', '404', '422', '429'],
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
-        ['afterId', false], ['limit', false]], null],
+        ['afterId', false], ['limit', false], ['openOnly', false]], null],
     'librefinance.report.ageingexport': ['200', ['403', '404', '422', '429'],
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
