@@ -623,7 +623,7 @@ final class ObligationService {
         $this->insert('lfob_obligations', [
             'space_id' => $spaceId,
             'kind' => $invoice['kind'] === 'invoice' ? 'receivable' : 'payable',
-            'description' => ($invoice['kind'] === 'invoice' ? 'Invoice ' : 'Bill ')
+            'description' => ($invoice['kind'] === 'invoice' ? 'Venda ' : 'Compra ')
                 . (string)$invoice['number'],
             'reference' => $reference,
             'contact_id' => $invoice['contact_id'] === null ? null : (int)$invoice['contact_id'],
