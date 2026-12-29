@@ -170,6 +170,8 @@ OC.L10N.register(
     "Record payment" : "Registrar pagamento",
     "Link a payment or receipt that has already been recorded. The money will not be counted twice." : "Vincule um pagamento ou recebimento que já foi registrado. O dinheiro não será contado duas vezes.",
     "Record the payment or receipt for this bill. The balance will be updated automatically. No transfer will be sent to the bank." : "Registre o pagamento ou recebimento desta conta. O saldo será atualizado automaticamente. Nenhuma transferência será enviada ao banco.",
+    "This category uses another ledger account than the one this movement was recorded in. Choose another category." : "Esta categoria usa outra conta contábil, diferente daquela em que a movimentação foi lançada. Escolha outra categoria.",
+    "This category has no ledger account. Set one in Categories first." : "Esta categoria não tem conta contábil. Defina uma em Categorias primeiro.",
     "This invoice has taxes or withholdings that require review. It is not safe to record the amount automatically. Link an already reviewed movement." : "Esta fatura tem impostos ou retenções que exigem revisão. Não é seguro registrar o valor automaticamente. Vincule uma movimentação já conferida.",
     "Confirming an invoice does not mean receiving or paying. This action records the money now. If it was already recorded, link an existing movement to avoid duplication." : "Confirmar a fatura não significa receber ou pagar. Esta ação registra o dinheiro agora. Se ele já foi registrado, use a opção de vincular uma movimentação existente para evitar duplicidade.",
     "Choose the movement type corresponding to the payment or receipt." : "Escolha o tipo de movimentação correspondente ao pagamento ou recebimento.",

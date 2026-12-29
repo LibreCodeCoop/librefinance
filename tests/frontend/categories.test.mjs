@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { categoryAccountOptions, categoryIndex, categoryOptions, categoryOwnName, categoryPath, defaultCounterpart,
-  documentCounterparts, movementCounterparts, newCategoryCode } from '../../src/categories.js'
+  documentCounterparts, movementCategoryOptions, movementCounterparts, newCategoryCode } from '../../src/categories.js'
 
 const records = [
   { id: 1, code: 'AKA_9F3C2B71', name: 'Dispêndio', parent_id: null, kind: 'expense', color: '#AA0000' },
@@ -91,4 +91,20 @@ test('the account of the category is the default counterpart', () => {
   assert.equal(defaultCounterpart(options, nature, 10), 3)
   assert.equal(defaultCounterpart(options, nature, null), 0)
   assert.equal(defaultCounterpart([{ value: 4 }], nature, null), 4)
+})
+
+test('a movement receives an active category without subcategories of the direction of its money', () => {
+  const tree = [
+    { id: 1, name: 'Production', parent_id: null, kind: 'expense', active: true },
+    { id: 2, name: 'External', parent_id: '1', kind: 'expense', active: true },
+    { id: 3, name: 'Old', parent_id: null, kind: 'expense', active: false },
+    { id: 4, name: 'Sales', parent_id: null, kind: 'income', active: true },
+  ]
+  const ids = (direction, stored) => movementCategoryOptions(tree, direction, stored).map(option => option.value)
+  assert.deepEqual(ids('out'), [2])
+  assert.deepEqual(ids('in'), [4])
+  // The stored category stays visible even when it could not be chosen anew.
+  assert.deepEqual(ids('out', 1).sort(), [1, 2])
+  assert.deepEqual(ids('out', 3).sort(), [2, 3])
+  assert.deepEqual(movementCategoryOptions(undefined, 'out'), [])
 })

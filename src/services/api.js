@@ -1082,6 +1082,19 @@ export function statementRecordError(error) {
   return [404, 409, 422].includes(status) && Object.hasOwn(known, code) ? known[code] : financeError(error)
 }
 
+/** Closed mapping of failures when classifying a posted movement; bodies are never echoed. */
+export function movementCategoryError(error) {
+  const known = {
+    category_not_found: t('librefinance', 'Choose a category without subcategories.'),
+    category_not_leaf: t('librefinance', 'Choose a category without subcategories.'),
+    category_account_mismatch: t('librefinance', 'This category uses another ledger account than the one this movement was recorded in. Choose another category.'),
+    category_account_unresolved: t('librefinance', 'This category has no ledger account. Set one in Categories first.'),
+  }
+  const status = Number(error?.response?.status)
+  const code = error?.response?.data?.error
+  return [404, 422].includes(status) && Object.hasOwn(known, code) ? known[code] : financeError(error)
+}
+
 /** Closed mapping of release failures to localized messages; bodies are never echoed. */
 export function bankMatchReleaseError(error) {
   const status = Number(error?.response?.status)
