@@ -13797,6 +13797,8 @@
                     "rejectedBy",
                     "rejectionReason",
                     "preferenceRequested",
+                    "userConfirmedAt",
+                    "userConfirmedBy",
                     "createdBy",
                     "createdAt",
                     "updatedAt",
@@ -13898,6 +13900,15 @@
                     "preferenceRequested": {
                         "type": "boolean"
                     },
+                    "userConfirmedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "userConfirmedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "createdBy": {
                         "type": "string"
                     },
@@ -13965,6 +13976,101 @@
                         "items": {
                             "$ref": "#/components/schemas/PayeeDestinationPending"
                         }
+                    },
+                    "canManage": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "PayeePrompt": {
+                "type": "object",
+                "required": [
+                    "show",
+                    "reason",
+                    "postponedUntil",
+                    "prompts"
+                ],
+                "properties": {
+                    "show": {
+                        "type": "boolean"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "postponedUntil": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "prompts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PayeePromptItem"
+                        }
+                    }
+                }
+            },
+            "PayeePromptItem": {
+                "type": "object",
+                "required": [
+                    "spaceId",
+                    "spaceName",
+                    "contactId",
+                    "contactName",
+                    "reason",
+                    "destinationId"
+                ],
+                "properties": {
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceName": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contactName": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "destinationId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "PayeePromptPostponed": {
+                "type": "object",
+                "required": [
+                    "postponedUntil"
+                ],
+                "properties": {
+                    "postponedUntil": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PayeePromptSettings": {
+                "type": "object",
+                "required": [
+                    "mode",
+                    "intervalMonths",
+                    "canManage"
+                ],
+                "properties": {
+                    "mode": {
+                        "type": "string"
+                    },
+                    "intervalMonths": {
+                        "type": "integer",
+                        "format": "int64"
                     },
                     "canManage": {
                         "type": "boolean"
@@ -15291,6 +15397,7 @@
                     "preferenceRequested",
                     "status",
                     "sentByMember",
+                    "userConfirmedAt",
                     "createdAt"
                 ],
                 "properties": {
@@ -15343,6 +15450,11 @@
                     },
                     "sentByMember": {
                         "type": "boolean"
+                    },
+                    "userConfirmedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "createdAt": {
                         "type": "integer",
@@ -51272,6 +51384,376 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-details-prompt": {
+            "get": {
+                "operationId": "payee_prompt-show",
+                "summary": "Read whether the portal asks members for their payment details in a workspace",
+                "tags": [
+                    "payee_prompt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The setting; off when never set",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeePromptSettings"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payees.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "payee_prompt-update",
+                "summary": "Set whether the portal asks members for their payment details when they open LibreFinance",
+                "description": "off: never; missing: when their contact has no payment details payments can use; missing_and_confirm: also asks them to confirm the details payments use, again after intervalMonths (0: once).",
+                "tags": [
+                    "payee_prompt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "mode"
+                                ],
+                                "properties": {
+                                    "mode": {
+                                        "type": "string",
+                                        "description": "off, missing or missing_and_confirm"
+                                    },
+                                    "intervalMonths": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Months after which a member confirms again, 0 to 60; 0 asks only once"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved (audited when changed)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeePromptSettings"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability payees.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unknown mode or interval out of range (invalid_payee_prompt)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/portal/payment-details/prompt": {
+            "get": {
+                "operationId": "payee_prompt-prompt",
+                "summary": "Whether the portal asks the caller for their payment details now",
+                "description": "Only accounts with a portal grant and no workspace access are asked, for the granted contacts of workspaces that ask.",
+                "tags": [
+                    "payee_prompt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "What to ask (reason none when nothing)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeePrompt"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/portal/payment-details/postpone": {
+            "post": {
+                "operationId": "payee_prompt-postpone",
+                "summary": "Ask again tomorrow (\"not now\")",
+                "description": "More than 30 requests an hour per account are refused by Nextcloud's rate limit (429).",
+                "tags": [
+                    "payee_prompt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Postponed until the start of the next day in the caller's time zone",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PayeePromptPostponed"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-batches": {
             "get": {
                 "operationId": "payment_batch-index",
@@ -57469,6 +57951,123 @@
                     },
                     "409": {
                         "description": "Destination archived",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm": {
+            "post": {
+                "operationId": "portal_payee_destination-confirm",
+                "summary": "Confirm that payment details of a contact the caller was granted are still correct",
+                "description": "Recorded with the date and the account, and audited. Details waiting for the finance team cannot be confirmed: they need nothing more from the member.",
+                "tags": [
+                    "portal_payee_destination"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Granted contact",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "destinationId",
+                        "in": "path",
+                        "description": "Destination identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Confirmed by the member",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PortalPayeeDestination"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No grant of the caller for this contact, or no such destination of the contact",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Destination archived, or waiting for the finance team (payee_destination_unconfirmed)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -70533,6 +71132,10 @@
         {
             "name": "payee_destination",
             "description": "Payment destinations of a contact: the Pix keys and bank accounts the workspace pays it with."
+        },
+        {
+            "name": "payee_prompt",
+            "description": "Asking portal members for their payment details: the workspace setting, and what the portal asks the caller."
         },
         {
             "name": "payment_batch",

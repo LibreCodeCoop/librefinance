@@ -1554,6 +1554,10 @@
             "description": "Payment destinations of a contact: the Pix keys and bank accounts the workspace pays it with."
         },
         {
+            "name": "payee_prompt",
+            "description": "Asking portal members for their payment details: the workspace setting, and what the portal asks the caller."
+        },
+        {
             "name": "payment_batch",
             "description": "Payment batches (lotes de pagamento): prepare, approve and follow outbound payments sent by the background job through a bank connection."
         },
