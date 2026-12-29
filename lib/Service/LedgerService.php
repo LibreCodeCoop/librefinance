@@ -39,8 +39,7 @@ final class LedgerService {
         // Autowired; optional so manual constructions keep only the built-in templates.
         private ?AccountTemplateRegistry $templates = null,
         private ?AccountSchemeRegistry $schemes = null,
-        private ?BusinessClock $clock = null,
-        private ?AttributedCustomerService $attribution = null) {}
+        private ?BusinessClock $clock = null) {}
 
     /** Autowired; resolved lazily so older manual constructions stay valid. */
     private function clock(): BusinessClock {
@@ -2825,41 +2824,6 @@ final class LedgerService {
     }
 
     /**
-     * Attribute a movement to the customer whose cost or revenue it is, or clear it with null. It is
-     * management information beside the posting: amounts, accounts and the posted journal never change.
-     *
-     * @return array{id:int,attributed_contact_id:?int}
-     */
-    public function setJournalAttributedContact(int $spaceId, int $journalId, ?int $contactId): array {
-        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
-        $this->db->beginTransaction();
-        try {
-            $q = $this->db->getQueryBuilder();
-            $q->select('attributed_contact_id')->from('lf_journals')
-                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
-            $current = $q->executeQuery()->fetchAssociative();
-            if ($current === false) {
-                throw new DomainException('journal_not_found');
-            }
-            $before = $current['attributed_contact_id'] === null ? null : (int)$current['attributed_contact_id'];
-            if ($before !== $contactId) {
-                if ($contactId !== null) {
-                    $this->attribution()->requireAttributable($spaceId, $contactId, null);
-                }
-                $this->writer->update('lf_journals', ['attributed_contact_id' => $contactId],
-                    ['id' => $journalId, 'space_id' => $spaceId]);
-                $this->audit($spaceId, 'journal.attributed_contact_changed', 'journal', $journalId);
-            }
-            $this->db->commit();
-            return ['id' => $journalId, 'attributed_contact_id' => $contactId];
-        } catch (\Throwable $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
-    /**
      * Classify a posted cash movement, or clear its category with null. Classification only: the posted
      * amounts and accounts never change, so the category must resolve to an account the movement was
      * already posted to. A reversal always follows the movement it reverses, so both leave the same
@@ -2940,14 +2904,9 @@ final class LedgerService {
         return [$cashMinor, $counterIds];
     }
 
-    private function attribution(): AttributedCustomerService {
-        return $this->attribution ??= new AttributedCustomerService($this->db);
-    }
-
     private function journalQuery(int $spaceId): IQueryBuilder {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'effective_on', 'memo', 'notes_md', 'payment_method_id', 'created_by', 'created_at', 'reversed_journal_id', 'category_id',
-            'attributed_contact_id')
+        $q->select('id', 'effective_on', 'memo', 'notes_md', 'payment_method_id', 'created_by', 'created_at', 'reversed_journal_id', 'category_id')
             ->from('lf_journals')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         return $q;
@@ -3001,7 +2960,6 @@ final class LedgerService {
             $row['custom_fields'] = $customById[$row['id']] ?? [];
             $row['payment_method_id'] = $row['payment_method_id'] === null ? null : (int)$row['payment_method_id'];
             $row['category_id'] = $row['category_id'] === null ? null : (int)$row['category_id'];
-            $row['attributed_contact_id'] = $row['attributed_contact_id'] === null ? null : (int)$row['attributed_contact_id'];
             $row['postings'] = $postsById[$row['id']] ?? [];
         }
         unset($row);

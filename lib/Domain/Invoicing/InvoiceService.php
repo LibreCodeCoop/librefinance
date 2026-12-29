@@ -10,7 +10,6 @@ use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
 use OCA\LibreFinance\Service\AccrualPostingService;
-use OCA\LibreFinance\Service\AttributedCustomerService;
 use OCA\LibreFinance\Service\CategoryTree;
 use OCA\LibreFinance\Service\CustomFieldService;
 use OCA\LibreFinance\Service\KeysetOrder;
@@ -61,7 +60,6 @@ final class InvoiceService {
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
         private AccrualPostingService $accruals,
-        private AttributedCustomerService $attribution,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -128,7 +126,7 @@ final class InvoiceService {
         $q=$this->db->getQueryBuilder();
         $fields=['id','number','kind','status','contact_id','currency',
             'issue_on','due_on','country','region','subtotal_minor','tax_minor','withheld_minor',
-            'total_minor','paid_minor','version','category_id','attributed_contact_id'];
+            'total_minor','paid_minor','version','category_id'];
         $q->select(...array_map(static fn(string $field):string=>'i.'.$field,$fields))
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)));
@@ -454,16 +452,6 @@ final class InvoiceService {
     }
 
     /**
-     * Validates the attributed customers of lines that will create documents later (a recurring
-     * template), exactly as a new draft does: active contacts of the workspace, never the document's own.
-     *
-     * @param array<array-key,mixed> $lines
-     */
-    public function requireLineAttributions(int $spaceId,int $contactId,array $lines):void {
-        $this->attribution->requireDocumentAttribution($spaceId,null,AttributedCustomerService::lineIds($lines),$contactId);
-    }
-
-    /**
      * Inserts the calculated lines of a document, in order.
      *
      * @param list<array<string,mixed>> $details
@@ -503,22 +491,11 @@ final class InvoiceService {
         return array_map('intval',$q->executeQuery()->fetchFirstColumn());
     }
 
-    /** @return list<?int> the attributed customer of each stored line of a document, in line order */
-    private function storedLineAttributions(int $spaceId,int $invoiceId):array {
-        $q=$this->db->getQueryBuilder();
-        $q->select('attributed_contact_id')->from('lfi_invoice_lines')
-            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
-            ->orderBy('line_no','ASC');
-        return array_map(static fn(array $r):?int=>$r['attributed_contact_id']!==null?(int)$r['attributed_contact_id']:null,
-            $q->executeQuery()->fetchAllAssociative());
-    }
-
     /** @param array<string,mixed> $invoice @return array<string,mixed> */
     private function assembleDetail(int $spaceId,int $invoiceId,array $invoice):array {
         $q=$this->db->getQueryBuilder();
         $q->select('id','line_no','description','quantity','unit_price_minor',
-            'tax_rule_id','tax_snapshot','base_minor','tax_minor','withheld_minor','total_minor','attributed_contact_id')
+            'tax_rule_id','tax_snapshot','base_minor','tax_minor','withheld_minor','total_minor')
             ->from('lfi_invoice_lines')
             ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
@@ -528,8 +505,6 @@ final class InvoiceService {
             foreach(['id','line_no','quantity','unit_price_minor','base_minor',
                 'tax_minor','withheld_minor','total_minor'] as $field){$line[$field]=(int)$line[$field];}
             $line['tax_rule_id']=$line['tax_rule_id']!==null?(int)$line['tax_rule_id']:null;
-            // Null inherits the document's attributed customer.
-            $line['attributed_contact_id']=$line['attributed_contact_id']!==null?(int)$line['attributed_contact_id']:null;
             $line['tax_snapshot']=$line['tax_snapshot']!==null
                 ?json_decode($line['tax_snapshot'],true,flags:JSON_THROW_ON_ERROR):null;
         }
@@ -827,15 +802,13 @@ final class InvoiceService {
      */
     public function create(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
-        array $customFields=[],?int $attributedContactId=null,bool $attributedContactGiven=false):array {
+        array $customFields=[]):array {
         // Module fields that name a default on the contact take it, unless the request gives them.
-        // The native supplier default (lf_contacts.default_attributed_contact_id) is no longer
-        // applied: it is kept only for the transitional copy into module fields.
         if(in_array($kind,['invoice','bill'],true)){
             $customFields=$this->customFields->withContactDefaults($spaceId,$kind,$contactId,$customFields);
         }
         return $this->createDraft($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,$lines,
-            $country,$region,$customFields,false,false,$attributedContactId);
+            $country,$region,$customFields,false,false);
     }
 
     /**
@@ -845,8 +818,7 @@ final class InvoiceService {
      */
     private function createDraft(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
-        array $customFields,bool $historical,bool $recorded=false,?int $attributedContactId=null,
-        bool $useSupplierDefault=false):array {
+        array $customFields,bool $historical,bool $recorded=false):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $number=strtoupper(trim($number, ' '));
         if(!preg_match('~^[A-Z0-9_./: -]{2,80}$~D',$number)){throw new DomainException('invalid_invoice_number');}
@@ -856,11 +828,6 @@ final class InvoiceService {
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical,$recorded);
         $this->db->beginTransaction();
         try{
-            // The supplier default and the attributed contacts are read in the same transaction as the write.
-            $attributedContactId=AttributedCustomerService::forNewDocument($kind,!$useSupplierDefault,$attributedContactId,
-                $useSupplierDefault&&$kind==='bill'?$this->attribution->supplierDefault($spaceId,$contactId):null);
-            $this->attribution->requireDocumentAttribution($spaceId,$attributedContactId,
-                array_column($details,'attributed_contact_id'),$contactId);
             // Authoritative re-validation inside the transaction, serialized with
             // required-definition creation (the prepareDraft result is only a fast pre-check).
             $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind,true);
@@ -871,7 +838,6 @@ final class InvoiceService {
                 'issue_on'=>$issueOn,'due_on'=>$dueOn,'country'=>$country,'region'=>$region,
                 'subtotal_minor'=>$totals['baseMinor'],'tax_minor'=>$totals['taxMinor'],
                 'withheld_minor'=>$totals['withheldMinor'],'total_minor'=>$totals['totalMinor'],
-                'attributed_contact_id'=>$attributedContactId,
                 'paid_minor'=>0,'version'=>0,'created_by'=>$this->uid(),
                 'created_at'=>time(),'issued_at'=>null,
             ]);
@@ -885,8 +851,7 @@ final class InvoiceService {
             return ['id'=>$id,'number'=>$number,'status'=>'draft','currency'=>$currency,
                 'country'=>$country,'region'=>$region,
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
-                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor'],
-                'attributedContactId'=>$attributedContactId];
+                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
         } catch(\Throwable $e){
             $this->db->rollBack();
             if($e instanceof \OCP\DB\Exception &&
@@ -905,7 +870,7 @@ final class InvoiceService {
      */
     public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
-        array $customFields=[],?int $attributedContactId=null,bool $attributedContactGiven=false):array {
+        array $customFields=[]):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $current=$this->find($spaceId,$invoiceId);
         if(!$current){throw new DomainException('invoice_not_found');}
@@ -919,16 +884,6 @@ final class InvoiceService {
             $locked=$this->find($spaceId,$invoiceId);
             if(!$locked){throw new DomainException('invoice_not_found');}
             $next=InvoiceDraftRevision::assertEditable($locked,$expectedVersion);
-            $storedAttribution=$locked['attributed_contact_id']!==null?(int)$locked['attributed_contact_id']:null;
-            // A request without an attributed customer keeps the document's one.
-            if(!$attributedContactGiven){
-                $attributedContactId=$storedAttribution;
-            }
-            // Only changed attributions must name active contacts: an unchanged one archived since
-            // does not block correcting the draft.
-            $this->attribution->requireDocumentAttributionChange($spaceId,$attributedContactId,
-                array_column($details,'attributed_contact_id'),$contactId,$storedAttribution,
-                $this->storedLineAttributions($spaceId,$invoiceId));
             // The contacts the items name, read again in the transaction that writes them.
             $this->customFields->requireLineContacts($spaceId,$kind,$lineCustom);
             // Compare-and-swap shared with issue(): exactly one of an edit and
@@ -945,8 +900,6 @@ final class InvoiceService {
                 ->set('tax_minor',$q->createNamedParameter($totals['taxMinor'],IQueryBuilder::PARAM_INT))
                 ->set('withheld_minor',$q->createNamedParameter($totals['withheldMinor'],IQueryBuilder::PARAM_INT))
                 ->set('total_minor',$q->createNamedParameter($totals['totalMinor'],IQueryBuilder::PARAM_INT))
-                ->set('attributed_contact_id',$q->createNamedParameter($attributedContactId,
-                    $attributedContactId===null?IQueryBuilder::PARAM_NULL:IQueryBuilder::PARAM_INT))
                 ->set('version',$q->createNamedParameter($next,IQueryBuilder::PARAM_INT))
                 ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
@@ -973,8 +926,7 @@ final class InvoiceService {
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>'draft',
                 'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
-                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor'],
-                'attributedContactId'=>$attributedContactId];
+                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
         }
@@ -1297,8 +1249,6 @@ final class InvoiceService {
                 || ($taxId!==null && (!is_int($taxId) || $taxId<=0))){
                 throw new DomainException('invalid_invoice_lines');
             }
-            // Per-item exception to the document's attributed customer; null inherits it.
-            $lineAttribution=AttributedCustomerService::parseId($line['attributedContactId']??null);
             $taxIds=$line['taxRuleIds']??null;
             $discount=$line['discountMinor']??null;
             if(($taxIds!==null || $discount!==null) && $taxId!==null){
@@ -1360,7 +1310,6 @@ final class InvoiceService {
                 'tax_snapshot'=>$snapshot,
                 'base_minor'=>$calculated['baseMinor'],'tax_minor'=>$calculated['taxMinor'],
                 'withheld_minor'=>$calculated['withheldMinor'],'total_minor'=>$calculated['totalMinor'],
-                'attributed_contact_id'=>$lineAttribution,
             ];
         }
         // Historical signed adjustments can temporarily exceed the final document bound.
@@ -1774,49 +1723,6 @@ final class InvoiceService {
             $this->commitTransaction();
             $this->accruals->sync($spaceId,$invoiceId);
             return ['id'=>$invoiceId,'category_id'=>$categoryId,'version'=>$expectedVersion+1];
-        }catch(\Throwable $e){
-            throw $this->abortTransaction($e);
-        }
-    }
-
-    /**
-     * Attribute a document to a customer other than its own contact (whose cost or revenue it is), or
-     * clear it with null. Management information only: no amount, status, obligation, allocation or
-     * journal changes. Same rules as the category: any status except a removed draft or archived
-     * history, bound to the revision the caller reviewed and audited. Lines keep their own exceptions.
-     *
-     * @return array{id:int,attributed_contact_id:?int,version:int}
-     */
-    public function setAttributedContact(int $spaceId,int $invoiceId,?int $attributedContactId,int $expectedVersion):array {
-        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
-        if($expectedVersion<0){throw new DomainException('invalid_expected_version');}
-        $this->db->beginTransaction();
-        try{
-            $invoice=$this->find($spaceId,$invoiceId);
-            if(!$invoice||$invoice['status']===self::REMOVED){throw new DomainException('invoice_not_found');}
-            if($invoice['status']===self::ARCHIVED){throw new DomainException('invoice_archived');}
-            if((int)$invoice['version']!==$expectedVersion){throw new DomainException('invoice_concurrent_change');}
-            $current=$invoice['attributed_contact_id']!==null?(int)$invoice['attributed_contact_id']:null;
-            if($current===$attributedContactId){
-                $this->commitTransaction();
-                return ['id'=>$invoiceId,'attributed_contact_id'=>$current,'version'=>$expectedVersion];
-            }
-            if($attributedContactId!==null){
-                $this->attribution->requireAttributable($spaceId,$attributedContactId,
-                    $invoice['contact_id']!==null?(int)$invoice['contact_id']:null);
-            }
-            $q=$this->db->getQueryBuilder();
-            $q->update('lfi_invoices')
-                ->set('attributed_contact_id',$q->createNamedParameter($attributedContactId,
-                    $attributedContactId===null?IQueryBuilder::PARAM_NULL:IQueryBuilder::PARAM_INT))
-                ->set('version',$q->createNamedParameter($expectedVersion+1,IQueryBuilder::PARAM_INT))
-                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)));
-            if($q->executeStatement()!==1){throw new DomainException('invoice_concurrent_change');}
-            $this->audit($spaceId,$invoiceId,'invoice.attributed_contact_changed');
-            $this->commitTransaction();
-            return ['id'=>$invoiceId,'attributed_contact_id'=>$attributedContactId,'version'=>$expectedVersion+1];
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
         }
@@ -2252,7 +2158,7 @@ final class InvoiceService {
             $row[$field]=(int)$row[$field];
         }
         $row['contact_id']=$row['contact_id']!==null?(int)$row['contact_id']:null;
-        foreach(['category_id','attributed_contact_id'] as $field){
+        foreach(['category_id'] as $field){
             if(array_key_exists($field,$row)){
                 $row[$field]=$row[$field]!==null?(int)$row[$field]:null;
             }

@@ -3291,8 +3291,6 @@ OC.L10N.register(
     "Without this account, documents issued before the start date stay on the cash basis. With it, what was still open the day before the start enters the opening balance, and its payment only settles it." : "Sem esta conta, as faturas emitidas antes da data de início continuam no regime de caixa. Com ela, o que ainda estava em aberto na véspera entra no saldo de abertura, e o pagamento só dá baixa.",
     "In the opening balance" : "No saldo de abertura",
     "Same as the document" : "O mesmo do documento",
-    "The attributed customer must be another contact than the customer or supplier of the document." : "O cliente atribuído deve ser outro contato, diferente do cliente ou fornecedor do documento.",
-    "The attributed customer was not found or is archived." : "O cliente atribuído não foi encontrado ou está arquivado.",
     "Commercially cancelled. This is not a fiscal cancellation: nothing was refunded or transmitted." : "Cancelado comercialmente. Não é um cancelamento fiscal: nada foi reembolsado ou transmitido.",
     "Cancel document {number} and its linked obligation? This is a commercial cancellation only: nothing is refunded and no fiscal cancellation is created. If the revenue or expense was recorded at the issue, that entry is reversed. The document stays on record. It cannot be undone." : "Cancelar o documento {number} e o compromisso vinculado? É apenas um cancelamento comercial: nada é reembolsado e nenhum cancelamento fiscal é criado. Se a receita ou despesa foi lançada na emissão, esse lançamento é estornado. O documento continua registrado. Não é possível desfazer.",
     "Category inside a category that no longer exists" : "Categoria dentro de uma categoria que não existe mais",
