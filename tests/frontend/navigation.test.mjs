@@ -27,8 +27,7 @@ test('visible finance destinations: movements, optional invoices and optional pa
   assert.deepEqual(items.map(item=>item.id),['dashboard','financeMenu','reports','management'])
   const finance=items.find(item=>item.id==='financeMenu')
   assert.deepEqual(finance.children.filter(child=>!child.hidden).map(child=>child.id),
-    ['finance','documents','payments'])
-  assert.equal(finance.children.find(item=>item.id==='banking')?.hidden,true)
+    ['finance','documents','payments','banking'])
   assert.equal(defaultGroupOpen('financeMenu'),true)
   assert.equal(PAGE_NAMES.finance,'Movimentações')
   assert.equal(PAGE_NAMES.documents,'Faturas')
@@ -80,13 +79,13 @@ test('financial movement list remains usable if optional modules are disabled',(
   assert.equal(canOpenView(unloaded,'documents'),false)
 })
 
-test('search uses everyday words and omits hidden technical bank route',()=>{
+test('search uses everyday words and finds the account statement',()=>{
   assert.equal(normalizeNavigationText(' Conciliação  '),'conciliacao')
   assert.equal(navigationSearch(getSections(),'movimentações')[0]?.id,'finance')
   assert.equal(navigationSearch(getSections(),'faturas')[0]?.id,'documents')
   assert.equal(navigationSearch(getSections(),'compras')[0]?.id,'documents')
   assert.equal(navigationSearch(getSections(),'contas e bancos')[0]?.id,'bankAccounts')
-  assert.equal(navigationSearch(getSections(),'extrato').some(item=>item.id==='banking'),false)
+  assert.ok(navigationSearch(getSections(),'extrato').some(item=>item.id==='banking'))
   assert.equal(navigationSearch(getSections(),'clientes')[0]?.id,'contacts')
   assert.equal(navigationSearch(getSections(),'formas de pagamento')[0]?.id,'paymentMethods')
 })
@@ -182,7 +181,7 @@ test('breadcrumb links each level above the screen back to a real screen',()=>{
   assert.deepEqual(categories.map(([,name])=>name),['Visão geral','Gerenciar','Cadastros','Categorias'])
   assert.equal(categories[1][0],'spaces')
   assert.equal(categories[2][0],'companies')
-  // A hidden screen still shows where it lives, without linking to itself as an area.
+  // Finance > Account statement: the area leads to its first screen.
   assert.deepEqual(trail('banking').map(([id])=>id),['dashboard','finance','banking'])
   // A top-level screen has only home above it.
   assert.deepEqual(trail('reports').map(([id])=>id),['dashboard','reports'])

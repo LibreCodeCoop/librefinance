@@ -49,8 +49,7 @@ export const MENU_STRUCTURE = Object.freeze([
   { id: 'operations', label: 'LIBREFINANCE', items: [
     { id: 'dashboard', icon: 'home', keywords: t('librefinance', 'home overview summary dashboard') },
     // Financial activity always works, even with optional extensions disabled.
-    // Statement review is a contextual route reached from an account, not a
-    // competing menu area or another accounting screen.
+    // The account statement is also reached from an account in the overview.
     { id: 'financeMenu', label: t('librefinance', 'Finance'), icon: 'obligations', children: [
       { id: 'finance', icon: 'transactions',
         keywords: t('librefinance', 'movements payables receivables inflows outflows payments collections balance statement') },
@@ -59,7 +58,7 @@ export const MENU_STRUCTURE = Object.freeze([
       // Payment batches sent through a bank connection, with approval and a date.
       { id: 'payments', icon: 'payables', module: 'librefinance_banking',
         keywords: t('librefinance', 'payments batch Pix transfer TED pay suppliers members approval schedule') },
-      { id: 'banking', icon: 'banking', hidden: true, module: 'librefinance_banking',
+      { id: 'banking', icon: 'banking', module: 'librefinance_banking',
         keywords: t('librefinance', 'statements import review reconciliation by account') },
     ] },
     { id: 'reports', icon: 'reports', module: 'librefinance_reports',
