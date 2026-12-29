@@ -355,6 +355,15 @@ final class CustomFieldService {
     public function saveValues(int $spaceId, int $entityId, array $validated,
         string $entityKind = 'company'): void {
         self::entity($entityKind);
+        // A new movement takes a field of one direction only when it moves money that way (its
+        // postings are already written in the caller's transaction).
+        if ($entityKind === 'journal' && $validated !== []) {
+            $fields = [];
+            foreach ($this->definitions($spaceId, 'journal') as $field) {
+                $fields[$field['id']] = $field;
+            }
+            $this->requireApplicable($spaceId, $fields, [$entityId => $validated]);
+        }
         foreach ($validated as $fieldId => $json) {
             $q = $this->db->getQueryBuilder();
             $q->select('id')->from('lf_custom_values')
