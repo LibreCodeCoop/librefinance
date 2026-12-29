@@ -601,7 +601,21 @@ async function loadSaved(afterId = null) {
     catalogError.value = financeError(e)
   } finally { catalogBusy.value = false; catalogFetching.value = false }
 }
+// From an amount of a statement to the entries of its account, and back to the same statement.
+const ledgerStart = ref(null)
+const statementStart = ref(null)
+function openLedger(start) {
+  selectReport('general_ledger')
+  ledgerStart.value = start
+}
+function backToStatement() {
+  const { statement } = ledgerStart.value
+  selectReport(statement.kind)
+  statementStart.value = statement
+}
 function selectReport(key) {
+  ledgerStart.value = null
+  statementStart.value = null
   bankAccountId.value = 0
   selected.value = key
   const saved = key.startsWith('saved:')
@@ -747,9 +761,15 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             </NcButton>
           </div>
         </div>
-        <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
+        <template v-if="currentKind === 'general_ledger'">
+          <NcButton v-if="ledgerStart" variant="tertiary" data-testid="back-to-statement" @click="backToStatement">
+            {{ t('librefinance', 'Back to {report}', { report: reportKinds.find(item => item.value === ledgerStart.statement.kind).label }, { escape: false, sanitize: false }) }}
+          </NcButton>
+          <GeneralLedgerReport :key="ledgerStart ? 'from-statement' : 'ledger'" :initial="ledgerStart" />
+        </template>
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
-        <FinancialStatementReport v-else-if="['income_statement', 'balance_sheet'].includes(currentKind)" :kind="currentKind" />
+        <FinancialStatementReport v-else-if="['income_statement', 'balance_sheet'].includes(currentKind)" :kind="currentKind"
+          :initial="statementStart" @open-ledger="openLedger" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
           <NcNoteCard type="info">

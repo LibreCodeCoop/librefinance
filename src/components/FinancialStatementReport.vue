@@ -17,13 +17,18 @@ import { previousYearDate, statementCsv, statementLines } from '../financialStat
 import { formatLedgerMoney } from '../money.js'
 import { financeApi, financeError } from '../services/api.js'
 
-const props = defineProps({ kind: { type: String, required: true } })
+const props = defineProps({
+  kind: { type: String, required: true },
+  // Filters to start from, when the person returns from the ledger of an account.
+  initial: { type: Object, default: null },
+})
+const emit = defineEmits(['open-ledger'])
 const { activeId } = inject('lfWorkspace')
 const balance = computed(() => props.kind === 'balance_sheet')
 const today = businessToday()
-const from = ref(today.slice(0, 4) + '-01-01')
-const to = ref(today)
-const compare = ref(false)
+const from = ref(props.initial?.from ?? today.slice(0, 4) + '-01-01')
+const to = ref(props.initial?.to ?? today)
+const compare = ref(props.initial?.compare ?? false)
 const shown = ref(null)
 const busy = ref(false)
 const error = ref('')
@@ -87,6 +92,13 @@ watch([activeId, () => props.kind], () => {
 }, { immediate: true })
 onBeforeUnmount(() => { generation++ })
 
+// The ledger opens with the applied period; a balance sheet has only its date, so the year up to it.
+function openLedger(line) {
+  const { kind, period, otherPeriod } = shown.value
+  emit('open-ledger', { accountId: line.accountId, from: period.from ?? period.to.slice(0, 4) + '-01-01', through: period.to,
+    statement: { kind, from: period.from ?? from.value, to: period.to, compare: Boolean(otherPeriod) } })
+}
+
 const periodCode = period => (period.from ? period.from + '/' : '') + period.to
 function download() {
   const { kind, data, period, otherPeriod } = shown.value
@@ -129,7 +141,9 @@ function download() {
             <tr v-if="line.type === 'heading'"><th :colspan="shown.otherPeriod ? 3 : 2" scope="colgroup">{{ line.name }}</th></tr>
             <tr v-else :data-line="line.type === 'total' ? line.key : line.code">
               <td :style="line.depth ? { paddingInlineStart: 12 + line.depth * 18 + 'px' } : null">
-                <component :is="line.type === 'total' || line.group ? 'strong' : 'span'">{{ line.code ? line.code + ' · ' + line.name : line.name }}</component></td>
+                <NcButton v-if="line.type === 'account' && !line.group" variant="tertiary" size="small"
+                  :title="t('librefinance', 'Show the entries of this account')" @click="openLedger(line)">{{ line.code }} · {{ line.name }}</NcButton>
+                <component :is="line.type === 'total' || line.group ? 'strong' : 'span'" v-else>{{ line.code ? line.code + ' · ' + line.name : line.name }}</component></td>
               <td v-for="(value, index) in shown.otherPeriod ? [line.amountMinor, line.otherMinor] : [line.amountMinor]" :key="index" class="lf-numeric">
                 <component :is="line.type === 'total' || line.group ? 'strong' : 'span'">{{ amount(value) }}</component></td>
             </tr>

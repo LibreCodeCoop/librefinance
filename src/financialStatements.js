@@ -43,7 +43,7 @@ export function statementLines(kind, data, other, titles) {
   const section = (key) => {
     const rows = comparedAccounts(data.sections[key], other?.sections[key] ?? null)
     lines.push({ type: 'heading', key, name: titles[key] })
-    lines.push(...rows.map(row => ({ type: 'account', key: key + '-' + row.id, section: key, code: row.code, name: row.name,
+    lines.push(...rows.map(row => ({ type: 'account', key: key + '-' + row.id, accountId: row.id, section: key, code: row.code, name: row.name,
       depth: row.depth, group: row.kind === 'group', amountMinor: row.amountMinor, otherMinor: row.otherMinor })))
     return rows.length
   }

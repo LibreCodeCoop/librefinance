@@ -19,11 +19,16 @@ import { memberEquityCsv } from '../reportCsv.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { createGeneralLedgerExport, formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 
+const props = defineProps({
+  view: { type: String, default: 'ledger' },
+  // Account and period to open with: { accountId, from, through }.
+  initial: { type: Object, default: null },
+})
 const w = inject('lfWorkspace')
 const today = businessToday()
-const from = ref(today.slice(0, 4) + '-01-01')
-const through = ref(today)
-const accountId = ref(0)
+const from = ref(props.initial?.from ?? today.slice(0, 4) + '-01-01')
+const through = ref(props.initial?.through ?? today)
+const accountId = ref(props.initial?.accountId ?? 0)
 const fromValid = ref(true)
 const throughValid = ref(true)
 const accountOptions = computed(() => w.accounts.value.map(a => ({ value: a.id, label: a.code + ' · ' + a.name })))
@@ -102,6 +107,8 @@ async function apply() {
   } catch (e) { if (token === generation) failure(e) }
   finally { if (token === generation) busy.value = false }
 }
+// Opened from an amount of a statement: the entries are what was asked for.
+if (props.initial) apply()
 async function more() {
   if (!report.value || !cursor.value || busy.value || exporting.value || !authorized.value) return
   const token = generation
@@ -167,7 +174,6 @@ async function inspectJournal(id) {
 const money = value => formatGeneralLedgerAmount(value, report.value.currency, report.value.currencyPrecision)
 
 // Member capital and reserve view (#403): explicit attribution evidence only.
-defineProps({ view: { type: String, default: 'ledger' } })
 const meYear = ref(Number(today.slice(0, 4)))
 const meContactId = ref(0)
 const meDrillContactId = ref(0)

@@ -45,6 +45,15 @@ test('the balance sheet and the income statement are read, compared and exported
   await expect(line('liabilitiesAndEquity').locator('td').nth(2)).toContainText('1.200,00')
   await page.screenshot({ path: 'test-results/balance-sheet.png', animations: 'disabled' })
 
+  // The entries behind an amount, and back to the same date and comparison.
+  await line('1000').getByRole('button').click()
+  const ledger = page.getByRole('region', { name: 'Razão contábil', exact: true })
+  await expect(ledger).toContainText('Synthetic sale-2020')
+  await expect(ledger).toContainText('Synthetic cost-2020')
+  await expect(ledger).not.toContainText('Synthetic sale-2019')
+  await page.getByTestId('back-to-statement').click()
+  await expect(line('liabilitiesAndEquity').locator('td').nth(2)).toContainText('1.200,00')
+
   const downloading = page.waitForEvent('download')
   await report.getByRole('button', { name: 'Exportar CSV' }).click()
   const file = await downloading
