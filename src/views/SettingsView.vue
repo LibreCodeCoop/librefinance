@@ -18,6 +18,7 @@ import FieldStudioManager from '../components/FieldStudioManager.vue'
 import PaymentMethodsManager from '../components/PaymentMethodsManager.vue'
 import FileSettingsManager from '../components/FileSettingsManager.vue'
 import PortalSettingsManager from '../components/PortalSettingsManager.vue'
+import YearEndClosingDialog from '../components/YearEndClosingDialog.vue'
 import { financeApi, financeError } from '../services/api.js'
 const w=inject('lfWorkspace')
 const {activeId, manager, members, membersGrantRevision, canManageMembers, groupGrants, modules,
@@ -120,6 +121,8 @@ const fiscalBusy = ref(false)
 const fiscalForm = ref(null)
 const fiscalDelete = ref(null)
 const fiscalClosure = ref(null)
+const fiscalReopen = ref(null)
+const fiscalResult = ref(null)
 let fiscalRequest = 0
 const fiscalStale = ['revision_conflict', 'fiscal_period_already_closed', 'fiscal_period_not_closed']
 const fiscalMessages = {
@@ -226,7 +229,13 @@ async function saveFiscalForm() {
   if (ok && fiscalForm.value === f) fiscalForm.value = null
 }
 const prepareFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/prepare', 'POST', { expectedRevision: year.revision })
-const reopenFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/reopen', 'POST', { expectedRevision: year.revision })
+async function reopenFiscalYear() {
+  const year = fiscalReopen.value
+  if (!year) return
+  await fiscalCall('/fiscal-years/' + year.id + '/reopen', 'POST', { expectedRevision: year.revision })
+  // A failure is explained on the page, beside the refreshed list.
+  if (fiscalReopen.value === year) fiscalReopen.value = null
+}
 function openFiscalClosure(mode, year, period) {
   fiscalProblem.value = ''
   fiscalClosure.value = { mode, year, period, reason: '' }
@@ -380,9 +389,14 @@ async function confirmRemoval() {
               @click="prepareFiscalYear(year)">{{ t('librefinance', 'Prepare for closure') }}</NcButton>
             <NcButton variant="tertiary" data-testid="fiscal-year-delete" @click="fiscalDelete={kind:'year',item:year}">{{ t('librefinance', 'Delete') }}</NcButton>
           </template>
-          <NcButton v-else variant="secondary" :disabled="fiscalBusy || hasClosedPeriod(year)" @click="reopenFiscalYear(year)">
-            {{ t('librefinance', 'Return to draft') }}
-          </NcButton>
+          <template v-else>
+            <NcButton variant="primary" :disabled="fiscalBusy" data-testid="fiscal-year-close-result" @click="fiscalResult = year">
+              {{ t('librefinance', 'Close result') }}
+            </NcButton>
+            <NcButton variant="secondary" :disabled="fiscalBusy || hasClosedPeriod(year)" @click="fiscalReopen = year">
+              {{ t('librefinance', 'Return to draft') }}
+            </NcButton>
+          </template>
         </div>
       </div>
       <NcEmptyContent v-if="fiscalLoaded && !fiscalYears.length" :name="t('librefinance', 'No fiscal years defined')"
@@ -419,6 +433,19 @@ async function confirmRemoval() {
           </NcButton>
         </div>
       </form>
+    </NcDialog>
+    <YearEndClosingDialog :year="fiscalResult" @close="fiscalResult = null" />
+    <NcDialog content-classes="lf-finance-dialog-content" :open="Boolean(fiscalReopen)" :name="t('librefinance', 'Return year to draft')"
+      @update:open="fiscalReopen = $event ? fiscalReopen : null">
+      <div v-if="fiscalReopen" class="lf-dialog-form">
+        <p>{{ t('librefinance', 'The definitions of {name} can be changed again. If the result of the year was closed, that closing is reversed.', { name: fiscalReopen.label }, { escape: false, sanitize: false }) }}</p>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="fiscalReopen = null">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton variant="primary" :disabled="fiscalBusy" data-testid="fiscal-year-reopen-confirm" @click="reopenFiscalYear">
+            {{ t('librefinance', 'Return to draft') }}
+          </NcButton>
+        </div>
+      </div>
     </NcDialog>
     <NcDialog content-classes="lf-finance-dialog-content" :open="Boolean(fiscalDelete)" :name="t('librefinance', 'Delete definition')"
       @update:open="fiscalDelete = $event ? fiscalDelete : null">

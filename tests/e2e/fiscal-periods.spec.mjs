@@ -123,6 +123,8 @@ test('administrator defines and prepares synthetic fiscal periods without affect
   await page.screenshot({ path: 'test-results/fiscal-periods-reopened.png', animations: 'disabled' })
 
   await year.getByRole('button', { name: 'Return to draft', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Return year to draft' })
+    .getByRole('button', { name: 'Return to draft', exact: true }).click()
   await expect(year).toContainText('Draft')
   await year.locator('[data-testid="fiscal-year-delete"]').click()
   const confirm = page.getByRole('dialog', { name: 'Delete definition' })
