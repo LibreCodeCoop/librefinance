@@ -2448,6 +2448,8 @@ namespace OCA\LibreFinance;
  *     obligationId: ?int,
  *     invoiceId: ?int,
  *     categoryId: ?int,
+ *     fromAccountId?: int,
+ *     toAccountId?: int,
  *     reversal?: bool,
  *     reference?: string,
  * }
@@ -3278,6 +3280,7 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceSpaceMember = array{
  *     uid: string,
  *     role: string,
+ *     displayName: string,
  * }
  *
  * @psalm-type LibreFinanceSpaceMemberList = array{

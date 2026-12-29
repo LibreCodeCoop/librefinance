@@ -1013,6 +1013,14 @@
                         "format": "int64",
                         "nullable": true
                     },
+                    "fromAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "toAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
                     "reversal": {
                         "type": "boolean"
                     },
@@ -17608,13 +17616,17 @@
                 "type": "object",
                 "required": [
                     "uid",
-                    "role"
+                    "role",
+                    "displayName"
                 ],
                 "properties": {
                     "uid": {
                         "type": "string"
                     },
                     "role": {
+                        "type": "string"
+                    },
+                    "displayName": {
                         "type": "string"
                     }
                 }
