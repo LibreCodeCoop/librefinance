@@ -71,8 +71,24 @@ class BankingService {
             'description', 'counterparty', 'status', 'matched_journal_id', 'source_id')
             ->from('lfb_transactions')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'ASC')->setMaxResults(51);
+            // Newest first: a statement is read from the last movement back.
+            ->orderBy('booking_date', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults(51);
+        if ($afterId > 0) {
+            // The last line already shown; the page goes on from its date.
+            $last = $this->db->getQueryBuilder();
+            $last->select('booking_date')->from('lfb_transactions')
+                ->where($last->expr()->eq('space_id', $last->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($last->expr()->eq('id', $last->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)));
+            $date = $last->executeQuery()->fetchOne();
+            if ($date === false) {
+                throw new DomainException('invalid_cursor');
+            }
+            $q->andWhere($q->expr()->orX(
+                $q->expr()->lt('booking_date', $q->createNamedParameter((string)$date)),
+                $q->expr()->andX($q->expr()->eq('booking_date', $q->createNamedParameter((string)$date)),
+                    $q->expr()->lt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT))),
+            ));
+        }
         if ($bankAccountId > 0) {
             $q->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
         }

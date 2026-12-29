@@ -619,12 +619,12 @@ $periodPath = $base . '/transactions?status=pending&bankAccountId=' . $bankId
 $period = $t->checkModule('inclusive statement dates filter before pagination', $a, $app,
     'GET', $periodPath, null, 200,
     static fn(array $v): bool => array_column($v['transactions'], 'external_id')
-        === ["period-start-$tag", "period-end-$tag"]
-        && array_column($v['transactions'], 'booking_date') === ['2026-12-01', '2026-12-02']
+        === ["period-end-$tag", "period-start-$tag"]
+        && array_column($v['transactions'], 'booking_date') === ['2026-12-02', '2026-12-01']
         && $v['nextAfterId'] === null);
 $t->checkModule('date filter composes with the ID cursor', $a, $app, 'GET',
     $periodPath . '&afterId=' . $period['transactions'][0]['id'], null, 200,
-    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-end-$tag"]
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag"]
         && $v['nextAfterId'] === null);
 $t->checkModule('single-day statement period includes that day', $a, $app, 'GET',
     $base . '/transactions?from=2026-12-02&through=2026-12-02', null, 200,
@@ -632,14 +632,14 @@ $t->checkModule('single-day statement period includes that day', $a, $app, 'GET'
 $t->checkModule('statement lower bound is independently optional', $a, $app, 'GET',
     $base . '/transactions?from=2026-12-01', null, 200,
     static fn(array $v): bool => array_column($v['transactions'], 'external_id')
-        === ["period-start-$tag", "period-end-$tag"] && $v['nextAfterId'] === null);
+        === ["period-end-$tag", "period-start-$tag"] && $v['nextAfterId'] === null);
 $older = $t->checkModule('statement upper bound is independently optional', $a, $app, 'GET',
     $base . '/transactions?through=2026-10-01', null, 200,
     static fn(array $v): bool => count($v['transactions']) === 50 && $v['nextAfterId'] !== null
         && array_unique(array_column($v['transactions'], 'booking_date')) === ['2026-10-01']);
 $t->checkModule('upper-bound statement pagination has no missing evidence', $a, $app, 'GET',
     $base . '/transactions?through=2026-10-01&afterId=' . $older['nextAfterId'], null, 200,
-    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-old-$tag-50"]
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-old-$tag-0"]
         && $v['nextAfterId'] === null);
 $t->checkModule('invalid statement calendar date is rejected', $a, $app, 'GET',
     $base . '/transactions?from=2026-02-30', null, 422,
@@ -663,7 +663,7 @@ $t->checkModule('statement maximum amount compares magnitudes', $a, $app, 'GET',
     static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag"]);
 $t->checkModule('statement amount range includes both bounds', $a, $app, 'GET',
     $dayPath . '&amountMin=200&amountMax=300', null, 200,
-    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag", "period-end-$tag"]);
+    static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-end-$tag", "period-start-$tag"]);
 $t->checkModule('statement amount "not between" keeps the lines outside the range', $a, $app, 'GET',
     $dayPath . '&exclude=amount&amountMin=250', null, 200,
     static fn(array $v): bool => array_column($v['transactions'], 'external_id') === ["period-start-$tag"]);
