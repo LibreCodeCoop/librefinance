@@ -65,8 +65,15 @@ final class ProviderStatementIngestionServiceTest extends TestCase {
             ['system' => 'bank_provider', 'companyId' => 'lfsynth'], 'EXT-1'));
     }
 
+    public function testCounterpartyIsOutsideTheIdentityAndTheRow(): void {
+        $method = new \ReflectionMethod(ProviderStatementIngestionService::class, 'rows');
+        $named = new BankStatementEntry('EXT-1', '2026-06-06', 100, 'Synthetic', 'Synthetic Payee');
+        self::assertSame($this->rows(self::context(5), 'EXT-1'),
+            $method->invoke($this->service(), self::context(5), [$named]));
+    }
+
     public function testEntryExposesNoActorField(): void {
-        self::assertSame(['externalId', 'date', 'amountMinor', 'description'],
+        self::assertSame(['externalId', 'date', 'amountMinor', 'description', 'counterparty'],
             array_keys(get_object_vars(self::entry())));
     }
 

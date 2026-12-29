@@ -42,6 +42,10 @@ use OCP\IDBConnection;
  * (lfb_provider_adoptions), so a sync that starts over imported history never
  * duplicates it. Later replays of that entry resolve to the adopted line and
  * only its amount and date must stay equal (its description is the importer's).
+ *
+ * The counterparty name is descriptive only: it is outside the identity, the
+ * payload hash and the conflict rules, so a provider that starts to tell it
+ * completes the lines already stored instead of conflicting with them.
  */
 final class ProviderStatementIngestionService {
     public const SERVICE_ACTOR = 'librefinance:bank-provider';
@@ -83,6 +87,70 @@ final class ProviderStatementIngestionService {
             'currency' => $context->currency, 'rows' => $rows,
         ], JSON_THROW_ON_ERROR));
 
+        $result = $this->acceptRows($spaceId, $connectionId, $context, $batchKey, $currency, $rows, $hash);
+        $this->completeCounterparties($spaceId, $context->bankAccountId, $rows, $entries);
+        return $result;
+    }
+
+    /**
+     * Completes the counterparty of lines this provider already delivered,
+     * without storing, matching or changing anything else. Entries unknown to
+     * the account are ignored.
+     *
+     * @param list<BankStatementEntry> $entries
+     * @return int lines completed
+     */
+    public function fillCounterparties(int $spaceId, int $connectionId, array $entries): int {
+        $context = $this->context($spaceId, $connectionId, null);
+        return $this->completeCounterparties($spaceId, $context->bankAccountId, $this->rows($context, $entries), $entries);
+    }
+
+    /**
+     * @param list<array{id:string,date:string,amountMinor:int,description:string}> $rows same order as $entries
+     * @param list<BankStatementEntry> $entries
+     */
+    private function completeCounterparties(int $spaceId, int $accountId, array $rows, array $entries): int {
+        $names = [];
+        foreach ($entries as $index => $entry) {
+            if ($entry->counterparty !== null) {
+                $names[$rows[$index]['id']] = trim($entry->counterparty);
+            }
+        }
+        $filled = 0;
+        foreach (array_chunk($names, 100, true) as $chunk) {
+            $ids = array_map('strval', array_keys($chunk));
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'external_id')->from('lfb_transactions')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('counterparty'))
+                ->andWhere($q->expr()->in('external_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            $open = $q->executeQuery()->fetchAllAssociative();
+            $q = $this->db->getQueryBuilder();
+            $q->select('t.id', 'a.external_id')->from('lfb_provider_adoptions', 'a')
+                ->innerJoin('a', 'lfb_transactions', 't', 't.id = a.transaction_id AND t.space_id = a.space_id')
+                ->where($q->expr()->eq('a.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('a.bank_account_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('t.counterparty'))
+                ->andWhere($q->expr()->in('a.external_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach (array_merge($open, $q->executeQuery()->fetchAllAssociative()) as $line) {
+                $u = $this->db->getQueryBuilder();
+                $filled += $u->update('lfb_transactions')
+                    ->set('counterparty', $u->createNamedParameter($chunk[(string)$line['external_id']]))
+                    ->where($u->expr()->eq('id', $u->createNamedParameter((int)$line['id'], IQueryBuilder::PARAM_INT)))
+                    ->andWhere($u->expr()->isNull('counterparty'))->executeStatement();
+            }
+        }
+        return $filled;
+    }
+
+    /**
+     * @param list<array{id:string,date:string,amountMinor:int,description:string}> $rows
+     * @return array{batchKey:string,replayed:bool,entries:int,created:int,skipped:int,
+     *     currency:string,transactionIds:list<int>}
+     */
+    private function acceptRows(int $spaceId, int $connectionId, BankConnectionContext $context, string $batchKey,
+        ?string $currency, array $rows, string $hash): array {
         $known = $this->findBatch($spaceId, $connectionId, $batchKey);
         if ($known !== null) {
             return $this->replay($known, $hash, $context->currency);

@@ -161,6 +161,25 @@ $t->record('replay ledger stores provenance and hash',
         && strlen((string)$psBatchRow['payload_hash']) === 64
         && json_decode((string)$psBatchRow['transaction_ids'], true) === $psOk['transactionIds'], 'batch row');
 
+// ---- counterparty: completes stored lines, is searchable and never conflicts ----
+$psNamed = [new PsEntry("ps-1-$psTag", '2026-11-21', 12345, 'Provider credit', "Payee One $psTag"),
+    new PsEntry("ps-2-$psTag", '2026-11-22', -987, 'Provider debit', "Payee Two $psTag")];
+$psReplay = $psIngest->accept($bcId, $psConn, "batch-1-$psTag", $psNamed, 'BRL');
+$t->record('a replay that now tells the counterparty completes the stored lines',
+    $psReplay['replayed'] === true && $psReplay['created'] === 0
+        && array_column($psRows($psOk['transactionIds']), 'counterparty') === ["Payee One $psTag", "Payee Two $psTag"],
+    'same lines, names completed', $psReplay);
+$psOther = [new PsEntry("ps-1-$psTag", '2026-11-21', 12345, 'Provider credit', 'Other name'),
+    new PsEntry("ps-unknown-$psTag", '2026-11-21', 5, 'Unknown', 'Unknown name')];
+$t->record('a stored counterparty is kept and unknown entries are ignored',
+    $psIngest->fillCounterparties($bcId, $psConn, $psOther) === 0
+        && $psRows([$psOk['transactionIds'][0]])[0]['counterparty'] === "Payee One $psTag"
+        && $psCount('lfb_transactions') === $psTxBefore + 2, 'nothing changed');
+$t->check('statement lines are found by counterparty', $a, 'GET',
+    $bcBase . '/activity?search=' . rawurlencode("payee two $psTag"), null, 200,
+    static fn(array $v): bool => count($v['items'] ?? []) === 1 && $v['items'][0]['source'] === 'statement'
+        && $v['items'][0]['counterparty'] === "Payee Two $psTag" && $v['items'][0]['description'] === 'Provider debit');
+
 // ---- provider supplied identity is ignored: another session user changes nothing ----
 $bcActAs($b);
 $psOther = $psIngest->accept($bcId, $psConn, "batch-actor-$psTag",
@@ -170,7 +189,7 @@ $t->record('a different session user cannot become the row actor',
     array_unique(array_column($psRows($psOther['transactionIds']), 'created_by')) === [PsIngest::SERVICE_ACTOR],
     'service actor');
 $t->record('a statement entry has no actor field a provider could set',
-    array_keys(get_object_vars($psE1)) === ['externalId', 'date', 'amountMinor', 'description'], 'entry fields');
+    array_keys(get_object_vars($psE1)) === ['externalId', 'date', 'amountMinor', 'description', 'counterparty'], 'entry fields');
 
 // ---- replay and conflicting reuse of the key ----
 $psTxMid = $psCount('lfb_transactions');
@@ -249,9 +268,11 @@ $psAdoptAudit->select('action')->from('lfb_audit')
 $t->record('a bank entry already imported another way adopts that line and inserts nothing',
     $psAdopt['created'] === 0 && $psAdopt['transactionIds'] === [$psImported] && $psCount('lfb_transactions') === $psTxAdopt
         && in_array('bank_transaction.provider_adopted', $psAdoptAudit->executeQuery()->fetchFirstColumn(), true), 'adopted', $psAdopt);
-$psAdoptAgain = $psIngest->accept($bcId, $psConn, "batch-adopt-again-$psTag", [new PsEntry("ps-adopt-$psTag", '2026-11-26', $psAdoptAmount, 'BANK TEXT')], 'BRL');
+$psAdoptAgain = $psIngest->accept($bcId, $psConn, "batch-adopt-again-$psTag", [new PsEntry("ps-adopt-$psTag", '2026-11-26', $psAdoptAmount, 'BANK TEXT', 'Adopted Payee')], 'BRL');
 $t->record('the adopted identity keeps resolving to the imported line', $psAdoptAgain['created'] === 0
-    && $psAdoptAgain['transactionIds'] === [$psImported] && $psCount('lfb_transactions') === $psTxAdopt, 'adopted replay', $psAdoptAgain);
+    && $psAdoptAgain['transactionIds'] === [$psImported] && $psCount('lfb_transactions') === $psTxAdopt
+    && $psRows([$psImported])[0]['counterparty'] === 'Adopted Payee' && $psRows([$psImported])[0]['description'] === 'Imported history line',
+    'adopted replay, counterparty completed', $psAdoptAgain);
 $bcExpect('an adopted identity with another amount is a conflict', static fn() => $psIngest->accept($bcId, $psConn,
     "batch-adopt-conflict-$psTag", [new PsEntry("ps-adopt-$psTag", '2026-11-26', $psAdoptAmount + 1, 'BANK TEXT')], 'BRL'), 'bank_import_conflict');
 $psSecond = $psIngest->accept($bcId, $psConn, "batch-adopt-second-$psTag", [new PsEntry("ps-adopt2-$psTag", '2026-11-26', $psAdoptAmount, 'BANK TEXT')], 'BRL');
@@ -263,6 +284,9 @@ $psRepair = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\ProviderDuplicate
 $psFoldAmount = random_int(100000, 999999);
 $psFoldImported = $psLine('2026-11-27', $psFoldAmount, $a, 'Imported history line');
 $psFoldStaged = $psLine('2026-11-27', $psFoldAmount, PsIngest::SERVICE_ACTOR, 'BANK TEXT');
+$psFoldName = $fxDb->getQueryBuilder();
+$psFoldName->update('lfb_transactions')->set('counterparty', $psFoldName->createNamedParameter('Folded Payee'))
+    ->where($psFoldName->expr()->eq('id', $psFoldName->createNamedParameter($psFoldStaged, PsQb::PARAM_INT)))->executeStatement();
 $psDry = array_values(array_filter($psRepair->run($bcId, (int)$bcBank, false), static fn(array $p): bool => $p['line'] === $psFoldStaged));
 $t->record('the repair dry run lists the duplicate and writes nothing', count($psDry) === 1 && $psDry[0]['adopts'] === $psFoldImported
     && count($psRows([$psFoldStaged])) === 1, 'dry run', $psDry);
@@ -271,7 +295,7 @@ $psFoldAdoption = $fxDb->getQueryBuilder();
 $psFoldAdoption->select('transaction_id')->from('lfb_provider_adoptions')
     ->where($psFoldAdoption->expr()->eq('transaction_id', $psFoldAdoption->createNamedParameter($psFoldImported, PsQb::PARAM_INT)));
 $t->record('applying the repair removes the staged duplicate and adopts the imported line',
-    $psRows([$psFoldStaged]) === [] && count($psRows([$psFoldImported])) === 1
+    $psRows([$psFoldStaged]) === [] && array_column($psRows([$psFoldImported]), 'counterparty') === ['Folded Payee']
         && (int)$psFoldAdoption->executeQuery()->fetchOne() === $psFoldImported, 'folded');
 $psBig = [];
 for ($i = 0; $i <= PsIngest::MAX_ENTRIES; ++$i) {

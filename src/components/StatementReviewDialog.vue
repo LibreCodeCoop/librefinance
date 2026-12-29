@@ -28,6 +28,7 @@ const LAST_WINDOW = 30
 const line = computed(() => props.row && {
   id: Number(props.row.sourceId), accountId: Number(props.row.accountId),
   amountMinor: Number(props.row.amountMinor), date: props.row.date, description: props.row.description,
+  counterparty: props.row.counterparty || '',
 })
 const found = ref([])
 const selected = ref(0)
@@ -141,6 +142,7 @@ async function confirm() {
       <p>{{ t('librefinance', 'This line came from the bank. To review it, tell which LibreFinance entry it is, so the balance here stays equal to the bank balance.') }}</p>
       <div class="lf-dialog-summary">
         <strong>{{ line.description }}</strong>
+        <span v-if="line.counterparty">{{ line.counterparty }}</span>
         <div class="lf-reconciliation-details">
           <span>{{ t('librefinance', 'Date') }}</span>
           <strong>{{ formatLedgerDate(line.date) }}</strong>

@@ -5,6 +5,8 @@
  */
 declare(strict_types=1);
 
+// Before any output: a line's counterparty is only written by a bank provider, so the test sets it.
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
@@ -73,6 +75,22 @@ $t->record('entry has the statement data', $rows[$fee['journalId']]['effective_o
     && (int)$rows[$fee['journalId']]['category_id'] === $category['id']
     && (int)$legs[$bank] === -1176 && (int)$legs[$expense] === 1176, 'date, category and legs', $rows[$fee['journalId']]);
 $t->record('line reconciled with that entry', (int)$lines()['fee-' . $tag]['matched_journal_id'] === $fee['journalId'], 'matched');
+$db = \OC::$server->get(\OCP\IDBConnection::class);
+$name = $db->getQueryBuilder();
+$name->update('lfb_transactions')->set('counterparty', $name->createNamedParameter('Synthetic Payee ' . $tag))
+    ->where($name->expr()->eq('id', $name->createNamedParameter((int)$statement['fee-' . $tag]['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+foreach (['', '&accountId=' . $bank . '&amountMin=1176&amountMax=1176&direction=out&categoryId=' . $category['id']] as $filters) {
+    $t->check('a posted movement is found by the counterparty of its bank line' . $filters, $a, 'GET',
+        $base . '/activity?search=' . rawurlencode('synthetic payee ' . $tag) . $filters, null, 200,
+        static fn(array $v): bool => count($v['items'] ?? []) === 1 && $v['items'][0]['source'] === 'journal'
+            && $v['items'][0]['sourceId'] === $fee['journalId'] && $v['items'][0]['description'] === 'Synthetic fee'
+            && $v['items'][0]['counterparty'] === 'Synthetic Payee ' . $tag);
+}
+$t->checkModule('the bank statement is searched by counterparty too', $a, $app, 'GET',
+    $base . '/transactions?search=' . rawurlencode('synthetic payee ' . $tag), null, 200,
+    static fn(array $v): bool => count($v['transactions'] ?? []) === 1
+        && $v['transactions'][0]['counterparty'] === 'Synthetic Payee ' . $tag);
 $t->checkModule('an exact retry returns the recorded entry', $a, $app, 'POST', $route('fee'),
     ['kind' => 'entry', 'operationKey' => $key('fee'), 'categoryId' => $category['id'], 'description' => 'Synthetic fee'], 201,
     static fn(array $v): bool => $v['replayed'] === true && $v['journalId'] === $fee['journalId']);

@@ -112,7 +112,8 @@ const soleCounter = () => counterChoices.value.length === 1 ? counterChoices.val
 function choose(next, item = null) {
   error.value = ''
   bill.value = item
-  description.value = props.line.description || ''
+  // The name the bank told says more than its standard text; both fit the 255 of an entry.
+  description.value = [props.line.counterparty, props.line.description].filter(Boolean).join(' · ').slice(0, 255)
   categoryId.value = categoryChoices.value.length ? '' : 0
   otherBankId.value = otherBanks.value.length === 1 ? otherBanks.value[0].value : 0
   step.value = next

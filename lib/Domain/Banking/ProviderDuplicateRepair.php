@@ -52,12 +52,20 @@ final class ProviderDuplicateRepair {
                     }
                     $taken[] = $line;
                     $pairs[] = ['line' => (int)$row['id'], 'date' => (string)$row['booking_date'],
-                        'amountMinor' => (int)$row['amount_minor'], 'adopts' => $line, 'externalId' => (string)$row['external_id']];
+                        'amountMinor' => (int)$row['amount_minor'], 'adopts' => $line, 'externalId' => (string)$row['external_id'],
+                        'counterparty' => $row['counterparty'] === null ? null : (string)$row['counterparty']];
                 }
             } while (count($page) === self::PAGE);
             if ($apply) {
                 $now = time();
                 foreach ($pairs as $pair) {
+                    if ($pair['counterparty'] !== null) {
+                        // The kept line learns the name the removed one had.
+                        $u = $this->db->getQueryBuilder();
+                        $u->update('lfb_transactions')->set('counterparty', $u->createNamedParameter($pair['counterparty']))
+                            ->where($u->expr()->eq('id', $u->createNamedParameter($pair['adopts'], IQueryBuilder::PARAM_INT)))
+                            ->andWhere($u->expr()->isNull('counterparty'))->executeStatement();
+                    }
                     $d = $this->db->getQueryBuilder();
                     $d->delete('lfb_transactions')
                         ->where($d->expr()->eq('id', $d->createNamedParameter($pair['line'], IQueryBuilder::PARAM_INT)))
@@ -119,7 +127,7 @@ final class ProviderDuplicateRepair {
     /** @return list<array<string,mixed>> */
     private function candidates(int $spaceId, int $accountId, int $after): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('t.id', 't.booking_date', 't.amount_minor', 't.external_id')->from('lfb_transactions', 't')
+        $q->select('t.id', 't.booking_date', 't.amount_minor', 't.external_id', 't.counterparty')->from('lfb_transactions', 't')
             ->leftJoin('t', 'lfb_pix_received', 'px', 'px.transaction_id = t.id')
             ->leftJoin('t', 'lfb_match_releases', 'mr', 'mr.transaction_id = t.id')
             ->leftJoin('t', 'lfb_provider_adoptions', 'pa', 'pa.transaction_id = t.id')

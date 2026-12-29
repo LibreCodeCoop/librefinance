@@ -1350,6 +1350,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
             <td :class="columnClass.bank_account_id"><LfAccountName :id="row.bank_account_id" :name="bankName(row.bank_account_id)" /></td>
             <td class="lf-col-wrap"><strong>{{row.description}}</strong>
+              <div v-if="row.counterparty && !row.pix?.payerName">{{ row.counterparty }}</div>
               <div v-if="row.pix" class="lf-muted" :data-pix-payer="row.id">{{ row.pix.payerName
                 ? t('librefinance', 'Pix from {payer}', {payer: row.pix.payerName}) : t('librefinance', 'Pix') }}</div></td>
             <td class="lf-numeric">{{money(row.amount_minor, row)}}</td>
@@ -1569,11 +1570,12 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
       <div v-if="reconcile && recording" class="lf-dialog-form">
         <div class="lf-dialog-summary">
           <strong>{{ reconcile.description }}</strong>
+          <span v-if="reconcile.counterparty">{{ reconcile.counterparty }}</span>
           <p>{{ formatLedgerDate(reconcile.booking_date) }} · {{ bankName(reconcile.bank_account_id) }} · <strong :class="Number(reconcile.amount_minor) >= 0 ? 'lf-amount-in' : 'lf-amount-out'">{{ money(reconcile.amount_minor, reconcile) }}</strong></p>
         </div>
         <StatementRecordPanel :key="activeId + ':' + reconcile.id" :line="{ id: Number(reconcile.id),
           accountId: Number(reconcile.bank_account_id), amountMinor: Number(reconcile.amount_minor),
-          date: reconcile.booking_date, description: reconcile.description }"
+          date: reconcile.booking_date, description: reconcile.description, counterparty: reconcile.counterparty || '' }"
           @step="value => { recordingStep = value }" @busy="value => { recordingBusy = value }" @recorded="statementRecorded" />
         <div v-if="!recordingStep" class="lf-form-actions">
           <NcButton variant="tertiary" @click="recording = false">{{ t('librefinance', 'Choose an existing entry') }}</NcButton>
@@ -1584,6 +1586,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         <NcNoteCard v-if="reconciliationError" type="error" role="alert">{{ reconciliationError }}</NcNoteCard>
         <div v-if="reconcile" class="lf-dialog-summary">
           <strong>{{ reconcile.description }}</strong>
+          <span v-if="reconcile.counterparty">{{ reconcile.counterparty }}</span>
           <div class="lf-reconciliation-details">
             <span>{{ t('librefinance', 'Date') }}</span><strong><time :datetime="reconcile.booking_date">{{ formatLedgerDate(reconcile.booking_date) }}</time></strong>
             <span>{{ t('librefinance', 'Financial account') }}</span><strong><LfAccountName :id="reconcile.bank_account_id" :name="bankName(reconcile.bank_account_id)" /></strong>

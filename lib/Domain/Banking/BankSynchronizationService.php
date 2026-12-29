@@ -425,15 +425,16 @@ class BankSynchronizationService {
     }
 
     /**
-     * Staging requires a trimmed description; identity, date and amount are
-     * kept exactly. Already-trimmed entries are returned unchanged.
+     * Staging requires a trimmed description; identity, date, amount and
+     * counterparty are kept exactly. Already-trimmed entries are returned unchanged.
      */
     public static function normalize(BankStatementEntry $entry): BankStatementEntry {
         $description = trim($entry->description);
         if ($description === $entry->description) {
             return $entry;
         }
-        return new BankStatementEntry($entry->externalId, $entry->date, $entry->amountMinor, $description);
+        return new BankStatementEntry($entry->externalId, $entry->date, $entry->amountMinor, $description,
+            $entry->counterparty);
     }
 
     /**
