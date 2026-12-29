@@ -100,6 +100,47 @@ $other = $t->check('create second activity workspace', $a, 'POST', '/spaces',
     ['name' => 'Synthetic activity isolation ' . $nonce, 'kind' => 'personal', 'currency' => 'BRL'], 201);
 $t->check('journal of another workspace is not found through this one', $a, 'GET',
     '/spaces/' . (int)$other['id'] . '/journals/' . $map['journal']['sourceId'], null, 404);
+// Classify a posted movement: only its category changes, never the posting.
+$journalPath = $base.'/journals/'.$map['journal']['sourceId'];
+$newCategory = static fn(string $suffix, string $kind, int $account, ?int $parent = null): array => $t->check(
+    'create category '.$suffix, $a, 'POST', $base.'/categories', ['code'=>$suffix.'_'.strtoupper($nonce),
+        'name'=>'Synthetic '.$suffix,'kind'=>$kind,'accountId'=>$account]+($parent===null?[]:['parentId'=>$parent]),201);
+$production = $newCategory('PROD', 'expense', $expense);
+$sales = $newCategory('SALES', 'income', $income);
+$group = $newCategory('GROUP', 'expense', $expense);
+$newCategory('CHILD', 'expense', $expense, (int)$group['id']);
+$otherExpense = $t->check('create another expense account', $a, 'POST', $base.'/accounts',
+    ['code'=>'5'.random_int(1000,9999),'name'=>'Synthetic other expense','class'=>'expense'],201);
+$elsewhere = $newCategory('ELSE', 'expense', (int)$otherExpense['id']);
+$t->check('classify a posted movement', $a, 'PUT', $journalPath.'/category',
+    ['categoryId'=>(int)$production['id']], 200,
+    static fn(array $v): bool => $v === ['id'=>$map['journal']['sourceId'],'category_id'=>(int)$production['id']]);
+$t->check('the classified movement keeps its postings', $a, 'GET', $journalPath, null, 200,
+    static fn(array $v): bool => ($v['category_id'] ?? null) === (int)$production['id']
+        && in_array(['accountId' => $bank, 'amountMinor' => -2340], $v['postings'], true)
+        && in_array(['accountId' => $expense, 'amountMinor' => 2340], $v['postings'], true));
+$t->check('the category filter finds the reclassified movement', $a, 'GET',
+    $base.'/activity?categoryId='.(int)$production['id'].'&search='.$nonce, null, 200,
+    static fn(array $v): bool => array_column($v['items'] ?? [], 'sourceId') === [$map['journal']['sourceId']]);
+$refused = static fn(string $code): \Closure => static fn(array $v): bool => ($v['error'] ?? null) === $code;
+$t->check('a category of the other direction is refused', $a, 'PUT', $journalPath.'/category',
+    ['categoryId'=>(int)$sales['id']], 422, $refused('category_kind_mismatch'));
+$t->check('a category with subcategories is refused', $a, 'PUT', $journalPath.'/category',
+    ['categoryId'=>(int)$group['id']], 422, $refused('category_not_leaf'));
+$t->check('a category of another ledger account is refused', $a, 'PUT', $journalPath.'/category',
+    ['categoryId'=>(int)$elsewhere['id']], 422, $refused('category_account_mismatch'));
+$t->check('an unknown category is refused', $a, 'PUT', $journalPath.'/category',
+    ['categoryId'=>999999999], 404, $refused('category_not_found'));
+$t->check('a missing category key is not a clear', $a, 'PUT', $journalPath.'/category',
+    [], 422, $refused('invalid_category'));
+$t->check('another user cannot classify the movement', $b, 'PUT', $journalPath.'/category',
+    ['categoryId'=>(int)$production['id']], 404);
+$t->check('a movement of another workspace is not classified', $a, 'PUT',
+    '/spaces/'.(int)$other['id'].'/journals/'.$map['journal']['sourceId'].'/category', ['categoryId'=>null], 404);
+$t->check('refused changes kept the category', $a, 'GET', $journalPath, null, 200,
+    static fn(array $v): bool => ($v['category_id'] ?? null) === (int)$production['id']);
+$t->check('restore the category of the actual expense', $a, 'PUT', $journalPath.'/category',
+    ['categoryId'=>(int)$category['id']], 200);
 $t->check('account of another workspace never leaks activity', $a, 'GET',
     '/spaces/' . (int)$other['id'] . '/activity?accountId=' . $bank, null, 200,
     static fn(array $v): bool => ($v['items'] ?? null) === [] && array_key_exists('nextCursor', $v) && $v['nextCursor'] === null);
@@ -247,6 +288,19 @@ $t->check('core activity still available without obligations', $a,'GET',
     $base.'/activity?search='.$nonce,null,200,
     static fn(array $v):bool=>count($v['items']??[])===2
       && !in_array('obligation',array_column($v['items'],'source'),true));
+// Last, so its entries do not change the pages and orders checked above.
+$undone = $t->check('create a movement to reverse', $a, 'POST', $base.'/journals',
+    ['categoryId'=>(int)$category['id'], 'debitId'=>$expense, 'creditId'=>$bank, 'amountMinor'=>150,
+     'date'=>'2026-11-20','memo'=>'Reversed expense','externalKey'=>'activity:reversed:'.$nonce],201);
+$reversal = $t->check('reverse it', $a, 'POST', $base.'/journals/'.(int)$undone['id'].'/reverse', null, 200);
+$t->check('a reversal is not classified on its own', $a, 'PUT', $base.'/journals/'.(int)$reversal['id'].'/category',
+    ['categoryId'=>(int)$production['id']], 409, $refused('journal_is_reversal'));
+$t->check('classify the reversed movement', $a, 'PUT', $base.'/journals/'.(int)$undone['id'].'/category',
+    ['categoryId'=>(int)$production['id']], 200);
+$t->check('the reversal follows the movement it reverses', $a, 'GET', $base.'/journals/'.(int)$reversal['id'], null, 200,
+    static fn(array $v): bool => ($v['category_id'] ?? null) === (int)$production['id']);
+$t->check('clear the category', $a, 'PUT', $base.'/journals/'.(int)$undone['id'].'/category', ['categoryId'=>null], 200,
+    static fn(array $v): bool => array_key_exists('category_id', $v) && $v['category_id'] === null);
 })($harness);
 if ($standalone) {
     $harness->finish();

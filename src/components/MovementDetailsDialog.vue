@@ -13,7 +13,9 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import LfAccountName from './LfAccountName.vue'
 import LfContactName from './LfContactName.vue'
 import LfContactSelect from './LfContactSelect.vue'
-import { financeApi, financeError } from '../services/api.js'
+import LfSelect from './LfSelect.vue'
+import { financeApi, financeError, movementCategoryError } from '../services/api.js'
+import { movementCategoryOptions } from '../categories.js'
 import LfCategory from './LfCategory.vue'
 import { formatInstant, formatLedgerDate } from '../date.js'
 import LfCustomFieldValues from './LfCustomFieldValues.vue'
@@ -24,7 +26,7 @@ const props = defineProps({
   stateLabel: { type: String, default: '' },
   stateClass: { type: String, default: '' },
 })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'changed'])
 const w = inject('lfWorkspace')
 
 const journal = ref(null)
@@ -36,6 +38,19 @@ const error = ref('')
 const attributedId = ref(0)
 const attributionSaving = ref(false)
 const attributionProblem = ref('')
+// The category is shown once: as the editable field when the user may change it. A reversal
+// follows the movement it reverses, and a transfer between own accounts has no category.
+const categoryId = ref(0)
+const categorySaving = ref(false)
+const categoryProblem = ref('')
+const categoryEditable = computed(() => Boolean(w.writable.value && journal.value
+  && journal.value.reversed_journal_id === null && ['in', 'out'].includes(props.row?.kind)))
+const categoryChoices = computed(() => {
+  const stored = journal.value?.category_id ?? null
+  const options = movementCategoryOptions(w.categoryRecords.value, props.row?.kind, stored)
+  return [{ value: 0, label: t('librefinance', 'No category') }, ...options,
+    ...(stored !== null && !options.some(option => option.value === stored) ? [{ value: stored, label: '#' + stored }] : [])]
+})
 let generation = 0
 
 const money = minor => w.money(Number(minor), props.row)
@@ -66,6 +81,7 @@ async function loadJournal(spaceId, id, token) {
   if (token !== generation) return
   journal.value = detail
   attributedId.value = Number(detail.attributed_contact_id) || 0
+  categoryId.value = Number(detail.category_id) || 0
   // The method name is optional context: a failure never hides the movement.
   if (detail.payment_method_id) {
     financeApi('librefinance', spaceId, '/payment-methods').then(response => {
@@ -81,6 +97,8 @@ async function load() {
   journal.value = null
   obligation.value = null
   methodName.value = ''
+  attributionProblem.value = ''
+  categoryProblem.value = ''
   error.value = ''
   loading.value = false
   const row = props.row
@@ -118,6 +136,27 @@ async function saveAttribution() {
     attributionSaving.value = false
   }
 }
+async function saveCategory() {
+  if (!journal.value || categorySaving.value) return
+  const token = generation
+  const spaceId = Number(w.activeId.value)
+  const id = Number(journal.value.id)
+  categorySaving.value = true
+  categoryProblem.value = ''
+  try {
+    const saved = await financeApi('librefinance', spaceId, '/journals/' + id + '/category', 'PUT',
+      { categoryId: Number(categoryId.value) || null })
+    if (token === generation && journal.value?.id === id) {
+      journal.value = { ...journal.value, category_id: saved.category_id }
+    }
+    // The list shows and filters by category.
+    if (spaceId === Number(w.activeId.value)) emit('changed')
+  } catch (cause) {
+    if (token === generation) categoryProblem.value = movementCategoryError(cause)
+  } finally {
+    categorySaving.value = false
+  }
+}
 watch(() => props.row, load, { immediate: true })
 watch(() => w.activeId.value, () => emit('close'))
 </script>
@@ -150,7 +189,7 @@ watch(() => w.activeId.value, () => emit('close'))
           <dd :class="['lf-detail-amount', amountClass]" data-testid="movement-details-amount">{{ money(row.amountMinor) }}</dd></div>
         <div v-if="row.reference"><dt>{{ t('librefinance', 'Reference') }}</dt><dd>{{ row.reference }}</dd></div>
         <template v-if="journal">
-          <div><dt>{{ t('librefinance', 'Category') }}</dt>
+          <div v-if="!categoryEditable"><dt>{{ t('librefinance', 'Category') }}</dt>
             <dd data-testid="movement-details-category"><LfCategory :category-id="journal.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
           <div v-if="journal.payment_method_id"><dt>{{ t('librefinance', 'Payment method') }}</dt>
             <dd>{{ methodName || '…' }}</dd></div>
@@ -175,6 +214,16 @@ watch(() => w.activeId.value, () => emit('close'))
         </template>
       </dl>
 
+      <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form"
+        data-testid="movement-category-form" @submit.prevent="saveCategory">
+        <NcNoteCard v-if="categoryProblem" type="error" role="alert">{{ categoryProblem }}</NcNoteCard>
+        <LfSelect id="lf-movement-category" v-model="categoryId" :label="t('librefinance', 'Category')"
+          :options="categoryChoices" />
+        <NcButton type="submit" variant="secondary"
+          :disabled="categorySaving || Number(categoryId) === (Number(journal.category_id) || 0)">
+          {{ t('librefinance', 'Save category') }}
+        </NcButton>
+      </form>
       <form v-if="journal && w.writable.value" class="lf-category-form lf-invoice-category-form"
         data-testid="movement-attributed-form" @submit.prevent="saveAttribution">
         <NcNoteCard v-if="attributionProblem" type="error" role="alert">{{ attributionProblem }}</NcNoteCard>

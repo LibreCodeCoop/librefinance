@@ -2415,6 +2415,11 @@ namespace OCA\LibreFinance;
  *     attributed_contact_id: ?int,
  * }
  *
+ * @psalm-type LibreFinanceJournalCategoryUpdated = array{
+ *     id: int,
+ *     category_id: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceJournalList = array{
  *     journals: list<LibreFinanceJournal>,
  *     nextBeforeId: ?int,

@@ -1375,6 +1375,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['journalId', true]], null],
     'librefinance.journal.setattributedcontact': ['200', ['401', '403', '404', '422'], ['id', 'attributed_contact_id'],
       [['spaceId', true], ['journalId', true]], [['attributedContactId', false]]],
+    'librefinance.journal.setcategory': ['200', ['401', '403', '404', '409', '422'], ['id', 'category_id'],
+      [['spaceId', true], ['journalId', true]], [['categoryId', false]]],
     'librefinance.activity.index': ['200', importErrors, ['items', 'nextCursor'],
       [['spaceId', true], ['cursor', false], ['direction', false], ['state', false], ['accountId', false],
         ['search', false], ['from', false], ['through', false], ['categoryId', false],

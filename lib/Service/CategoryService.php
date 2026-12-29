@@ -110,6 +110,19 @@ final class CategoryService {
     }
 
     /**
+     * Resolve the category chosen for a posted cash movement: like a new posting, and its kind must be
+     * the direction of the money (income for what came in, expense for what went out).
+     */
+    public function resolveForMovement(int $spaceId, int $categoryId, bool $inflow): int {
+        $accountId = $this->resolveForPosting($spaceId, $categoryId);
+        $category = $this->find($spaceId, $categoryId);
+        if ($category === null || $category['kind'] !== ($inflow ? 'income' : 'expense')) {
+            throw new DomainException('category_kind_mismatch');
+        }
+        return $accountId;
+    }
+
+    /**
      * Resolve the category of an imported historical cash journal (cash-basis posting of a source
      * transaction). Unlike resolveForPosting, the category may be inactive (archived at the source) or a
      * parent (the source linked the transaction to it): the history keeps the source classification. The

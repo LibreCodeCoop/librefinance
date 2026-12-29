@@ -61,6 +61,17 @@ export function categoryOptions(records, include = () => true) {
     .sort((a, b) => a.label.localeCompare(b.label))
 }
 
+/**
+ * Categories a movement may receive: active, without subcategories and of the direction of the
+ * money. The stored one is kept in the list even when it could not be chosen anew.
+ */
+export function movementCategoryOptions(records, direction, storedId = null) {
+  const kind = direction === 'in' ? 'income' : 'expense'
+  const parents = new Set((records || []).filter(record => record.parent_id).map(record => Number(record.parent_id)))
+  return categoryOptions(records, record => Number(record.id) === Number(storedId || 0)
+    || (record.kind === kind && record.active && !parents.has(Number(record.id))))
+}
+
 /** The server requires a unique code; people only name the category. */
 export function newCategoryCode(name, random = Math.random) {
   const slug = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()

@@ -23,6 +23,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournal from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalAttributedContactUpdated from ResponseDefinitions
+ * @psalm-import-type LibreFinanceJournalCategoryUpdated from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalList from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalPosted from ResponseDefinitions
  * @psalm-import-type LibreFinancePostingAllocationInput from ResponseDefinitions
@@ -260,5 +261,34 @@ final class JournalController extends ApiController {
     public function setAttributedContact(int $spaceId, int $journalId, ?int $attributedContactId): JSONResponse {
         return $this->respond(fn(): array => $this->ledger->setJournalAttributedContact($spaceId, $journalId,
             AttributedCustomerService::requiredId($this->request->getParams())));
+    }
+
+    /**
+     * Classify a posted movement with a category, or clear it
+     *
+     * Classification only: the posted amounts and accounts never change. The reversal of the movement, if any, follows it.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $journalId Journal identifier
+     * @param int|null $categoryId Active category of the direction of the money, without subcategories and with the ledger account the movement was posted to; null clears; required (a missing key is refused, not a clear)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceJournalCategoryUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Category set or cleared
+     * 401: Authentication required
+     * 403: Capability ledger.post or categories.use denied
+     * 404: Workspace, journal or category not found (or archived)
+     * 409: The journal is a reversal (journal_is_reversal): classify the movement it reverses
+     * 422: Missing category key, category with subcategories, of the other direction or of another ledger account, or a journal that moves no money
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/journals/{journalId}/category')]
+    public function setCategory(int $spaceId, int $journalId, ?int $categoryId): JSONResponse {
+        return $this->respond(function () use ($spaceId, $journalId, $categoryId): array {
+            if (!array_key_exists('categoryId', $this->request->getParams())) {
+                throw new \DomainException('invalid_category');
+            }
+            return $this->ledger->setJournalCategory($spaceId, $journalId, $categoryId);
+        });
     }
 }
