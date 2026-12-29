@@ -266,12 +266,13 @@ async function create() {
     </LfPageHeader>
     <NcNoteCard v-if="problem" type="error" role="alert">{{problem}}</NcNoteCard>
     <NcNoteCard v-if="notice" type="success" role="status">{{notice}}</NcNoteCard>
-    <div class="lf-area-guidance">
+    <details class="lf-finance-explanation">
+      <summary>{{ t('librefinance', 'When do I need another workspace?') }}</summary>
       <p>{{ t('librefinance', 'A financial workspace has its own cash and accounting ledger, with independent accounts, entries, documents and access rights. It is not a department or a company or branch registration.') }}</p>
       <p>{{ t('librefinance', 'To register or edit companies and branches within the current finances, use Organization details in Records, without creating another area. For separate accounting and balances by tax ID, use independent workspaces: companies registered in the same workspace do not have segregated ledgers.') }}</p>
       <NcButton v-if="w.manager.value && w.activeId.value" variant="secondary"
         @click="navigate('companies')">{{ t('librefinance', 'Register or edit companies') }}</NcButton>
-    </div>
+    </details>
     <SaasEnvironmentsPanel />
     <SaasInvitationsPanel mode="inbox" @accepted="w.refreshSpaces()" />
     <section v-if="w.activeId.value && w.spaces.value.some(s =>

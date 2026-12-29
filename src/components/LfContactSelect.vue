@@ -10,6 +10,7 @@ import { computed, inject, nextTick, ref, watch } from 'vue'
 import { t, n } from '@nextcloud/l10n'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import LfRecordLogo from './LfRecordLogo.vue'
+import { formatTaxId } from '../taxId.js'
 import { contactOptions, contactRows } from '../contactChoices.js'
 
 const props = defineProps({
@@ -43,7 +44,7 @@ watch(() => id.value && !options.value.some(option => option.value === id.value)
   && otherContactsRound.value + ':' + contactNextAfterId.value,
 missing => { if (missing) loadOtherContacts() }, { immediate: true })
 
-const detail = row => [row.contact?.email, row.contact?.tax_id].filter(Boolean).join(' · ')
+const detail = row => [row.contact?.email, formatTaxId(row.contact?.tax_id)].filter(Boolean).join(' · ')
 const note = row => row.archived ? t('librefinance', 'Archived') : row.idle ? t('librefinance', 'Not used recently') : ''
 async function choose(row) {
   if (row?.showAll) {

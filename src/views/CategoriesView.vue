@@ -561,10 +561,14 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
       </div>
     </section>
     <section class="lf-surface" data-testid="lf-dimensions">
-      <LfPageHeader :title="t('librefinance', 'Classification')">
-        <template #actions>
+      <div class="lf-section-heading">
+        <div>
+          <h2>{{ t('librefinance', 'Other classifications') }}</h2>
+          <p>{{ t('librefinance', 'Optional. Create one to separate records by something other than the category, such as a cost centre or a project.') }}</p>
+        </div>
+        <div class="lf-header-actions">
           <NcButton v-if="manager" id="lf-dimension-new-definition" variant="secondary" :disabled="dimWorking" @click="openDimensionDefinition">
-            {{ t('librefinance', 'New field') }}
+            {{ t('librefinance', 'New classification') }}
           </NcButton>
           <NcButton v-if="manager && dimSelected" id="lf-dimension-archive-definition" variant="tertiary"
             :disabled="dimWorking || !dimDefinitionReady" @click="toggleDefinitionArchive">
@@ -574,8 +578,8 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
             variant="primary" :disabled="dimWorking || !dimDefinitionReady" @click="openDimensionValue">
             {{ t('librefinance', 'New record') }}
           </NcButton>
-        </template>
-      </LfPageHeader>
+        </div>
+      </div>
       <NcNoteCard v-if="dimProblem && !dimDialog" type="error" role="alert">{{ dimProblem }}</NcNoteCard>
       <NcNoteCard v-if="dimRefreshProblem" type="error" role="alert">
         <p>{{ dimRefreshProblem }}</p>
@@ -613,13 +617,13 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
           </tr></tbody>
         </table>
       </div>
-      <NcEmptyContent v-else :name="t('librefinance', 'Not defined')" />
+      <NcEmptyContent v-else-if="dimSelected" :name="t('librefinance', 'No records yet')" />
       <div v-if="dimNextAfterId" class="lf-table-footer">
         <NcButton @click="loadDimensionValues(true)">{{ t('librefinance', 'Load more') }}</NcButton>
       </div>
     </section>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="dimDialog === 'definition'"
-      :name="t('librefinance', 'New field')" @update:open="dimDialog = $event ? 'definition' : ''">
+      :name="t('librefinance', 'New classification')" @update:open="dimDialog = $event ? 'definition' : ''">
       <form class="lf-dialog-form" @submit.prevent="saveDimensionDefinition">
         <NcNoteCard v-if="dimProblem" type="error" role="alert">{{ dimProblem }}</NcNoteCard>
         <NcTextField v-model="dimDefinitionForm.code" :label="t('librefinance', 'Code')" maxlength="64" required />

@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-if="environments.length || loading || problem || loaded"
+  <section v-if="environments.length || problem"
     class="lf-surface" aria-labelledby="lf-saas-environments-heading">
     <div class="lf-section-heading">
       <div>
@@ -282,10 +282,6 @@ onBeforeUnmount(() => {
     </div>
     <NcLoadingIcon v-if="loading" :size="20" />
     <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
-    <NcNoteCard v-if="loaded && !loading && !problem && !environments.length"
-      type="info" role="status">
-      {{ t('librefinance', 'No SaaS environment is available for this account. An instance administrator must enable the Nextcloud group; a group administrator or delegate can then activate it. Existing personal workspaces remain independent.') }}
-    </NcNoteCard>
     <NcNoteCard v-if="notice" type="success" role="status">{{ notice }}</NcNoteCard>
     <ul v-if="environments.length" class="lf-saas-environments"
       :aria-label="t('librefinance', 'Available SaaS environments')">

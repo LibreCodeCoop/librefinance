@@ -13,6 +13,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import LfRecordLogo from './LfRecordLogo.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { debounced } from '../searchDelay.js'
+import { formatTaxId } from '../taxId.js'
 import { accountConflict, mergeCandidates } from '../contactMerge.js'
 
 const props = defineProps({
@@ -110,7 +111,7 @@ async function merge() {
               <span>
                 <strong>{{ c.contact.name }}</strong>
                 <span class="lf-muted">
-                  {{ [kindLabel(c.contact.kind), c.contact.tax_id, c.contact.email,
+                  {{ [kindLabel(c.contact.kind), formatTaxId(c.contact.tax_id), c.contact.email,
                     c.contact.active ? '' : t('librefinance', 'Inactive')].filter(Boolean).join(' · ') }}
                 </span>
                 <span v-if="accountConflict(contact, c.contact)" class="lf-muted">

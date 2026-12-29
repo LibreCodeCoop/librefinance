@@ -273,7 +273,7 @@ async function confirmRemoval() {
       :description="current.description" />
     <section v-if="section==='access'" class="lf-surface">
       <div class="lf-section-heading"><div><h2>{{ t('librefinance', 'Workspace access') }}</h2>
-        <p>{{ t('librefinance', 'Permissions are checked by the server for each operation. Nextcloud accounts and groups are not customizable financial records: custom fields belong to companies, contacts, items and entries.') }}</p></div>
+        <p>{{ t('librefinance', 'Only the people and groups listed here can open this workspace.') }}</p></div>
         <div class="lf-header-actions">
           <NcButton v-if="canManageMembers" variant="secondary" @click="shareDialog='member'">
             <template #icon><NcIconSvgWrapper :path="mdiAccountPlusOutline" :size="20" /></template>
@@ -291,12 +291,13 @@ async function confirmRemoval() {
       <div v-if="members.length || groupGrants.length" class="lf-table-scroll">
         <table class="lf-data-table">
           <thead><tr><th>{{ t('librefinance', 'Type') }}</th>
-            <th>{{ t('librefinance', 'Identifier') }}</th>
+            <th>{{ t('librefinance', 'Name') }}</th>
             <th>{{ t('librefinance', 'Permission') }}</th>
             <th>{{ t('librefinance', 'Actions') }}</th></tr></thead>
           <tbody>
             <tr v-for="member in members" :key="'user-'+member.uid">
-              <td>{{ t('librefinance', 'User') }}</td><td><strong>{{ member.uid }}</strong></td><td :data-role="member.role">{{ roleLabels[member.role] || member.role }}</td>
+              <td>{{ t('librefinance', 'User') }}</td><td><strong>{{ member.displayName || member.uid }}</strong>
+                <small v-if="member.displayName && member.displayName !== member.uid" class="lf-muted">{{ member.uid }}</small></td><td :data-role="member.role">{{ roleLabels[member.role] || member.role }}</td>
               <td><NcButton v-if="canManageMembers && member.role!=='owner'" variant="tertiary"
                 :aria-label="t('librefinance', 'Revoke access for {name}', { name: member.uid }, { escape: false, sanitize: false })"
                 @click="removeTarget={type:'member',id:member.uid}">

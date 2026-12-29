@@ -98,7 +98,8 @@
   gap: 22px;
   margin-bottom: 4px;
 }
-#librefinance-app .lf-page-header > div:first-child { min-width: 0; }
+#librefinance-app .lf-page-header > div:first-child { min-width: 0; flex: 1 1 340px; }
+#librefinance-app .lf-page-header > .lf-header-actions { justify-content: flex-end; flex: 0 1 auto; }
 #librefinance-app .lf-page-header .lf-eyebrow { margin: 0 0 8px; }
 #librefinance-app .lf-page-header h1 {
   font-size: clamp(26px, 2.4vw, 33px);
@@ -234,6 +235,9 @@
   padding: 0 0 15px;
 }
 #librefinance-app .lf-filter-row > .lf-field { min-width: 200px; max-width:320px; }
+/* Native date fields carry no .lf-field class and would otherwise take a whole line each. */
+#librefinance-app .lf-filter-row > .native-datetime-picker { flex: 0 1 180px; min-width: 150px; margin: 0; }
+#librefinance-app .lf-filter-row > .input-field { flex: 0 1 260px; min-width: 180px; }
 #librefinance-app .lf-field {
   min-width: 0;
   display: grid;
@@ -286,7 +290,7 @@
 #librefinance-app .lf-data-table .lf-col-clip { overflow: hidden; text-overflow: ellipsis; }
 /* A clipped column has no width of its own, so each one says how much it takes. */
 #librefinance-app .lf-data-table .lf-col-main { width: 36%; }
-#librefinance-app .lf-data-table .lf-col-contact { width: 18%; }
+#librefinance-app .lf-data-table .lf-col-contact { width: 28%; }
 /* The time of a dated row, under its date. */
 #librefinance-app .lf-data-table .lf-cell-time { display: block; color: var(--lf-muted); }
 #librefinance-app .lf-data-table .lf-col-category { width: 24%; }
@@ -296,10 +300,14 @@
 }
 @container lf-list (max-width: 1000px) { #librefinance-app .lf-data-table .lf-col-extra { display: none; } }
 /* Shows what a hidden column said, under the value it belongs to. */
-#librefinance-app .lf-narrow-only { display: none; }
+#librefinance-app :is(.lf-narrow-only, .lf-phone-only) { display: none; }
 @container lf-list (max-width: 700px) {
   #librefinance-app .lf-data-table .lf-col-secondary { display: none; }
   #librefinance-app .lf-narrow-only { display: block; }
+}
+@container lf-list (max-width: 480px) {
+  #librefinance-app .lf-data-table .lf-col-tablet { display: none; }
+  #librefinance-app .lf-phone-only { display: block; }
 }
 @container lf-list (max-width: 780px) {
   #librefinance-app .lf-data-table.lf-data-table :is(th, td) { padding-inline: 6px; }
@@ -335,8 +343,12 @@
   align-items: center;
   white-space: nowrap;
 }
-#librefinance-app .lf-state-good { color: var(--color-success); }
-#librefinance-app .lf-state-warning { color: var(--color-warning-text, var(--color-warning)); }
+/* The *-color-* background tokens are too light for text: only the *-text ones have contrast. */
+#librefinance-app .lf-state-good { color: var(--color-success-text, var(--color-main-text)); }
+#librefinance-app .lf-state-warning { color: var(--color-warning-text, var(--color-main-text)); }
+#librefinance-app .lf-state-error { color: var(--color-error-text, var(--color-main-text)); border-color: currentColor; }
+#librefinance-app .lf-record-link { color: inherit; font-weight: 600; text-decoration: none; }
+#librefinance-app .lf-record-link:is(:hover, :focus-visible) { text-decoration: underline; }
 #librefinance-app .lf-table-footer {
   display: flex;
   justify-content: center;
@@ -425,6 +437,8 @@
   #librefinance-app .lf-context-bar { min-height: 74px; gap:12px;flex-wrap:wrap; }
   #librefinance-app .lf-context-actions { width:100%;justify-content:space-between; }
   #librefinance-app .lf-page-header { align-items: flex-start; flex-direction: column; }
+  #librefinance-app .lf-page-header > div:first-child { flex: none; }
+  #librefinance-app .lf-page-header > .lf-header-actions { justify-content: flex-start; }
   #librefinance-app .lf-page-header h1 { font-size: 25px; }
   #librefinance-app .lf-surface { border-radius:0; padding:0; }
   #librefinance-app .lf-form-grid { grid-template-columns:1fr; }
@@ -566,6 +580,21 @@
 #librefinance-app .lf-overview-subhead > div > span {
   font-size: 12px; color: var(--lf-muted);
 }
+#librefinance-app .lf-attention {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px;
+}
+#librefinance-app .lf-attention-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; margin: 0; padding: 13px 15px;
+  border: 1px solid var(--lf-border); border-radius: var(--border-radius-large, 10px);
+  background: var(--color-main-background); color: var(--color-main-text);
+  text-align: start; font-weight: normal; cursor: pointer; height: auto; min-height: 0;
+}
+#librefinance-app .lf-attention-card:hover { background: var(--lf-hover); }
+#librefinance-app .lf-attention-card * { cursor: pointer; }
+#librefinance-app .lf-attention-icon { color: var(--lf-muted); }
+#librefinance-app .lf-attention-text { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 13px; }
+#librefinance-app .lf-attention-text small { color: var(--lf-muted); font-size: 13px; }
+#librefinance-app .lf-attention-text strong { font-size: 19px; font-variant-numeric: tabular-nums; }
 #librefinance-app .lf-data-source {
   display: inline-flex; align-items: center; gap: 7px;
   color: var(--lf-muted); font-size: 11px; font-weight: 620;
@@ -1135,9 +1164,6 @@
 #librefinance-app .lf-area-guidance p { margin: 0; }
 
 
-#librefinance-app .lf-bank-intro {
-  margin: 0 0 14px;
-}
 /* Single operational register; drafts and unmatched external evidence are
  * projected as actions, never as duplicated payable/receivable records. */
 #librefinance-app .lf-finance-work-queue {
@@ -1222,3 +1248,7 @@
 }
 /* The location bar: Nextcloud breadcrumbs (as in Files), each level a link back up. */
 #librefinance-app .lf-context-identity .lf-breadcrumbs { flex: none; min-width: 0; max-width: 100%; margin-inline-start: 4px; }
+#librefinance-app .lf-audit-amount { display: block; }
+#librefinance-app .lf-cell-contact { font-family: var(--font-face); hyphens: auto; }
+/* Longer month names were cut in the browser's default width. */
+#librefinance-app input[type=month] { min-width: 190px; }
