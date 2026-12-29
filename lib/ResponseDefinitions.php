@@ -2690,6 +2690,7 @@ namespace OCA\LibreFinance;
  *     sentByMember: bool,
  *     userConfirmedAt: ?int,
  *     createdAt: int,
+ *     updatedAt: int,
  * }
  *
  * @psalm-type LibreFinancePortalPayeeDestinationList = array{

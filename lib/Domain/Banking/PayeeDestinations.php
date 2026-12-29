@@ -188,6 +188,7 @@ final class PayeeDestinations {
             'sentByMember' => ($row['source'] ?? null) === self::SOURCE_PORTAL,
             'userConfirmedAt' => ($row['user_confirmed_at'] ?? null) === null ? null : (int)$row['user_confirmed_at'],
             'createdAt' => (int)$row['created_at'],
+            'updatedAt' => (int)($row['updated_at'] ?? $row['created_at']),
         ];
     }
 

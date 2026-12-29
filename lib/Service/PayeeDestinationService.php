@@ -461,11 +461,13 @@ class PayeeDestinationService {
     /**
      * PORTAL: the member says an active destination of the granted contact is still correct ("Está correto").
      * Only confirmed destinations (the finance team's, or the member's once confirmed) can be confirmed: details
-     * waiting for the finance team need nothing more from the member. Recorded per destination and audited;
-     * confirming again renews the date.
+     * waiting for the finance team need nothing more from the member. $updatedAt is the version the member
+     * reviewed (updatedAt of the portal list): a destination changed since then is not confirmed
+     * (concurrent_change), so a confirmation always names the details the member saw. Recorded per destination
+     * and audited; confirming again renews the date.
      * @return array<string,mixed>
      */
-    public function portalConfirm(int $spaceId, int $contactId, int $destinationId): array {
+    public function portalConfirm(int $spaceId, int $contactId, int $destinationId, int $updatedAt): array {
         $this->portal->requireGrant($spaceId, $contactId);
         $this->db->beginTransaction();
         try {
@@ -473,8 +475,28 @@ class PayeeDestinationService {
             if (!PayeeDestinations::isUsable($row)) {
                 throw new DomainException('payee_destination_unconfirmed');
             }
-            $this->writer->update(self::TABLE, ['user_confirmed_at' => time(), 'user_confirmed_by' => $this->access->uid()],
-                ['space_id' => $spaceId, 'contact_id' => $contactId, 'id' => $destinationId]);
+            // The member's confirmation leaves updated_at alone: it is not a change of the details.
+            $q = $this->db->getQueryBuilder();
+            $q->update(self::TABLE)
+                ->set('user_confirmed_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->set('user_confirmed_by', $q->createNamedParameter($this->access->uid()))
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($destinationId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('updated_at', $q->createNamedParameter($updatedAt, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('archived_at'));
+            if ((int)$row['updated_at'] !== $updatedAt) {
+                throw new DomainException('concurrent_change');
+            }
+            if ($q->executeStatement() !== 1) {
+                // MariaDB/MySQL count an update that writes the same values (a repeat within the same second) as
+                // no change: only a row that is still the reviewed version and holds this confirmation is fine.
+                $now = $this->row($spaceId, $contactId, $destinationId);
+                if ((int)$now['updated_at'] !== $updatedAt || $now['archived_at'] !== null
+                    || $now['user_confirmed_by'] !== $this->access->uid()) {
+                    throw new DomainException('concurrent_change');
+                }
+            }
             $this->audit($spaceId, $destinationId, 'payee_destination.user_confirmed');
             $this->db->commit();
         } catch (\Throwable $e) {
