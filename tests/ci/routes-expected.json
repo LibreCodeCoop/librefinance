@@ -291,6 +291,11 @@
       "route": "librefinance.financialstatement.equitychanges"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/cash-flow-statement",
+      "request": "GET",
+      "route": "librefinance.financialstatement.cashflowstatement"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/account-mappings",
       "request": "GET",
       "route": "librefinance.accountmapping.index"
@@ -314,6 +319,11 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/nature",
       "request": "PUT",
       "route": "librefinance.accountmapping.nature"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/cash-flow-activity",
+      "request": "PUT",
+      "route": "librefinance.accountmapping.cashflowactivity"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/categories",

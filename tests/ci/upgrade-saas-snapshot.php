@@ -228,6 +228,12 @@ foreach ($tables as $table) {
                 throw new RuntimeException('Unexpected populated account nature in legacy fixture');
             }
             unset($row['nature']);
+            // Additive nullable cash flow activity (Version008500), NULL being operating: same rule.
+            if (getenv('LF_UPGRADE_PHASE') === 'after' && !$natureMayBeAbsent && !array_key_exists('cash_flow_activity', $row)
+                || ($row['cash_flow_activity'] ?? null) !== null) {
+                throw new RuntimeException('Missing or invented historical cash flow activity');
+            }
+            unset($row['cash_flow_activity']);
         }
         if ($table === 'lf_postings') {
             // Additive typed posting columns: historical rows keep NULL (legacy

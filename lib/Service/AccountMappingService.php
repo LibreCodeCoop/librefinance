@@ -11,6 +11,7 @@ use DateTimeImmutable;
 use DomainException;
 use OCA\LibreFinance\Domain\Accounting\AccountHierarchy;
 use OCA\LibreFinance\Domain\Accounting\AccountNature;
+use OCA\LibreFinance\Domain\Accounting\CashFlowActivity;
 use OCP\DB\Exception as DatabaseException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -161,6 +162,30 @@ class AccountMappingService {
     }
 
     /**
+     * Store the activity of an account in the cash flow statement.
+     * @return array{id:int,cashFlowActivity:string}
+     */
+    public function setCashFlowActivity(int $spaceId, int $accountId, string $activity): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        $stored = CashFlowActivity::stored($activity);
+        $this->db->beginTransaction();
+        try {
+            $account = $this->requireAccount($spaceId, $accountId);
+            if ((string)$account['kind'] !== AccountHierarchy::KIND_LEAF || (bool)$account['is_bank']) {
+                throw new DomainException('account_without_cash_flow_activity');
+            }
+            $this->writer->update('lf_accounts', ['cash_flow_activity' => $stored],
+                ['space_id' => $spaceId, 'id' => $accountId]);
+            $this->audit($spaceId, 'account.cash_flow_activity.updated', $accountId, 'account');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return ['id' => $accountId, 'cashFlowActivity' => $activity];
+    }
+
+    /**
      * Active leaf accounts without a mapping of the scheme valid on the date.
      * @return array{scheme:string,date:string,leafAccounts:int,mapped:int,unmapped:list<array{id:int,code:string,name:string}>}
      */
@@ -203,7 +228,7 @@ class AccountMappingService {
     /** @return array<string,mixed> */
     private function requireAccount(int $spaceId, int $accountId): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'class', 'nature')->from('lf_accounts')
+        $q->select('id', 'class', 'nature', 'kind', 'is_bank')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
         // Serializes concurrent mapping changes of one account (SQLite serializes writers).

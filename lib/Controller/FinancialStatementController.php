@@ -21,6 +21,7 @@ use OCP\IRequest;
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceBalanceSheet from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCashFlowStatement from ResponseDefinitions
  * @psalm-import-type LibreFinanceEquityChanges from ResponseDefinitions
  * @psalm-import-type LibreFinanceIncomeStatement from ResponseDefinitions
  */
@@ -103,5 +104,31 @@ final class FinancialStatementController extends ApiController {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/equity-changes')]
     public function equityChanges(int $spaceId, string $from = '', string $to = ''): JSONResponse {
         return $this->respond(fn () => $this->statements->equityChanges($spaceId, $from, $to));
+    }
+
+    /**
+     * Get the cash flow statement of a period by the indirect method
+     *
+     * Read-only. Starts from the result of the period and adds the movement
+     * of every other account to its activity (operating, investing or
+     * financing); a positive amount brings cash in. Cash is every bank or cash
+     * account. Year-end closing journals are left out.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $from Inclusive start date (YYYY-MM-DD)
+     * @param string $to Inclusive end date (YYYY-MM-DD; at most ten years)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCashFlowStatement, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Activities, opening and closing cash
+     * 401: Authentication required
+     * 403: Capability reports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid date or period
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/cash-flow-statement')]
+    public function cashFlowStatement(int $spaceId, string $from = '', string $to = ''): JSONResponse {
+        return $this->respond(fn () => $this->statements->cashFlowStatement($spaceId, $from, $to));
     }
 }

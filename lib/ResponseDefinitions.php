@@ -2022,6 +2022,7 @@ namespace OCA\LibreFinance;
  *     parent_id: ?int,
  *     nature: string,
  *     nature_override: ?string,
+ *     cash_flow_activity: string,
  *     rollup_minor: ?int,
  *     rollup_minor_exact: string,
  * }
@@ -2069,6 +2070,11 @@ namespace OCA\LibreFinance;
  *     leafAccounts: int,
  *     mapped: int,
  *     unmapped: list<LibreFinanceAccountMappingGap>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountCashFlowActivity = array{
+ *     id: int,
+ *     cashFlowActivity: string,
  * }
  *
  * @psalm-type LibreFinanceAccountNature = array{
@@ -2256,6 +2262,24 @@ namespace OCA\LibreFinance;
  *     journals: list<LibreFinanceJournalBookEntry>,
  *     nextCursor: array{afterDate: string, afterId: int}|null,
  * }
+ * @psalm-type LibreFinanceCashFlowStatementSection = array{
+ *     totalMinor: int,
+ *     lines: list<array{accountId: int, code: string, name: string, type: string, amountMinor: int}>,
+ * }
+ * @psalm-type LibreFinanceCashFlowStatement = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     from: string,
+ *     to: string,
+ *     openingCashMinor: int,
+ *     netResultMinor: int,
+ *     sections: array{operating: LibreFinanceCashFlowStatementSection, investing: LibreFinanceCashFlowStatementSection, financing: LibreFinanceCashFlowStatementSection},
+ *     changeMinor: int,
+ *     closingCashMinor: int,
+ *     differenceMinor: int,
+ *     balanced: bool,
+ * }
+ *
  * @psalm-type LibreFinanceEquityChangesAmounts = array{
  *     openingMinor: int,
  *     resultMinor: int,
