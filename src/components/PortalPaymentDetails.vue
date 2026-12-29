@@ -18,6 +18,8 @@ import { KNOWN_BANKS, destinationPayload, emptyDestinationDraft, portalPaymentSu
 const props = defineProps({
   grant: { type: Object, required: true },
 })
+// After details were sent, preferred or removed (the payment details wizard follows it).
+const emit = defineEmits(['changed'])
 
 const methods = [
   { value: 'pix_key', label: t('librefinance', 'Pix key') },
@@ -122,6 +124,7 @@ async function run(action, done) {
     await action()
     if (token !== sequence) return
     notice.value = done
+    emit('changed')
     await load()
   } catch (error) {
     if (token === sequence) problem.value = message(error)

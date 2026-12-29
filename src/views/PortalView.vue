@@ -13,6 +13,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from '../components/LfSelect.vue'
 import PortalPaymentDetails from '../components/PortalPaymentDetails.vue'
+import PaymentDetailsWizard from '../components/PaymentDetailsWizard.vue'
 import { formatLedgerMoney } from '../money.js'
 import { businessToday, formatInstantDate, formatLedgerDate } from '../date.js'
 import { portalDefaultWidgets, portalWidgetLabels } from '../portalWidgets.js'
@@ -43,6 +44,8 @@ const reviewLabels = {
   accepted: t('librefinance', 'Accepted'),
 }
 let sequence = 0
+// The payment details widget reloads after the wizard changed something.
+const paymentRevision = ref(0)
 
 const options = computed(() => props.grants.map(g => ({
   value: g.spaceId + ':' + g.contactId,
@@ -168,6 +171,7 @@ watch(() => props.grants, () => {
 
 <template>
   <div class="lf-view lf-portal">
+    <PaymentDetailsWizard @changed="paymentRevision++" />
     <div class="lf-section-heading">
       <h2>{{ t('librefinance', 'Portal') }}</h2>
       <p>{{ t('librefinance', 'Documents shared with you.') }}</p>
@@ -194,7 +198,7 @@ watch(() => props.grants, () => {
             {{ t('librefinance', '{open} open, {overdue} overdue', { open: open.length, overdue }) }}
           </p>
         </template>
-        <PortalPaymentDetails v-else-if="widget.id === 'portalPayment' && current" :grant="current" />
+        <PortalPaymentDetails v-else-if="widget.id === 'portalPayment' && current" :key="paymentRevision" :grant="current" />
         <template v-else>
           <NcEmptyContent v-if="!(widget.id === 'portalOpen' ? open : documents).length"
             :name="widget.id === 'portalOpen' ? t('librefinance', 'Nothing open.') : t('librefinance', 'No documents yet.')" />

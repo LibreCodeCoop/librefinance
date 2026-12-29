@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
 import { computed, inject, onMounted, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import NcAvatar from '@nextcloud/vue/components/NcAvatar'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
@@ -16,6 +16,7 @@ import { generateUrl } from '@nextcloud/router'
 import { financeApi, financeError } from '../services/api.js'
 import { formatInstantDate } from '../date.js'
 import { portalWidgetLabels, memberWidgetLabels } from '../portalWidgets.js'
+import { PROMPT_INTERVALS, promptSettingsPayload } from '../paymentDetailsPrompt.js'
 
 const w = inject('lfWorkspace')
 const { activeId } = w
@@ -56,6 +57,46 @@ const saved = ref('')
 const busy = ref(false)
 let sequence = 0
 
+// Asking portal members for their payment details when they open LibreFinance.
+const promptMode = ref('off')
+const promptInterval = ref(0)
+const promptCanManage = ref(false)
+const promptLoaded = ref(false)
+const promptModeOptions = [
+  { value: 'off', label: t('librefinance', 'Do not ask') },
+  { value: 'missing', label: t('librefinance', 'Ask only members without payment details') },
+  { value: 'missing_and_confirm', label: t('librefinance', 'Ask members without payment details and ask the others to confirm theirs') },
+]
+// A stored interval outside the usual choices (set through the API) stays selectable.
+const promptIntervalOptions = computed(() => [...new Set([...PROMPT_INTERVALS, Number(promptInterval.value) || 0])]
+  .sort((a, b) => a - b)
+  .map(months => ({
+    value: months,
+    label: months === 0 ? t('librefinance', 'Only once') : n('librefinance', 'Again every month', 'Again every %n months', months),
+  })))
+
+async function loadPrompt() {
+  promptLoaded.value = false
+  try {
+    const r = await financeApi('librefinance', Number(activeId.value), '/payment-details-prompt')
+    promptMode.value = r.mode
+    promptInterval.value = r.intervalMonths
+    promptCanManage.value = r.canManage
+    promptLoaded.value = true
+  } catch {
+    promptCanManage.value = false
+  }
+}
+
+function savePrompt() {
+  run(async () => {
+    const r = await financeApi('librefinance', Number(activeId.value), '/payment-details-prompt', 'PUT',
+      promptSettingsPayload(promptMode.value, promptInterval.value))
+    promptMode.value = r.mode
+    promptInterval.value = r.intervalMonths
+  }, t('librefinance', 'Payment details request saved.'))
+}
+
 const profileOptions = computed(() => profiles.value.map(p => ({ value: p.profile, label: profileLabels[p.profile] || p.profile })))
 const current = computed(() => profiles.value.find(p => p.profile === profile.value) || null)
 const labels = computed(() => profile.value === 'portal' ? portalWidgetLabels() : memberWidgetLabels())
@@ -80,9 +121,13 @@ async function load() {
 watch(activeId, () => {
   contactId.value = 0
   load()
+  loadPrompt()
 })
 watch(profile, () => resetDraft())
-onMounted(() => load())
+onMounted(() => {
+  load()
+  loadPrompt()
+})
 
 function resetDraft() {
   draft.value = (current.value?.widgets || []).map(item => ({ ...item }))
@@ -254,6 +299,23 @@ function resetSet() {
     </section>
 
     <PayeeConfirmationQueue class="lf-portal-settings__block" />
+
+    <section v-if="promptLoaded" class="lf-portal-settings__block" aria-labelledby="lf-portal-prompt-heading">
+      <div class="lf-section-heading">
+        <h2 id="lf-portal-prompt-heading">{{ t('librefinance', 'Ask members for their payment details') }}</h2>
+        <p>{{ t('librefinance', 'When a member with portal access opens LibreFinance, a short wizard asks for the Pix key or bank account where the cooperative pays them, or asks them to confirm the registered one. Details they send still wait for your confirmation. Members who do not open LibreFinance get a Nextcloud notification.') }}</p>
+      </div>
+      <form class="lf-portal-settings__grant" @submit.prevent="savePrompt">
+        <LfSelect id="lf-portal-prompt-mode" v-model="promptMode" :options="promptModeOptions"
+          :label="t('librefinance', 'Ask for payment details')" :disabled="!promptCanManage" />
+        <LfSelect v-if="promptMode === 'missing_and_confirm'" id="lf-portal-prompt-interval" v-model="promptInterval"
+          :options="promptIntervalOptions" :label="t('librefinance', 'Confirmation')" :disabled="!promptCanManage" />
+        <NcButton v-if="promptCanManage" type="submit" variant="primary" :disabled="busy">
+          {{ t('librefinance', 'Save') }}
+        </NcButton>
+      </form>
+      <p v-if="!promptCanManage" class="lf-muted">{{ t('librefinance', 'Only who manages payment details can change this.') }}</p>
+    </section>
 
     <section class="lf-portal-settings__block">
       <div class="lf-section-heading">
