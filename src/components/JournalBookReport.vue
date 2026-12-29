@@ -14,6 +14,7 @@ import LfDateField from './LfDateField.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 import { createJournalBookExport } from '../journalBook.js'
+import { saveCsv, saveXlsx } from '../saveFile.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const w = inject('lfWorkspace')
@@ -67,32 +68,34 @@ async function load(next = null) {
     if (token === generation) busy.value = false
   }
 }
-async function download() {
+async function download(spreadsheet) {
   const token = generation
   const space = Number(w.activeId.value)
   const applied = book.value
   exporting.value = true
   error.value = ''
   try {
-    const csv = createJournalBookExport(applied)
+    const file = createJournalBookExport(applied)
     let next = null
     do {
       const page = await retryLedgerExportPage(
         () => financeApi('librefinance_reports', space, path('/journal-book/export', applied, next)),
         () => token === generation && exportAllowed.value)
       if (!page || token !== generation) return
-      csv.append(page)
+      file.append(page)
       next = page.nextCursor
     } while (next !== null)
-    const url = URL.createObjectURL(new Blob([csv.finish()], { type: 'text/csv;charset=utf-8' }))
-    try {
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = 'librefinance-journal-book-' + applied.from + '-' + applied.through + '.csv'
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-    } finally { URL.revokeObjectURL(url) }
+    const name = 'librefinance-journal-book-' + applied.from + '-' + applied.through
+    if (spreadsheet) {
+      saveXlsx(name, file.sheet({
+        title: t('librefinance', 'Journal book'),
+        period: t('librefinance', '{start} to {end}', { start: formatLedgerDate(applied.from), end: formatLedgerDate(applied.through) }, { escape: false, sanitize: false }),
+        currency: t('librefinance', 'Amounts in {currency}', { currency: applied.currency }),
+        columns: [t('librefinance', 'Number'), t('librefinance', 'Date'), t('librefinance', 'Description'), t('librefinance', 'Code'),
+          t('librefinance', 'Account'), t('librefinance', 'Debit'), t('librefinance', 'Credit')],
+        total: t('librefinance', 'Total of the period'),
+      }))
+    } else saveCsv(name, file.finish())
   } catch (cause) {
     if (token === generation) fail(cause)
   } finally {
@@ -113,8 +116,11 @@ onBeforeUnmount(() => { generation++ })
       <LfDateField id="lf-journal-book-from" v-model="from" :label="t('librefinance', 'Starts on')" />
       <LfDateField id="lf-journal-book-through" v-model="through" :label="t('librefinance', 'Ends on')" />
       <NcButton variant="secondary" type="submit" :disabled="busy || !valid">{{ t('librefinance', 'Apply') }}</NcButton>
-      <NcButton v-if="book?.journalCount && exportAllowed" variant="tertiary" :disabled="busy || exporting" @click="download">
+      <NcButton v-if="book?.journalCount && exportAllowed" variant="tertiary" :disabled="busy || exporting" @click="download(false)">
         {{ exporting ? t('librefinance', 'Exporting…') : t('librefinance', 'Export CSV') }}
+      </NcButton>
+      <NcButton v-if="book?.journalCount && exportAllowed" variant="tertiary" :disabled="busy || exporting" @click="download(true)">
+        {{ t('librefinance', 'Export XLSX') }}
       </NcButton>
     </form>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>

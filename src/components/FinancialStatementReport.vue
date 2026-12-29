@@ -13,8 +13,9 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfDateField from './LfDateField.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
-import { previousYearDate, statementCsv, statementLines } from '../financialStatements.js'
+import { previousYearDate, statementCsv, statementLines, statementSheet } from '../financialStatements.js'
 import { formatLedgerMoney } from '../money.js'
+import { saveCsv, saveXlsx } from '../saveFile.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const props = defineProps({
@@ -100,19 +101,20 @@ function openLedger(line) {
 }
 
 const periodCode = period => (period.from ? period.from + '/' : '') + period.to
-function download() {
+function download(spreadsheet) {
   const { kind, data, period, otherPeriod } = shown.value
-  const csv = statementCsv(lines.value, { currency: data.currency, currencyPrecision: data.currencyPrecision,
-    period: periodCode(period), otherPeriod: otherPeriod ? periodCode(otherPeriod) : '' })
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'librefinance-' + kind.replace('_', '-') + '-' + periodCode(period).replace('/', '-') + '.csv'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-  } finally { URL.revokeObjectURL(url) }
+  const name = 'librefinance-' + kind.replace('_', '-') + '-' + periodCode(period).replace('/', '-')
+  if (spreadsheet) {
+    saveXlsx(name, statementSheet(lines.value, {
+      title: kind === 'balance_sheet' ? t('librefinance', 'Balance sheet') : t('librefinance', 'Income statement'),
+      currency: t('librefinance', 'Amounts in {currency}', { currency: data.currency }),
+      code: t('librefinance', 'Code'), account: t('librefinance', 'Account'),
+      periods: [period, otherPeriod].filter(Boolean).map(periodLabel),
+    }, data.currencyPrecision))
+    return
+  }
+  saveCsv(name, statementCsv(lines.value, { currency: data.currency, currencyPrecision: data.currencyPrecision,
+    period: periodCode(period), otherPeriod: otherPeriod ? periodCode(otherPeriod) : '' }))
 }
 </script>
 <template>
@@ -123,7 +125,8 @@ function download() {
         :label="balance ? t('librefinance', 'Reference date') : t('librefinance', 'Ends on')" />
       <NcCheckboxRadioSwitch v-model="compare" type="switch">{{ t('librefinance', 'Compare with the previous year') }}</NcCheckboxRadioSwitch>
       <NcButton variant="secondary" type="submit" :disabled="busy || !valid">{{ t('librefinance', 'Apply') }}</NcButton>
-      <NcButton v-if="shown && hasAccounts" variant="tertiary" :disabled="busy" @click="download">{{ t('librefinance', 'Export CSV') }}</NcButton>
+      <NcButton v-if="shown && hasAccounts" variant="tertiary" :disabled="busy" @click="download(false)">{{ t('librefinance', 'Export CSV') }}</NcButton>
+      <NcButton v-if="shown && hasAccounts" variant="tertiary" :disabled="busy" @click="download(true)">{{ t('librefinance', 'Export XLSX') }}</NcButton>
     </form>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
     <div v-if="busy" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>

@@ -61,4 +61,12 @@ test('the cash flow statement follows the activity chosen for an account', async
   const file = await downloading
   expect(file.suggestedFilename()).toBe('librefinance-cash-flow-statement-2020-01-01-2020-12-31.csv')
   expect((await readFile(await file.path(), 'utf8')).trimEnd().split('\r\n').at(-1)).toContain(',190000')
+
+  const spreadsheet = page.waitForEvent('download')
+  await report.getByRole('button', { name: 'Exportar XLSX' }).click()
+  const workbook = await spreadsheet
+  expect(workbook.suggestedFilename()).toMatch(/^librefinance-cash-flow-statement-.*\.xlsx$/)
+  // Always a zip package.
+  expect((await readFile(await workbook.path())).subarray(0, 2).toString()).toBe('PK')
+  await workbook.saveAs('test-results/cash-flow-statement.xlsx')
 })

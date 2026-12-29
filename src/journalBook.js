@@ -13,8 +13,9 @@ const cell = value => {
   return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text
 }
 
-/** CSV of a journal book, one line per debit or credit. It is finished only when the pages add up to the whole book. */
+/** File of a journal book, one line per debit or credit. It is finished only when the pages add up to the whole book. */
 export function createJournalBookExport(book) {
+  const entries = []
   const lines = ['number,journalId,date,memo,reversedJournalId,accountCode,accountName,currency,currencyPrecision,debitMinor,creditMinor']
   let count = 0
   let debit = 0n
@@ -27,11 +28,22 @@ export function createJournalBookExport(book) {
         for (const posting of journal.postings) {
           debit += minor(posting.debitMinor)
           credit += minor(posting.creditMinor)
+          entries.push([{ text: String(journal.number) }, { date: journal.date }, journal.memo, posting.code, posting.name,
+            ...[posting.debitMinor, posting.creditMinor].map(value => value === '0' ? '' : { minor: value })])
           lines.push([journal.number, journal.id, journal.date, neutralizeCsvText(journal.memo), journal.reversedJournalId,
             neutralizeCsvText(posting.code), neutralizeCsvText(posting.name), book.currency, book.currencyPrecision,
             posting.debitMinor, posting.creditMinor].map(cell).join(','))
         }
       }
+    },
+    /** Sheet for xlsxFile(), checked like the CSV. `texts` has the title, the headings and the period. */
+    sheet(texts) {
+      this.finish()
+      const bold = text => ({ text, bold: true })
+      return { name: texts.title, precision: book.currencyPrecision, widths: [10, 12, 48, 16, 40, 20, 20], rows: [
+        [bold(texts.title)], [texts.period], [texts.currency], [], texts.columns.map(bold), ...entries,
+        ['', '', '', '', bold(texts.total), { minor: book.debitMinor, bold: true }, { minor: book.creditMinor, bold: true }],
+      ] }
     },
     finish() {
       if (count !== book.journalCount || debit !== minor(book.debitMinor) || credit !== minor(book.creditMinor)) {
