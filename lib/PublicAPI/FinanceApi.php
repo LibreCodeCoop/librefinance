@@ -2610,7 +2610,8 @@ class FinanceApi {
     /**
      * Read-only custom field values of sales invoices, bills or journals of ONE space, by entity ids (at most
      * DOCUMENTS_MAX_IDS) and field keys (at most CUSTOM_FIELD_KEYS_MAX), keyed {entityId: {fieldKey: value}}.
-     * Only active, API-visible definitions are read, so the answer is the same whatever the caller's role;
+     * Only active, API-visible workspace definitions are read (module fields go through
+     * moduleFieldValues()), so the answer is the same whatever the caller's role;
      * unknown keys, unknown or foreign ids and cleared (null) values are silently absent. Values keep their
      * stored type (text, number, boolean, the select option label). No paging, no snapshot.
      *
@@ -2657,7 +2658,9 @@ class FinanceApi {
             ->andWhere($f->expr()->eq('entity_kind', $f->createNamedParameter($entityKind)))
             ->andWhere($f->expr()->in('field_key', $f->createNamedParameter($fieldKeys, IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere($f->expr()->eq('active', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
-            ->andWhere($f->expr()->eq('api_visible', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+            ->andWhere($f->expr()->eq('api_visible', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            // Workspace fields only: a module reads module fields with moduleFieldValues().
+            ->andWhere($f->expr()->isNull('owner_app'));
         $keys = [];
         foreach ($f->executeQuery()->fetchAllAssociative() as $row) {
             $keys[(int)$row['id']] = (string)$row['field_key'];

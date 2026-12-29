@@ -466,8 +466,8 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `obligations.read` for `bill`, `ledger.read` for `journal`): custom field
   values of up to 500 sales invoices, bills or journals, for up to 30 field
   keys, as `{entityId: {fieldKey: value}}` with the stored type (text, number
-  string, boolean, select option label). Only active, API-visible definitions
-  are read, so the answer does not depend on the caller's role; unknown keys or
+  string, boolean, select option label). Only active, API-visible workspace
+  definitions are read (module fields go through `moduleFieldValues`), so the answer does not depend on the caller's role; unknown keys or
   ids, other spaces and cleared values are absent. This is how a module reads
   entry adjustments that an import keeps in core custom fields (for example the
   legacy `transaction_of_month`, `discount_percentage`, `production_treatment`
