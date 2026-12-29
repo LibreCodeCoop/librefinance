@@ -416,7 +416,9 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   of an imported document, else the notes a module wrote with `createModuleBills()`,
   else `null`. `archived` (deleted in the source
   system) is returned with `archived: true`; `removed` draft tombstones never.
-  Each line has `taxRuleId` (single-rule lines) and `taxComponents`: empty for
+  Each line has its `id` (the stored line id, which keys the values of
+  `invoice_line`/`bill_line` module fields; a draft edit gives its lines new ids)
+  and `lineNo`. Each line has `taxRuleId` (single-rule lines) and `taxComponents`: empty for
   single-rule and untaxed lines; for a multi-component line (`taxRuleIds`,
   `taxRuleId: null`) one entry per component read from the stored snapshot,
   `{taxRuleId, code, sourceTaxId, kind, rateBps, inclusive, taxMinor,

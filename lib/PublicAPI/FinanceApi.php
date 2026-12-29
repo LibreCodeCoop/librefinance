@@ -2246,7 +2246,8 @@ class FinanceApi {
      * bill created through createModuleBills(), null otherwise. 'archived' means deleted in the source
      * system (archived = true): it is history, not a commercial document.
      *
-     * Each line carries taxRuleId (single-rule lines) or, for a multi-component (v1 taxRuleIds) or
+     * Each line carries its id (the stored line id, which keys invoice_line/bill_line module field
+     * values; a draft edit gives new ids) and lineNo. Each line carries taxRuleId (single-rule lines) or, for a multi-component (v1 taxRuleIds) or
      * historical recorded-withholding line, taxRuleId null with taxComponents ({taxRuleId, code, sourceTaxId,
      * kind, rateBps, inclusive, taxMinor, withheldMinor, baseMinor, recorded}) and the line discountMinor,
      * read from the stored snapshot (see lineTaxComponents()).
@@ -2331,14 +2332,14 @@ class FinanceApi {
         $lines = $origins = $history = $markers = $moduleNotes = [];
         if ($docIds !== []) {
             $l = $this->db->getQueryBuilder();
-            $l->select('invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
+            $l->select('id', 'invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
                 'tax_snapshot', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'attributed_contact_id')
                 ->from('lfi_invoice_lines')
                 ->where($l->expr()->eq('space_id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($l->expr()->in('invoice_id', $l->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)))
                 ->orderBy('invoice_id', 'ASC')->addOrderBy('line_no', 'ASC');
             foreach ($l->executeQuery()->fetchAllAssociative() as $line) {
-                $lines[(int)$line['invoice_id']][] = ['lineNo' => (int)$line['line_no'],
+                $lines[(int)$line['invoice_id']][] = ['id' => (int)$line['id'], 'lineNo' => (int)$line['line_no'],
                     'description' => (string)$line['description'], 'quantity' => (int)$line['quantity'],
                     'unitPriceMinor' => (int)$line['unit_price_minor'],
                     'baseMinor' => (int)$line['base_minor'], 'taxMinor' => (int)$line['tax_minor'],

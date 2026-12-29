@@ -357,6 +357,7 @@ $t->record('native paid sale: paidMinor from allocations, no evidence', ($d[$nat
     && $d[$native]['paidMinor'] === 10000 && $d[$native]['evidencePaidMinor'] === 0 && $d[$native]['historical'] === false
     && $d[$native]['totalMinor'] === 10000 && $d[$native]['subtotalMinor'] === 10000
     && count($d[$native]['lines']) === 1 && $d[$native]['lines'][0]['baseMinor'] === 10000
+    && is_int($d[$native]['lines'][0]['id']) && $d[$native]['lines'][0]['id'] > 0
     && $d[$native]['contactId'] === $customer, 'native paid');
 $t->record('imported paid sale keeps paidMinor 0 and exposes its evidence', ($d[$imported]['status'] ?? null) === 'paid'
     && $d[$imported]['paidMinor'] === 0 && $d[$imported]['evidencePaidMinor'] === 9000
