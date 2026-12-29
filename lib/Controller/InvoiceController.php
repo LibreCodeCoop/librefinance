@@ -64,6 +64,7 @@ final class InvoiceController extends Controller {
      * @param string $afterDue Cursor for the due date orders: due date of the last document of the previous page, sent with afterId
      * @param string $afterKey Cursor for the other orders: nextAfterKey of the previous page, sent with afterId
      * @param string $exclude Comma-separated filters to invert (is not, not between): contact, category, amount
+     * @param list<string> $customField Filters by custom field of sales invoices or bills, each "<fieldId>:<value>": __any__ (some value), __none__ (no value; documents of the other kind included) or a value of the field's type (true or false, a contact by id); at most 5
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of invoices
@@ -78,9 +79,10 @@ final class InvoiceController extends Controller {
     public function index(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
         int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',
-        string $exclude='',string $afterKey=''):JSONResponse {
+        string $exclude='',string $afterKey='',array $customField=[]):JSONResponse {
         return $this->respond(fn()=>$this->service->list($spaceId,$afterId,$kind,$status,$issueFrom,$issueThrough,
-            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax,$order,$afterDue,$exclude,$afterKey));
+            $search,$contactId,$categoryId,$dueFrom,$dueThrough,$amountMin,$amountMax,$order,$afterDue,$exclude,$afterKey,
+            array_values($customField)));
     }
     /**
      * Read-only advisory duplicate candidates and exact origin match

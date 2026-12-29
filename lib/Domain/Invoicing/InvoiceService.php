@@ -66,7 +66,8 @@ final class InvoiceService {
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
-        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude='',string $afterKey=''):array {
+        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude='',string $afterKey='',
+        array $customFieldFilters=[]):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         if($afterId<0){throw new DomainException('invalid_cursor');}
         // "recent" is the older name of due_desc.
@@ -122,6 +123,8 @@ final class InvoiceService {
             throw new DomainException('invalid_invoice_filter');
         }
         $excluded = ListExclusions::parse($exclude, ['contact', 'category', 'amount'], 'invalid_invoice_filter');
+        $fieldFilters=$this->customFields->listFilters($spaceId,$customFieldFilters,
+            $kind!==''?[$kind]:['invoice','bill'],'invalid_invoice_filter');
         $q=$this->db->getQueryBuilder();
         $fields=['id','number','kind','status','contact_id','currency',
             'issue_on','due_on','country','region','subtotal_minor','tax_minor','withheld_minor',
@@ -182,6 +185,9 @@ final class InvoiceService {
             $q->andWhere(in_array('category',$excluded,true)
                 ? $q->expr()->orX($q->expr()->isNull('i.category_id'),$q->expr()->notIn('i.category_id',$categories))
                 : $q->expr()->in('i.category_id',$categories));
+        }
+        foreach($fieldFilters as $filter){
+            $q->andWhere($this->customFields->filterCondition($q,$spaceId,'i.id',$filter));
         }
         $range=ListExclusions::amountRange($q,'i.total_minor',$amountMin,$amountMax,in_array('amount',$excluded,true));
         if($range!==null){

@@ -48,6 +48,7 @@ final class ActivityController extends Controller {
      * @param string $exclude Comma-separated filters to invert (is not, not between): category, contact, amount
      * @param string $order Sort: date_desc (default), date_asc, amount_desc or amount_asc (signed amount shown); the cursor belongs to one order
      * @param bool $unlinked Only money in or out that may still be linked to a document: no planned item, transfer, reversal or movement that already settles something
+     * @param list<string> $customField Filters by custom field of the posted movements (journal), each "<fieldId>:<value>": __any__ (some value), __none__ (no value; planned items and statement lines included) or a value of the field's type (true or false, a contact by id); at most 5
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceActivityList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of activity items
@@ -63,11 +64,11 @@ final class ActivityController extends Controller {
         string $direction = 'all', string $state = 'all',
         int $accountId = 0, string $search = '', string $from = '', string $through = '',
         int $categoryId = 0, int $contactId = 0, int $amountMin = 0, int $amountMax = 0,
-        string $exclude = '', string $order = 'date_desc', bool $unlinked = false): JSONResponse {
+        string $exclude = '', string $order = 'date_desc', bool $unlinked = false, array $customField = []): JSONResponse {
         try {
             return new JSONResponse($this->feed->list($spaceId, $cursor,
                 $direction, $state, $accountId, $search, $from, $through,
-                $categoryId, $contactId, $amountMin, $amountMax, $exclude, $order, $unlinked));
+                $categoryId, $contactId, $amountMin, $amountMax, $exclude, $order, $unlinked, array_values($customField)));
         } catch (DomainException $e) {
             return new JSONResponse(['error' => $e->getMessage()], match ($e->getMessage()) {
                 'authentication_required' => 401,
