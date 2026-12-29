@@ -287,6 +287,44 @@ final class AccrualPostingService {
     }
 
     /**
+     * A movement was unlinked from the document and stays in the ledger, in the caller's transaction. The
+     * transfer that moved it to the receivable or payable is reversed, so the movement is again the revenue or
+     * expense it was recorded as. Money posted straight to the receivable or payable has nothing to go back to.
+     */
+    public function paymentUnlinked(int $spaceId, int $invoiceId, int $journalId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'transfer_journal_id')->from('lf_accrual_payments')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $payment = $q->executeQuery()->fetchAssociative();
+        if ($payment === false) {
+            if (($this->row($spaceId, $invoiceId)['journal_id'] ?? null) !== null) {
+                throw new DomainException('payment_unlink_unavailable');
+            }
+            return;
+        }
+        if ($payment['transfer_journal_id'] === null) {
+            throw new DomainException('payment_unlink_unavailable');
+        }
+        $this->ledger->reverse($spaceId, (int)$payment['transfer_journal_id'], [self::MODULE]);
+        $d = $this->db->getQueryBuilder();
+        $d->delete('lf_accrual_payments')
+            ->where($d->expr()->eq('id', $d->createNamedParameter((int)$payment['id'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('space_id', $d->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    }
+
+    /** How many times this movement was already unlinked from the document: each link posts under its own key. */
+    private function unlinkedBefore(int $spaceId, int $invoiceId, int $journalId): int {
+        $q = $this->db->getQueryBuilder();
+        $q->select($q->func()->count('id'))->from('lfi_allocation_reversals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        return (int)$q->executeQuery()->fetchOne();
+    }
+
+    /**
      * What is missing in the ledger for this document; null when nothing is. Throws the pending reason.
      *
      * @param array<string,mixed> $settings
@@ -443,8 +481,9 @@ final class AccrualPostingService {
         if (array_filter($counter, static fn(array $p): bool => (int)$p['account_id'] === $row['control_account_id']) !== []) {
             $realized = $this->realized($spaceId, $invoiceId, $row['result_minor'], $invoice, $amountMinor);
         } elseif (count($counter) === 1) {
+            $again = $this->unlinkedBefore($spaceId, $invoiceId, $journalId);
             $transfer = $this->post($spaceId, $invoiceId, (string)$counter[0]['effective_on'], (string)$counter[0]['memo'],
-                'accrual:' . $invoiceId . ':pay:' . $journalId, [
+                'accrual:' . $invoiceId . ':pay:' . $journalId . ($again > 0 ? ':' . $again : ''), [
                     AccrualPlan::leg((int)$counter[0]['account_id'], -$expected),
                     AccrualPlan::leg($row['control_account_id'], $expected),
                 ], null);

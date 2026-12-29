@@ -306,8 +306,8 @@ test('invoice row menu edits a draft and duplicates a document into a new draft'
   await page.reload()
   await goToView(page, 'Faturas')
   const row = number => page.getByRole('row').filter({ hasText: number })
-  expect(await movementActionNames(row('ROW-DRAFT'))).toEqual(['Ver detalhes', 'Editar', 'Duplicar', 'Remover rascunho'])
-  expect(await movementActionNames(row('ROW-ISSUED'))).toEqual(['Ver detalhes', 'Duplicar'])
+  expect(await movementActionNames(row('ROW-DRAFT'))).toEqual(['Ver detalhes', 'Editar', 'Associar movimentações', 'Duplicar', 'Remover rascunho'])
+  expect(await movementActionNames(row('ROW-ISSUED'))).toEqual(['Ver detalhes', 'Associar movimentações', 'Duplicar'])
 
   // Edit opens the draft form directly, without a detour through the details.
   await openRowAction(row('ROW-DRAFT'), 'Editar')

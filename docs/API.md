@@ -131,6 +131,19 @@ de outro módulo recusa com 409 `journal_claimed`; pagamento em período fechado
 `fiscal_period_closed`. Uma cobrança baixada por esse lançamento fica com `settlement` `reversed`. Um lançamento
 estornado não pode ser alocado de novo (409 `journal_reversed`). O estorno não devolve dinheiro no banco.
 
+## Associar e desassociar movimentações
+
+Um documento pode ter várias alocações: cada `POST /spaces/{spaceId}/invoices/{invoiceId}/allocations` liga um
+lançamento inteiro. `GET /spaces/{spaceId}/activity?unlinked=1` lista só o dinheiro que ainda pode ser ligado a um
+documento (sem previstos, transferências, estornos nem o que já baixou algo), e cada lançamento da lista traz em
+`invoiceId` o documento que paga.
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/unlink` (`invoice.manage` e `ledger.post`; também
+`ledger.reverse` em documento lançado por competência) com `operationKey` desfaz só o vínculo: a movimentação continua no
+razão e no extrato e pode ser ligada a outro documento. Repetir o pedido repete a resposta. Recusa com 409
+`payment_unlink_unavailable` um pagamento feito por cobrança, por lote ou direto em contas a receber ou a pagar, que deve ser
+estornado, e com 409 `fiscal_period_closed` um pagamento em período fechado.
+
 ## Número do comprovante de pagamento
 
 Cada pagamento lançado recebe um número de comprovante atribuído pelo servidor, na mesma transação do

@@ -48,14 +48,21 @@ journal" loads the journal through the permission-checked ledger route, and
 findings on records the member cannot read are omitted. "Export CSV" exports
 every check and finding. The audit never writes, repairs or hides a record.
 
-### Retrying an interrupted payment allocation
+### Linking movements to an invoice, and retrying an interrupted link
 
-In Invoices, "Link previously recorded movement" generates one operation key per
-immutable attempt. If the response is lost (network failure or server error) the
-key stays pending and the unchanged form, submitted again, replays the original
-allocation (HTTP 200) with no second allocation, claim, audit entry or balance
-change. Editing the account, amount or journal, or opening another document,
-starts a new attempt with a new key. A definitive rejection also renews the key.
+One invoice or bill can be paid by several movements that already happened. In
+Invoices, "Link movements" lists the unlinked money in or out that fits in the
+open amount and links every one that is selected. In Financial movements, "Link to an
+invoice" does the same from one movement. A bank line that is not in the ledger yet is
+recorded as the payment and reviewed; a draft is confirmed first. "Unlink", in the
+recorded payments of the document, undoes only the link and keeps the movement.
+
+Each link has one operation key per immutable attempt. If the response is lost
+(network failure or server error) the key stays pending and the unchanged
+selection, submitted again, replays the original link (HTTP 200) with no
+second allocation, claim, audit entry or balance change. Selecting another
+movement, or opening another document, starts a new attempt with a new key. A
+definitive rejection also renews the key.
 Recording or linking a payment is bookkeeping only: it never instructs a bank,
 refunds, reverses or settles several documents.
 

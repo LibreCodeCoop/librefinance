@@ -82,12 +82,39 @@ final class PaymentWorkflowService {
         if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/D', $operationKey)) {
             throw new DomainException('invalid_idempotency_key');
         }
+        return $this->undoInvoicePayment($spaceId, $invoiceId, $allocationId, $reason, $operationKey, false);
+    }
+
+    /**
+     * Unlink a movement from the document it was linked to by mistake. The money did move, so its journal,
+     * bank match and balances stay exactly as they are; only the link, its settlement and the paid amount of
+     * the document are undone, with the same history row as a reversal but no reversal journal (0). Refused
+     * for a payment made by a charge or a payment batch, which would still count it as settled.
+     *
+     * @return array{replayed:bool,invoiceId:int,allocationId:int,journalId:int,amountMinor:int,status:string,paidMinor:int}
+     */
+    public function unlinkInvoicePayment(int $spaceId, int $invoiceId, int $allocationId, string $operationKey): array {
+        if ($invoiceId < 1 || $allocationId < 1) {
+            throw new DomainException('allocation_not_found');
+        }
+        if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/D', $operationKey)) {
+            throw new DomainException('invalid_idempotency_key');
+        }
+        $result = $this->undoInvoicePayment($spaceId, $invoiceId, $allocationId, 'unlinked', $operationKey, true);
+        unset($result['reversalJournalId']);
+        return $result;
+    }
+
+    /** @return array{replayed:bool,invoiceId:int,allocationId:int,journalId:int,reversalJournalId:int,amountMinor:int,status:string,paidMinor:int} */
+    private function undoInvoicePayment(int $spaceId, int $invoiceId, int $allocationId,
+        string $reason, string $operationKey, bool $keepMovement): array {
         $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.manage');
-        $hash = hash('sha256', json_encode([$invoiceId, $allocationId], JSON_THROW_ON_ERROR));
+        $hash = hash('sha256', json_encode($keepMovement ? [$invoiceId, $allocationId, 'unlink']
+            : [$invoiceId, $allocationId], JSON_THROW_ON_ERROR));
         for ($busyRetries = 0; ; ) {
             try {
-                return $this->reverseInvoicePaymentOnce($spaceId, $invoiceId, $allocationId, $reason,
-                    $operationKey, $hash);
+                return $this->undoInvoicePaymentOnce($spaceId, $invoiceId, $allocationId, $reason,
+                    $operationKey, $hash, $keepMovement);
             } catch (DomainException $e) {
                 if (!FiscalPeriodService::isRetryableBusy($e) || $busyRetries >= 19) {
                     throw $e;
@@ -99,8 +126,8 @@ final class PaymentWorkflowService {
     }
 
     /** @return array{replayed:bool,invoiceId:int,allocationId:int,journalId:int,reversalJournalId:int,amountMinor:int,status:string,paidMinor:int} */
-    private function reverseInvoicePaymentOnce(int $spaceId, int $invoiceId, int $allocationId,
-        string $reason, string $key, string $hash): array {
+    private function undoInvoicePaymentOnce(int $spaceId, int $invoiceId, int $allocationId,
+        string $reason, string $key, string $hash, bool $keepMovement): array {
         $prior = $this->recordedReversal($spaceId, 'operation_key', $key);
         if ($prior !== null) {
             return $this->reversalReplay($spaceId, $prior, $hash);
@@ -116,7 +143,8 @@ final class PaymentWorkflowService {
             if ($journalId === false) {
                 // Already reversed under another key: the same allocation is never reversed twice.
                 $done = $this->recordedReversal($spaceId, 'allocation_id', $allocationId);
-                if ($done !== null && (int)$done['invoice_id'] === $invoiceId) {
+                if ($done !== null && (int)$done['invoice_id'] === $invoiceId
+                    && ((int)$done['reversal_journal_id'] === 0) === $keepMovement) {
                     $this->db->commit();
                     return $this->reversalReplay($spaceId, $done, (string)$done['request_hash']);
                 }
@@ -133,7 +161,11 @@ final class PaymentWorkflowService {
                 }
                 throw $e;
             }
-            $reversal = (int)$this->ledger->reverse($spaceId, $journalId, ['librefinance_banking'])['id'];
+            if ($keepMovement) {
+                $this->requireUnlinkable($spaceId, $journalId);
+            }
+            $reversal = $keepMovement ? 0
+                : (int)$this->ledger->reverse($spaceId, $journalId, ['librefinance_banking'])['id'];
             $result = $this->invoices->reverseAllocation($spaceId, $invoiceId, $allocationId, $journalId,
                 $reversal, $reason, $key, $hash);
             $c = $this->db->getQueryBuilder();
@@ -160,7 +192,8 @@ final class PaymentWorkflowService {
                 $done = $this->recordedReversal($spaceId, 'operation_key', $key)
                     ?? $this->recordedReversal($spaceId, 'allocation_id', $allocationId);
                 if ($done !== null && (int)$done['invoice_id'] === $invoiceId
-                    && (int)$done['allocation_id'] === $allocationId) {
+                    && (int)$done['allocation_id'] === $allocationId
+                    && ((int)$done['reversal_journal_id'] === 0) === $keepMovement) {
                     return $this->reversalReplay($spaceId, $done, $hash);
                 }
             }
@@ -168,6 +201,20 @@ final class PaymentWorkflowService {
                 throw new DomainException('idempotency_conflict', previous: $e);
             }
             throw $e;
+        }
+    }
+
+    /** A charge or a payment batch that settled with this journal would still say the document is paid. */
+    private function requireUnlinkable(int $spaceId, int $journalId): void {
+        foreach (['lfb_charges' => 'journal_id', 'lf_payment_batch_items' => 'settled_journal_id'] as $table => $column) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from($table)
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq($column, $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(1);
+            if ($q->executeQuery()->fetchOne() !== false) {
+                throw new DomainException('payment_unlink_unavailable');
+            }
         }
     }
 

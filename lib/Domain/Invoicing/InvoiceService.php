@@ -489,14 +489,18 @@ final class InvoiceService {
         }
         unset($line);
         $q=$this->db->getQueryBuilder();
-        $q->select('id','bank_account_id','journal_id','amount_minor','created_at')
-            ->from('lfi_allocations')
-            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
-            ->orderBy('id','ASC');
+        $q->select('al.id','al.bank_account_id','al.journal_id','al.amount_minor','al.created_at')
+            ->selectAlias('j.effective_on','paid_on')
+            ->from('lfi_allocations','al')
+            ->leftJoin('al','lf_journals','j',$q->expr()->andX(
+                $q->expr()->eq('j.id','al.journal_id'),$q->expr()->eq('j.space_id','al.space_id')))
+            ->where($q->expr()->eq('al.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('al.invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->orderBy('al.id','ASC');
         $allocations=$q->executeQuery()->fetchAllAssociative();
         foreach($allocations as &$a){
             foreach(['id','bank_account_id','journal_id','amount_minor','created_at'] as $f){$a[$f]=(int)$a[$f];}
+            $a['paid_on']=$a['paid_on']===null?null:(string)$a['paid_on'];
         }
         unset($a);
         // Reversed payments (estornos): history only, never part of paid_minor.
@@ -2014,7 +2018,7 @@ final class InvoiceService {
      * which has already released the journal claim and posted the inverse journal). The allocation row and its
      * obligation settlement are removed, so every reader of allocations and settlements sees the document open
      * again, and one lfi_allocation_reversals row keeps what was undone. Returns the removed allocation and the
-     * new state.
+     * new state. A reversal journal of 0 means that the movement was only unlinked and stays in the ledger.
      *
      * @return array{allocationId:int,invoiceId:int,journalId:int,bankAccountId:int,amountMinor:int,createdAt:int,status:string,paidMinor:int}
      */
@@ -2071,8 +2075,12 @@ final class InvoiceService {
             'reason'=>$reason,'operation_key'=>$operationKey,
             'request_hash'=>$requestHash,'created_by'=>$this->uid(),'created_at'=>time(),
         ]);
-        $this->accruals->paymentReversed($spaceId,$invoiceId,$journalId,$reversalJournalId,$amount);
-        $this->audit($spaceId,$invoiceId,'invoice.allocation_reversed',$reason);
+        if($reversalJournalId===0){
+            $this->accruals->paymentUnlinked($spaceId,$invoiceId,$journalId);
+        }else{
+            $this->accruals->paymentReversed($spaceId,$invoiceId,$journalId,$reversalJournalId,$amount);
+        }
+        $this->audit($spaceId,$invoiceId,$reversalJournalId===0?'invoice.allocation_unlinked':'invoice.allocation_reversed',$reason);
         return ['allocationId'=>$allocationId,'invoiceId'=>$invoiceId,'journalId'=>$journalId,
             'bankAccountId'=>(int)$row['bank_account_id'],'amountMinor'=>$amount,
             'createdAt'=>(int)$row['created_at'],'status'=>$status,'paidMinor'=>$paid];

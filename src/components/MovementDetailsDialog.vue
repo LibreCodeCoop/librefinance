@@ -25,8 +25,10 @@ const props = defineProps({
   typeLabel: { type: String, default: '' },
   stateLabel: { type: String, default: '' },
   stateClass: { type: String, default: '' },
+  linkable: { type: Boolean, default: false },
+  canOpenInvoice: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'changed'])
+const emit = defineEmits(['close', 'changed', 'link', 'open-invoice'])
 const w = inject('lfWorkspace')
 
 const journal = ref(null)
@@ -214,6 +216,15 @@ watch(() => w.activeId.value, () => emit('close'))
             <dd>#{{ obligation.linkedInvoiceId }}</dd></div>
         </template>
       </dl>
+
+      <div v-if="linkable || (row.source === 'journal' && row.invoiceId && canOpenInvoice)" class="lf-invoice-detail-actions" data-testid="movement-details-document">
+        <NcButton v-if="row.invoiceId" variant="secondary" @click="emit('open-invoice', row)">
+          {{ t('librefinance', 'Open invoice') }}
+        </NcButton>
+        <NcButton v-else variant="secondary" data-testid="movement-details-link" @click="emit('link', row)">
+          {{ t('librefinance', 'Link to an invoice') }}
+        </NcButton>
+      </div>
 
       <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form"
         data-testid="movement-category-form" @submit.prevent="saveCategory">

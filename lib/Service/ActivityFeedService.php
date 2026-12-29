@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Service;
 
 use DomainException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\DB\QueryBuilder\IQueryFunction;
 use OCP\IDBConnection;
 
 /**
@@ -46,6 +47,7 @@ final class ActivityFeedService {
         int $amountMax = 0,
         string $exclude = '',
         string $order = 'date_desc',
+        bool $unlinked = false,
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'workspace.read');
         if (!in_array($direction, ['all', 'in', 'out'], true)
@@ -66,7 +68,8 @@ final class ActivityFeedService {
         $filters = new ActivityFilters(
             $categoryId > 0 ? CategoryTree::withDescendants($this->db, $spaceId, $categoryId) : [],
             $contactId, $amountMin, $amountMax,
-            ListExclusions::parse($exclude, ['category', 'contact', 'amount'], 'invalid_activity_filter'));
+            ListExclusions::parse($exclude, ['category', 'contact', 'amount'], 'invalid_activity_filter'),
+            $unlinked);
         $marker = $this->cursor($cursor, $sort['amount']);
         $term = trim($search);
         $enabled = [];
@@ -78,7 +81,8 @@ final class ActivityFeedService {
         if ($state === 'all' || $state === 'posted') {
             $items = $this->journals($spaceId, $sort, $marker, $direction, $accountId, $term, $from, $through, $filters);
         }
-        if ($accountId === 0 && ($state === 'all' || $state === 'planned')
+        // A planned item is what a movement settles, never a movement to link.
+        if ($accountId === 0 && !$unlinked && ($state === 'all' || $state === 'planned')
             && ($enabled['librefinance_obligations'] ?? false)) {
             $items = array_merge($items,
                 $this->obligations($spaceId, $sort, $marker, $direction, $term, $from, $through, $filters));
@@ -101,8 +105,12 @@ final class ActivityFeedService {
         $last = $items === [] ? null : end($items);
         $instants = $this->instants($spaceId, $items);
         $names = $this->counterparties($spaceId, $items);
+        $invoices = $this->paidInvoices($spaceId, $items);
         foreach ($items as &$item) {
             unset($item['sourceRank']);
+            if ($item['source'] === 'journal') {
+                $item['invoiceId'] = $invoices[$item['sourceId']] ?? null;
+            }
             $item['counterparty'] = $names[$item['source'] . ':' . $item['sourceId']] ?? null;
             $item['occurredAt'] = $instants[$item['source'] . ':' . $item['sourceId']] ?? null;
         }
@@ -164,6 +172,53 @@ final class ActivityFeedService {
             $keep('statement', $q->executeQuery()->fetchAllAssociative());
         }
         return array_filter($found, static fn(int $at): bool => $at > 0);
+    }
+
+    /**
+     * The document each posted movement pays, if any.
+     *
+     * @param list<array<string,mixed>> $items
+     * @return array<int,int> keyed by journal
+     */
+    private function paidInvoices(int $spaceId, array $items): array {
+        $ids = [];
+        foreach ($items as $item) {
+            if ($item['source'] === 'journal') {
+                $ids[] = (int)$item['sourceId'];
+            }
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('journal_id', 'invoice_id')->from('lfi_allocations')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        $found = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $found[(int)$row['journal_id']] = (int)$row['invoice_id'];
+        }
+        return $found;
+    }
+
+    /**
+     * Keeps only money in or out that may still pay a document: not claimed by an invoice or a
+     * commitment, not reversed, not itself a reversal and not a transfer between own accounts.
+     */
+    private function applyUnlinked(IQueryBuilder $q, int $spaceId, IQueryFunction $sum): void {
+        $claimed = $this->db->getQueryBuilder();
+        $claimed->select('jc.journal_id')->from('lf_journal_claims', 'jc')
+            ->where($claimed->expr()->eq('jc.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($claimed->expr()->in('jc.module_id', $q->createNamedParameter(
+                ['librefinance_invoicing', 'librefinance_obligations'], IQueryBuilder::PARAM_STR_ARRAY)));
+        $reversed = $this->db->getQueryBuilder();
+        $reversed->select('jr.reversed_journal_id')->from('lf_journals', 'jr')
+            ->where($reversed->expr()->eq('jr.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($reversed->expr()->isNotNull('jr.reversed_journal_id'));
+        $q->andWhere($q->expr()->isNull('j.reversed_journal_id'))
+            ->andWhere($q->expr()->notIn('j.id', $q->createFunction($claimed->getSQL())))
+            ->andWhere($q->expr()->notIn('j.id', $q->createFunction($reversed->getSQL())))
+            ->andHaving($q->expr()->neq($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
     }
 
     /**
@@ -314,6 +369,9 @@ final class ActivityFeedService {
             $q->andHaving($direction === 'in'
                 ? $q->expr()->gt($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))
                 : $q->expr()->lt($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
+        }
+        if ($filters->unlinked) {
+            $this->applyUnlinked($q, $spaceId, $sum);
         }
         $this->applyCategories($q, 'j.category_id', $filters);
         if ($filters->contactId > 0) {

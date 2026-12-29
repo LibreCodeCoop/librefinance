@@ -176,6 +176,95 @@ $t->checkModule('the reversed allocation key cannot link another movement', $a, 
     ['bankAccountId' => $chart['1000'], 'journalId' => $deposit('two'), 'amountMinor' => 2000, 'operationKey' => $linkKey], 409,
     static fn(array $r): bool => ($r['error'] ?? null) === 'allocation_reversed');
 
+// One document paid by several recorded movements, and a movement unlinked without undoing it.
+$movements = static fn(string $query): array => $t->check('read movements ' . $query, $a, 'GET',
+    $base . '/activity?' . $query, null, 200)['items'];
+$ofJournal = static fn(array $items, int $journalId): array => array_values(array_filter($items,
+    static fn(array $i): bool => $i['source'] === 'journal' && (int)$i['sourceId'] === $journalId));
+$received = static fn(string $name, int $cents): int => (int)$t->check('post synthetic receipt ' . $name, $a, 'POST', $base . '/journals',
+    ['debitId' => $chart['1000'], 'creditId' => $chart['4000'], 'amountMinor' => $cents, 'date' => $date,
+        'memo' => 'Synthetic part ' . $name, 'externalKey' => 'part:' . $name . ':' . $tag], 201)['id'];
+$splitId = $issued('SPLIT-' . $tag, 5000);
+$otherId = $issued('SPLITB-' . $tag, 3000);
+$partOne = $received('one', 3000);
+$partTwo = $received('two', 2000);
+$start = $balances();
+$free = $movements('unlinked=1&direction=in');
+$t->record('both receipts are offered', count($ofJournal($free, $partOne)) === 1 && count($ofJournal($free, $partTwo)) === 1
+    && $ofJournal($free, $partOne)[0]['invoiceId'] === null, 'offered');
+$t->record('reversed movements, reversals and planned items are not', $ofJournal($free, $linkedJournal) === []
+    && array_filter($free, static fn(array $i): bool => $i['source'] === 'obligation') === []
+    && $ofJournal($movements('unlinked=1'), $done['reversalJournalId']) === [], 'not offered');
+$t->record('money that left is not offered as received', $movements('unlinked=1&direction=out') === [], 'direction');
+$allocate = static fn(int $invoice, int $journal, int $cents, string $name, int $status = 201): array => $t->checkModule('link ' . $name, $a, $app,
+    'POST', $base . '/invoices/' . $invoice . '/allocations', ['bankAccountId' => $chart['1000'], 'journalId' => $journal,
+        'amountMinor' => $cents, 'operationKey' => 'split:' . $name . ':' . $tag], $status);
+$allocate($splitId, $partOne, 3000, 'first');
+$t->record('the first part leaves the rest open', $detail($splitId)['invoice']['status'] === 'partially_paid'
+    && $detail($splitId)['invoice']['remaining_minor'] === 2000, 'partial');
+$allocate($splitId, $partTwo, 2000, 'second');
+$split = $detail($splitId);
+$t->record('two movements settle one invoice', $split['invoice']['status'] === 'paid' && count($split['allocations']) === 2
+    && array_column($split['allocations'], 'paid_on') === [$date, $date], 'paid', $split['allocations']);
+$t->record('linking moves no money', $balances() === $start, 'balances');
+$t->record('linked movements are no longer offered', $ofJournal($movements('unlinked=1'), $partOne) === []
+    && $ofJournal($movements('unlinked=1'), $partTwo) === [], 'claimed');
+$t->record('each movement names its invoice', array_map(static fn(int $j): mixed => $ofJournal($movements('state=posted'), $j)[0]['invoiceId'] ?? null,
+    [$partOne, $partTwo]) === [$splitId, $splitId], 'invoice');
+
+$partAlloc = (int)$split['allocations'][0]['id'];
+$unlink = $base . '/invoices/' . $splitId . '/allocations/' . $partAlloc . '/unlink';
+$unlinkKey = 'unlink:part:' . $tag;
+// Reviewed against the bank statement: the review belongs to the movement and stays.
+$db->beginTransaction();
+$claims->claim($id, $partOne, 'librefinance_banking', 'bank:part' . $tag);
+$db->commit();
+// Settled by a payment batch: the batch would still say that it paid this document.
+$batchItem = $db->getQueryBuilder();
+$batchItem->insert('lf_payment_batch_items')->values(array_map(static fn(mixed $v): mixed => $batchItem->createNamedParameter($v), [
+    'batch_id' => 0, 'space_id' => $id, 'position' => 1, 'destination' => 'synthetic', 'method' => 'pix', 'amount_cents' => 3000,
+    'request_key' => 'synthetic:' . $tag, 'status' => 'paid', 'settled_journal_id' => $partOne, 'created_at' => time(), 'updated_at' => time()]))
+    ->executeStatement();
+$t->checkModule('a payment made by a batch is not unlinked', $a, $app, 'POST', $unlink, ['operationKey' => $unlinkKey], 409,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'payment_unlink_unavailable');
+$batchItem = $db->getQueryBuilder();
+$batchItem->delete('lf_payment_batch_items')->where($batchItem->expr()->eq('space_id', $batchItem->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$t->record('and stays linked', count($detail($splitId)['allocations']) === 2, 'linked');
+$t->checkModule('another workspace member cannot unlink', $b, $app, 'POST', $unlink, ['operationKey' => $unlinkKey], 404);
+$t->checkModule('unlinking needs a valid key', $a, $app, 'POST', $unlink, ['operationKey' => 'short'], 422,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_idempotency_key');
+$t->checkModule('unlink the first part', $a, $app, 'POST', $unlink, ['operationKey' => $unlinkKey], 200,
+    static fn(array $r): bool => $r['replayed'] === false && $r['status'] === 'partially_paid' && $r['paidMinor'] === 2000
+        && $r['journalId'] === $partOne && $r['amountMinor'] === 3000 && !array_key_exists('reversalJournalId', $r));
+$t->checkModule('the same request replays', $a, $app, 'POST', $unlink, ['operationKey' => $unlinkKey], 200,
+    static fn(array $r): bool => $r['replayed'] === true && $r['journalId'] === $partOne);
+$t->checkModule('an unlinked payment cannot be reversed afterwards', $a, $app, 'POST',
+    $base . '/invoices/' . $splitId . '/allocations/' . $partAlloc . '/reverse',
+    ['reason' => 'Synthetic', 'operationKey' => 'reverse:part:' . $tag], 404,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'allocation_not_found');
+$t->checkModule('the unlink key cannot reverse it either', $a, $app, 'POST',
+    $base . '/invoices/' . $splitId . '/allocations/' . $partAlloc . '/reverse',
+    ['reason' => 'Synthetic', 'operationKey' => $unlinkKey], 409,
+    static fn(array $r): bool => ($r['error'] ?? null) === 'idempotency_conflict');
+$after = $detail($splitId);
+$t->record('the invoice keeps the other part and the history', $after['invoice']['remaining_minor'] === 3000
+    && count($after['allocations']) === 1 && count($after['paymentReversals']) === 1
+    && $after['paymentReversals'][0]['reversal_journal_id'] === 0, 'history', $after['paymentReversals']);
+$q = $db->getQueryBuilder();
+$q->select('module_id')->from('lf_journal_claims')
+    ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($partOne, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+$t->record('its bank review is kept', $q->executeQuery()->fetchAll(\PDO::FETCH_COLUMN) === ['librefinance_banking'], 'claims');
+$t->record('the movement stays: no balance changes', $balances() === $start, 'balances');
+$t->record('and is offered again', count($ofJournal($movements('unlinked=1'), $partOne)) === 1, 'offered');
+$t->checkModule('its receivable is open for that amount', $a, $oblig, 'GET', $base . '/obligations/' . (int)$after['obligationId'], null, 200,
+    static fn(array $r): bool => ($r['obligation']['paid_minor'] ?? null) === 2000);
+$allocate($otherId, $partOne, 3000, 'moved');
+$t->record('it can pay the right invoice', $detail($otherId)['invoice']['status'] === 'paid', 'moved');
+$t->checkModule('the refused old link does not come back', $a, $app, 'POST', $base . '/invoices/' . $splitId . '/allocations',
+    ['bankAccountId' => $chart['1000'], 'journalId' => $partOne, 'amountMinor' => 3000, 'operationKey' => 'split:again:' . $tag], 409);
+
 // A payment dated in a closed period is not reversed until the period is reopened.
 $closedId = $issued('REVC-' . $tag, 3000);
 $pay($closedId, 3000, 'reversal:closed:' . $tag);
@@ -194,6 +283,8 @@ $closedPath = $base . '/invoices/' . $closedId . '/allocations/' . $closedAlloc 
 $closedBody = ['reason' => 'Synthetic', 'operationKey' => 'reverse:closed:' . $tag];
 $t->checkModule('a payment in a closed period is not reversed', $a, $app, 'POST', $closedPath, $closedBody, 409,
     static fn(array $r): bool => ($r['error'] ?? null) === 'fiscal_period_closed');
+$t->checkModule('nor unlinked', $a, $app, 'POST', $base . '/invoices/' . $closedId . '/allocations/' . $closedAlloc . '/unlink',
+    ['operationKey' => 'unlink:closed:' . $tag], 409, static fn(array $r): bool => ($r['error'] ?? null) === 'fiscal_period_closed');
 $t->record('the refused reversal left the payment in place', $detail($closedId)['invoice']['status'] === 'paid', 'paid');
 $t->check('reopen the period', $a, 'POST', $base . '/fiscal-periods/' . $period['id'] . '/reopen',
     ['expectedRevision' => $closed['period']['revision'], 'reason' => 'Synthetic reopen'], 200);

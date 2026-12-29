@@ -180,6 +180,41 @@ $t->checkModule('cancel it', $a, $inv, 'POST', $base . '/invoices/' . $void . '/
     ['expectedVersion' => $show($void)['invoice']['version'], 'reason' => 'Synthetic cancellation'], 200);
 $expect('undone', [$services => -10001, $income => -31700, $receivable => 3333 + 1100]);
 
+// Linked and unlinked movements: the transfer comes and goes with the link, the movement stays as it was recorded.
+$cashBefore = $cash(max('2026-12-31', $today));
+$linkA = $document('link-a', '2026-12-14', 1500, $sales);
+$linkB = $document('link-b', '2026-12-14', 1500, $sales);
+$received = (int)$t->check('record a receipt', $a, 'POST', $base . '/journals', ['debitId' => $bank, 'creditId' => $services,
+    'amountMinor' => 1500, 'date' => '2026-12-15', 'memo' => 'Synthetic receipt', 'externalKey' => 'accr:' . $tag . ':received'], 201)['id'];
+$ref = $balances();
+$delta = static fn(array $changes): array => array_map(static fn(int $id): int => $ref[$id] + ($changes[$id] ?? 0),
+    array_combine([$receivable, $services, $income, $bank], [$receivable, $services, $income, $bank]));
+$link = static fn(int $id, string $key): int => (int)$t->checkModule('link ' . $key, $a, $inv, 'POST', $base . '/invoices/' . $id . '/allocations',
+    ['bankAccountId' => $bank, 'journalId' => $received, 'amountMinor' => 1500, 'operationKey' => 'accr:' . $tag . ':' . $key], 201)['id'];
+$unlink = static fn(int $id, int $allocation, string $key, int $status = 200): array => $t->checkModule('unlink ' . $key, $a, $inv, 'POST',
+    $base . '/invoices/' . $id . '/allocations/' . $allocation . '/unlink', ['operationKey' => 'accr:' . $tag . ':' . $key], $status);
+$alloc = $link($linkA, 'link-1');
+$expect('the linked receipt clears the receivable', $delta([$receivable => -1500, $services => 1500]));
+$t->check('grant operator access', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 200);
+$t->checkModule('an operator cannot undo what was posted by accrual', $b, $inv, 'POST', $base . '/invoices/' . $linkA . '/allocations/' . $alloc . '/unlink',
+    ['operationKey' => 'accr:' . $tag . ':unlink-1'], 403);
+$t->check('revoke operator access', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+$expect('and nothing changed', $delta([$receivable => -1500, $services => 1500]));
+$unlink($linkA, $alloc, 'unlink-1');
+$expect('unlinked, it is revenue again', $delta([]));
+$alloc = $link($linkA, 'link-2');
+$expect('linked again to the same document', $delta([$receivable => -1500, $services => 1500]));
+$unlink($linkA, $alloc, 'unlink-2');
+$expect('and unlinked again', $delta([]));
+$link($linkB, 'link-3');
+$expect('it clears the right document', $delta([$receivable => -1500, $services => 1500]));
+$t->record('the cash basis counts the receipt once', $cash(max('2026-12-31', $today))[0] === $cashBefore[0] + 1500, 'cash',
+    [$cashBefore, $cash(max('2026-12-31', $today))]);
+$direct = $document('direct', '2026-12-16', 600, $sales);
+$paid = $pay($direct, 600, '2026-12-17', 'direct');
+$unlink($direct, (int)$paid['id'], 'unlink-direct', 409);
+$t->record('a payment posted straight to the receivable is refused and stays', $show($direct)['invoice']['status'] === 'paid', 'paid');
+
 // Closed period: issued, waiting, and posted after reopening.
 $year = $t->check('define a year', $a, 'POST', $base . '/fiscal-years', ['key' => 'fy-accr', 'label' => 'Synthetic',
     'startsOn' => '2027-01-01', 'endsOn' => '2027-01-31'], 201)['year'];
@@ -191,7 +226,7 @@ $t->check('close it', $a, 'POST', $base . '/fiscal-periods/' . $year['periods'][
 $closed = $document('closed', '2027-01-15', 1300, $sales);
 $t->record('it waits for the period', ($show($closed)['accrual']['reason'] ?? null) === 'fiscal_period_closed'
     && $show($closed)['accrual']['journalId'] === null, 'reason', $show($closed)['accrual'] ?? []);
-$expect('nothing in the closed period', [$receivable => 3333 + 1100]);
+$expect('nothing in the closed period', [$receivable => 3333 + 1100 + 1500]);
 
 // The consistency report accepts all of it: payments, reversals, transfers and a cancelled document.
 $audit = $t->check('consistency report', $a, 'GET', $base . '/audit-inconsistencies', null, 200);

@@ -8276,7 +8276,8 @@
                     "bank_account_id",
                     "journal_id",
                     "amount_minor",
-                    "created_at"
+                    "created_at",
+                    "paid_on"
                 ],
                 "properties": {
                     "id": {
@@ -8298,6 +8299,10 @@
                     "created_at": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "paid_on": {
+                        "type": "string",
+                        "nullable": true
                     }
                 }
             },
@@ -14591,6 +14596,46 @@
                         "format": "int64"
                     },
                     "reversalJournalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "paidMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentUnlinked": {
+                "type": "object",
+                "required": [
+                    "replayed",
+                    "invoiceId",
+                    "allocationId",
+                    "journalId",
+                    "amountMinor",
+                    "status",
+                    "paidMinor"
+                ],
+                "properties": {
+                    "replayed": {
+                        "type": "boolean"
+                    },
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "allocationId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
                         "type": "integer",
                         "format": "int64"
                     },
@@ -23067,6 +23112,15 @@
                         "schema": {
                             "type": "string",
                             "default": "date_desc"
+                        }
+                    },
+                    {
+                        "name": "unlinked",
+                        "in": "query",
+                        "description": "Only money in or out that may still be linked to a document: no planned item, transfer, reversal or movement that already settles something",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
                         }
                     },
                     {
@@ -53794,6 +53848,162 @@
                     },
                     "422": {
                         "description": "Invalid reason or idempotency key",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/unlink": {
+            "post": {
+                "operationId": "payment_workflow-unlink-invoice",
+                "summary": "Unlink a movement from an invoice or bill, keeping the movement",
+                "description": "For a movement linked to the wrong document: the document is open again for that amount and the movement stays in the ledger, with its bank match and balances, free to be linked again. Nothing is posted, except that the transfer of a document posted on the accrual basis is reversed. An exact retry is replayed.",
+                "tags": [
+                    "payment_workflow"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters of A-Z a-z 0-9 _ . : -"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "allocationId",
+                        "in": "path",
+                        "description": "Payment allocation identifier, from the document's allocations",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Movement unlinked or replayed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentUnlinked"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage or ledger.post denied (also ledger.reverse for a document posted on the accrual basis), or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, document or allocation not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Payment period closed, payment made by a charge, a batch or straight to a receivable or payable (payment_unlink_unavailable), concurrent change or idempotency conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid idempotency key",
                         "content": {
                             "application/json": {
                                 "schema": {
