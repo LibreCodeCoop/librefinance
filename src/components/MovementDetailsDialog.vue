@@ -12,7 +12,6 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import LfAccountName from './LfAccountName.vue'
 import LfContactName from './LfContactName.vue'
-import LfContactSelect from './LfContactSelect.vue'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError, movementCategoryError } from '../services/api.js'
 import { movementCategoryOptions } from '../categories.js'
@@ -36,10 +35,8 @@ const obligation = ref(null)
 const methodName = ref('')
 const loading = ref(false)
 const error = ref('')
-// The customer whose cost or revenue the movement is; beside the posting, which never changes.
-const attributedId = ref(0)
-const attributionSaving = ref(false)
-const attributionProblem = ref('')
+// Money in or out of the bank accounts, for the fields of one direction only (a transfer is neither).
+const direction = computed(() => ['in', 'out'].includes(props.row?.kind) ? props.row.kind : null)
 // The category is shown once: as the editable field when the user may change it. A reversal
 // follows the movement it reverses, and a transfer between own accounts has no category.
 const categoryId = ref(0)
@@ -76,7 +73,6 @@ async function loadJournal(spaceId, id, token) {
   const detail = await financeApi('librefinance', spaceId, '/journals/' + id)
   if (token !== generation) return
   journal.value = detail
-  attributedId.value = Number(detail.attributed_contact_id) || 0
   categoryId.value = Number(detail.category_id) || 0
   // The method name is optional context: a failure never hides the movement.
   if (detail.payment_method_id) {
@@ -93,7 +89,6 @@ async function load() {
   journal.value = null
   obligation.value = null
   methodName.value = ''
-  attributionProblem.value = ''
   categoryProblem.value = ''
   error.value = ''
   loading.value = false
@@ -113,24 +108,10 @@ async function load() {
     if (token === generation) loading.value = false
   }
 }
-async function saveAttribution() {
-  if (!journal.value || attributionSaving.value) return
-  const token = generation
-  const spaceId = Number(w.activeId.value)
-  const id = Number(journal.value.id)
-  attributionSaving.value = true
-  attributionProblem.value = ''
-  try {
-    const saved = await financeApi('librefinance', spaceId, '/journals/' + id + '/attributed-contact', 'PUT',
-      { attributedContactId: Number(attributedId.value) || null })
-    if (token === generation && journal.value?.id === id) {
-      journal.value = { ...journal.value, attributed_contact_id: saved.attributed_contact_id }
-    }
-  } catch (cause) {
-    if (token === generation) attributionProblem.value = financeError(cause)
-  } finally {
-    attributionSaving.value = false
-  }
+function onFieldsSaved(values) {
+  if (journal.value) journal.value = { ...journal.value, custom_fields: values }
+  // The list shows and filters by custom fields.
+  emit('changed')
 }
 async function saveCategory() {
   if (!journal.value || categorySaving.value) return
@@ -198,9 +179,6 @@ watch(() => w.activeId.value, () => emit('close'))
             <dd data-testid="movement-details-recorded">{{ journal.created_by || '—' }}<template v-if="createdAt(journal.created_at)">
               <br><small class="lf-muted"><time :datetime="createdIso(journal.created_at)">{{ createdAt(journal.created_at) }}</time></small></template></dd></div>
           <div><dt>{{ t('librefinance', 'Journal') }}</dt><dd>#{{ journal.id }}</dd></div>
-          <div v-if="!w.writable.value"><dt>{{ t('librefinance', 'Attributed customer') }}</dt>
-            <dd data-testid="movement-details-attributed"><LfContactName v-if="journal.attributed_contact_id"
-              :id="journal.attributed_contact_id" /><template v-else>—</template></dd></div>
         </template>
         <template v-if="obligation">
           <div><dt>{{ t('librefinance', 'Contact') }}</dt>
@@ -226,16 +204,6 @@ watch(() => w.activeId.value, () => emit('close'))
         <NcButton type="submit" variant="secondary"
           :disabled="categorySaving || Number(categoryId) === (Number(journal.category_id) || 0)">
           {{ t('librefinance', 'Save category') }}
-        </NcButton>
-      </form>
-      <form v-if="journal && w.writable.value" class="lf-category-form lf-invoice-category-form"
-        data-testid="movement-attributed-form" @submit.prevent="saveAttribution">
-        <NcNoteCard v-if="attributionProblem" type="error" role="alert">{{ attributionProblem }}</NcNoteCard>
-        <LfContactSelect id="lf-movement-attributed" v-model="attributedId"
-          :label="t('librefinance', 'Attributed customer')" :none="t('librefinance', 'No attributed customer')" />
-        <NcButton type="submit" variant="secondary"
-          :disabled="attributionSaving || Number(attributedId) === (Number(journal.attributed_contact_id) || 0)">
-          {{ t('librefinance', 'Save attributed customer') }}
         </NcButton>
       </form>
 
@@ -270,7 +238,9 @@ watch(() => w.activeId.value, () => emit('close'))
           <h4>{{ t('librefinance', 'Notes') }}</h4>
           <p class="lf-detail-notes">{{ journal.notes_md }}</p>
         </section>
-        <LfCustomFieldValues class="lf-detail-section" entity-kind="journal" :values="journal.custom_fields" />
+        <LfCustomFieldValues class="lf-detail-section" entity-kind="journal" :values="journal.custom_fields"
+          :entity-id="journal.id" :editable="Boolean(w.writable.value)" :direction="direction"
+          @saved="onFieldsSaved" />
       </template>
     </div>
   </NcDialog>

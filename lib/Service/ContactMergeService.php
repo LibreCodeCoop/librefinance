@@ -96,6 +96,7 @@ final class ContactMergeService {
             $this->dropSelfAttribution($spaceId, $contactId);
             $this->repointTemplateLines($spaceId, $contactId, $merged);
             $this->moveCustomValues($spaceId, $contactId, $merged);
+            $this->repointContactValues($spaceId, $contactId, $merged);
             $this->moveImportMappings($spaceId, $contactId, $merged);
             $this->events->dispatchTyped(new ContactsMergedEvent($spaceId, $contactId, $merged));
             $q = $this->db->getQueryBuilder();
@@ -401,6 +402,27 @@ final class ContactMergeService {
             $taken[$field] = true;
             $this->writer->update('lf_custom_values', ['entity_id' => $contactId], ['id' => (int)$row['id']]);
         }
+    }
+
+    /** Values of contact fields (custom fields of type contact) that named a merged contact name the kept one. */
+    private function repointContactValues(int $spaceId, int $contactId, array $merged): void {
+        $f = $this->db->getQueryBuilder();
+        $f->select('id')->from('lf_custom_fields')
+            ->where($f->expr()->eq('space_id', $f->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($f->expr()->eq('field_type', $f->createNamedParameter('contact')));
+        $fields = array_map('intval', $f->executeQuery()->fetchFirstColumn());
+        if ($fields === []) {
+            return;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->update('lf_custom_values')
+            ->set('value_json', $q->createNamedParameter(json_encode($contactId, JSON_THROW_ON_ERROR)))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('field_id', $q->createNamedParameter($fields, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($q->expr()->in('value_json', $q->createNamedParameter(
+                array_map(static fn(int $id): string => json_encode($id, JSON_THROW_ON_ERROR), $merged),
+                IQueryBuilder::PARAM_STR_ARRAY)));
+        $q->executeStatement();
     }
 
     /** A later import of the same source records lands on the kept contact, never re-creating a merged one. @param list<int> $merged */

@@ -48,6 +48,9 @@ import { AMOUNT_OPERATORS, PERIOD_OPERATORS, exclusionList, exclusionParam, nega
 import LfCategory from '../components/LfCategory.vue'
 import LfDataTable from '../components/LfDataTable.vue'
 import { useListTable } from '../composables/useListTable.js'
+import { useCustomFieldList } from '../composables/useCustomFieldList.js'
+import LfCustomFieldCell from '../components/LfCustomFieldCell.vue'
+import { fieldFiltersParam, parseFieldFilters, serializeFieldFilters } from '../customFields.js'
 
 const w = inject('lfWorkspace')
 const amountPlaceholder = computed(() => w.amountInput(0))
@@ -72,6 +75,11 @@ const tableColumns = [
 const table = useListTable('activity', tableColumns,
   { sortKey: 'date', sortDirection: 'desc', spaceId: () => w.activeId.value })
 const order = computed(() => (table.sortKey.value || 'date') + '_' + table.sortDirection.value)
+// Custom fields of the movements (journal entries): optional columns and one filter each.
+const fieldList = useCustomFieldList(w, () => ['journal'])
+const listColumns = computed(() => [...tableColumns, ...fieldList.columns.value])
+watch(listColumns, columns => table.setColumns(columns))
+const cellSlot = column => 'cell-' + column.key
 const loading = ref(false)
 // The whole list is being read again (not one more page of it).
 const refreshing = ref(false)
@@ -94,9 +102,11 @@ const amountRange = ref({ min: restored?.amountMin ?? 0, max: restored?.amountMa
 // Choice filters inverted to "is not".
 const negatable = ['category', 'contact']
 const negated = ref(negatedFromList(restored?.exclude, negatable))
+if (restored?.fields) fieldList.filters.value = parseFieldFilters(restored.fields)
 const exclude = computed(() => exclusionParam(negated.value,
   { category: categoryFilter.value, contact: contactFilter.value }, amountRange.value))
-watch([directionFilter, statusFilter, search, period, categoryFilter, contactFilter, amountRange, negated], () => {
+watch([directionFilter, statusFilter, search, period, categoryFilter, contactFilter, amountRange, negated,
+  fieldList.filters], () => {
   if (!w.activityFilters || !w.activeId.value) return
   w.activityFilters.value = {
     spaceId: Number(w.activeId.value), direction: directionFilter.value,
@@ -106,6 +116,7 @@ watch([directionFilter, statusFilter, search, period, categoryFilter, contactFil
     amountMin: amountRange.value.min, amountMax: amountRange.value.max,
     periodOp: period.value.op, amountOp: amountRange.value.op,
     exclude: negatable.filter(name => negated.value[name]).join(','),
+    fields: serializeFieldFilters(fieldList.filters.value),
   }
 })
 // Applied filters also live in the URL: a reload keeps them and a copied
@@ -124,6 +135,7 @@ useUrlFilters({
   periodOp: { default: 'between', parse: oneOf(PERIOD_OPERATORS) },
   amountOp: { default: 'between', parse: oneOf(AMOUNT_OPERATORS) },
   not: { default: '', parse: exclusionList(negatable) },
+  fields: { default: '', parse: fieldFiltersParam },
 }, {
   direction: directionFilter,
   state: statusFilter,
@@ -142,6 +154,8 @@ useUrlFilters({
   amountOp: { get: () => amountRange.value.op, set: value => { amountRange.value = { ...amountRange.value, op: value } } },
   not: { get: () => negatable.filter(name => negated.value[name]).join(','),
     set: value => { negated.value = negatedFromList(value, negatable) } },
+  fields: { get: () => serializeFieldFilters(fieldList.filters.value),
+    set: value => { fieldList.filters.value = parseFieldFilters(value) } },
 }, { ranges: [['from', 'through'], ['amountMin', 'amountMax']],
   // Filters kept in this session win over the saved ones.
   saved: restored ? '' : table.savedFilters(), onWrite: table.rememberFilters })
@@ -152,7 +166,8 @@ const banks = computed(() => w.banks.value)
 const showFilters = computed(() => everHadRows.value || rows.value.length > 0
   || !!search.value || directionFilter.value !== 'all'
   || statusFilter.value !== 'all' || !!accountFilter.value || hasPeriod.value
-  || !!categoryFilter.value || !!contactFilter.value || !!amountRange.value.min || !!amountRange.value.max)
+  || !!categoryFilter.value || !!contactFilter.value || !!amountRange.value.min || !!amountRange.value.max
+  || fieldList.active.value)
 const filterBarShown = useKeptVisible(showFilters, () => w.activeId.value)
 const filterOptions = [
   { value:'all', label:t('librefinance', 'All') }, {value:'in',label:t('librefinance', 'Inflows')},
@@ -186,6 +201,7 @@ function query(cursor = '') {
   if (amountRange.value.min) query.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) query.set('amountMax', String(amountRange.value.max))
   if (exclude.value) query.set('exclude', exclude.value)
+  fieldList.apply(query)
   if (order.value !== 'date_desc') query.set('order', order.value)
   if (cursor) query.set('cursor', cursor)
   return '/activity?' + query.toString()
@@ -952,6 +968,7 @@ function clearFilters() {
     amountRange.value = { min: 0, max: 0, op: 'between' }
   }
   if (negatable.some(name => negated.value[name])) negated.value = negatedFromList('', negatable)
+  fieldList.clear()
 }
 // Filter bar: one search field that opens these filters, applied filters shown as chips.
 const categoryOptions = computed(() => categoryFilterOptions(w.categoryRecords?.value))
@@ -985,8 +1002,10 @@ const filterDescriptors = computed(() => [
   { id: 'amount', label: t('librefinance', 'Amount'), icon: mdiCashMultiple, type: 'amount',
     value: { ...amountRange.value }, defaultValue: { min: 0, max: 0 },
     parse: parseAmount, format: minor => w.amountInput(minor) },
+  ...fieldList.descriptors.value,
 ])
 function updateFilter(id, value) {
+  if (fieldList.update(id, value)) return
   if (id === 'direction') directionFilter.value = value
   else if (id === 'status') statusFilter.value = value
   else if (id === 'bank') setAccount(value)
@@ -1027,7 +1046,7 @@ watch([banks, w.modulesLoadedFor, w.activeId], ([list]) => {
 watch(() => [Number(w.activeId.value), w.space.value?.saasManaged],
   loadAllowedBankFormats, { immediate: true })
 watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,search,period,
-  categoryFilter,contactFilter,amountRange,exclude,order], load,
+  categoryFilter,contactFilter,amountRange,exclude,order,fieldList.filters], load,
   {immediate:true})
 onBeforeUnmount(() => {
   closeRecurrence()
@@ -1113,10 +1132,12 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
         : t('librefinance', 'Record your first actual or planned movement.')"/>
     <LfDataTable v-else-if="rows.length" id="lf-activity-table" class="lf-activity-table"
       :refreshing="refreshing"
-      :columns="tableColumns" :rows="rows" :row-key="row => row.source + ':' + row.sourceId"
+      :columns="listColumns" :rows="rows" :row-key="row => row.source + ':' + row.sourceId"
       :layout="table.layout.value" :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
       :actions-attrs="row => ({ 'data-actions-for': row.source + ':' + row.sourceId })"
       @update:layout="value => { table.layout.value = value }" @sort="table.sort">
+      <template v-for="column in fieldList.columns.value" :key="column.key" #[cellSlot(column)]="{ row }">
+        <LfCustomFieldCell :field="column.field" :value="fieldList.value(column.field, row)" /></template>
       <template #cell-date="{ row }">
         <time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time>
         <!-- The time only where the bank told the moment (a Pix, a paid charge, a sent payment). -->
@@ -1438,7 +1459,7 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
             {{ kind === 'in' ? t('librefinance', 'No income category is configured yet. Configure one in Manage to record this movement.') : t('librefinance', 'No expense category is configured yet. Configure one in Manage to record this movement.') }}
           </NcNoteCard>
           <CustomFieldsPanel :key="w.activeId.value+':'+formOpen" v-model="form.customFields"
-            entity-kind="journal" />
+            entity-kind="journal" :direction="kind" />
         </template>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" :disabled="formSaving" @click="formOpen=false">

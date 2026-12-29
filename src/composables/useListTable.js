@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { ref, watch } from 'vue'
-import { arrangeColumns } from '../listColumns.js'
+import { arrangeColumns, keepSavedColumns } from '../listColumns.js'
 import { listPreference, saveListPreference } from '../listPreferences.js'
 
 /**
@@ -10,11 +10,13 @@ import { listPreference, saveListPreference } from '../listPreferences.js'
  * filters per workspace (see useUrlFilters' `saved` and `onWrite`).
  *
  * The first click on a column sorts it in its `firstDirection` (default asc),
- * the next click reverses it.
+ * the next click reverses it. `setColumns` adds columns known only later (custom fields) in the
+ * place and visibility the user saved for them.
  */
 export function useListTable(list, columns, { sortKey = '', sortDirection = 'asc', spaceId = () => 0 } = {}) {
   const saved = listPreference(list)
-  const sortable = key => columns.some(column => column.key === key && column.sortable)
+  let current = columns
+  const sortable = key => current.some(column => column.key === key && column.sortable)
   const layout = ref(arrangeColumns(columns, saved?.columns))
   const key = ref(saved && sortable(saved.sortKey) ? saved.sortKey : sortKey)
   const direction = ref(saved && sortable(saved.sortKey) ? saved.sortDirection : sortDirection)
@@ -26,7 +28,7 @@ export function useListTable(list, columns, { sortKey = '', sortDirection = 'asc
     const state = JSON.stringify([layout.value, key.value, direction.value, filtersSpace, filters])
     if (state === last) return
     last = state
-    saveListPreference(list, { columns: layout.value, sortKey: key.value, sortDirection: direction.value,
+    saveListPreference(list, { columns: keepSavedColumns(layout.value, listPreference(list)?.columns), sortKey: key.value, sortDirection: direction.value,
       spaceId: filtersSpace, filters })
   }
   watch([layout, key, direction], save, { deep: true })
@@ -37,7 +39,11 @@ export function useListTable(list, columns, { sortKey = '', sortDirection = 'asc
       return
     }
     key.value = next
-    direction.value = columns.find(column => column.key === next)?.firstDirection || 'asc'
+    direction.value = current.find(column => column.key === next)?.firstDirection || 'asc'
+  }
+  function setColumns(next) {
+    current = next
+    layout.value = arrangeColumns(next, keepSavedColumns(listPreference(list)?.columns || [], layout.value))
   }
   /** The saved filters (query string) of the current workspace. */
   function savedFilters() {
@@ -53,5 +59,5 @@ export function useListTable(list, columns, { sortKey = '', sortDirection = 'asc
     filters = query
     save()
   }
-  return { layout, sortKey: key, sortDirection: direction, sort, savedFilters, rememberFilters }
+  return { layout, sortKey: key, sortDirection: direction, sort, setColumns, savedFilters, rememberFilters }
 }

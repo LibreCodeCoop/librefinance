@@ -136,7 +136,8 @@ fi
 echo "Testing nextcloud/server pinned HEAD: $(git -C "$LF_NEXTCLOUD_SOURCE" rev-parse HEAD)"
 grep -F '$OC_VersionString' "$LF_NEXTCLOUD_SOURCE/version.php"
 
-mkdir -p "$LF_NEXTCLOUD_SOURCE/data" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance"
+mkdir -p "$LF_NEXTCLOUD_SOURCE/data" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance" \
+  "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_fieldtest"
 if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
   mkdir -p "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_nfse"
 fi
@@ -150,7 +151,8 @@ if [ "$LF_WITH_COOP_PRODUCTION" = 1 ]; then
   mkdir -p "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_coop_production"
   chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_coop_production"
 fi
-chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance"
+chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance" \
+  "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_fieldtest"
 mkdir -p tests/ci/.runtime-config
 # A previous interrupted container may leave the bind-mounted config files
 # owned by www-data or root. Fail before starting Docker, not during install.
@@ -454,7 +456,7 @@ assert_integration_complete() {
 # retains the local/preflight full integration run and its original ordering.
 lf_integration_core() {
   # Run native PHP integration suites inside the same Nextcloud PHP runtime.
-  for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields list-preferences evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
+  for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields module-fields list-preferences evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
   done
   echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."

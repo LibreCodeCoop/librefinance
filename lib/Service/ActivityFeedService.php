@@ -29,6 +29,7 @@ final class ActivityFeedService {
         private AccessService $access,
         private ModuleService $modules,
         private IDBConnection $db,
+        private CustomFieldService $customFields,
     ) {}
 
     /** @return array{items:list<array<string,mixed>>,nextCursor:?string} */
@@ -48,6 +49,7 @@ final class ActivityFeedService {
         string $exclude = '',
         string $order = 'date_desc',
         bool $unlinked = false,
+        array $customFields = [],
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'workspace.read');
         if (!in_array($direction, ['all', 'in', 'out'], true)
@@ -69,7 +71,8 @@ final class ActivityFeedService {
             $categoryId > 0 ? CategoryTree::withDescendants($this->db, $spaceId, $categoryId) : [],
             $contactId, $amountMin, $amountMax,
             ListExclusions::parse($exclude, ['category', 'contact', 'amount'], 'invalid_activity_filter'),
-            $unlinked);
+            $unlinked,
+            $this->customFields->listFilters($spaceId, $customFields, ['journal'], 'invalid_activity_filter'));
         $marker = $this->cursor($cursor, $sort['amount']);
         $term = trim($search);
         $enabled = [];
@@ -83,7 +86,7 @@ final class ActivityFeedService {
         }
         // A planned item is what a movement settles, never a movement to link.
         if ($accountId === 0 && !$unlinked && ($state === 'all' || $state === 'planned')
-            && ($enabled['librefinance_obligations'] ?? false)) {
+            && ($enabled['librefinance_obligations'] ?? false) && $filters->allowsRecordsWithoutFields()) {
             $items = array_merge($items,
                 $this->obligations($spaceId, $sort, $marker, $direction, $term, $from, $through, $filters));
         }
@@ -91,7 +94,8 @@ final class ActivityFeedService {
         // so they stay only under "is not" for those filters.
         if (($state === 'all' || $state === 'pending')
             && ($enabled['librefinance_banking'] ?? false)
-            && !$filters->requires('category') && !$filters->requires('contact')) {
+            && !$filters->requires('category') && !$filters->requires('contact')
+            && $filters->allowsRecordsWithoutFields()) {
             $items = array_merge($items,
                 $this->evidence($spaceId, $sort, $marker, $direction, $accountId, $term, $from, $through, $filters));
         }
@@ -108,11 +112,14 @@ final class ActivityFeedService {
         $documents = DocumentJournals::of($this->db, $spaceId, array_map(
             static fn(array $item): int => (int)$item['sourceId'],
             array_values(array_filter($items, static fn(array $item): bool => $item['source'] === 'journal'))));
+        $fields = $this->journalFields($spaceId, $items);
         foreach ($items as &$item) {
             unset($item['sourceRank']);
             $document = $item['source'] === 'journal' ? ($documents[$item['sourceId']] ?? null) : null;
             $item['invoiceId'] ??= $document['invoiceId'] ?? null;
             $item['categoryId'] ??= $document['categoryId'] ?? null;
+            // Custom field values of a posted movement (journal), for the list's optional columns.
+            $item['customFields'] = $item['source'] === 'journal' ? ($fields[(int)$item['sourceId']] ?? []) : [];
             // Who the bank named comes first; otherwise, the contact of the document.
             $item['counterparty'] = $names[$item['source'] . ':' . $item['sourceId']]
                 ?? $document['contactName'] ?? $item['contactName'] ?? null;
@@ -197,6 +204,22 @@ final class ActivityFeedService {
             ->andWhere($q->expr()->notIn('j.id', $q->createFunction($claimed->getSQL())))
             ->andWhere($q->expr()->notIn('j.id', $q->createFunction($reversed->getSQL())))
             ->andHaving($q->expr()->neq($sum, $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
+    }
+
+    /**
+     * Custom field values of the posted movements of the page, in one read.
+     *
+     * @param list<array<string,mixed>> $items
+     * @return array<int,array<string,mixed>> keyed by journal id
+     */
+    private function journalFields(int $spaceId, array $items): array {
+        $ids = [];
+        foreach ($items as $item) {
+            if ($item['source'] === 'journal') {
+                $ids[] = (int)$item['sourceId'];
+            }
+        }
+        return $ids === [] ? [] : $this->customFields->valuesForEntities($spaceId, 'journal', $ids);
     }
 
     /**
@@ -386,6 +409,9 @@ final class ActivityFeedService {
             $this->applyUnlinked($q, $spaceId, $sum);
         }
         $this->applyJournalCategories($q, $spaceId, $filters);
+        foreach ($filters->fields as $filter) {
+            $q->andWhere($this->customFields->filterCondition($q, $spaceId, 'j.id', $filter));
+        }
         if ($filters->contactId > 0) {
             // A posted movement belongs to a contact through the invoice it pays.
             $sub = $this->db->getQueryBuilder();

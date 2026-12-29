@@ -14,6 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError } from '../services/api.js'
+import { forgetFieldDefinitions } from '../customFieldDefinitions.js'
 
 const w = inject('lfWorkspace')
 const types = [
@@ -132,6 +133,7 @@ async function save() {
     await financeApi('librefinance',spaceId,
       '/custom-fields/'+f.entityKind+(f.id?'/'+f.id:''),
       f.id?'PUT':'POST',payload)
+    forgetFieldDefinitions()
     if (spaceId !== Number(w.activeId.value)) return
     dialog.value=false
     await load()
@@ -161,13 +163,15 @@ async function save() {
         <div v-for="field in group.fields" :key="field.id" class="lf-custom-field-row">
           <div>
             <strong>{{field.label}}</strong>
-            <small>{{types.find(type=>type.value===field.type)?.label}}
+            <small>{{types.find(type=>type.value===field.type)?.label||(field.type==='contact'?t('librefinance', 'Contact'):field.type)}}
               · {{field.visible?t('librefinance', 'On the form'):t('librefinance', 'Internal')}}
               · {{field.apiVisible?t('librefinance', 'Common API'):t('librefinance', 'API restricted to managers')}}
               · {{field.active?t('librefinance', 'Active'):t('librefinance', 'Inactive')}}</small>
             <small v-if="field.help">{{field.help}}</small>
+            <!-- A module field is defined by the app that added it, never edited here. -->
+            <small v-if="field.ownerApp" data-testid="module-field-owner">{{ t('librefinance', 'Added by {module}; it changes only with that app.', { module: field.sectionLabel || field.ownerApp }, { escape: false, sanitize: false }) }}</small>
           </div>
-          <NcButton variant="tertiary" :aria-label="t('librefinance', 'Edit {name}', { name: field.label }, { escape: false, sanitize: false })"
+          <NcButton v-if="!field.ownerApp" variant="tertiary" :aria-label="t('librefinance', 'Edit {name}', { name: field.label }, { escape: false, sanitize: false })"
             @click="begin(field)">{{ t('librefinance', 'Edit') }}</NcButton>
         </div>
       </section>

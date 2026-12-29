@@ -24,6 +24,15 @@ export function arrangeColumns(columns, saved = []) {
   return placed
 }
 
+/**
+ * The layout to save: the shown columns, then the saved entries of columns the page does not have
+ * right now (the columns of custom fields come after their definitions), so their choice is kept.
+ */
+export function keepSavedColumns(layout, saved = []) {
+  const keys = new Set(layout.map(item => item.key))
+  return [...layout, ...(saved || []).filter(entry => entry && typeof entry.key === 'string' && !keys.has(entry.key))]
+}
+
 /** Moves a column one place up (-1) or down (+1). */
 export function moveColumn(layout, key, step) {
   const index = layout.findIndex(item => item.key === key)

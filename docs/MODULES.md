@@ -416,7 +416,9 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   of an imported document, else the notes a module wrote with `createModuleBills()`,
   else `null`. `archived` (deleted in the source
   system) is returned with `archived: true`; `removed` draft tombstones never.
-  Each line has `taxRuleId` (single-rule lines) and `taxComponents`: empty for
+  Each line has its `id` (the stored line id, which keys the values of
+  `invoice_line`/`bill_line` module fields; a draft edit gives its lines new ids)
+  and `lineNo`. Each line has `taxRuleId` (single-rule lines) and `taxComponents`: empty for
   single-rule and untaxed lines; for a multi-component line (`taxRuleIds`,
   `taxRuleId: null`) one entry per component read from the stored snapshot,
   `{taxRuleId, code, sourceTaxId, kind, rateBps, inclusive, taxMinor,
@@ -429,15 +431,6 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   Documents and lines carry `attributedContactId` (the attributed customer;
   on a line `null` inherits the document's). A cooperative production
   calculation charges a bill to that customer, not to the supplier.
-- `ResolveLegacyCustomerEvent` (typed, dispatched only by the
-  `librefinance:attributed-customer:migrate-legacy` command): a module that
-  kept customers in its own tables answers `answer(contactId)` for the
-  legacy `sector`/`customer_cnpj` values (`spaceId`, `taxId`, `sector`,
-  `normalizedTaxId()`, normalized like `contactsByTaxIds`; `taxIdDigits()`
-  is kept). Dispatched only for rows with a sector; without an answer the
-  row stays unresolved (`sector_unresolved`) instead of falling back to the
-  tax id. Answers outside the workspace are ignored; different answers leave
-  the row unresolved.
 - `categoryTree(spaceId, moduleId, afterId = 0)` (`categories.read`): every
   category with `parentId` and `active`, parents and inactive imported
   categories included (100 per page).
@@ -473,8 +466,8 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
   `obligations.read` for `bill`, `ledger.read` for `journal`): custom field
   values of up to 500 sales invoices, bills or journals, for up to 30 field
   keys, as `{entityId: {fieldKey: value}}` with the stored type (text, number
-  string, boolean, select option label). Only active, API-visible definitions
-  are read, so the answer does not depend on the caller's role; unknown keys or
+  string, boolean, select option label). Only active, API-visible workspace
+  definitions are read (module fields go through `moduleFieldValues`), so the answer does not depend on the caller's role; unknown keys or
   ids, other spaces and cleared values are absent. This is how a module reads
   entry adjustments that an import keeps in core custom fields (for example the
   legacy `transaction_of_month`, `discount_percentage`, `production_treatment`
@@ -483,6 +476,120 @@ currency with `currency`, `currencyPrecision` (`null` = unknown) and
 The caller module's own minimum role, enablement and policy apply. The owning
 domains (`librefinance_invoicing`, `librefinance_obligations`) are not yet
 required to be enabled for these reads; that mapping is a separate decision.
+
+### Module fields
+
+A module app adds its own fields to core records without core knowing them:
+it listens to `OCA\LibreFinance\PublicAPI\RegisterModuleFieldsEvent` and
+registers one `ModuleFieldDescriptor` per field (contract v1). Core keeps
+each field as a custom field of the workspace owned by the app
+(`lf_custom_fields.owner_app`), so the generic custom field screens, lists,
+filters and APIs carry it. Core has no condition on any module: a field
+exists only because an enabled app declared it.
+
+```php
+// lib/AppInfo/Application.php of the module
+$context->registerEventListener(RegisterModuleFieldsEvent::class, ModuleFieldsListener::class);
+
+// lib/Listener/ModuleFieldsListener.php
+public function handle(Event $event): void {
+    if (!$event instanceof RegisterModuleFieldsEvent) {
+        return;
+    }
+    $event->register(new ModuleFieldDescriptor(
+        appId: 'librefinance_example', key: 'default_sector', entityKinds: ['contact'],
+        type: 'contact', label: 'Default sector',
+        help: 'New bills of this supplier start with this sector.',
+        sectionLabel: 'Example production'));
+    $event->register(new ModuleFieldDescriptor(
+        appId: 'librefinance_example', key: 'sector', entityKinds: ['bill', 'bill_line', 'journal'],
+        type: 'contact', label: 'Sector',
+        help: 'Who this cost belongs to in the production report.',
+        sectionLabel: 'Example production', appliesTo: ['journal' => 'outflow'],
+        defaultFrom: ['entity' => 'contact', 'key' => 'default_sector']));
+}
+```
+
+- Kinds: `company`, `contact`, `item`, `journal`, `invoice`, `bill`, and the
+  items of a document, `invoice_line` and `bill_line`. Types: the custom field
+  types plus `contact` (the id of a contact of the same workspace; a merge
+  repoints it). A key is unique per app (one descriptor may cover several kinds) and
+  never changes type.
+- `label`, `help` (shown behind a "(?)" beside the field) and `sectionLabel`
+  (the heading of the module's fields in forms and details) are plain text.
+- `appliesTo` on `journal`: `any` (default), `outflow` or `inflow`. A movement
+  is an outflow when the sum of its postings on bank accounts is negative, an
+  inflow when positive; a transfer between own accounts (bank legs netting to
+  zero) and a journal without bank legs are neither. The screens offer the
+  field only there and the server refuses a value elsewhere (422
+  `custom_field_not_applicable`).
+- `defaultFrom: {entity: contact, key}` on `invoice`/`bill`: a new document
+  takes the value of that field of the same app on its contact, unless the
+  request gives the field. A contact value that names an archived contact is
+  not carried. Core checks only that a contact value names a contact of the
+  workspace: rules such as "another contact than the document's own" belong to
+  the module.
+- Synchronisation is lazy: the first read of the workspace's field definitions
+  in a request dispatches the event (once per request) and inserts or updates
+  the app's rows under the workspace lock. A field the app no longer declares
+  is deactivated, a key used by a workspace field or another app is skipped,
+  and the 30 fields per kind limit applies; a skipped field is logged as a
+  warning (workspace, kind, key and app). A listener that throws is logged and
+  ignored, and a descriptor refused by the registration (a key declared twice,
+  a key of the same module declared by another app, over 100 fields) is logged
+  as an error of its app. A partial registration deactivates nothing: no field
+  is deactivated in a request where a listener threw, nor a field of an app
+  with refused descriptors. Inside a transaction (a module calling FinanceApi
+  from its own), the synchronisation joins that transaction.
+- Owned fields are locked: renaming, changing or deactivating them through the
+  REST API answers 409 `module_field_locked`; Field Studio shows them as added
+  by the app. They are listed (and their values returned) only while the app is
+  enabled for the user; values are kept when it is disabled.
+- Item fields (`invoice_line`, `bill_line`) are keyed by the stored line id.
+  A draft update replaces its lines (new ids), so the request may send each
+  line's former `id`: its values follow it, and the line's `customFields` (by
+  field id, `null` clears) override them. Without any `id`, values follow lines
+  by position. Each stored line gives its values once. A value of an inactive
+  field, or of a field whose app is disabled, sent back by a form is ignored:
+  the stored value is carried. The screens offer item fields in a "Fields per
+  item" mode of the items table; turning it off clears them.
+- Values beside a record that is no longer a draft (a posted movement, an
+  issued document, its items, a contact) are written with
+  `PUT /api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}`
+  `{values: {fieldId: value}}` (module fields only; the capability that
+  changes the record, for example `ledger.post` for a journal and
+  `invoice.manage` for documents and their items). A removed draft and its
+  items are not found (404), archived history and its items are refused (422
+  `invoice_archived`).
+- Lists show custom fields as optional columns (hidden by default, kept in the
+  user's list preferences) and filter by them: see `customField[]` in
+  docs/API.md.
+- `FinanceApi::moduleFieldValues(spaceId, moduleId, key, entityKind, entityIds)`
+  returns the values of one of the module's own fields by entity id (at most
+  500; `custom_fields.read` plus the record's read capability) and
+  `FinanceApi::setModuleFieldValues(spaceId, moduleId, key, entityKind, values)`
+  writes them (`custom_fields.submit` plus the record's write capability), with
+  the same validation, in one transaction, returning how many records were
+  written. Both accept a field whose declaring app is `moduleId` or that was
+  declared for `moduleId` (below); otherwise `custom_field_not_found`.
+- `moduleId` (optional, same pattern as `appId`, default `appId`): the
+  LibreFinance module whose identity reads and writes the values through
+  FinanceApi. An app that serves another module, such as a provider plugin of
+  a module, declares the fields with that module's id, and the module handles
+  their values with its own capabilities. The field still belongs to the
+  declaring app (`owner_app`; `lf_custom_fields.module_id` keeps the module):
+  it is listed and locked only while the declaring app is enabled. A key is
+  unique per module too: a second app declaring the same key for the same
+  `moduleId` is refused and logged, so a module and key name one field.
+
+  ```php
+  $event->register(new ModuleFieldDescriptor(
+      appId: 'librefinance_example_provider', key: 'sector', entityKinds: ['bill'],
+      type: 'contact', label: 'Sector', sectionLabel: 'Example production',
+      moduleId: 'librefinance_example'));
+  // later, in librefinance_example:
+  $api->moduleFieldValues($spaceId, 'librefinance_example', 'sector', 'bill', $billIds);
+  ```
 
 ### Payable documents (bills) created by modules
 

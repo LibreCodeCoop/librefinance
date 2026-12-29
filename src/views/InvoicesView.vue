@@ -39,11 +39,14 @@ import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
+import LfCustomFieldCell from '../components/LfCustomFieldCell.vue'
+import { useCustomFieldList } from '../composables/useCustomFieldList.js'
+import { activeValues, fieldFiltersParam, parseFieldFilters, serializeFieldFilters } from '../customFields.js'
 import { buildInvoiceLinePayload, cancelInvoice, financeApi, financeError, financeRead, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
-import { newDocumentAttribution } from '../invoiceLines.js'
+import { loadFieldDefinitions } from '../customFieldDefinitions.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
-  components: false, discount: '', taxRuleIds: [], persisted: null, attributedContactId: 0 })
+  components: false, discount: '', taxRuleIds: [], persisted: null, customFields: {} })
 // Exact minor-unit discount at the workspace scale; empty and zero are zero.
 function discountPrecision() {
   const context = resolveMoneyContext(w.space.value)
@@ -131,6 +134,8 @@ const invoiceSearch=ref('')
 const contactFilter=ref(0)
 const categoryFilter=ref(0)
 const amountRange=ref({min:0,max:0})
+// Custom fields of the listed documents: optional columns and one filter each.
+const fieldList=useCustomFieldList(w,()=>['invoice','bill'].includes(invoiceFilter.value)?[invoiceFilter.value]:['invoice','bill'])
 // Choice filters inverted to "is not".
 const negatable=['contact','category']
 const negated=ref(negatedFromList('',negatable))
@@ -138,7 +143,8 @@ const exclude=computed(()=>exclusionParam(negated.value,
   {contact:contactFilter.value,category:categoryFilter.value},amountRange.value))
 const hasFilters=computed(() => !!invoiceStatus.value || !!invoiceSearch.value
   || !!issuePeriod.value.from || !!issuePeriod.value.through || !!duePeriod.value.from || !!duePeriod.value.through
-  || !!contactFilter.value || !!categoryFilter.value || !!amountRange.value.min || !!amountRange.value.max)
+  || !!contactFilter.value || !!categoryFilter.value || !!amountRange.value.min || !!amountRange.value.max
+  || fieldList.active.value)
 const hasOtherDocs=ref(false)
 const hasListedInvoices=ref(false)
 const showInvoiceFilters=computed(() => invoices.value.length > 0 || !!invoiceNext.value
@@ -153,6 +159,9 @@ const invoiceUrlOwner=inject('lfInvoiceUrlFilters',false)
 const table=useListTable('invoices',tableColumns,{sortKey:'due_on',sortDirection:'desc',
   spaceId:()=>invoiceUrlOwner?w.activeId.value:0})
 const order=computed(()=>(serverOrder[table.sortKey.value]||'due')+'_'+table.sortDirection.value)
+const listColumns=computed(()=>[...tableColumns,...fieldList.columns.value])
+watch(listColumns,columns=>table.setColumns(columns))
+const cellSlot=column=>'cell-'+column.key
 // Document classification: only leaf categories (without subcategories) of the document's nature.
 const categoryRecords=w.categoryRecords
 function lineTaxLabel(line){
@@ -237,10 +246,6 @@ const chosen=ref(null)
 watch(()=>chosen.value?.id+':'+chosen.value?.category_id,()=>{
   chosenCategoryId.value=Number(chosen.value?.category_id)||0
   categoryProblem.value=''
-})
-watch(()=>chosen.value?.id+':'+chosen.value?.attributed_contact_id,()=>{
-  chosenAttributedId.value=Number(chosen.value?.attributed_contact_id)||0
-  attributionProblem.value=''
 })
 const detailLoading=ref(false)
 const detailConflict=ref('')
@@ -329,39 +334,28 @@ const taxed=record=>Boolean(Number(record.tax_minor)||Number(record.withheld_min
 const canLink=record=>writable.value&&['invoice','bill'].includes(record.kind)
   &&(['issued','partially_paid'].includes(record.status)||(record.status==='draft'&&Boolean(manager.value)))
 const form=ref({
-  number:'',kind:creationKind.value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
+  number:'',kind:creationKind.value,contactId:0,country:'',region:'',
   issueOn:today,dueOn:today,
   lines:[newLine()],customFields:{},
 })
-// The supplier's default customer fills the attributed customer of a new bill as a hint, unless the user chose
-// another one; it is only sent when the user picked it (newDocumentAttribution), so the server applies the
-// default even for a supplier outside the loaded contact pages.
-const defaultCustomerOf=id=>Number([...contacts.value,...otherContacts.value]
-  .find(contact=>Number(contact.id)===Number(id))?.default_attributed_contact_id)||0
-watch(()=>form.value.contactId,(id,previous)=>{
-  if(creationKind.value!=='bill'||form.value.attributedContactTouched)return
-  const current=Number(form.value.attributedContactId)||0
-  if(!current||current===defaultCustomerOf(previous))form.value.attributedContactId=defaultCustomerOf(id)
-})
-// Shown once in the details: as the editable field when the user may change it.
-const chosenAttributedId=ref(0)
-const attributionSaving=ref(false)
-const attributionProblem=ref('')
-async function saveAttribution(){
-  if(!chosen.value||attributionSaving.value)return
-  const id=chosen.value.id
+// The contact of a new document, for the module fields that take their default from it.
+const formContact=computed(()=>[...contacts.value,...otherContacts.value]
+  .find(contact=>Number(contact.id)===Number(form.value.contactId))||null)
+// Fields of the items of a document, added by installed modules (empty without one).
+const lineFields=ref({invoice:[],bill:[]})
+async function loadLineFields(){
   const spaceId=Number(activeId.value)
-  attributionSaving.value=true
-  attributionProblem.value=''
-  try{
-    await financeApi(current,spaceId,'/invoices/'+id+'/attributed-contact','PUT',
-      {attributedContactId:Number(chosenAttributedId.value)||null,expectedVersion:Number(chosen.value.version)})
-    if(spaceId===Number(activeId.value)&&chosen.value?.id===id)await showInvoice(id,true)
-  }catch(e){
-    attributionProblem.value=e?.response?.data?.error==='invoice_concurrent_change'
-      ?t('librefinance', 'This document changed meanwhile. Review the latest details and try again.')
-      :financeError(e)
-  }finally{attributionSaving.value=false}
+  if(!spaceId)return
+  const next={invoice:[],bill:[]}
+  for(const kind of Object.keys(next)){
+    try{next[kind]=await loadFieldDefinitions(spaceId,kind+'_line')}catch{/* the items stay without fields */}
+  }
+  if(spaceId===Number(activeId.value))lineFields.value=next
+}
+watch(activeId,loadLineFields,{immediate:true})
+// A detail's record changed through its module fields: show the new values.
+function onDetailFieldsSaved(values){
+  if(chosen.value)chosen.value={...chosen.value,custom_fields:values}
 }
 const rule=ref({
   code:'',label:'',country:'',region:'',kind:'vat',rate:taxRatePlaceholder,
@@ -428,6 +422,7 @@ function clearFilters() {
   contactFilter.value = 0
   categoryFilter.value = 0
   amountRange.value = {min:0,max:0}
+  fieldList.clear()
   if (negatable.some(name => negated.value[name])) negated.value = negatedFromList('',negatable)
 }
 function invoiceQuery(afterId = 0) {
@@ -444,6 +439,7 @@ function invoiceQuery(afterId = 0) {
   if (amountRange.value.min) params.set('amountMin', String(amountRange.value.min))
   if (amountRange.value.max) params.set('amountMax', String(amountRange.value.max))
   if (exclude.value) params.set('exclude', exclude.value)
+  fieldList.apply(params)
   params.set('order', order.value)
   if (afterId) {
     params.set('afterId', String(afterId))
@@ -551,7 +547,6 @@ async function create() {
       dueOn:form.value.dueOn,country:form.value.country.trim(),
       region:form.value.region.trim()||null,lines,
       customFields:form.value.customFields,
-      ...newDocumentAttribution(form.value),
     })
     await copyDuplicateCategory(created)
   },isPurchase.value?t('librefinance', 'Purchase invoice saved as draft, without bank movements.')
@@ -560,7 +555,7 @@ async function create() {
     newInvoice.value=false
     if (invoiceFilter.value !== 'all' && invoiceFilter.value !== creationKind.value)
       invoiceFilter.value = creationKind.value
-    form.value={number:'',kind:creationKind.value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
+    form.value={number:'',kind:creationKind.value,contactId:0,country:'',region:'',
       issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   }
 }
@@ -691,7 +686,7 @@ let editSession=0
 function fillEdit(invoice,lines) {
   editTarget.value={id:invoice.id,kind:invoice.kind,number:invoice.number,version:Number(invoice.version)}
   editForm.value={
-    contactId:Number(invoice.contact_id)||0,attributedContactId:Number(invoice.attributed_contact_id)||0,
+    contactId:Number(invoice.contact_id)||0,
     country:invoice.country||'',region:invoice.region||'',
     issueOn:invoice.issue_on,dueOn:invoice.due_on,
     lines:lines.map(line=>normalizeInvoiceLine(line,{
@@ -740,18 +735,21 @@ async function duplicateInvoice(invoice) {
     const lines=(response.lines||[]).filter(line=>!['librefinance.historical-withholding.v1',
       'librefinance.historical-adjustment.v1'].includes(line.tax_snapshot?.contractVersion))
     const term=Math.max(0,Math.round((Date.parse(source.due_on)-Date.parse(source.issue_on))/86400000))||0
+    // Only values of active fields are copied: the others are not offered on a new document.
+    const [fields,itemFields]=await Promise.all([source.kind,source.kind+'_line']
+      .map(kind=>loadFieldDefinitions(spaceId,kind).catch(()=>[])))
+    if(spaceId!==Number(activeId.value))return
     closeDetails(false)
     creationKind.value=source.kind
     form.value={number:'',kind:source.kind,contactId:Number(source.contact_id)||0,
-      // A duplicate keeps the source's attributed customer, none included.
-      attributedContactId:Number(source.attributed_contact_id)||0,attributedContactTouched:true,
       country:source.country||'',region:source.region||'',
       issueOn:today,dueOn:shiftDate(today,term),
-      lines:lines.length?lines.map(line=>normalizeInvoiceLine(line,{
+      // The copies are new items: they keep the values of the source's items, not their ids.
+      lines:lines.length?lines.map(line=>({...normalizeInvoiceLine(line,{
         amountInput:minor=>w.amountInput(minor,source),
         discountInput:minor=>formatMinorUnits(minor,discountPrecision()),
-      })):[newLine()],
-      customFields:{...(source.custom_fields||{})}}
+      }),id:undefined,customFields:activeValues(line.custom_fields,itemFields)})):[newLine()],
+      customFields:activeValues(source.custom_fields,fields)}
     duplicateCategoryId.value=source.category_id??null
     duplicateSource.value=source.number
     creationStep.value='details'
@@ -806,21 +804,20 @@ async function saveEdit() {
   const inSpace=()=>String(requestSpace)===String(activeId.value)
   const release=acquireBusy();editError.value='';success.value='';error.value=''
   try{
-    const lines=form.lines.map(line=>buildInvoiceLinePayload(line,linePayloadOptions))
+    // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
+    const kind=editTarget.value.kind
+    const [definitions,itemDefinitions]=await Promise.all([kind,kind+'_line']
+      .map(entityKind=>financeApi(current,requestSpace,'/custom-fields/'+encodeURIComponent(entityKind))))
+    // The workspace or edit session may have changed during the GET; never send the PUT then.
+    if(session!==editSession||requestSpace!==activeId.value)return
+    const lines=form.lines.map(line=>buildInvoiceLinePayload(
+      {...line,customFields:activeValues(line.customFields,itemDefinitions.fields)},linePayloadOptions))
     const submitted={
       expectedVersion,contactId:Number(form.contactId),
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
       region:form.region.trim()||null,lines,
-      attributedContactId:Number(form.attributedContactId)||null,
     }
-    // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
-    const definitions=await financeApi(current,requestSpace,
-      '/custom-fields/'+encodeURIComponent(editTarget.value.kind))
-    // The workspace or edit session may have changed during the GET; never send the PUT then.
-    if(session!==editSession||requestSpace!==activeId.value)return
-    const activeIds=new Set(definitions.fields.filter(field=>field.active).map(field=>String(field.id)))
-    const customFields=Object.fromEntries(Object.entries(form.customFields||{})
-      .filter(([key])=>activeIds.has(String(key))))
+    const customFields=activeValues(form.customFields,definitions.fields)
     await financeApi(current,requestSpace,'/invoices/'+id,'PUT',{...submitted,customFields})
     // Completed in a workspace that is no longer active: publish nothing and do not refresh another list.
     if(!inSpace())return
@@ -995,6 +992,7 @@ useUrlFilters({
   dueOp:{default:'between',parse:oneOf(PERIOD_OPERATORS)},
   amountOp:{default:'between',parse:oneOf(AMOUNT_OPERATORS)},
   not:{default:'',parse:exclusionList(negatable)},
+  fields:{default:'',parse:fieldFiltersParam},
 },{
   status:invoiceStatus,
   search:invoiceSearch,
@@ -1011,6 +1009,8 @@ useUrlFilters({
   amountOp:rangeOp(amountRange),
   not:{get:()=>negatable.filter(name=>negated.value[name]).join(','),
     set:value=>{negated.value=negatedFromList(value,negatable)}},
+  fields:{get:()=>serializeFieldFilters(fieldList.filters.value),
+    set:value=>{fieldList.filters.value=parseFieldFilters(value)}},
 },{enabled:()=>urlFiltersOwner&&tab.value==='invoices',
   ranges:[['issueFrom','issueThrough'],['dueFrom','dueThrough'],['amountMin','amountMax']],
   saved:urlFiltersOwner&&tab.value==='invoices'?table.savedFilters():'',
@@ -1041,8 +1041,10 @@ const filterDescriptors=computed(()=>[
   {id:'amount',label:t('librefinance', 'Total'),icon:mdiCashMultiple,type:'amount',
     value:{...amountRange.value},defaultValue:{min:0,max:0},
     parse:parseFilterAmount,format:minor=>w.amountInput(minor)},
+  ...fieldList.descriptors.value,
 ])
 function updateFilter(id,value){
+  if(fieldList.update(id,value))return
   if(id==='kind')invoiceFilter.value=value
   else if(id==='status')invoiceStatus.value=value
   else if(id==='issue')issuePeriod.value={...value}
@@ -1054,7 +1056,7 @@ function updateFilter(id,value){
 function negateFilter(id,value){
   negated.value={...negated.value,[id]:value}
 }
-watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order],async([space],[previousSpace])=>{
+watch([activeId,invoiceFilter,invoiceStatus,invoiceSearch,issuePeriod,duePeriod,contactFilter,categoryFilter,amountRange,exclude,order,fieldList.filters],async([space],[previousSpace])=>{
   // The rows stay, dimmed, until the new ones arrive; never those of another workspace.
   if(space!==previousSpace)invoices.value=[]
   outdated=true
@@ -1072,7 +1074,7 @@ function selectCreationKind(value) {
   creationKind.value=value
   duplicateCategoryId.value=null
   duplicateSource.value=''
-  form.value={number:'',kind:value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
+  form.value={number:'',kind:value,contactId:0,country:'',region:'',
      issueOn:today,dueOn:today,lines:[newLine()],customFields:{}}
   creationStep.value='details'
 }
@@ -1117,11 +1119,13 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         {{ t('librefinance', 'Loading invoices…') }}
       </div>
       <LfDataTable v-else-if="invoices.length" id="lf-invoice-table"
-        :refreshing="refreshing" :columns="tableColumns" :rows="invoices"
+        :refreshing="refreshing" :columns="listColumns" :rows="invoices"
         :row-key="invoice => invoice.id" :layout="table.layout.value"
         :sort-key="table.sortKey.value" :sort-direction="table.sortDirection.value"
         @update:layout="value => { table.layout.value = value }" @sort="table.sort">
         <template #cell-number="{ row: invoice }"><a href="#" class="lf-record-link" @click.prevent="showInvoice(invoice.id)">{{invoice.number}}</a><span v-if="invoice.contact_id" class="lf-narrow-only lf-cell-contact"><LfContactName :id="invoice.contact_id" /></span><span class="lf-phone-only lf-cell-contact lf-muted">{{ t('librefinance', 'Due on {date}', { date: formatLedgerDate(invoice.due_on) }) }}</span></template>
+        <template v-for="column in fieldList.columns.value" :key="column.key" #[cellSlot(column)]="{ row: invoice }">
+          <LfCustomFieldCell :field="column.field" :value="fieldList.value(column.field, invoice)" /></template>
         <template #cell-kind="{ row: invoice }">{{invoice.kind==='invoice'?t('librefinance', 'Sale'):t('librefinance', 'Purchase')}}</template>
         <template #cell-contact="{ row: invoice }"><LfContactName v-if="invoice.contact_id" :id="invoice.contact_id" /><template v-else>—</template></template>
         <template #cell-status="{ row: invoice }"><span :class="['lf-state', documentStatusClass(invoice)]">{{documentStatusLabel(invoice)}}</span></template>
@@ -1239,14 +1243,6 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             : t('librefinance', 'Describe what you sold. When confirmed, the amount appears in Accounts receivable.')}}</p>
           <LfContactSelect id="lf-invoice-contact" v-model="form.contactId"
             :label="t('librefinance', 'Customer or supplier')" />
-          <div>
-            <LfContactSelect id="lf-invoice-attributed" :model-value="form.attributedContactId"
-              @update:model-value="value=>{form.attributedContactId=value;form.attributedContactTouched=true}"
-              :label="t('librefinance', 'Attributed customer')" :none="t('librefinance', 'No attributed customer')" />
-            <p class="lf-muted">{{ isPurchase
-              ? t('librefinance', 'Customer who requested this cost; it counts in the costs of that customer.')
-              : t('librefinance', 'Customer or sector this revenue belongs to.') }}</p>
-          </div>
           <NcTextField v-model="form.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="form.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
           <LfDateField id="lf-invoice-date" v-model="form.issueOn" :label="t('librefinance', 'Issue date')"
@@ -1257,13 +1253,13 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           :title="isPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items')"
           :tax-options="taxChoices" :component-rules="createComponentRules" :disabled="busy||!writable"
           :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
-          v-bind="linePayloadOptions" :format-amount="minor=>money(minor)" attributable
+          v-bind="linePayloadOptions" :format-amount="minor=>money(minor)" :line-fields="lineFields[creationKind]||[]"
           @add="addLine" @load-taxes="more('tax')" />
         <InvoiceDuplicateCandidates v-if="newInvoice" :key="activeId + ':' + creationKind"
           :kind="creationKind" :contact-id="Number(form.contactId)" :reference="form.number"
           :issue-on="form.issueOn" :date-valid="duplicateDateValid" />
         <CustomFieldsPanel :key="activeId+':'+creationKind+':'+newInvoice"
-          v-model="form.customFields" :entity-kind="creationKind" />
+          v-model="form.customFields" :entity-kind="creationKind" :default-contact="formContact" />
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="newInvoice=false">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton variant="primary" type="submit" :disabled="busy">{{ t('librefinance', 'Save draft') }}</NcButton>
@@ -1282,13 +1278,6 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         <div class="lf-form-grid">
           <LfContactSelect id="lf-edit-contact" v-model="editForm.contactId"
             :label="t('librefinance', 'Customer or supplier')" />
-          <div>
-            <LfContactSelect id="lf-edit-attributed" v-model="editForm.attributedContactId"
-              :label="t('librefinance', 'Attributed customer')" :none="t('librefinance', 'No attributed customer')" />
-            <p class="lf-muted">{{ editPurchase
-              ? t('librefinance', 'Customer who requested this cost; it counts in the costs of that customer.')
-              : t('librefinance', 'Customer or sector this revenue belongs to.') }}</p>
-          </div>
           <NcTextField v-model="editForm.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="editForm.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
           <LfDateField id="lf-edit-date" v-model="editForm.issueOn" @validity-change="editIssueValid = $event" :label="t('librefinance', 'Issue date')" />
@@ -1298,7 +1287,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           :title="editPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items')"
           :tax-options="editTaxChoices" :component-rules="editComponentRules" :disabled="busy||!writable"
           :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
-          v-bind="linePayloadOptions" :format-amount="minor=>money(minor,editTarget)" attributable
+          v-bind="linePayloadOptions" :format-amount="minor=>money(minor,editTarget)" :line-fields="lineFields[editTarget.kind]||[]"
           @add="addEditLine" @load-taxes="more('tax')" />
         <CustomFieldsPanel :key="activeId+':'+editTarget.kind+':'+editTarget.id"
           v-model="editForm.customFields" :entity-kind="editTarget.kind" />
@@ -1390,9 +1379,6 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd><time :datetime="chosen.issue_on">{{ formatLedgerDate(chosen.issue_on) }}</time></dd></div>
           <div v-if="chosen.region"><dt>{{ t('librefinance', 'Region') }}</dt><dd>{{chosen.region}} · {{chosen.country}}</dd></div>
           <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd><time :datetime="chosen.due_on">{{ formatLedgerDate(chosen.due_on) }}</time></dd></div>
-          <div v-if="!categoryEditable"><dt>{{ t('librefinance', 'Attributed customer') }}</dt>
-            <dd data-testid="invoice-attributed"><LfContactName v-if="chosen.attributed_contact_id" :id="chosen.attributed_contact_id" />
-              <template v-else>—</template></dd></div>
           <div v-if="!categoryEditable"><dt>{{ t('librefinance', 'Category') }}</dt>
             <dd data-testid="invoice-category"><LfCategory :category-id="chosen.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
           <div v-if="chosenAccrual"><dt>{{ t('librefinance', 'Accounting') }}</dt>
@@ -1408,16 +1394,6 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           <NcButton type="submit" variant="secondary"
             :disabled="categorySaving||detailLoading||Number(chosenCategoryId)===(Number(chosen.category_id)||0)">
             {{ t('librefinance', 'Save category') }}
-          </NcButton>
-        </form>
-        <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form" data-testid="invoice-attributed-form"
-          @submit.prevent="saveAttribution" @keydown.esc="categoryEscape">
-          <NcNoteCard v-if="attributionProblem" type="error" role="alert">{{attributionProblem}}</NcNoteCard>
-          <LfContactSelect id="lf-invoice-detail-attributed" v-model="chosenAttributedId"
-            :label="t('librefinance', 'Attributed customer')" :none="t('librefinance', 'No attributed customer')" />
-          <NcButton type="submit" variant="secondary"
-            :disabled="attributionSaving||detailLoading||Number(chosenAttributedId)===(Number(chosen.attributed_contact_id)||0)">
-            {{ t('librefinance', 'Save attributed customer') }}
           </NcButton>
         </form>
         <section v-if="chosenSourceEvidence" class="lf-detail-section" data-testid="invoice-source-evidence">
@@ -1447,8 +1423,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             </tr></thead>
             <tbody><tr v-for="(line,index) in chosenLines" :key="line.id||index">
               <td><span class="lf-invoice-items__description">{{line.description}}</span>
-                <small v-if="line.attributed_contact_id" class="lf-muted lf-invoice-items__attributed" data-testid="invoice-line-attributed">
-                  {{ t('librefinance', 'Attributed customer') }}: <LfContactName :id="line.attributed_contact_id" /></small>
+                <LfCustomFieldValues v-if="line.custom_fields" compact :entity-kind="chosen.kind+'_line'"
+                  :values="line.custom_fields" />
                 <details v-if="chosenComponentLines[index]?.persisted" class="lf-invoice-items__tax-details">
                   <summary>{{ t('librefinance', 'Tax and discount details') }}</summary>
                   <InvoiceTaxComponents readonly :model-value="chosenComponentLines[index]" :index="index"
@@ -1479,7 +1455,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           </dl>
         </div>
         <LfCustomFieldValues :key="activeId+':'+chosen.kind+':'+chosen.id" :entity-kind="chosen.kind"
-          :values="chosen.custom_fields" />
+          :values="chosen.custom_fields" :entity-id="chosen.id" :editable="categoryEditable"
+          @saved="onDetailFieldsSaved" />
         <InvoicePaymentReversals :record="chosen" :allocations="chosenAllocations" :reversals="chosenReversals"
           :can-reverse="Boolean(manager)&&['partially_paid','paid'].includes(chosen.status)"
           :can-unlink="writable&&(manager||!chosenAccrual?.journalId)&&['partially_paid','paid'].includes(chosen.status)"

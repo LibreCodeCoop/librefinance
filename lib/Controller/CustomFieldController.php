@@ -16,6 +16,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceCustomField from ResponseDefinitions
  * @psalm-import-type LibreFinanceCustomFieldList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCustomFieldValuesUpdated from ResponseDefinitions
  */
 final class CustomFieldController extends ApiController {
     public function __construct(string $appName, IRequest $request, private CustomFieldService $fields) {
@@ -87,12 +88,13 @@ final class CustomFieldController extends ApiController {
      * @param ?int $sortOrder Optional sort order; omitted keeps the stored value
      * @param ?int $columnSpan Optional column span; omitted keeps the stored value
      * @param ?bool $apiVisible Optional API visibility; omitted keeps the stored value
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCustomField, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCustomField, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Field definition updated
      * 401: Authentication required
      * 403: Capability custom_fields.manage denied
      * 404: Workspace or field not found
+     * 409: The field belongs to a module app (module_field_locked)
      * 422: Invalid field definition
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -109,7 +111,7 @@ final class CustomFieldController extends ApiController {
      * List the custom-field definitions of an entity kind
      *
      * @param int $spaceId Workspace identifier
-     * @param string $entityKind Entity kind: company, contact, item, journal, invoice or bill
+     * @param string $entityKind Entity kind: company, contact, item, journal, invoice, bill, invoice_line or bill_line (items of a document carry only module fields)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceCustomFieldList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Field definitions with the supported entities and types
@@ -173,12 +175,13 @@ final class CustomFieldController extends ApiController {
      * @param ?int $sortOrder Optional sort order; omitted keeps the stored value
      * @param ?int $columnSpan Optional column span; omitted keeps the stored value
      * @param ?bool $apiVisible Optional API visibility; omitted keeps the stored value
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCustomField, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCustomField, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Field definition updated
      * 401: Authentication required
      * 403: Capability custom_fields.manage denied
      * 404: Workspace or field not found
+     * 409: The field belongs to a module app (module_field_locked)
      * 422: Unsupported entity kind or invalid field definition
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -191,5 +194,30 @@ final class CustomFieldController extends ApiController {
         ?bool $apiVisible = null): JSONResponse {
         return $this->respond(fn() => $this->fields->update($spaceId, $fieldId,
             $label, $required, $active, $entityKind, $visible, $help, $sortOrder, $columnSpan, $apiVisible));
+    }
+    /**
+     * Set the values of module fields beside an existing record
+     *
+     * For fields that a module app owns (ownerApp): beside a posted movement, an issued document,
+     * one of its items or a contact, never changing amounts or postings. Workspace fields are
+     * filled in through the record's own form.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $entityKind Entity kind: company, contact, item, journal, invoice, bill, invoice_line or bill_line
+     * @param int $entityId Record identifier (an invoice line identifier for the items)
+     * @param array<string, mixed> $values Values by field identifier (1 to 30); null clears
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCustomFieldValuesUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Values saved; the record's values the reader sees
+     * 401: Authentication required
+     * 403: Capability custom_fields.submit or the record's write capability denied
+     * 404: Workspace, record (a removed draft included) or module field not found
+     * 422: Unsupported entity kind, invalid value, a movement the field does not apply to (custom_field_not_applicable) or archived document history (invoice_archived)
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}')]
+    public function setValues(int $spaceId, string $entityKind, int $entityId, array $values = []): JSONResponse {
+        return $this->respond(fn() => $this->fields->setModuleValues($spaceId, $entityKind, $entityId, $values));
     }
 }

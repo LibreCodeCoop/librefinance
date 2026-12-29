@@ -996,8 +996,10 @@ export function buildInvoiceLinePayload(line, { parsePrice, parseDiscount }) {
     description: line.description.trim(), quantity: Number(line.quantity),
     unitPriceMinor: parsePrice(line.price),
   }
-  // A line attributed to its own customer; without one it inherits the document's.
-  if (Number(line.attributedContactId) > 0) base.attributedContactId = Number(line.attributedContactId)
+  // The stored line this line edits: its item field values follow it when the draft is saved.
+  if (Number(line.id) > 0) base.id = Number(line.id)
+  const customFields = line.customFields && !Array.isArray(line.customFields) ? line.customFields : {}
+  if (Object.keys(customFields).length) base.customFields = { ...customFields }
   if (!line.components) return { ...base, taxRuleId: Number(line.taxRuleId) || null }
   return {
     ...base, discountMinor: parseDiscount(line.discount),
@@ -1015,7 +1017,8 @@ export function normalizeInvoiceLine(line, { amountInput, discountInput }) {
     description: line.description, quantity: line.quantity,
     price: amountInput(Number(line.unit_price_minor)), taxRuleId: line.tax_rule_id || 0,
     components: false, discount: '', taxRuleIds: [], persisted: null,
-    attributedContactId: Number(line.attributed_contact_id) || 0,
+    id: Number(line.id) || 0,
+    customFields: line.custom_fields && !Array.isArray(line.custom_fields) ? { ...line.custom_fields } : {},
   }
   const snapshot = line.tax_snapshot
   if (snapshot?.contractVersion === 'librefinance.historical-withholding.v1' && Array.isArray(snapshot.recordedWithholdings)) {

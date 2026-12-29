@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { arrangeColumns, moveColumn } from '../../src/listColumns.js'
+import { arrangeColumns, keepSavedColumns, moveColumn } from '../../src/listColumns.js'
 
 const columns = [
   { key: 'date' }, { key: 'description', required: true }, { key: 'city', hidden: true }, { key: 'amount' },
@@ -33,4 +33,16 @@ test('moving a column swaps it with its neighbour and stops at the ends', () => 
   assert.deepEqual(moveColumn(layout, 'amount', -1).map(item => item.key), ['date', 'description', 'amount', 'city'])
   assert.equal(moveColumn(layout, 'date', -1), layout)
   assert.equal(moveColumn(layout, 'amount', 1), layout)
+})
+
+test('a column known only later (a custom field) keeps the place and visibility the user saved', () => {
+  const saved = [{ key: 'date', visible: true }, { key: 'cf:7', visible: true }, { key: 'amount', visible: true }]
+  const before = arrangeColumns([{ key: 'date' }, { key: 'amount' }], saved)
+  assert.deepEqual(before.map(item => item.key), ['date', 'amount'])
+  // Saving before the field definitions arrive keeps the field's choice.
+  assert.deepEqual(keepSavedColumns(before, saved).map(item => item.key), ['date', 'amount', 'cf:7'])
+  const later = arrangeColumns([{ key: 'date' }, { key: 'amount' }, { key: 'cf:7', hidden: true }, { key: 'cf:8', hidden: true }],
+    keepSavedColumns(saved, before))
+  assert.deepEqual(later, [{ key: 'date', visible: true }, { key: 'cf:7', visible: true },
+    { key: 'amount', visible: true }, { key: 'cf:8', visible: false }])
 })

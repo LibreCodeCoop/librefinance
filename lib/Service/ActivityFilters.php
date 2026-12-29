@@ -19,7 +19,22 @@ final class ActivityFilters {
         public readonly array $exclude = [],
         /** Only money in or out that settles nothing yet */
         public readonly bool $unlinked = false,
+        /** @var list<array{fieldId:int,entityKind:string,mode:string,json:?string}> Journal custom field filters */
+        public readonly array $fields = [],
     ) {}
+
+    /**
+     * Planned items and statement lines carry no journal custom field: they stay only while every
+     * custom field filter asks for no value.
+     */
+    public function allowsRecordsWithoutFields(): bool {
+        foreach ($this->fields as $filter) {
+            if ($filter['mode'] !== 'none') {
+                return false;
+            }
+        }
+        return true;
+    }
 
     public function excludes(string $filter): bool {
         return in_array($filter, $this->exclude, true);

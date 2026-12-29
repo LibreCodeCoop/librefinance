@@ -20,13 +20,13 @@ import LfSelect from '../components/LfSelect.vue'
 import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfUserField from '../components/LfUserField.vue'
-import LfContactSelect from '../components/LfContactSelect.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
 import { useListTable } from '../composables/useListTable.js'
 import LfDataTable from '../components/LfDataTable.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
+import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
 import ContactMergeDialog from '../components/ContactMergeDialog.vue'
@@ -127,11 +127,9 @@ function removeLogo() {
 const working = ref(false)
 const problem = ref('')
 const form = ref({
-  name:'', kind:'customer', email:'', taxId:'', userId:'', active:true, defaultAttributedContactId:0,
+  name:'', kind:'customer', email:'', taxId:'', userId:'', active:true,
   sku:'', description:'', price:'', customFields:{}, profile:editProfile(),
 })
-// Sent only when changed, so an archived default customer never blocks saving the rest of the contact.
-const contactDefaultBaseline = ref(0)
 // Existing customer/vendor/both enum is unchanged; only the labels change.
 const contactKinds = computed(() => personal.value ? [
   {value:'customer',label:t('librefinance', 'People I receive money from')},
@@ -326,8 +324,7 @@ function newRecord(event) {
   editId.value = null
   editingItem.value = null
   form.value = { name:'',kind:active.value==='contacts'?'customer':'service',
-    email:'',taxId:'',userId:'',active:true,defaultAttributedContactId:0,sku:'',description:'',price:'',customFields:{},profile:editProfile() }
-  contactDefaultBaseline.value = 0
+    email:'',taxId:'',userId:'',active:true,sku:'',description:'',price:'',customFields:{},profile:editProfile() }
   problem.value = ''
   resetLogo()
   dialog.value = active.value
@@ -343,9 +340,7 @@ function editContact(row, event) {
   editingItem.value = null
   form.value = { ...form.value,name:row.name,kind:row.kind,
     email:row.email||'',taxId:row.tax_id||'',userId:row.user_id||'',active:row.active,
-    defaultAttributedContactId:Number(row.default_attributed_contact_id)||0,
     profile:editProfile(row.profile ?? {}),customFields:{...row.custom_fields} }
-  contactDefaultBaseline.value = Number(row.default_attributed_contact_id)||0
   problem.value = ''
   resetLogo(row.logo_version ?? null)
   dialog.value = 'contacts'
@@ -414,8 +409,6 @@ async function save() {
         customFields:form.value.customFields,profile:changedProfile()}
       if (editId.value && form.value.active !== contactActiveBaseline.value) data.active = form.value.active
       if (form.value.userId !== contactUserBaseline.value) data.userId = form.value.userId
-      const defaultCustomer = Number(form.value.defaultAttributedContactId) || 0
-      if (defaultCustomer !== contactDefaultBaseline.value) data.defaultAttributedContactId = defaultCustomer || null
       const saved = await financeApi('librefinance',spaceId,
         '/contacts' + (editId.value ? '/' + editId.value : ''),
         editId.value ? 'PUT' : 'POST',data)
@@ -427,7 +420,6 @@ async function save() {
           contactActiveBaseline.value = saved.active
         }
         contactUserBaseline.value = saved.user_id || ''
-        contactDefaultBaseline.value = Number(saved.default_attributed_contact_id) || 0
         profileBaseline.value = editProfile(saved.profile ?? {})
         try {
           await financeApi('librefinance', spaceId, '/contacts/' + saved.id + '/logo',
@@ -614,12 +606,6 @@ async function merged() {
           <LfUserField :key="'user' + activeId + ':' + editId" id="lf-contact-user" v-model="form.userId" :suggestion="form.email"
             :label="t('librefinance', 'Nextcloud account (optional)')" :disabled="viewing"
             :help="t('librefinance', 'The photo of this account represents the contact, unless you upload an image above. This person can also see the contact’s own documents in the portal, and nothing else.')" />
-          <div v-if="form.kind !== 'customer'">
-            <LfContactSelect id="lf-contact-default-attributed" v-model="form.defaultAttributedContactId"
-              :label="t('librefinance', 'Default customer of the bills of this supplier')"
-              :none="t('librefinance', 'No attributed customer')" :disabled="viewing" />
-            <p class="lf-muted">{{ t('librefinance', 'New bills of this supplier are attributed to this customer, whose costs they become. Each bill can still be changed.') }}</p>
-          </div>
           <ContactProfileFields :key="activeId + ':' + editId" v-model="form.profile" :read-only="viewing" />
         </template>
         <template v-else>
@@ -631,6 +617,8 @@ async function merged() {
         </template>
         <CustomFieldsPanel v-if="!viewing" :key="activeId + ':' + dialog" v-model="form.customFields"
           :entity-kind="dialog === 'contacts' ? 'contact' : 'item'" />
+        <LfCustomFieldValues v-else-if="dialog === 'contacts'" :key="'view:' + activeId + ':' + editId"
+          entity-kind="contact" :values="form.customFields" />
         <NcCheckboxRadioSwitch v-if="editId" v-model="form.active" type="checkbox" :disabled="viewing">
           {{ t('librefinance', 'Active record') }}
         </NcCheckboxRadioSwitch>

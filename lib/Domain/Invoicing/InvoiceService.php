@@ -66,7 +66,8 @@ final class InvoiceService {
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
         string $search='',int $contactId=0,int $categoryId=0,string $dueFrom='',string $dueThrough='',
-        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude='',string $afterKey=''):array {
+        int $amountMin=0,int $amountMax=0,string $order='id',string $afterDue='',string $exclude='',string $afterKey='',
+        array $customFieldFilters=[]):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         if($afterId<0){throw new DomainException('invalid_cursor');}
         // "recent" is the older name of due_desc.
@@ -122,6 +123,8 @@ final class InvoiceService {
             throw new DomainException('invalid_invoice_filter');
         }
         $excluded = ListExclusions::parse($exclude, ['contact', 'category', 'amount'], 'invalid_invoice_filter');
+        $fieldFilters=$this->customFields->listFilters($spaceId,$customFieldFilters,
+            $kind!==''?[$kind]:['invoice','bill'],'invalid_invoice_filter');
         $q=$this->db->getQueryBuilder();
         $fields=['id','number','kind','status','contact_id','currency',
             'issue_on','due_on','country','region','subtotal_minor','tax_minor','withheld_minor',
@@ -182,6 +185,9 @@ final class InvoiceService {
             $q->andWhere(in_array('category',$excluded,true)
                 ? $q->expr()->orX($q->expr()->isNull('i.category_id'),$q->expr()->notIn('i.category_id',$categories))
                 : $q->expr()->in('i.category_id',$categories));
+        }
+        foreach($fieldFilters as $filter){
+            $q->andWhere($this->customFields->filterCondition($q,$spaceId,'i.id',$filter));
         }
         $range=ListExclusions::amountRange($q,'i.total_minor',$amountMin,$amountMax,in_array('amount',$excluded,true));
         if($range!==null){
@@ -457,6 +463,46 @@ final class InvoiceService {
         $this->attribution->requireDocumentAttribution($spaceId,null,AttributedCustomerService::lineIds($lines),$contactId);
     }
 
+    /**
+     * Inserts the calculated lines of a document, in order.
+     *
+     * @param list<array<string,mixed>> $details
+     * @return list<int> the new line ids, in line order
+     */
+    private function insertLines(int $spaceId,int $invoiceId,array $details):array {
+        $ids=[];
+        foreach($details as $line){
+            $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$invoiceId]+$line);
+            $ids[]=(int)$this->db->lastInsertId('*PREFIX*lfi_invoice_lines');
+        }
+        return $ids;
+    }
+
+    /**
+     * @param list<int> $oldLineIds
+     * @param list<int> $lineIds new line ids in line order
+     * @param array<int,array<int,string>> $byIndex values (JSON) by line index
+     */
+    private function saveLineValues(int $spaceId,string $kind,array $oldLineIds,array $lineIds,array $byIndex):void {
+        $values=[];
+        foreach($byIndex as $index=>$byField){
+            if(isset($lineIds[$index])){$values[$lineIds[$index]]=$byField;}
+        }
+        if($oldLineIds!==[]||$values!==[]){
+            $this->customFields->replaceLineValues($spaceId,$kind,$oldLineIds,$values);
+        }
+    }
+
+    /** @return list<int> the stored line ids of a document, in line order */
+    private function storedLineIds(int $spaceId,int $invoiceId):array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('id')->from('lfi_invoice_lines')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->orderBy('line_no','ASC');
+        return array_map('intval',$q->executeQuery()->fetchFirstColumn());
+    }
+
     /** @return list<?int> the attributed customer of each stored line of a document, in line order */
     private function storedLineAttributions(int $spaceId,int $invoiceId):array {
         $q=$this->db->getQueryBuilder();
@@ -487,6 +533,11 @@ final class InvoiceService {
             $line['tax_snapshot']=$line['tax_snapshot']!==null
                 ?json_decode($line['tax_snapshot'],true,flags:JSON_THROW_ON_ERROR):null;
         }
+        unset($line);
+        // Values of the item fields (module fields of invoice_line or bill_line), one batched read.
+        $lineValues=$this->customFields->valuesForEntities($spaceId,(string)$invoice['kind'].'_line',
+            array_column($lines,'id'));
+        foreach($lines as &$line){$line['custom_fields']=$lineValues[$line['id']]??[];}
         unset($line);
         $q=$this->db->getQueryBuilder();
         $q->select('al.id','al.bank_account_id','al.journal_id','al.amount_minor','al.created_at')
@@ -777,9 +828,14 @@ final class InvoiceService {
     public function create(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
         array $customFields=[],?int $attributedContactId=null,bool $attributedContactGiven=false):array {
-        // Without an attributed customer in the request, a bill takes the supplier's default one.
+        // Module fields that name a default on the contact take it, unless the request gives them.
+        // The native supplier default (lf_contacts.default_attributed_contact_id) is no longer
+        // applied: it is kept only for the transitional copy into module fields.
+        if(in_array($kind,['invoice','bill'],true)){
+            $customFields=$this->customFields->withContactDefaults($spaceId,$kind,$contactId,$customFields);
+        }
         return $this->createDraft($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,$lines,
-            $country,$region,$customFields,false,false,$attributedContactId,!$attributedContactGiven);
+            $country,$region,$customFields,false,false,$attributedContactId);
     }
 
     /**
@@ -796,7 +852,7 @@ final class InvoiceService {
         if(!preg_match('~^[A-Z0-9_./: -]{2,80}$~D',$number)){throw new DomainException('invalid_invoice_number');}
         if(!in_array($kind,['invoice','bill'],true)){throw new DomainException('invalid_invoice_kind');}
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
-            'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
+            'currency'=>$currency,'custom'=>$custom,'lineCustom'=>$lineCustom]=$this->prepareDraft($spaceId,$kind,0,true,
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical,$recorded);
         $this->db->beginTransaction();
         try{
@@ -808,6 +864,7 @@ final class InvoiceService {
             // Authoritative re-validation inside the transaction, serialized with
             // required-definition creation (the prepareDraft result is only a fast pre-check).
             $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind,true);
+            $this->customFields->requireLineContacts($spaceId,$kind,$lineCustom);
             $this->insert('lfi_invoices',[
                 'space_id'=>$spaceId,'number'=>$number,'kind'=>$kind,'status'=>'draft',
                 'contact_id'=>$contactId,'currency'=>$currency,
@@ -819,9 +876,9 @@ final class InvoiceService {
                 'created_at'=>time(),'issued_at'=>null,
             ]);
             $id=(int)$this->db->lastInsertId('*PREFIX*lfi_invoices');
-            foreach($details as $line){
-                $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$id]+$line);
-            }
+            $lineIds=$this->insertLines($spaceId,$id,$details);
+            $this->saveLineValues($spaceId,$kind,[],$lineIds,
+                CustomFieldService::carryLineValues([],$lines,[],$lineCustom));
             $this->customFields->saveValues($spaceId,$id,$custom,$kind);
             $this->audit($spaceId,$id,'invoice.created');
             $this->db->commit();
@@ -855,7 +912,7 @@ final class InvoiceService {
         InvoiceDraftRevision::assertEditable($current,$expectedVersion);
         $kind=(string)$current['kind'];
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
-            'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,$invoiceId,false,
+            'currency'=>$currency,'custom'=>$custom,'lineCustom'=>$lineCustom]=$this->prepareDraft($spaceId,$kind,$invoiceId,false,
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
         $this->db->beginTransaction();
         try{
@@ -872,6 +929,8 @@ final class InvoiceService {
             $this->attribution->requireDocumentAttributionChange($spaceId,$attributedContactId,
                 array_column($details,'attributed_contact_id'),$contactId,$storedAttribution,
                 $this->storedLineAttributions($spaceId,$invoiceId));
+            // The contacts the items name, read again in the transaction that writes them.
+            $this->customFields->requireLineContacts($spaceId,$kind,$lineCustom);
             // Compare-and-swap shared with issue(): exactly one of an edit and
             // an issue can move this draft version.
             $q=$this->db->getQueryBuilder();
@@ -896,14 +955,18 @@ final class InvoiceService {
                 ->andWhere($q->expr()->isNull('issued_at'))
                 ->executeStatement();
             if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            // The lines are rewritten (new ids): their custom field values follow the stored line each
+            // request line names by id (by position when none does), see CustomFieldService::carryLineValues().
+            $oldLineIds=$this->storedLineIds($spaceId,$invoiceId);
+            $storedLineValues=$this->customFields->storedLineValues($spaceId,$kind,$oldLineIds);
             $d=$this->db->getQueryBuilder();
             $d->delete('lfi_invoice_lines')
                 ->where($d->expr()->eq('space_id',$d->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
                 ->andWhere($d->expr()->eq('invoice_id',$d->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
                 ->executeStatement();
-            foreach($details as $line){
-                $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$invoiceId]+$line);
-            }
+            $lineIds=$this->insertLines($spaceId,$invoiceId,$details);
+            $this->saveLineValues($spaceId,$kind,$oldLineIds,$lineIds,
+                CustomFieldService::carryLineValues($oldLineIds,$lines,$storedLineValues,$lineCustom));
             $this->customFields->saveValues($spaceId,$invoiceId,$custom,$kind);
             $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
             $this->commitTransaction();
@@ -1206,8 +1269,9 @@ final class InvoiceService {
         ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical,$recorded);
         $currency=$this->finance->currency($spaceId,self::MODULE);
         $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
+        $lineCustom=$this->customFields->validateLineValues($spaceId,$kind,array_values($lines));
         return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
-            'currency'=>$currency,'custom'=>$custom];
+            'currency'=>$currency,'custom'=>$custom,'lineCustom'=>$lineCustom];
     }
 
     /**

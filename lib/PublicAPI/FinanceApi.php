@@ -20,6 +20,7 @@ use OCA\LibreFinance\Service\JournalClaimService;
 use OCA\LibreFinance\Service\CatalogService;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\CompanyService;
+use OCA\LibreFinance\Service\CustomFieldService;
 use OCA\LibreFinance\Service\LedgerService;
 use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\FiscalPeriodService;
@@ -41,7 +42,8 @@ class FinanceApi {
         private FiscalPeriodService $periods,
         private DimensionService $dimensions,
         private ImportSourceRegistry $importSources,
-        private FileStoreService $files) {}
+        private FileStoreService $files,
+        private CustomFieldService $customFields) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -2244,7 +2246,8 @@ class FinanceApi {
      * bill created through createModuleBills(), null otherwise. 'archived' means deleted in the source
      * system (archived = true): it is history, not a commercial document.
      *
-     * Each line carries taxRuleId (single-rule lines) or, for a multi-component (v1 taxRuleIds) or
+     * Each line carries its id (the stored line id, which keys invoice_line/bill_line module field
+     * values; a draft edit gives new ids) and lineNo. Each line carries taxRuleId (single-rule lines) or, for a multi-component (v1 taxRuleIds) or
      * historical recorded-withholding line, taxRuleId null with taxComponents ({taxRuleId, code, sourceTaxId,
      * kind, rateBps, inclusive, taxMinor, withheldMinor, baseMinor, recorded}) and the line discountMinor,
      * read from the stored snapshot (see lineTaxComponents()).
@@ -2329,14 +2332,14 @@ class FinanceApi {
         $lines = $origins = $history = $markers = $moduleNotes = [];
         if ($docIds !== []) {
             $l = $this->db->getQueryBuilder();
-            $l->select('invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
+            $l->select('id', 'invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
                 'tax_snapshot', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'attributed_contact_id')
                 ->from('lfi_invoice_lines')
                 ->where($l->expr()->eq('space_id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($l->expr()->in('invoice_id', $l->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)))
                 ->orderBy('invoice_id', 'ASC')->addOrderBy('line_no', 'ASC');
             foreach ($l->executeQuery()->fetchAllAssociative() as $line) {
-                $lines[(int)$line['invoice_id']][] = ['lineNo' => (int)$line['line_no'],
+                $lines[(int)$line['invoice_id']][] = ['id' => (int)$line['id'], 'lineNo' => (int)$line['line_no'],
                     'description' => (string)$line['description'], 'quantity' => (int)$line['quantity'],
                     'unitPriceMinor' => (int)$line['unit_price_minor'],
                     'baseMinor' => (int)$line['base_minor'], 'taxMinor' => (int)$line['tax_minor'],
@@ -2585,6 +2588,20 @@ class FinanceApi {
         'bill' => ['invoice.read', 'obligations.read'],
         'journal' => ['ledger.read'],
     ];
+    /**
+     * Entity kinds of module fields, with the capabilities to read and to write their values. The write
+     * capability is the one that changes the record (a value never changes amounts or postings).
+     */
+    private const MODULE_FIELD_ENTITIES = [
+        'invoice' => [['invoice.read'], 'invoice.manage'],
+        'bill' => [['invoice.read', 'obligations.read'], 'invoice.manage'],
+        'invoice_line' => [['invoice.read'], 'invoice.manage'],
+        'bill_line' => [['invoice.read', 'obligations.read'], 'invoice.manage'],
+        'journal' => [['ledger.read'], 'ledger.post'],
+        'contact' => [['contacts.read'], 'contacts.manage'],
+        'item' => [['items.read'], 'items.manage'],
+        'company' => [['companies.read'], 'companies.manage'],
+    ];
     /** At most this many field keys per customFieldValues() call (a kind holds at most 30 definitions). */
     public const CUSTOM_FIELD_KEYS_MAX = 30;
     /** At most this many tax ids per contactsByTaxIds() call. */
@@ -2593,7 +2610,8 @@ class FinanceApi {
     /**
      * Read-only custom field values of sales invoices, bills or journals of ONE space, by entity ids (at most
      * DOCUMENTS_MAX_IDS) and field keys (at most CUSTOM_FIELD_KEYS_MAX), keyed {entityId: {fieldKey: value}}.
-     * Only active, API-visible definitions are read, so the answer is the same whatever the caller's role;
+     * Only active, API-visible workspace definitions are read (module fields go through
+     * moduleFieldValues()), so the answer is the same whatever the caller's role;
      * unknown keys, unknown or foreign ids and cleared (null) values are silently absent. Values keep their
      * stored type (text, number, boolean, the select option label). No paging, no snapshot.
      *
@@ -2640,7 +2658,9 @@ class FinanceApi {
             ->andWhere($f->expr()->eq('entity_kind', $f->createNamedParameter($entityKind)))
             ->andWhere($f->expr()->in('field_key', $f->createNamedParameter($fieldKeys, IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere($f->expr()->eq('active', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
-            ->andWhere($f->expr()->eq('api_visible', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+            ->andWhere($f->expr()->eq('api_visible', $f->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            // Workspace fields only: a module reads module fields with moduleFieldValues().
+            ->andWhere($f->expr()->isNull('owner_app'));
         $keys = [];
         foreach ($f->executeQuery()->fetchAllAssociative() as $row) {
             $keys[(int)$row['id']] = (string)$row['field_key'];
@@ -2663,6 +2683,61 @@ class FinanceApi {
             }
         }
         return $values;
+    }
+
+    /**
+     * Values of one field the module registered (RegisterModuleFieldsEvent), of records of ONE space by
+     * id (at most DOCUMENTS_MAX_IDS), keyed by entity id; records without a value are absent. Entity
+     * kinds: invoice, bill, invoice_line and bill_line (invoice line ids), journal, contact, item,
+     * company. Values keep their type (a contact field gives a contact id). Authorized by
+     * custom_fields.read plus the record's read capability; the field must be declared by the
+     * module's app or for the module (ModuleFieldDescriptor::$moduleId).
+     *
+     * @param list<int> $entityIds
+     * @return array<int,mixed>
+     */
+    public function moduleFieldValues(int $spaceId, string $moduleId, string $key, string $entityKind,
+        array $entityIds): array {
+        [$read] = self::MODULE_FIELD_ENTITIES[$entityKind] ?? throw new DomainException('invalid_entity_kind');
+        $this->requireModuleCapability($spaceId, $moduleId, 'custom_fields.read');
+        foreach ($read as $capability) {
+            $this->requireModuleCapability($spaceId, $moduleId, $capability);
+        }
+        $entityIds = self::moduleFieldIds($entityIds);
+        return $this->customFields->moduleValues($spaceId, $moduleId, $key, $entityKind, $entityIds);
+    }
+
+    /**
+     * Writes values of one field the module registered, for records of ONE space (at most
+     * DOCUMENTS_MAX_IDS), keyed by entity id; null clears. Meant for the module's own data, such as
+     * moving values it kept elsewhere. Validated like a user's value (a contact of the space, the
+     * scope of a journal field), in one transaction, and returns how many records were written.
+     * Authorized by custom_fields.submit plus the capability that changes the record. The field is
+     * found as in moduleFieldValues().
+     *
+     * @param array<int,mixed> $values
+     */
+    public function setModuleFieldValues(int $spaceId, string $moduleId, string $key, string $entityKind,
+        array $values): int {
+        [, $write] = self::MODULE_FIELD_ENTITIES[$entityKind] ?? throw new DomainException('invalid_entity_kind');
+        $this->requireModuleCapability($spaceId, $moduleId, 'custom_fields.submit');
+        $this->requireModuleCapability($spaceId, $moduleId, $write);
+        self::moduleFieldIds(array_keys($values));
+        return $this->customFields->writeModuleValues($spaceId, $moduleId, $key, $entityKind, $values);
+    }
+
+    /** @param list<mixed> $ids @return list<int> */
+    private static function moduleFieldIds(array $ids): array {
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id <= 0) {
+                throw new DomainException('invalid_entity_id');
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if (count($ids) > self::DOCUMENTS_MAX_IDS) {
+            throw new DomainException('too_many_ids');
+        }
+        return $ids;
     }
 
     /**
