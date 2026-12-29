@@ -15249,7 +15249,8 @@
                     "status",
                     "sentByMember",
                     "userConfirmedAt",
-                    "createdAt"
+                    "createdAt",
+                    "updatedAt"
                 ],
                 "properties": {
                     "id": {
@@ -15308,6 +15309,10 @@
                         "nullable": true
                     },
                     "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "updatedAt": {
                         "type": "integer",
                         "format": "int64"
                     }
@@ -57829,6 +57834,26 @@
                         "basic_auth": []
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "updatedAt"
+                                ],
+                                "properties": {
+                                    "updatedAt": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "updatedAt of the details as the member reviewed them (from the list); changed details are not confirmed"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 "parameters": [
                     {
                         "name": "spaceId",
@@ -57918,7 +57943,7 @@
                         }
                     },
                     "409": {
-                        "description": "Destination archived, or waiting for the finance team (payee_destination_unconfirmed)",
+                        "description": "Destination archived, waiting for the finance team (payee_destination_unconfirmed), or changed since it was reviewed (concurrent_change)",
                         "content": {
                             "application/json": {
                                 "schema": {
