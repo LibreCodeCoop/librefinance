@@ -62,10 +62,10 @@ let searchTimer = null
 const localSort = useLoadedSort('')
 // Sort Unit by what the table displays (label, else code); missing sorts last.
 const sortAccessors = { unit_label: row => row.unit_label || row.unit_code || null }
-// Most catalogues keep one price only: the other two columns appear when some item uses them.
-const hasPrice = computed(() => ({ sale: items.value.some(item => item.sale_price_minor != null),
-  purchase: items.value.some(item => item.purchase_price_minor != null) }))
 const shownItems = computed(() => localSort.order(searchTerm.value ? searchResults.value : items.value, sortAccessors))
+// Most catalogues keep one price only: the other two columns appear when some item uses them.
+const hasPrice = computed(() => ({ sale: shownItems.value.some(item => item.sale_price_minor != null),
+  purchase: shownItems.value.some(item => item.purchase_price_minor != null) }))
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
   const token = ++searchSequence

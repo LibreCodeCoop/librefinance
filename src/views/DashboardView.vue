@@ -27,6 +27,7 @@ import { memberWidgetLabels } from '../portalWidgets.js'
 const store = inject('lfWorkspace')
 const navigate = inject('lfNavigate')
 const entryDialog = inject('lfEntryDialog')
+const bankContext = inject('lfBankContext', ref(0))
 const { activeId, accounts, journals, money, naturalBalance, modules, writable, error: workspaceError } = store
 const personal = computed(() => store.space.value?.kind === 'personal')
 const enabled = (id) => modules.value.some(m => m.id === id && m.enabled)
@@ -118,15 +119,21 @@ async function loadAttention() {
       .catch(() => {}),
   ])
 }
+function monthEnd(key) {
+  const [year, month] = key.split('-').map(Number)
+  return key + '-' + String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')
+}
 const attention = computed(() => {
   const data = upcoming.value
   const month = data?.months?.[0]
   const amount = minor => money(minor, data)
+  // The list opens with what the card adds up: this month and anything already late.
+  const through = month ? monthEnd(month.month) : ''
   const cards = data ? [
     { id: 'receive', label: t('librefinance', 'To receive this month'), value: amount(month?.receivableMinor ?? 0),
-      late: data.overdue.receivableMinor, icon: mdiArrowDownLeft, filter: { direction: 'in', state: 'planned' } },
+      late: data.overdue.receivableMinor, icon: mdiArrowDownLeft, filter: { direction: 'in', state: 'planned', through } },
     { id: 'pay', label: t('librefinance', 'To pay this month'), value: amount(month?.payableMinor ?? 0),
-      late: data.overdue.payableMinor, icon: mdiArrowUpRight, filter: { direction: 'out', state: 'planned' } },
+      late: data.overdue.payableMinor, icon: mdiArrowUpRight, filter: { direction: 'out', state: 'planned', through } },
   ].map(card => ({ ...card, view: 'finance',
     help: card.late > 0 ? t('librefinance', '{amount} overdue', { amount: amount(card.late) }, { escape: false, sanitize: false })
       : t('librefinance', 'Nothing overdue') })) : []
@@ -140,6 +147,8 @@ const attention = computed(() => {
 })
 watch([activeId, reportEnabled, bankEnabled, obligationsEnabled], loadAttention)
 function openAttention(card) {
+  // The cards speak for every account, so the list must not keep the last one chosen.
+  bankContext.value = 0
   store.activityFilters.value = { spaceId: Number(activeId.value), ...card.filter }
   go(card.view)
 }

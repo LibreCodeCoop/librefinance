@@ -1428,7 +1428,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
     </section>
     <section v-if="showConnections" id="lf-bank-connections" class="lf-surface">
       <h2>{{ t('librefinance', 'Bank connections') }}</h2>
-      <p class="lf-muted">{{ t('librefinance', 'A connected account brings its statement by itself. The movements still wait for your review here, and no payment is made through this connection. Bank access is configured by the administrator.') }}</p>
+      <p class="lf-muted">{{ t('librefinance', 'A connected account brings its statement when you update it, or by itself if automatic updates are on. The movements still wait for your review here, and no payment is made through this connection. Bank access is configured by the administrator.') }}</p>
       <NcNoteCard v-if="connectionError" type="error" role="alert">{{ connectionError }}</NcNoteCard>
       <details v-if="canManageConnections && providerChoices.length" id="lf-connection-new" class="lf-finance-explanation">
       <summary>{{ t('librefinance', 'New connection') }}</summary>

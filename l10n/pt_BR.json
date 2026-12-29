@@ -1683,7 +1683,7 @@
     "No movements recorded" : "Nenhuma movimentação registrada",
     "Change the filters to view other movements." : "Altere os filtros para consultar outras movimentações.",
     "Record your first actual or planned movement." : "Registre o primeiro valor que entrou, saiu ou está previsto.",
-    "Statement not yet reviewed; does not change the balance." : "Veio do banco e ainda não foi lançado aqui.",
+    "Statement not yet reviewed; does not change the balance." : "Veio do banco e ainda espera a sua conferência. Não muda o saldo.",
     "Linked to invoice" : "Vinculada a fatura",
     "Between own accounts · neither income nor expense" : "Entre contas próprias · não é receita nem despesa",
     "Receive" : "Receber",
@@ -3352,7 +3352,7 @@
     "Compare the balance with the bank" : "Comparar o saldo com o banco",
     "Enter the balance shown by the bank on a date, or choose its OFX file. Nothing is changed: this only shows the difference and what explains it." : "Informe o saldo que o banco mostra em uma data ou escolha o arquivo OFX. Nada é alterado: a comparação só mostra a diferença e o que a explica.",
     "Review movement {id}" : "Conferir movimento {id}",
-    "A connected account brings its statement by itself. The movements still wait for your review here, and no payment is made through this connection. Bank access is configured by the administrator." : "Uma conta conectada traz o extrato sozinha. As movimentações continuam esperando a sua conferência aqui, e nenhum pagamento é feito por esta conexão. O acesso ao banco é configurado pelo administrador.",
+    "A connected account brings its statement when you update it, or by itself if automatic updates are on. The movements still wait for your review here, and no payment is made through this connection. Bank access is configured by the administrator." : "Uma conta conectada traz o extrato quando você atualiza, ou sozinha se a atualização automática estiver ligada. As movimentações continuam esperando a sua conferência aqui, e nenhum pagamento é feito por esta conexão. O acesso ao banco é configurado pelo administrador.",
     "New connection" : "Nova conexão",
     "To receive this month" : "A receber neste mês",
     "To pay this month" : "A pagar neste mês",
@@ -3378,7 +3378,7 @@
     "A rule calculates a tax or withholding on the items of an invoice, such as ISS or PIS." : "Uma regra calcula um imposto ou uma retenção sobre os itens de uma fatura, como ISS ou PIS.",
     "All batches" : "Todos",
     "Cancelled batch" : "Cancelado",
-    "Only the people and groups listed here can open this workspace." : "Só as pessoas e os grupos desta lista podem abrir esta gestão.",
+    "People and groups with access to this workspace. Administrators of the server or of a group may also open workspaces they manage." : "Pessoas e grupos com acesso a esta gestão. Quem administra o servidor ou um grupo também pode abrir as gestões que administra.",
     "When do I need another workspace?" : "Quando preciso de outra gestão?"
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }

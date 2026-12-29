@@ -270,7 +270,7 @@ export function breadcrumbTrail(sections, view, labels = {}) {
   }
   const name = labels[view] || entry?.title || PAGE_NAMES[view] || view
   // A group named after its only screen would say the same thing twice.
-  if (crumbs.at(-1).name === name) crumbs.pop()
+  if (crumbs.length > 1 && crumbs.at(-1).name === name) crumbs.pop()
   crumbs.push({ key: 'view:' + view, id: view, name })
   return crumbs
 }

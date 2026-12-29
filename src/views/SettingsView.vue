@@ -273,7 +273,7 @@ async function confirmRemoval() {
       :description="current.description" />
     <section v-if="section==='access'" class="lf-surface">
       <div class="lf-section-heading"><div><h2>{{ t('librefinance', 'Workspace access') }}</h2>
-        <p>{{ t('librefinance', 'Only the people and groups listed here can open this workspace.') }}</p></div>
+        <p>{{ t('librefinance', 'People and groups with access to this workspace. Administrators of the server or of a group may also open workspaces they manage.') }}</p></div>
         <div class="lf-header-actions">
           <NcButton v-if="canManageMembers" variant="secondary" @click="shareDialog='member'">
             <template #icon><NcIconSvgWrapper :path="mdiAccountPlusOutline" :size="20" /></template>

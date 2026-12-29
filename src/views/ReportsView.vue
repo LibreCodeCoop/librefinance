@@ -204,8 +204,8 @@ const auditAmount = value => /^-?\d+\.\d+$/.test(String(value))
   : value ?? '—'
 const summaryEvidenceLabels = {
   complete: t('librefinance', 'Complete'),
-  partial: t('librefinance', 'Partially settled'),
-  unavailable: t('librefinance', 'Evidence unavailable'),
+  partial_settlement: t('librefinance', 'Partially settled'),
+  evidence_unavailable: t('librefinance', 'Evidence unavailable'),
 }
 const summaryReport = ref('income')
 const summaryBasis = ref('accrual')

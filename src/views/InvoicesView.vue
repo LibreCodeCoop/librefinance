@@ -256,12 +256,15 @@ async function onChargeChanged() {
 const settleable=invoice=>['invoice','bill'].includes(invoice.kind)
   &&['issued','partially_paid'].includes(invoice.status)
   &&!Number(invoice.tax_minor)&&!Number(invoice.withheld_minor)
+let payRequest=0
 async function payFromRow(invoice) {
   const spaceId=Number(activeId.value)
+  const token=++payRequest
   error.value=''
   try{
     const response=await financeApi(current,spaceId,'/invoices/'+invoice.id)
-    if(spaceId!==Number(activeId.value))return
+    // A slower answer must never replace the document of a payment already open.
+    if(token!==payRequest||cashTarget.value||spaceId!==Number(activeId.value))return
     if(response.obligationId&&settleable(response.invoice))cashTarget.value=response.invoice
     else await showInvoice(invoice.id)
   }catch(e){error.value=financeError(e)}
