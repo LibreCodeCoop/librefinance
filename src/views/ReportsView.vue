@@ -18,6 +18,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import LfContactSelect from '../components/LfContactSelect.vue'
+import EquityChangesReport from '../components/EquityChangesReport.vue'
 import FinancialStatementReport from '../components/FinancialStatementReport.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import JournalBookReport from '../components/JournalBookReport.vue'
@@ -42,6 +43,7 @@ const reportKinds = [
   { value: 'projected_cash_flow', label: t('librefinance', 'Projected cash flow'), help: t('librefinance', 'What comes in and goes out by month, from open receivables, payables and drafts'), icon: mdiCashMultiple },
   { value: 'income_statement', label: t('librefinance', 'Income statement'), help: t('librefinance', 'Revenue, expenses and result of a period by ledger account'), icon: mdiChartLine },
   { value: 'balance_sheet', label: t('librefinance', 'Balance sheet'), help: t('librefinance', 'Assets, liabilities and equity at a date'), icon: mdiTableLarge },
+  { value: 'equity_changes', label: t('librefinance', 'Statement of changes in equity'), help: t('librefinance', 'Opening balance, result, closing and other movements of equity in a period'), icon: mdiTableLarge },
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'journal_book', label: t('librefinance', 'Journal book'), help: t('librefinance', 'Every entry of a period in date order, with debits and credits'), icon: mdiTableLarge },
@@ -51,7 +53,7 @@ const reportKinds = [
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
 // Live, non-saveable views: they read their own endpoints with their own filters.
-const liveReportKinds = ['journal_book', 'income_statement', 'balance_sheet', 'general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
+const liveReportKinds = ['journal_book', 'income_statement', 'balance_sheet', 'equity_changes', 'general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
 const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
@@ -772,6 +774,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <FinancialStatementReport v-else-if="['income_statement', 'balance_sheet'].includes(currentKind)" :kind="currentKind"
           :initial="statementStart" @open-ledger="openLedger" />
+        <EquityChangesReport v-else-if="currentKind === 'equity_changes'" :initial="statementStart" @open-ledger="openLedger" />
         <JournalBookReport v-else-if="currentKind === 'journal_book'" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">

@@ -4710,6 +4710,137 @@
                     }
                 }
             },
+            "EquityChanges": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "from",
+                    "to",
+                    "accounts",
+                    "unclosedResult",
+                    "totals"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    },
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EquityChangesAccount"
+                        }
+                    },
+                    "unclosedResult": {
+                        "$ref": "#/components/schemas/EquityChangesAmounts"
+                    },
+                    "totals": {
+                        "$ref": "#/components/schemas/EquityChangesAmounts"
+                    }
+                }
+            },
+            "EquityChangesAccount": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "code",
+                    "name",
+                    "kind",
+                    "parentId",
+                    "depth",
+                    "openingMinor",
+                    "resultMinor",
+                    "transferredMinor",
+                    "otherMinor",
+                    "closingMinor"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parentId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "openingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "resultMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "transferredMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "otherMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "closingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "EquityChangesAmounts": {
+                "type": "object",
+                "required": [
+                    "openingMinor",
+                    "resultMinor",
+                    "transferredMinor",
+                    "otherMinor",
+                    "closingMinor"
+                ],
+                "properties": {
+                    "openingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "resultMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "transferredMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "otherMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "closingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "Error": {
                 "type": "object",
                 "required": [
@@ -36305,6 +36436,131 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/IncomeStatement"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date or period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/equity-changes": {
+            "get": {
+                "operationId": "financial_statement-equity-changes",
+                "summary": "Get the statement of changes in equity of a period",
+                "description": "Read-only, as credit amounts. Every equity account goes from its opening to its closing balance through what year-end closings brought to it and its other movements. The result not closed yet is a line of its own, so the totals match the equity of the balance sheet at both dates.",
+                "tags": [
+                    "financial_statement"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD; at most ten years)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Equity accounts, the result not closed yet and the totals",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EquityChanges"
                                 }
                             }
                         }

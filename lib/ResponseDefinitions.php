@@ -2256,6 +2256,36 @@ namespace OCA\LibreFinance;
  *     journals: list<LibreFinanceJournalBookEntry>,
  *     nextCursor: array{afterDate: string, afterId: int}|null,
  * }
+ * @psalm-type LibreFinanceEquityChangesAmounts = array{
+ *     openingMinor: int,
+ *     resultMinor: int,
+ *     transferredMinor: int,
+ *     otherMinor: int,
+ *     closingMinor: int,
+ * }
+ * @psalm-type LibreFinanceEquityChangesAccount = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     kind: string,
+ *     parentId: ?int,
+ *     depth: int,
+ *     openingMinor: int,
+ *     resultMinor: int,
+ *     transferredMinor: int,
+ *     otherMinor: int,
+ *     closingMinor: int,
+ * }
+ * @psalm-type LibreFinanceEquityChanges = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     from: string,
+ *     to: string,
+ *     accounts: list<LibreFinanceEquityChangesAccount>,
+ *     unclosedResult: LibreFinanceEquityChangesAmounts,
+ *     totals: LibreFinanceEquityChangesAmounts,
+ * }
+ *
  * @psalm-type LibreFinanceIncomeStatement = array{
  *     currency: string,
  *     currencyPrecision: int,
