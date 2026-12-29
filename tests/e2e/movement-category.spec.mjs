@@ -40,7 +40,11 @@ test('a posted movement is classified from its details', async ({ page }) => {
   // Only categories of the direction of the money, and never one that groups others.
   await expect(page.getByRole('option')).toHaveText(['Sem categoria', 'Members › Production', 'Unclassified payments'])
   await page.getByRole('option').filter({ hasText: 'Production' }).click()
+  // The button is also disabled while saving, so wait for the answer itself.
+  const answer = page.waitForResponse(response => response.request().method() === 'PUT'
+    && response.url().includes('/journals/' + journal.id + '/category'))
   await save.click()
+  expect((await answer).status()).toBe(200)
   await expect(save).toBeDisabled()
   if (process.env.LF_MOVEMENT_CAPTURE) await page.screenshot({ path: process.env.LF_MOVEMENT_CAPTURE, animations: 'disabled' })
   const stored = await request('GET', '/journals/' + journal.id, 200)
