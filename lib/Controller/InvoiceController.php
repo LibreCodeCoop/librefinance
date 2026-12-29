@@ -187,7 +187,7 @@ final class InvoiceController extends Controller {
      * @param int $contactId Party identifier
      * @param string $issueOn Issue date (YYYY-MM-DD)
      * @param string $dueOn Due date (YYYY-MM-DD)
-     * @param list<LibreFinanceInvoiceLineInput> $lines Document lines; quantities and amounts are integers in minor units
+     * @param list<LibreFinanceInvoiceLineInput> $lines Document lines; quantities and amounts are integers in minor units. A line names the stored line it edits by id so its item field values follow it (by position when no line has an id); customFields sets item field values
      * @param string $country Tax country
      * @param ?string $region Tax region
      * @param LibreFinanceCustomFieldValues $customFields Custom field values keyed by field identifier
