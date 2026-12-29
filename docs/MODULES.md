@@ -525,13 +525,22 @@ public function handle(Event $event): void {
   `custom_field_not_applicable`).
 - `defaultFrom: {entity: contact, key}` on `invoice`/`bill`: a new document
   takes the value of that field of the same app on its contact, unless the
-  request gives the field.
+  request gives the field. A contact value that names an archived contact is
+  not carried. Core checks only that a contact value names a contact of the
+  workspace: rules such as "another contact than the document's own" belong to
+  the module.
 - Synchronisation is lazy: the first read of the workspace's field definitions
   in a request dispatches the event (once per request) and inserts or updates
   the app's rows under the workspace lock. A field the app no longer declares
   is deactivated, a key used by a workspace field or another app is skipped,
-  and the 30 fields per kind limit applies. A listener that throws is logged
-  and ignored.
+  and the 30 fields per kind limit applies; a skipped field is logged as a
+  warning (workspace, kind, key and app). A listener that throws is logged and
+  ignored, and a descriptor refused by the registration (a key declared twice,
+  a key of the same module declared by another app, over 100 fields) is logged
+  as an error of its app. A partial registration deactivates nothing: no field
+  is deactivated in a request where a listener threw, nor a field of an app
+  with refused descriptors. Inside a transaction (a module calling FinanceApi
+  from its own), the synchronisation joins that transaction.
 - Owned fields are locked: renaming, changing or deactivating them through the
   REST API answers 409 `module_field_locked`; Field Studio shows them as added
   by the app. They are listed (and their values returned) only while the app is
@@ -569,8 +578,7 @@ public function handle(Event $event): void {
   declaring app (`owner_app`; `lf_custom_fields.module_id` keeps the module):
   it is listed and locked only while the declaring app is enabled. A key is
   unique per module too: a second app declaring the same key for the same
-  `moduleId` is refused (`register()` throws `InvalidArgumentException`, the
-  listener's failure is logged), so a module and key name one field.
+  `moduleId` is refused and logged, so a module and key name one field.
 
   ```php
   $event->register(new ModuleFieldDescriptor(

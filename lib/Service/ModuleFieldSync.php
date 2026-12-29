@@ -15,12 +15,15 @@ use OCA\LibreFinance\PublicAPI\ModuleFieldDescriptor;
  *
  * - A registered field missing from the workspace is created (active, visible, never required),
  *   unless its entity kind already has MAX_PER_KIND definitions or its key is taken there by a
- *   workspace field or another app: then it is skipped and the existing field is never touched.
+ *   workspace field or another app: then it is skipped (listed in `skipped`, for a warning) and
+ *   the existing field is never touched.
  * - A field of the app that changed its label, help, section, scope, default, options or order is
  *   updated. Its type never changes: a different type is skipped (a module uses a new key).
  * - A field of an app that registers fields but no longer this one is deactivated (values kept);
  *   registered again, it is active again. Fields of an app that registers nothing (disabled or
- *   removed) are left as they are: core hides them while the app is not enabled.
+ *   removed) are left as they are: core hides them while the app is not enabled. Nor are fields
+ *   deactivated when the registration was partial ($deactivate false: a listener threw), nor
+ *   those of an app with refused descriptors ($failedApps).
  */
 final class ModuleFieldSync {
     public const MAX_PER_KIND = 30;
@@ -62,13 +65,22 @@ final class ModuleFieldSync {
     /**
      * @param list<ModuleFieldDescriptor> $descriptors
      * @param list<array<string,mixed>> $existing every definition row of the workspace (all kinds)
-     * @return array{insert:list<array<string,mixed>>,update:list<array{id:int,values:array<string,mixed>}>}
+     * @param list<string> $failedApps apps whose registration was partial
+     * @return array{insert:list<array<string,mixed>>,update:list<array{id:int,values:array<string,mixed>}>,
+     *     skipped:list<array{kind:string,key:string,app:string,reason:string}>}
      */
-    public static function plan(array $descriptors, array $existing): array {
+    public static function plan(array $descriptors, array $existing, bool $deactivate = true,
+        array $failedApps = []): array {
         $wanted = self::wanted($descriptors);
         $registering = [];
+        $skipped = [];
         foreach ($descriptors as $field) {
-            $registering[$field->appId] = true;
+            $registering[$field->appId] = !in_array($field->appId, $failedApps, true);
+            foreach ($field->entityKinds as $kind) {
+                if ($wanted[$kind . ':' . $field->key]['owner_app'] !== $field->appId) {
+                    $skipped[] = ['kind' => $kind, 'key' => $field->key, 'app' => $field->appId, 'reason' => 'key_taken'];
+                }
+            }
         }
         $byKey = [];
         $perKind = [];
@@ -82,13 +94,22 @@ final class ModuleFieldSync {
             $current = $byKey[$id] ?? null;
             if ($current === null) {
                 if (($perKind[$row['entity_kind']] ?? 0) >= self::MAX_PER_KIND) {
+                    $skipped[] = ['kind' => $row['entity_kind'], 'key' => $row['field_key'],
+                        'app' => $row['owner_app'], 'reason' => 'kind_limit'];
                     continue;
                 }
                 $perKind[$row['entity_kind']] = ($perKind[$row['entity_kind']] ?? 0) + 1;
                 $insert[] = $row;
                 continue;
             }
-            if (($current['owner_app'] ?? null) !== $row['owner_app'] || $current['field_type'] !== $row['field_type']) {
+            if (($current['owner_app'] ?? null) !== $row['owner_app']) {
+                $skipped[] = ['kind' => $row['entity_kind'], 'key' => $row['field_key'],
+                    'app' => $row['owner_app'], 'reason' => 'key_taken'];
+                continue;
+            }
+            if ($current['field_type'] !== $row['field_type']) {
+                $skipped[] = ['kind' => $row['entity_kind'], 'key' => $row['field_key'],
+                    'app' => $row['owner_app'], 'reason' => 'type_changed'];
                 continue;
             }
             $changes = self::changes($current, $row);
@@ -96,14 +117,14 @@ final class ModuleFieldSync {
                 $update[] = ['id' => (int)$current['id'], 'values' => $changes];
             }
         }
-        foreach ($existing as $row) {
+        foreach ($deactivate ? $existing : [] as $row) {
             $owner = $row['owner_app'] ?? null;
-            if ($owner !== null && isset($registering[$owner]) && (bool)$row['active']
+            if ($owner !== null && ($registering[$owner] ?? false) && (bool)$row['active']
                 && !isset($wanted[$row['entity_kind'] . ':' . $row['field_key']])) {
                 $update[] = ['id' => (int)$row['id'], 'values' => ['active' => false]];
             }
         }
-        return ['insert' => $insert, 'update' => $update];
+        return ['insert' => $insert, 'update' => $update, 'skipped' => $skipped];
     }
 
     /** @return array<string,mixed> the columns of $wanted that differ from the stored row */

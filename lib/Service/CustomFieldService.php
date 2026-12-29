@@ -8,6 +8,7 @@ namespace OCA\LibreFinance\Service;
 use DomainException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use Psr\Log\LoggerInterface;
 
 /**
  * Finance Field Studio v2, inspired by LibreCode's AGPL-licensed Field Studio.
@@ -45,7 +46,7 @@ final class CustomFieldService {
 
     public function __construct(private IDBConnection $db,
         private AccessService $access, private WriteService $write,
-        private ModuleFieldRegistry $moduleFields) {}
+        private ModuleFieldRegistry $moduleFields, private LoggerInterface $logger) {}
 
     public function list(int $spaceId, string $entityKind = 'company'): array {
         self::entity($entityKind);
@@ -94,11 +95,12 @@ final class CustomFieldService {
 
     /**
      * Brings the module-owned definitions of the workspace in step with the fields that enabled apps
-     * register (see ModuleFieldSync), at most once per request and never inside the caller's
-     * transaction. Concurrent requests serialize on the workspace row.
+     * register (see ModuleFieldSync), at most once per request. Concurrent requests serialize on the
+     * workspace row. Inside the caller's transaction it runs only when $inTransaction says so (a
+     * module reading its own field through FinanceApi): the writes then join that transaction.
      */
-    private function syncModuleFields(int $spaceId): void {
-        if (isset($this->synced[$spaceId]) || $this->db->inTransaction()) {
+    private function syncModuleFields(int $spaceId, bool $inTransaction = false): void {
+        if (isset($this->synced[$spaceId]) || (!$inTransaction && $this->db->inTransaction())) {
             return;
         }
         $this->synced[$spaceId] = true;
@@ -106,15 +108,18 @@ final class CustomFieldService {
         if ($descriptors === [] && !$this->hasModuleFields($spaceId)) {
             return;
         }
-        $plan = ModuleFieldSync::plan($descriptors, $this->storedRows($spaceId));
+        $complete = $this->moduleFields->complete();
+        $failed = $this->moduleFields->failedApps();
+        $plan = ModuleFieldSync::plan($descriptors, $this->storedRows($spaceId), $complete, $failed);
         if ($plan['insert'] === [] && $plan['update'] === []) {
+            $this->logSkipped($spaceId, $plan['skipped']);
             return;
         }
         $this->db->beginTransaction();
         try {
             $this->lockWorkspace($spaceId);
             // Decide again on a current read under the lock: a concurrent request may have synced.
-            $plan = ModuleFieldSync::plan($descriptors, $this->storedRows($spaceId, true));
+            $plan = ModuleFieldSync::plan($descriptors, $this->storedRows($spaceId, true), $complete, $failed);
             $now = time();
             foreach ($plan['insert'] as $row) {
                 $this->write->insert('lf_custom_fields', ['space_id' => $spaceId] + $row + [
@@ -129,6 +134,15 @@ final class CustomFieldService {
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
+        }
+        $this->logSkipped($spaceId, $plan['skipped']);
+    }
+
+    /** @param list<array{kind:string,key:string,app:string,reason:string}> $skipped */
+    private function logSkipped(int $spaceId, array $skipped): void {
+        foreach ($skipped as $field) {
+            $this->logger->warning('Module field not added to the workspace: ' . $field['reason'],
+                ['spaceId' => $spaceId, 'entityKind' => $field['kind'], 'key' => $field['key'], 'app' => $field['app']]);
         }
     }
 
@@ -865,6 +879,9 @@ final class CustomFieldService {
     /** The active module field $key on that kind that the module may handle, or an error. */
     private function moduleField(int $spaceId, string $moduleId, string $key, string $entityKind): array {
         self::entity($entityKind);
+        // A module may call FinanceApi inside its own transaction: sync there too, so a field it
+        // registered is found even on the first request that touches the workspace.
+        $this->syncModuleFields($spaceId, true);
         // One row per kind and key (unique index), so a module finds at most one field.
         foreach ($this->definitionRows($spaceId, $entityKind) as $row) {
             if ((string)$row['field_key'] === $key && (bool)$row['active']

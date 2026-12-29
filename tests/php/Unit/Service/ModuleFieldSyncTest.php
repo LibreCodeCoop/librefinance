@@ -40,7 +40,7 @@ final class ModuleFieldSyncTest extends TestCase {
     public function testNothingToDoWhenInStep(): void {
         $rows = array_values(array_map(static fn(array $row, int $i): array => ['id' => $i + 1] + $row,
             array_values(ModuleFieldSync::wanted([self::origin()])), [0, 1]));
-        self::assertSame(['insert' => [], 'update' => []], ModuleFieldSync::plan([self::origin()], $rows));
+        self::assertSame(['insert' => [], 'update' => [], 'skipped' => []], ModuleFieldSync::plan([self::origin()], $rows));
     }
 
     public function testUpdatesWhatTheModuleChanged(): void {
@@ -69,7 +69,12 @@ final class ModuleFieldSyncTest extends TestCase {
                 'field_type' => 'text']),
             self::stored(4, ['entity_kind' => 'journal', 'field_key' => 'origin']),
         ];
-        self::assertSame(['insert' => [], 'update' => []], ModuleFieldSync::plan([self::origin()], $rows));
+        $plan = ModuleFieldSync::plan([self::origin()], $rows);
+        self::assertSame([[], []], [$plan['insert'], $plan['update']]);
+        // Both are skipped with a reason, for the warning.
+        self::assertSame([['bill', 'type_changed'], ['journal', 'key_taken']],
+            array_map(static fn(array $s): array => [$s['kind'], $s['reason']], $plan['skipped']));
+        self::assertSame('librefinance_example', $plan['skipped'][1]['app']);
     }
 
     public function testDeactivatesAFieldTheAppNoLongerRegisters(): void {
@@ -80,6 +85,25 @@ final class ModuleFieldSyncTest extends TestCase {
         $plan = ModuleFieldSync::plan([self::origin('Origin', ['bill'])], $rows);
         self::assertCount(1, $plan['insert']);
         self::assertSame([['id' => 5, 'values' => ['active' => false]]], $plan['update']);
+    }
+
+    public function testAPartialRegistrationDeactivatesNothing(): void {
+        $rows = [self::stored(5, ['entity_kind' => 'contact', 'field_key' => 'gone', 'owner_app' => 'librefinance_example'])];
+        // A listener threw: the registered set may be partial.
+        self::assertSame([], ModuleFieldSync::plan([self::origin('Origin', ['bill'])], $rows, false)['update']);
+        // The app had refused descriptors: its other fields stay as they are.
+        self::assertSame([], ModuleFieldSync::plan([self::origin('Origin', ['bill'])], $rows, true,
+            ['librefinance_example'])['update']);
+        self::assertCount(1, ModuleFieldSync::plan([self::origin('Origin', ['bill'])], $rows, true,
+            ['librefinance_other'])['update']);
+    }
+
+    public function testTwoAppsWithOneKeyOnAKind(): void {
+        $other = new ModuleFieldDescriptor('librefinance_zeta', 'origin', ['bill'], 'text', 'Origin', sectionLabel: 'Zeta');
+        $plan = ModuleFieldSync::plan([self::origin('Origin', ['bill']), $other], []);
+        self::assertSame(['librefinance_example'], array_column($plan['insert'], 'owner_app'));
+        self::assertSame([['kind' => 'bill', 'key' => 'origin', 'app' => 'librefinance_zeta', 'reason' => 'key_taken']],
+            $plan['skipped']);
     }
 
     public function testReactivatesAFieldRegisteredAgain(): void {
@@ -95,5 +119,7 @@ final class ModuleFieldSyncTest extends TestCase {
         }
         $plan = ModuleFieldSync::plan([self::origin()], $rows);
         self::assertSame(['journal'], array_column($plan['insert'], 'entity_kind'));
+        self::assertSame([['bill', 'kind_limit']],
+            array_map(static fn(array $s): array => [$s['kind'], $s['reason']], $plan['skipped']));
     }
 }

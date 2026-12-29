@@ -37,11 +37,14 @@ final class ModuleFieldDescriptorsTest extends TestCase {
             sectionLabel: 'Section', moduleId: 'librefinance_alpha'));
         $fields->add(self::field('librefinance_alpha', 'other'));
         $fields->add(self::field('librefinance_beta', 'origin'));
-        self::assertCount(3, $fields->all());
-
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Module field "origin" of module librefinance_alpha is already declared by librefinance_provider');
+        // Another app declaring the module's key is refused, and kept as an error of that app.
         $fields->add(self::field('librefinance_alpha', 'origin'));
+
+        self::assertCount(3, $fields->all());
+        self::assertSame([
+            'librefinance_provider' => ['Module field "origin" is declared twice'],
+            'librefinance_alpha' => ['Module field "origin" of module librefinance_alpha is already declared by librefinance_provider'],
+        ], $fields->errors());
     }
 
     public function testAtMostTheLimit(): void {
@@ -50,5 +53,6 @@ final class ModuleFieldDescriptorsTest extends TestCase {
             $fields->add(self::field('librefinance_example', 'f' . $i));
         }
         self::assertCount(ModuleFieldDescriptors::MAX_FIELDS, $fields->all());
+        self::assertCount(3, $fields->errors()['librefinance_example']);
     }
 }

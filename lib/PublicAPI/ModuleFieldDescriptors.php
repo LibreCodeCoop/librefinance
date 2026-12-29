@@ -9,11 +9,11 @@ namespace OCA\LibreFinance\PublicAPI;
 
 /**
  * The module fields registered through RegisterModuleFieldsEvent: one per app
- * and key, at most MAX_FIELDS. A repeated app and key keeps the first one and
- * anything over the limit is ignored, so a broken module never blocks core.
- * A key is also unique per module that handles the values (moduleId): another
- * app declaring the same key for the same module is refused, so FinanceApi
- * finds one field for a module and key.
+ * and key, at most MAX_FIELDS. A key is also unique per module that handles the
+ * values (moduleId), so FinanceApi finds one field for a module and key. A
+ * repeated app and key keeps the first one, another app declaring a key of the
+ * same module is refused and anything over the limit is ignored: each is kept
+ * as an error of the app (errors()), so a broken module never blocks core.
  */
 final class ModuleFieldDescriptors {
     public const MAX_FIELDS = 100;
@@ -22,22 +22,32 @@ final class ModuleFieldDescriptors {
     private array $fields = [];
     /** @var array<string, string> declaring app keyed "moduleId:key" */
     private array $modules = [];
+    /** @var array<string, list<string>> refused descriptors, by app */
+    private array $errors = [];
 
-    /** @throws \InvalidArgumentException when another app has the key for the same module */
     public function add(ModuleFieldDescriptor $field): void {
         $id = $field->appId . ':' . $field->key;
         $moduleKey = $field->moduleId . ':' . $field->key;
         $declaredBy = $this->modules[$moduleKey] ?? $field->appId;
-        if ($declaredBy !== $field->appId) {
-            throw new \InvalidArgumentException(sprintf(
-                'Module field "%s" of module %s is already declared by %s; %s cannot declare it too',
-                $field->key, $field->moduleId, $declaredBy, $field->appId));
-        }
-        if (isset($this->fields[$id]) || count($this->fields) >= self::MAX_FIELDS) {
+        $error = match (true) {
+            $declaredBy !== $field->appId => sprintf('Module field "%s" of module %s is already declared by %s',
+                $field->key, $field->moduleId, $declaredBy),
+            isset($this->fields[$id]) => sprintf('Module field "%s" is declared twice', $field->key),
+            count($this->fields) >= self::MAX_FIELDS => sprintf('Module field "%s" is over the limit of %d fields',
+                $field->key, self::MAX_FIELDS),
+            default => null,
+        };
+        if ($error !== null) {
+            $this->errors[$field->appId][] = $error;
             return;
         }
         $this->fields[$id] = $field;
         $this->modules[$moduleKey] = $field->appId;
+    }
+
+    /** @return array<string, list<string>> the refused descriptors, by app */
+    public function errors(): array {
+        return $this->errors;
     }
 
     /** @return list<ModuleFieldDescriptor> sorted by app and key */

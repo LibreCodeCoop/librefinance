@@ -36,4 +36,9 @@ final class RegisterModuleFieldsEvent extends Event {
     public function fields(): array {
         return $this->fields->all();
     }
+
+    /** @return array<string, list<string>> descriptors refused (a key taken, the limit), by app */
+    public function errors(): array {
+        return $this->fields->errors();
+    }
 }
