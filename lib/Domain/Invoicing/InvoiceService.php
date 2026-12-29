@@ -828,13 +828,14 @@ final class InvoiceService {
     public function create(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
         array $customFields=[],?int $attributedContactId=null,bool $attributedContactGiven=false):array {
-        // Without an attributed customer in the request, a bill takes the supplier's default one.
         // Module fields that name a default on the contact take it, unless the request gives them.
+        // The native supplier default (lf_contacts.default_attributed_contact_id) is no longer
+        // applied: it is kept only for the transitional copy into module fields.
         if(in_array($kind,['invoice','bill'],true)){
             $customFields=$this->customFields->withContactDefaults($spaceId,$kind,$contactId,$customFields);
         }
         return $this->createDraft($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,$lines,
-            $country,$region,$customFields,false,false,$attributedContactId,!$attributedContactGiven);
+            $country,$region,$customFields,false,false,$attributedContactId);
     }
 
     /**
