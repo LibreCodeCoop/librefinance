@@ -105,13 +105,18 @@ final class ActivityFeedService {
         $last = $items === [] ? null : end($items);
         $instants = $this->instants($spaceId, $items);
         $names = $this->counterparties($spaceId, $items);
-        $invoices = $this->paidInvoices($spaceId, $items);
+        $documents = DocumentJournals::of($this->db, $spaceId, array_map(
+            static fn(array $item): int => (int)$item['sourceId'],
+            array_values(array_filter($items, static fn(array $item): bool => $item['source'] === 'journal'))));
         foreach ($items as &$item) {
             unset($item['sourceRank']);
-            if ($item['source'] === 'journal') {
-                $item['invoiceId'] = $invoices[$item['sourceId']] ?? null;
-            }
-            $item['counterparty'] = $names[$item['source'] . ':' . $item['sourceId']] ?? null;
+            $document = $item['source'] === 'journal' ? ($documents[$item['sourceId']] ?? null) : null;
+            $item['invoiceId'] ??= $document['invoiceId'] ?? null;
+            $item['categoryId'] ??= $document['categoryId'] ?? null;
+            // Who the bank named comes first; otherwise, the contact of the document.
+            $item['counterparty'] = $names[$item['source'] . ':' . $item['sourceId']]
+                ?? $document['contactName'] ?? $item['contactName'] ?? null;
+            unset($item['contactName']);
             $item['occurredAt'] = $instants[$item['source'] . ':' . $item['sourceId']] ?? null;
         }
         unset($item);
@@ -172,33 +177,6 @@ final class ActivityFeedService {
             $keep('statement', $q->executeQuery()->fetchAllAssociative());
         }
         return array_filter($found, static fn(int $at): bool => $at > 0);
-    }
-
-    /**
-     * The document each posted movement pays, if any.
-     *
-     * @param list<array<string,mixed>> $items
-     * @return array<int,int> keyed by journal
-     */
-    private function paidInvoices(int $spaceId, array $items): array {
-        $ids = [];
-        foreach ($items as $item) {
-            if ($item['source'] === 'journal') {
-                $ids[] = (int)$item['sourceId'];
-            }
-        }
-        if ($ids === []) {
-            return [];
-        }
-        $q = $this->db->getQueryBuilder();
-        $q->select('journal_id', 'invoice_id')->from('lfi_allocations')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
-        $found = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $found[(int)$row['journal_id']] = (int)$row['invoice_id'];
-        }
-        return $found;
     }
 
     /**
@@ -288,6 +266,29 @@ final class ActivityFeedService {
             : $q->expr()->in($column, $ids));
     }
 
+    /** A payment without its own category has the one of the document it pays. */
+    private function applyJournalCategories(IQueryBuilder $q, int $spaceId, ActivityFilters $filters): void {
+        if ($filters->categoryIds === []) {
+            return;
+        }
+        $ids = $q->createNamedParameter($filters->categoryIds, IQueryBuilder::PARAM_INT_ARRAY);
+        $paid = DocumentJournals::inCategories($this->db, $q, $spaceId, $ids);
+        $own = $q->expr()->isNull('j.category_id');
+        if ($filters->excludes('category')) {
+            $q->andWhere($q->expr()->orX(
+                $q->expr()->notIn('j.category_id', $ids),
+                $q->expr()->andX($own, ...array_map(
+                    static fn(string $sql) => $q->expr()->notIn('j.id', $q->createFunction($sql)), $paid)),
+            ));
+            return;
+        }
+        $q->andWhere($q->expr()->orX(
+            $q->expr()->in('j.category_id', $ids),
+            $q->expr()->andX($own, $q->expr()->orX(...array_map(
+                static fn(string $sql) => $q->expr()->in('j.id', $q->createFunction($sql)), $paid))),
+        ));
+    }
+
     private function dateValid(string $value): bool {
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
         return $date !== false && $date->format('Y-m-d') === $value;
@@ -335,6 +336,8 @@ final class ActivityFeedService {
             ->selectAlias($sum, 'cash_minor')
             ->selectAlias($q->createFunction('MIN(p.account_id)'), 'bank_id')
             ->selectAlias($q->createFunction('COUNT(p.id)'), 'legs')
+            ->selectAlias($q->createFunction('MAX(CASE WHEN p.amount_minor < 0 THEN p.account_id ELSE 0 END)'), 'from_id')
+            ->selectAlias($q->createFunction('MAX(CASE WHEN p.amount_minor > 0 THEN p.account_id ELSE 0 END)'), 'to_id')
             ->selectAlias($q->createFunction('MAX(ABS(p.amount_minor))'), 'transfer_minor')
             ->from('lf_journals', 'j')
             ->innerJoin('j', 'lf_postings', 'p',
@@ -362,8 +365,17 @@ final class ActivityFeedService {
                     $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($line->expr()->isNotNull('bt.matched_journal_id'))
                 ->andWhere($line->expr()->iLike('bt.counterparty', $like));
+            // And the paid document has its contact.
+            $party = $this->db->getQueryBuilder();
+            $party->select('pa.journal_id')->from('lfi_allocations', 'pa')
+                ->innerJoin('pa', 'lfi_invoices', 'pi', 'pi.id = pa.invoice_id AND pi.space_id = pa.space_id')
+                ->innerJoin('pi', 'lf_contacts', 'pc', 'pc.id = pi.contact_id AND pc.space_id = pi.space_id')
+                ->where($party->expr()->eq('pa.space_id',
+                    $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($party->expr()->iLike('pc.name', $like));
             $q->andWhere($q->expr()->orX($q->expr()->iLike('j.memo', $like),
-                $q->expr()->in('j.id', $q->createFunction($line->getSQL()))));
+                $q->expr()->in('j.id', $q->createFunction($line->getSQL())),
+                $q->expr()->in('j.id', $q->createFunction($party->getSQL()))));
         }
         if ($direction !== 'all') {
             $q->andHaving($direction === 'in'
@@ -373,7 +385,7 @@ final class ActivityFeedService {
         if ($filters->unlinked) {
             $this->applyUnlinked($q, $spaceId, $sum);
         }
-        $this->applyCategories($q, 'j.category_id', $filters);
+        $this->applyJournalCategories($q, $spaceId, $filters);
         if ($filters->contactId > 0) {
             // A posted movement belongs to a contact through the invoice it pays.
             $sub = $this->db->getQueryBuilder();
@@ -413,6 +425,7 @@ final class ActivityFeedService {
                 'state' => 'posted', 'countsAsCash' => !$isTransfer,
                 'accountId' => $accountId > 0 ? $accountId
                     : ((int)$row['legs'] === 1 ? (int)$row['bank_id'] : null),
+                ...($isTransfer ? ['fromAccountId' => (int)$row['from_id'], 'toAccountId' => (int)$row['to_id']] : []),
                 'obligationId' => null, 'invoiceId' => null,
                 'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
                 'reversal' => $row['reversed_journal_id'] !== null,
@@ -432,10 +445,12 @@ final class ActivityFeedService {
                 'o.due_on', 'o.amount_minor', 'o.paid_minor', 'o.status')
             // A planned item is classified by the invoice that created it.
             ->addSelect('l.invoice_id', 'i.category_id')
+            ->selectAlias('c.name', 'contact_name')
             ->from('lfob_obligations', 'o')
             ->leftJoin('o', 'lf_invoice_obligation_links', 'l',
                 'l.obligation_id = o.id AND l.space_id = o.space_id')
             ->leftJoin('l', 'lfi_invoices', 'i', 'i.id = l.invoice_id AND i.space_id = l.space_id')
+            ->leftJoin('i', 'lf_contacts', 'c', 'c.id = COALESCE(i.contact_id, o.contact_id) AND c.space_id = o.space_id')
             ->where($q->expr()->eq('o.space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('o.status',
@@ -449,6 +464,7 @@ final class ActivityFeedService {
             $pattern = $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%');
             $q->andWhere($q->expr()->orX(
                 $q->expr()->iLike('o.description', $pattern),
+                $q->expr()->iLike('c.name', $pattern),
                 $q->expr()->iLike('o.reference',
                     $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')),
             ));
@@ -494,6 +510,7 @@ final class ActivityFeedService {
                 'invoiceId' => $row['invoice_id'] === null ? null : (int)$row['invoice_id'],
                 'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
                 'reference' => (string)$row['reference'],
+                'contactName' => $row['contact_name'] === null ? null : (string)$row['contact_name'],
             ];
         }
         return $items;
