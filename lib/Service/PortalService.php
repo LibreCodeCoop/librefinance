@@ -94,7 +94,16 @@ final class PortalService {
      * @return array{grants:list<array{spaceId:int,spaceName:string,contactId:int,contactName:string}>}
      */
     public function mine(): array {
-        $uid = $this->access->uid();
+        return ['grants' => $this->grantsOf($this->access->uid())];
+    }
+
+    /**
+     * INTERNAL, no authorization: the grants of an account, filtered as mine() (open workspaces with the
+     * invoicing module, active contacts, no SaaS binding). For background work that has no session.
+     *
+     * @return list<array{spaceId:int,spaceName:string,contactId:int,contactName:string}>
+     */
+    public function grantsOf(string $uid): array {
         $q = $this->db->getQueryBuilder();
         $q->select('g.space_id', 's.name AS space_name', 'g.contact_id', 'c.name AS contact_name')
             ->from('lf_portal_grants', 'g')
@@ -114,7 +123,7 @@ final class PortalService {
             $out[] = ['spaceId' => (int)$r['space_id'], 'spaceName' => (string)$r['space_name'],
                 'contactId' => (int)$r['contact_id'], 'contactName' => (string)$r['contact_name']];
         }
-        return ['grants' => $out];
+        return $out;
     }
 
     /**

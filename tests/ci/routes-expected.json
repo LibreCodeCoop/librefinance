@@ -716,6 +716,31 @@
       "route": "librefinance.portalpayeedestination.archive"
     },
     {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm",
+      "request": "POST",
+      "route": "librefinance.portalpayeedestination.confirm"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-details-prompt",
+      "request": "GET",
+      "route": "librefinance.payeeprompt.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-details-prompt",
+      "request": "PUT",
+      "route": "librefinance.payeeprompt.update"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/payment-details/prompt",
+      "request": "GET",
+      "route": "librefinance.payeeprompt.prompt"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/payment-details/postpone",
+      "request": "POST",
+      "route": "librefinance.payeeprompt.postpone"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/payment-batches",
       "request": "GET",
       "route": "librefinance.paymentbatch.index"
