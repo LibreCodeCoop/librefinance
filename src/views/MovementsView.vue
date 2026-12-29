@@ -20,7 +20,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiRefresh, mdiBankOutline, mdiFileUploadOutline, mdiFileDelimitedOutline, mdiFileCodeOutline,
   mdiInformationOutline, mdiCashCheck, mdiCheckDecagramOutline, mdiFileDocumentOutline, mdiPaperclip, mdiRepeat,
-  mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiShapeOutline, mdiAccountOutline, mdiCashMultiple } from '@mdi/js'
+  mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiShapeOutline, mdiAccountOutline, mdiCashMultiple, mdiLinkVariant } from '@mdi/js'
 import LfAccountName from '../components/LfAccountName.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
@@ -32,6 +32,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
+import LinkInvoiceDialog from '../components/LinkInvoiceDialog.vue'
 import MovementDetailsDialog from '../components/MovementDetailsDialog.vue'
 import { bothSidesReviewed, approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
   recurrenceTemplates, reviseRecurrence } from '../services/api.js'
@@ -348,6 +349,27 @@ async function onReviewed({ recorded, bothSides }) {
       : t('librefinance', 'Movement reviewed. No new payment was recorded.')
   await w.refreshCurrent({preserveView:true})
   await load()
+}
+// Money in or out that pays nothing yet: a posted movement or a bank line still to be reviewed.
+function canLinkInvoice(row) {
+  return canInvoice.value && w.writable.value && ['in', 'out'].includes(row.kind) && !row.invoiceId
+    && Number(row.accountId) > 0 && !row.reversal
+    && (row.source === 'journal' || (row.source === 'statement' && canReviewBank.value))
+}
+const linkRow = ref(null)
+function linkInvoice(row) {
+  detailsRow.value = null
+  linkRow.value = { ...row }
+}
+async function onLinkClosed(changed) {
+  linkRow.value = null
+  if (changed) await load()
+}
+async function onInvoiceLinked(document) {
+  linkRow.value = null
+  await w.refreshCurrent({ preserveView: true })
+  await load()
+  success.value = t('librefinance', 'Movement linked to {number}. No money was moved.', { number: document.number }, { escape: false, sanitize: false })
 }
 function viewInvoice(row) {
   if (!row.invoiceId || !canInvoice.value) return
@@ -1118,6 +1140,10 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
               <template #icon><NcIconSvgWrapper :path="mdiCheckDecagramOutline" :size="20" /></template>
               {{ t('librefinance', 'Review') }}
             </NcActionButton>
+            <NcActionButton v-if="canLinkInvoice(row)" close-after-click data-testid="movement-link-open" @click="linkInvoice(row)">
+              <template #icon><NcIconSvgWrapper :path="mdiLinkVariant" :size="20" /></template>
+              {{ t('librefinance', 'Link to an invoice') }}
+            </NcActionButton>
             <NcActionButton v-if="row.invoiceId && canInvoice" close-after-click @click="viewInvoice(row)">
               <template #icon><NcIconSvgWrapper :path="mdiFileDocumentOutline" :size="20" /></template>
               {{ t('librefinance', 'Open invoice') }}
@@ -1212,7 +1238,10 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
     <StatementReviewDialog :row="reconcileRow" @close="reconcileRow = null" @reviewed="onReviewed" />
 
     <MovementDetailsDialog :row="detailsRow" :type-label="detailsRow ? directionLabel(detailsRow) : ''"
-      :state-label="detailsRow ? stateLabel(detailsRow) : ''" :state-class="detailsRow ? stateClass(detailsRow) : ''" @close="detailsRow = null" @changed="load" />
+      :state-label="detailsRow ? stateLabel(detailsRow) : ''" :state-class="detailsRow ? stateClass(detailsRow) : ''" @close="detailsRow = null" @changed="load"
+      :linkable="Boolean(detailsRow) && canLinkInvoice(detailsRow)" :can-open-invoice="canInvoice"
+      @link="linkInvoice" @open-invoice="row => { detailsRow = null; viewInvoice(row) }" />
+    <LinkInvoiceDialog :row="linkRow" @close="onLinkClosed" @linked="onInvoiceLinked" />
 
     <NcDialog :open="Boolean(evidenceRow)" size="large" content-classes="lf-finance-dialog-content"
       :name="t('librefinance', 'Evidence files')" :close-on-click-outside="!evidenceBusy"

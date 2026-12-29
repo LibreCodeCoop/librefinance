@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
@@ -16,7 +16,7 @@ import NcActions from '@nextcloud/vue/components/NcActions'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 import { mdiPlus, mdiFileDocumentOutline, mdiInformationOutline, mdiPencil, mdiContentCopy, mdiDelete,
   mdiSwapVertical, mdiCheckCircleOutline, mdiCalendarRange, mdiCalendarClock, mdiAccountOutline, mdiShapeOutline,
-  mdiCashMultiple } from '@mdi/js'
+  mdiCashMultiple, mdiLinkVariant } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import { useListTable } from '../composables/useListTable.js'
 import LfDataTable from '../components/LfDataTable.vue'
@@ -26,6 +26,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import { accrualReason } from '../accruals.js'
+import LinkMovementsDialog from '../components/LinkMovementsDialog.vue'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
@@ -37,7 +38,7 @@ import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
-import { buildInvoiceLinePayload, cancelInvoice, createAllocationAttempts, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
+import { buildInvoiceLinePayload, cancelInvoice, financeApi, financeError, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 import { newDocumentAttribution } from '../invoiceLines.js'
 const newLine = () => ({ description: '', quantity: 1, price: '', taxRuleId: 0,
@@ -104,7 +105,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
   &&w.modules.value.some(item=>item.id==='librefinance_obligations'&&item.enabled))
-const { activeId, contacts, otherContacts, contactsSince, loadOtherContacts, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
+const { activeId, contacts, otherContacts, contactsSince, loadOtherContacts, accounts, money, writable, manager }=w
 const current='librefinance_invoicing'
 const today=businessToday()
 // Which list columns are cut or leave first when space is short (see style.css).
@@ -271,6 +272,29 @@ function beginCashPayment() {
   cashTarget.value=chosen.value
   closeDetails(false)
 }
+// A linked bank line may only be recorded by itself when no tax is left to be split.
+function beginLink(record, accrued=false) {
+  if (busy.value || detailLoading.value || !canLink(record)) return
+  linkTarget.value={record,recordLines:accrued||!taxed(record)}
+  closeDetails(false)
+}
+async function onLinkClosed(changed) {
+  linkTarget.value=null
+  if(changed)await load()
+}
+async function onLinked(count) {
+  const target=linkTarget.value?.record
+  linkTarget.value=null
+  await load()
+  success.value=n('librefinance', '%n movement linked. No money was moved.', '%n movements linked. No money was moved.', count)
+  if(target)await showInvoice(target.id)
+}
+async function onUnlinked() {
+  const id=chosen.value?.id
+  await load()
+  success.value=t('librefinance', 'Movement unlinked. It stays in Financial movements and the document is open again for that amount.')
+  if(id)await showInvoice(id, true)
+}
 async function onPaymentReversed(result) {
   const id=chosen.value?.id
   success.value=t('librefinance', 'Payment reversed. Journal entry #{id} posts the inverse movement and the document is open again.', { id: result.reversalJournalId }, { escape: false, sanitize: false })
@@ -295,7 +319,11 @@ const chosenLines=ref([])
 // Recorded payments of the shown document and their reversals (estornos).
 const chosenAllocations=ref([])
 const chosenReversals=ref([])
-const allocated=ref(false)
+// Movements that already happened, to be linked to this document.
+const linkTarget=ref(null)
+const taxed=record=>Boolean(Number(record.tax_minor)||Number(record.withheld_minor))
+const canLink=record=>writable.value&&['invoice','bill'].includes(record.kind)
+  &&(['issued','partially_paid'].includes(record.status)||(record.status==='draft'&&Boolean(manager.value)))
 const form=ref({
   number:'',kind:creationKind.value,contactId:0,attributedContactId:0,attributedContactTouched:false,country:'',region:'',
   issueOn:today,dueOn:today,
@@ -335,27 +363,6 @@ const rule=ref({
   code:'',label:'',country:'',region:'',kind:'vat',rate:taxRatePlaceholder,
   inclusive:false,from:today,through:'',sourceRef:'',
 })
-const allocation=ref({bankAccountId:0,journalId:0,amount:''})
-const allocationMinor=computed(()=>{
-  try { return w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)) } catch { return 0 }
-})
-const journalChoices=computed(()=>{
-  const bankId=Number(allocation.value.bankAccountId)
-  const expected=isPurchase.value?-allocationMinor.value:allocationMinor.value
-  if(!bankId||!expected)return []
-  return journals.value.filter(row=>row.postings?.some(posting=>
-    Number(posting.accountId)===bankId&&Number(posting.amountMinor)===expected))
-    .map(row=>({value:Number(row.id),
-      label:'#'+row.id+' · '+formatLedgerDate(row.effective_on)+' · '+(row.memo||t('librefinance', 'Entry'))
-        +' · '+money(Math.abs(expected))}))
-})
-watch([()=>allocation.value.bankAccountId,()=>allocation.value.amount],()=>{
-  if(!journalChoices.value.some(row=>row.value===Number(allocation.value.journalId))){
-    allocation.value.journalId=0
-  }
-})
-const bankChoices=computed(()=>accounts.value.filter(a=>a.is_bank&&a.active)
-  .map(a=>({value:a.id,label:a.name,account:a})))
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
 // Keep each draft line's current rule selectable even when it is beyond the loaded page.
@@ -401,7 +408,6 @@ function closeDetails(open) {
   chosenLines.value=[]
   chosenAllocations.value=[]
   chosenReversals.value=[]
-  allocated.value=false
 }
 function rateBps(value) {
   const m=String(value).trim().match(/^(\d{1,4})(?:[.,](\d{1,2}))?$/)
@@ -576,9 +582,6 @@ async function showInvoice(id, refresh=false) {
       chosenHistoricalPayments.value=Array.isArray(response?.historicalPayments?.payments)
         ?response.historicalPayments.payments.filter(p=>p&&typeof p.sourceId==='string'
           &&typeof p.bookingDate==='string'&&Number.isSafeInteger(p.amountMinor)):[]
-      allocation.value={bankAccountId:0,journalId:0,
-        amount:w.amountInput(Number(response.invoice.remaining_minor
-          ??(Number(response.invoice.total_minor)-Number(response.invoice.paid_minor))), response.invoice)}
     }
   }catch(e){
     if(token===generation && request===detailVersion){
@@ -620,35 +623,6 @@ async function issue() {
       +' '+t('librefinance', 'Review the refreshed draft before confirming again.')
   }
 }
-async function allocate() {
-  if(detailLoading.value || !chosen.value)return
-  if(!journalChoices.value.some(row=>row.value===Number(allocation.value.journalId))){
-    error.value=t('librefinance', 'Select a posted journal entry matching the account and amount.')
-    return
-  }
-  const id=chosen.value.id
-  // One key per immutable attempt: kept after an ambiguous failure, renewed on any edit.
-  const notice=t('librefinance', 'Existing journal entry associated; no transfer created.')
-  const requestSpace=activeId.value
-  const sameSpace=()=>String(requestSpace)===String(activeId.value)
-  let submitted=false
-  let done=await perform(async()=>{
-    await allocationAttempts.submit(current,activeId.value,id,{
-      bankAccountId:Number(allocation.value.bankAccountId),
-      journalId:Number(allocation.value.journalId),
-      amountMinor:w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)),
-    })
-    submitted=true
-  },notice)
-  // The server committed even if a reload superseded this request: still report it.
-  if(!done&&submitted&&sameSpace()){
-    error.value='';success.value=notice
-    await load()
-    done=true
-  }
-  if(done && sameSpace() && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
-}
-const allocationAttempts=createAllocationAttempts()
 // Draft correction and removal. The server remains authoritative for status,
 // revision and permissions; the client only carries the revision it displayed.
 const draftErrorMessages = () => ({
@@ -1150,6 +1124,10 @@ function openLinkedObligation() {
             <template #icon><NcIconSvgWrapper :path="mdiPencil" :size="20" /></template>
             {{ t('librefinance', 'Edit') }}
           </NcActionButton>
+          <NcActionButton v-if="canLink(invoice)" close-after-click @click="beginLink(invoice)">
+            <template #icon><NcIconSvgWrapper :path="mdiLinkVariant" :size="20" /></template>
+            {{ t('librefinance', 'Link movements') }}
+          </NcActionButton>
           <NcActionButton v-if="writable&&['invoice','bill'].includes(invoice.kind)" close-after-click
             data-testid="invoice-duplicate" @click="duplicateInvoice(invoice)">
             <template #icon><NcIconSvgWrapper :path="mdiContentCopy" :size="20" /></template>
@@ -1352,6 +1330,8 @@ function openLinkedObligation() {
       :record="cashTarget" :kind="cashTarget?.kind==='bill'?'payable':'receivable'"
       @update:open="cashTarget=$event?cashTarget:null"
       @paid="onCashPaid" />
+    <LinkMovementsDialog :record="linkTarget?.record||null" :record-lines="linkTarget?.recordLines"
+      @close="onLinkClosed" @linked="onLinked" />
     <NcDialog v-if="chosen" :key="chosen.id" size="large" content-classes="lf-finance-dialog-content" :open="true" :name="t('librefinance', 'Invoice details')"
       @update:open="closeDetails($event)">
       <div v-if="chosen" class="lf-dialog-form">
@@ -1484,7 +1464,8 @@ function openLinkedObligation() {
           :values="chosen.custom_fields" />
         <InvoicePaymentReversals :record="chosen" :allocations="chosenAllocations" :reversals="chosenReversals"
           :can-reverse="Boolean(manager)&&['partially_paid','paid'].includes(chosen.status)"
-          :money="money" @reversed="onPaymentReversed" />
+          :can-unlink="writable&&(manager||!chosenAccrual?.journalId)&&['partially_paid','paid'].includes(chosen.status)"
+          :money="money" @reversed="onPaymentReversed" @unlinked="onUnlinked" />
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
         </p>
@@ -1511,17 +1492,20 @@ function openLinkedObligation() {
               {{ t('librefinance', 'Edit draft') }}
             </NcButton>
           </template>
+          <NcButton v-if="canLink(chosen)" variant="secondary" data-testid="invoice-link-open"
+            :disabled="busy || detailLoading" @click="beginLink(chosen)">{{ t('librefinance', 'Link movements') }}</NcButton>
           <NcButton v-if="manager" variant="primary"
             :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
         </div>
         <template v-if="writable&&chosenObligationId&&['issued','partially_paid'].includes(chosen.status)">
           <NcNoteCard v-if="Number(chosen.tax_minor)||Number(chosen.withheld_minor)"
             type="warning">
-            {{ t('librefinance', 'This document contains taxes or withholdings. It is not safe to post the gross total as income or expense. Record the correct tax entries in Accounting journals and use Link previously recorded movement.') }}
+            {{ t('librefinance', 'This document contains taxes or withholdings. It is not safe to post the gross total as income or expense. Record the correct tax entries in Accounting journals and use Link movements.') }}
           </NcNoteCard>
           <div class="lf-invoice-detail-actions">
-            <NcButton v-if="!allocated" variant="secondary" :disabled="busy || detailLoading" @click="allocated=true">
-              {{ t('librefinance', 'Link previously recorded movement') }}
+            <NcButton variant="secondary" data-testid="invoice-link-open" :disabled="busy || detailLoading"
+              @click="beginLink(chosen, Boolean(chosenAccrual?.journalId))">
+              {{ t('librefinance', 'Link movements') }}
             </NcButton>
             <NcButton v-if="!isPurchase" variant="secondary" :disabled="busy || detailLoading" @click="beginCharge">
               {{ t('librefinance', 'Charge by Pix or boleto') }}
@@ -1531,31 +1515,6 @@ function openLinkedObligation() {
               {{isPurchase?t('librefinance', 'Record payment'):t('librefinance', 'Record receipt')}}
             </NcButton>
           </div>
-          <form v-if="allocated" class="lf-dialog-form" @submit.prevent="allocate">
-            <NcNoteCard type="info">
-              {{ t('librefinance', 'Select a posted movement with the same amount and financial account. The association does not move money again.') }}
-            </NcNoteCard>
-            <LfSelect id="lf-invoice-bank" v-model="allocation.bankAccountId"
-              :label="t('librefinance', 'Financial account')" :options="bankChoices" />
-            <NcTextField v-model="allocation.amount" :label="t('librefinance', 'Movement amount')"
-              inputmode="decimal" required />
-            <LfSelect id="lf-invoice-journal" v-model="allocation.journalId"
-              :label="t('librefinance', 'Posted journal entry')" :options="journalChoices" />
-            <NcNoteCard v-if="!journalChoices.length" type="warning">
-              {{ t('librefinance', 'No matching entry on loaded pages. If payment has not been posted, record it in Accounting journals and return to this document.') }}
-            </NcNoteCard>
-            <div class="lf-form-actions">
-              <NcButton v-if="nextBeforeId" variant="tertiary"
-                :disabled="busy" @click="loadMore">{{ t('librefinance', 'Load earlier entries') }}</NcButton>
-              <NcButton variant="tertiary" @click="closeDetails(false);navigate('transactions')">
-                {{ t('librefinance', 'Open accounting journals') }}
-              </NcButton>
-              <NcButton variant="primary" type="submit"
-                :disabled="busy||detailLoading||!journalChoices.some(row=>row.value===Number(allocation.journalId))">
-                {{ t('librefinance', 'Associate without duplicating movement') }}
-              </NcButton>
-            </div>
-          </form>
         </template>
         <details class="lf-invoice-files" data-testid="invoice-files">
           <summary>{{ t('librefinance', 'Files') }}</summary>

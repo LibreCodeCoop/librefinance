@@ -3,26 +3,30 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { formatInstantDate } from '../date.js'
+import { formatInstantDate, formatLedgerDate } from '../date.js'
 import { inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { financeApi, financeError } from '../services/api.js'
+import { movementLinkError, unlinkKey, unlinkMovement } from '../services/movementLinks.js'
 
 // Recorded payments of one document and their reversals (estornos). A reversal posts the inverse
 // journal today and opens the document again for that amount; it never refunds money at the bank.
+// Unlinking only undoes the link: the movement stays, free to pay another document.
 const props = defineProps({
   record: { type: Object, required: true },
   allocations: { type: Array, default: () => [] },
   reversals: { type: Array, default: () => [] },
   canReverse: { type: Boolean, default: false },
+  canUnlink: { type: Boolean, default: false },
   money: { type: Function, required: true },
 })
-const emit = defineEmits(['reversed'])
+const emit = defineEmits(['reversed', 'unlinked'])
 const w = inject('lfWorkspace')
 const target = ref(null)
+const unlinking = ref(null)
 const reason = ref('')
 const busy = ref(false)
 const error = ref('')
@@ -37,6 +41,7 @@ const errors = () => ({
 })
 const purchase = () => props.record?.kind === 'bill'
 const when = seconds => formatInstantDate(seconds)
+const paidOn = a => a.paid_on ? formatLedgerDate(a.paid_on) : when(a.created_at)
 
 watch(() => props.record?.id, () => close())
 function begin(allocation) {
@@ -49,8 +54,33 @@ function begin(allocation) {
 function close() {
   if (busy.value) return
   target.value = null
+  unlinking.value = null
   reason.value = ''
   error.value = ''
+}
+function beginUnlink(allocation) {
+  if (busy.value) return
+  unlinking.value = allocation
+  error.value = ''
+  operationKey = unlinkKey()
+}
+async function confirmUnlink() {
+  const allocation = unlinking.value
+  if (!allocation || busy.value) return
+  const space = Number(w.activeId.value)
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await unlinkMovement(space, props.record.id, allocation.id, operationKey)
+    if (space !== Number(w.activeId.value)) return
+    busy.value = false
+    close()
+    emit('unlinked', result)
+  } catch (cause) {
+    if (space === Number(w.activeId.value)) error.value = movementLinkError(cause)
+  } finally {
+    busy.value = false
+  }
 }
 async function confirm() {
   const allocation = target.value
@@ -82,14 +112,30 @@ async function confirm() {
     <h4>{{ purchase() ? t('librefinance', 'Recorded payments') : t('librefinance', 'Recorded receipts') }}</h4>
     <ul>
       <li v-for="a in allocations" :key="'a' + a.id" data-testid="invoice-payment">
-        {{ when(a.created_at) }} — {{ money(a.amount_minor, record) }}
+        {{ paidOn(a) }} — {{ money(a.amount_minor, record) }}
         · {{ t('librefinance', 'Journal entry #{id}', { id: a.journal_id }, { escape: false, sanitize: false }) }}
-        <NcButton v-if="canReverse && !target" variant="tertiary" data-testid="invoice-payment-reverse"
+        <NcButton v-if="canUnlink && !target && !unlinking" variant="tertiary" data-testid="invoice-payment-unlink"
+          @click="beginUnlink(a)">
+          {{ t('librefinance', 'Unlink') }}
+        </NcButton>
+        <NcButton v-if="canReverse && !target && !unlinking" variant="tertiary" data-testid="invoice-payment-reverse"
           @click="begin(a)">
           {{ t('librefinance', 'Reverse') }}
         </NcButton>
       </li>
     </ul>
+    <form v-if="unlinking" class="lf-dialog-form" data-testid="invoice-payment-unlink-form" @submit.prevent="confirmUnlink">
+      <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
+      <NcNoteCard type="info">
+        {{ t('librefinance', 'Unlink the movement of {amount}? It stays in Financial movements and can be linked to another document. This document is open again for that amount.', { amount: money(unlinking.amount_minor, record) }, { escape: false, sanitize: false }) }}
+      </NcNoteCard>
+      <div class="lf-form-actions">
+        <NcButton variant="tertiary" :disabled="busy" @click="close">{{ t('librefinance', 'Keep link') }}</NcButton>
+        <NcButton variant="primary" type="submit" data-testid="invoice-payment-unlink-confirm" :disabled="busy">
+          {{ t('librefinance', 'Unlink') }}
+        </NcButton>
+      </div>
+    </form>
     <form v-if="target" class="lf-dialog-form" data-testid="invoice-payment-reverse-form" @submit.prevent="confirm">
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
       <NcNoteCard type="warning">
@@ -105,12 +151,17 @@ async function confirm() {
       </div>
     </form>
     <template v-if="reversals.length">
-      <h4>{{ t('librefinance', 'Reversed payments') }}</h4>
+      <h4>{{ t('librefinance', 'Undone payments') }}</h4>
       <ul>
         <li v-for="r in reversals" :key="'r' + r.id" data-testid="invoice-payment-reversal">
           {{ when(r.created_at) }} — {{ money(r.amount_minor, record) }}
-          · {{ t('librefinance', 'Journal entry #{id} reversed by #{reversal}', { id: r.journal_id, reversal: r.reversal_journal_id }, { escape: false, sanitize: false }) }}
-          · {{ t('librefinance', 'Reason: {reason}', { reason: r.reason }, { escape: false, sanitize: false }) }}
+          <template v-if="r.reversal_journal_id">
+            · {{ t('librefinance', 'Journal entry #{id} reversed by #{reversal}', { id: r.journal_id, reversal: r.reversal_journal_id }, { escape: false, sanitize: false }) }}
+            · {{ t('librefinance', 'Reason: {reason}', { reason: r.reason }, { escape: false, sanitize: false }) }}
+          </template>
+          <template v-else>
+            · {{ t('librefinance', 'Journal entry #{id} unlinked; the movement was kept', { id: r.journal_id }, { escape: false, sanitize: false }) }}
+          </template>
         </li>
       </ul>
     </template>
