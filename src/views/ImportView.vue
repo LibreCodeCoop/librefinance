@@ -3,7 +3,8 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { SEARCH_DELAY_MS } from '../searchDelay.js'
+import { latestRequest } from '../latestRequest.js'
+import LfSearchField from '../components/LfSearchField.vue'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -15,7 +16,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, postImportOpeningBalances, previewImportSource, stagedEffectsApply, stagedEffectsPlan, stagedEffectsReview } from '../services/api.js'
+import { confirmSourceBinding, financeApi, financeError, financeRead, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, postImportOpeningBalances, previewImportSource, stagedEffectsApply, stagedEffectsPlan, stagedEffectsReview } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -161,8 +162,8 @@ const canApply = computed(() => readyForStep.value && !isInventory.value && conf
   && !!selected.value.apply)
 const destinationSearch = ref('')
 const searchResults = ref([])
-let searchTimer = null
-let searchToken = 0
+const searching = ref(false)
+const searchRequest = latestRequest()
 const destinationOptions = computed(() => {
   const seen = new Set()
   const list = []
@@ -173,32 +174,35 @@ const destinationOptions = computed(() => {
   }
   return list
 })
+function stopDestinationSearch() {
+  searchRequest.stop()
+  searching.value = false
+}
 function clearDestinationSearch() {
-  clearTimeout(searchTimer)
-  ++searchToken
+  stopDestinationSearch()
   destinationSearch.value = ''
   searchResults.value = []
 }
 // Search results belong to one workspace; never offer them in another.
 watch(activeId, clearDestinationSearch)
-function searchDestination(term) {
-  destinationSearch.value = term
-  clearTimeout(searchTimer)
-  const token = ++searchToken
+async function searchDestination(value) {
+  destinationSearch.value = value
+  stopDestinationSearch()
   const space = activeId.value
-  const value = String(term || '').trim()
   if (!value) { searchResults.value = []; return }
-  searchTimer = setTimeout(async () => {
-    try {
-      const query = new URLSearchParams({ search: value }).toString()
-      const data = await financeApi('librefinance', space, '/companies?' + query)
-      if (token === searchToken && space === activeId.value) searchResults.value = data.companies || []
-    } catch {
-      if (token === searchToken) searchResults.value = []
-    }
-  }, SEARCH_DELAY_MS)
+  const signal = searchRequest.start()
+  searching.value = true
+  try {
+    const query = new URLSearchParams({ search: value }).toString()
+    const data = await financeRead('librefinance', space, '/companies?' + query, signal)
+    if (!signal.aborted && space === activeId.value) searchResults.value = data.companies || []
+  } catch {
+    if (!signal.aborted) searchResults.value = []
+  } finally {
+    if (!signal.aborted) searching.value = false
+  }
 }
-onBeforeUnmount(() => { clearTimeout(searchTimer); ++searchToken })
+onBeforeUnmount(() => searchRequest.stop())
 async function refreshAfterApply(token, origin) {
   if (step.value === 'catalog') {
     try {
@@ -1377,8 +1381,8 @@ function neutralStateLabel(state) {
         :placeholder="t('librefinance', 'Paste a batch with the format, source company and authorized data')"
         :disabled="busy" @update:model-value="changed" />
       <div v-if="step === 'catalog'" class="lf-import-actions">
-        <NcTextField :model-value="destinationSearch" type="search" :disabled="busy"
-          :label="t('librefinance', 'Search destination company')" @update:model-value="searchDestination" />
+        <LfSearchField :model-value="destinationSearch" :disabled="busy" :searching="searching"
+          :label="t('librefinance', 'Search destination company')" @typing="stopDestinationSearch" @search="searchDestination" />
         <label class="lf-field">
           <span>{{ t('librefinance', 'Destination company (optional)') }}</span>
           <select v-model.number="destinationCompanyId" class="lf-select" :disabled="busy">

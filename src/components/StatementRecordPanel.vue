@@ -11,11 +11,12 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { mdiPlus, mdiSwapHorizontal } from '@mdi/js'
+import LfSearchField from './LfSearchField.vue'
 import LfSelect from './LfSelect.vue'
 import { categoryOptions, documentCounterparts } from '../categories.js'
 import { formatLedgerDate } from '../date.js'
-import { debounced } from '../searchDelay.js'
-import { financeApi, financeError, recordStatementLine, statementRecordError } from '../services/api.js'
+import { latestRequest } from '../latestRequest.js'
+import { financeError, financeRead, recordStatementLine, statementRecordError } from '../services/api.js'
 import { nearAmountRange, openBillChoices, recordableCategory } from '../statementRecord.js'
 
 // Records the money of a statement line that is not in LibreFinance yet and reviews the
@@ -33,7 +34,8 @@ const amount = computed(() => Math.abs(Number(props.line.amountMinor)))
 const canPay = computed(() => w.modulesLoadedFor.value === spaceId.value
   && w.modules.value.some(module => module.id === 'librefinance_obligations' && module.enabled))
 let alive = true
-onBeforeUnmount(() => { alive = false; searchLater.cancel() })
+const request = latestRequest()
+onBeforeUnmount(() => { alive = false; request.stop() })
 
 // '' (choose what it is), 'bill', 'entry' or 'transfer'.
 const step = ref('')
@@ -53,6 +55,7 @@ const MAX_PAGES = 5
 async function loadBills() {
   if (!canPay.value) return
   const token = ++billsRequest
+  const signal = request.start()
   const term = search.value.trim()
   const query = new URLSearchParams({ state: 'planned', direction: incoming.value ? 'in' : 'out' })
   if (term) query.set('search', term)
@@ -67,7 +70,7 @@ async function loadBills() {
     const items = []
     // The server sorts by date, so the closest amount may be beyond the first page.
     for (let page = 0; page < MAX_PAGES; page++) {
-      const result = await financeApi('librefinance', spaceId.value, '/activity?' + query.toString())
+      const result = await financeRead('librefinance', spaceId.value, '/activity?' + query.toString(), signal)
       if (!alive || token !== billsRequest) return
       items.push(...result.items)
       if (!result.nextCursor) break
@@ -82,7 +85,17 @@ async function loadBills() {
     if (alive && token === billsRequest) billsLoading.value = false
   }
 }
-const searchLater = debounced(loadBills)
+// Typing again abandons the search in progress; the field always sends the final text next.
+function interruptSearch() {
+  if (!billsLoading.value) return
+  billsRequest++
+  request.stop()
+}
+function applySearch(value) {
+  if (value === search.value && !billsLoading.value) return
+  search.value = value
+  loadBills()
+}
 watch(canPay, loadBills, { immediate: true })
 function billNote(item) {
   if (item.leftMinor === 0) return t('librefinance', 'Same amount')
@@ -187,15 +200,14 @@ async function record(separateMoney = false) {
             ? (incoming ? t('librefinance', 'Open bills to receive') : t('librefinance', 'Open bills to pay'))
             : (incoming ? t('librefinance', 'Open bills to receive with a similar amount') : t('librefinance', 'Open bills to pay with a similar amount')) }}
         </h4>
-        <NcTextField v-model="search" type="search" maxlength="120" :disabled="disabled"
-          :label="t('librefinance', 'Search all open bills')"
-          @update:model-value="searchLater.schedule()" @keydown.enter.prevent="searchLater.flush()" />
+        <LfSearchField :model-value="search" :disabled="disabled" :searching="billsLoading"
+          :label="t('librefinance', 'Search all open bills')" @typing="interruptSearch" @search="applySearch" />
         <NcNoteCard v-if="billsError" type="error" role="alert">{{ billsError }}</NcNoteCard>
-        <NcLoadingIcon v-else-if="billsLoading" :size="24" />
+        <NcLoadingIcon v-else-if="billsLoading && !bills.length" :size="24" />
         <p v-else-if="!bills.length" class="lf-dialog-help" role="status">
           {{ search.trim() ? t('librefinance', 'No open bill found.') : t('librefinance', 'No open bill has a similar amount.') }}
         </p>
-        <ul v-else class="lf-statement-bills">
+        <ul v-else class="lf-statement-bills" :class="{ 'lf-refreshing': billsLoading }" :aria-busy="billsLoading" :inert="billsLoading">
           <li v-for="item in bills" :key="item.obligationId" :data-obligation-id="item.obligationId">
             <span>
               <strong>{{ item.description }}</strong>

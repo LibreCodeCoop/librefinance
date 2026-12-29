@@ -25,6 +25,8 @@ const props = defineProps({
   sortKey: { type: String, default: '' },
   sortDirection: { type: String, default: 'asc' },
   sortScope: { type: String, default: 'all' },
+  // The list is being read again: its rows wait dimmed and cannot be used, the headers keep working.
+  refreshing: { type: Boolean, default: false },
   actionsAttrs: { type: Function, default: () => ({}) },
 })
 const emit = defineEmits(['sort', 'update:layout'])
@@ -39,7 +41,7 @@ function ariaSort(column) {
 </script>
 <template>
   <div class="lf-table-scroll">
-    <table :id="id" class="lf-data-table">
+    <table :id="id" class="lf-data-table" :aria-busy="refreshing">
       <thead><tr>
         <th v-for="column in shown" :key="column.key" :class="column.class" :aria-sort="ariaSort(column)"
           :data-column="column.key">
@@ -56,7 +58,7 @@ function ariaSort(column) {
           </span>
         </th>
       </tr></thead>
-      <tbody>
+      <tbody :class="{ 'lf-refreshing': refreshing }" :inert="refreshing">
         <tr v-for="row in rows" :key="rowKey(row)">
           <td v-for="column in shown" :key="column.key" :class="column.class" :title="column.title?.(row) || undefined">
             <slot :name="'cell-' + column.key" :row="row">{{ row[column.key] }}</slot>

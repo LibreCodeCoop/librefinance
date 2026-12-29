@@ -1222,3 +1222,11 @@
 }
 /* The location bar: Nextcloud breadcrumbs (as in Files), each level a link back up. */
 #librefinance-app .lf-context-identity .lf-breadcrumbs { flex: none; min-width: 0; max-width: 100%; margin-inline-start: 4px; }
+
+/* A list being searched again keeps its rows, dimmed (and inert), instead of
+   blinking. A quick answer never shows it. Unscoped: dialogs render outside the app root. */
+.lf-refreshing {
+  opacity: .5;
+  pointer-events: none;
+  transition: opacity 120ms ease 200ms;
+}
