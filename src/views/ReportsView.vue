@@ -20,6 +20,7 @@ import LfSelect from '../components/LfSelect.vue'
 import LfContactSelect from '../components/LfContactSelect.vue'
 import FinancialStatementReport from '../components/FinancialStatementReport.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
+import JournalBookReport from '../components/JournalBookReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { categoryFilterOptions } from '../listFilterOptions.js'
@@ -43,13 +44,14 @@ const reportKinds = [
   { value: 'balance_sheet', label: t('librefinance', 'Balance sheet'), help: t('librefinance', 'Assets, liabilities and equity at a date'), icon: mdiTableLarge },
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
+  { value: 'journal_book', label: t('librefinance', 'Journal book'), help: t('librefinance', 'Every entry of a period in date order, with debits and credits'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
   { value: 'member_equity', label: t('librefinance', 'Member capital and reserve'), help: t('librefinance', 'Capital and reserve by member and competence month from explicit attribution evidence'), icon: mdiTableLarge },
   { value: 'financial_summary', label: t('librefinance', 'Income, expense and tax summaries'), help: t('librefinance', 'Summaries by basis, currency and category with drill-down and export'), icon: mdiChartLine },
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
 // Live, non-saveable views: they read their own endpoints with their own filters.
-const liveReportKinds = ['income_statement', 'balance_sheet', 'general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
+const liveReportKinds = ['journal_book', 'income_statement', 'balance_sheet', 'general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
 const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
@@ -770,6 +772,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <FinancialStatementReport v-else-if="['income_statement', 'balance_sheet'].includes(currentKind)" :kind="currentKind"
           :initial="statementStart" @open-ledger="openLedger" />
+        <JournalBookReport v-else-if="currentKind === 'journal_book'" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
           <NcNoteCard type="info">

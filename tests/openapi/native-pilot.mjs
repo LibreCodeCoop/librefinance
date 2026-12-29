@@ -969,6 +969,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(precision.nullable, true,
     'statement preview reports unknown historical currency precision as null')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export',
+    'GET ' + base + 'journal-book', 'GET ' + base + 'journal-book/export',
     'GET ' + base + 'ageing-report', 'GET ' + base + 'ageing-report/detail',
     'GET ' + base + 'ageing-report/export']) {
     const busy = operations.get(name).responses['429']

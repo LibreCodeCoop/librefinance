@@ -104,4 +104,54 @@ $t->check('after closing the result sits in equity', $a, 'GET', $sheet . '?date=
             && $r['sections']['equity']['totalMinor'] === 570000 && $r['balanced'] === true;
     });
 
+// --- Journal book ---------------------------------------------------------------------
+$book = $root . '/journal-book?from=2026-01-01&through=2026-12-31';
+$first = $t->check('journal book has every entry of the year in order', $a, 'GET', $book, null, 200,
+    static function (array $r) use ($acc): bool {
+        $closing = $r['journals'][4];
+        return $r['journalCount'] === 5 && $r['nextCursor'] === null
+            && array_column($r['journals'], 'number') === [1, 2, 3, 4, 5]
+            && array_column($r['journals'], 'date') === ['2026-01-02', '2026-03-01', '2026-04-01', '2026-05-01', '2026-12-31']
+            && $r['journals'][0]['memo'] === 'Synthetic capital'
+            && array_column($r['journals'][0]['postings'], 'debitMinor', 'accountId') === [$acc['1000'] => '500000', $acc['EQCAP'] => '0']
+            && array_column($r['journals'][0]['postings'], 'creditMinor', 'accountId') === [$acc['1000'] => '0', $acc['EQCAP'] => '500000']
+            && count($closing['postings']) === 3
+            && $r['debitMinor'] === '730777' && $r['creditMinor'] === '730777';
+    });
+$snapshot = '&snapshot=' . $first['snapshot'];
+$export = $root . '/journal-book/export?from=2026-01-01&through=2026-12-31';
+$t->check('the export has the same entries', $a, 'GET', $export . $snapshot, null, 200,
+    static fn (array $r): bool => $r === $first);
+$second = $first['journals'][1];
+$t->check('a page continues after its cursor, with the next number', $a, 'GET',
+    $book . $snapshot . '&afterDate=' . $second['date'] . '&afterId=' . $second['id'], null, 200,
+    static fn (array $r): bool => $r['journals'] === array_slice($first['journals'], 2));
+$t->check('a cursor outside the book is refused', $a, 'GET', $book . $snapshot . '&afterDate=2026-03-02&afterId=' . $second['id'],
+    null, 422, static fn (array $r): bool => $r['error'] === 'invalid_cursor');
+$t->check('an export needs the snapshot', $a, 'GET', $export . '&snapshot=', null, 422);
+$t->check('an empty period has no entries', $a, 'GET', $root . '/journal-book?from=2025-01-01&through=2025-12-31', null, 200,
+    static fn (array $r): bool => $r['journals'] === [] && $r['journalCount'] === 0 && $r['debitMinor'] === '0' && $r['creditMinor'] === '0');
+$t->check('a reversed period is 422', $a, 'GET', $root . '/journal-book?from=2026-12-31&through=2026-01-01', null, 422,
+    static fn (array $r): bool => $r['error'] === 'invalid_period');
+$t->check('outsider cannot read the journal book', $b, 'GET', $book, null, 404);
+$t->check('grant viewer access', $a, 'POST', $root . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->check('a viewer reads the journal book', $b, 'GET', $book, null, 200, static fn (array $r): bool => $r === $first);
+$t->check('a viewer cannot export it', $b, 'GET', $export . $snapshot, null, 403);
+
+// More than one page: numbers go on and the backdated entries come first.
+for ($i = 1; $i <= 51; $i++) {
+    $post('batch-' . $i, $acc['1000'], $acc['4000'], $i, '2025-06-01');
+}
+$t->check('entries of another period keep the snapshot', $a, 'GET', $export . $snapshot, null, 200);
+$long = $root . '/journal-book?from=2025-01-01&through=2026-12-31';
+$page = $t->check('the first page has fifty entries', $a, 'GET', $long, null, 200,
+    static fn (array $r): bool => $r['journalCount'] === 56 && count($r['journals']) === 50 && $r['nextCursor'] !== null
+        && $r['debitMinor'] === (string)(730777 + 51 * 52 / 2));
+$t->check('the second page has the others', $a, 'GET', $long . '&snapshot=' . $page['snapshot'] . '&afterDate='
+    . $page['nextCursor']['afterDate'] . '&afterId=' . $page['nextCursor']['afterId'], null, 200,
+    static fn (array $r): bool => array_column($r['journals'], 'number') === range(51, 56) && $r['nextCursor'] === null);
+$post('late', $acc['1000'], $acc['4000'], 5, '2025-07-01');
+$t->check('a new entry in the period asks for a new report', $a, 'GET', $long . '&snapshot=' . $page['snapshot'], null, 409,
+    static fn (array $r): bool => $r['error'] === 'ledger_report_changed');
+
 $t->finish();

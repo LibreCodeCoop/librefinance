@@ -2229,6 +2229,33 @@ namespace OCA\LibreFinance;
  *     balanced: bool,
  * }
  *
+ * @psalm-type LibreFinanceJournalBookPosting = array{
+ *     accountId: int,
+ *     code: string,
+ *     name: string,
+ *     debitMinor: string,
+ *     creditMinor: string,
+ * }
+ * @psalm-type LibreFinanceJournalBookEntry = array{
+ *     number: int,
+ *     id: int,
+ *     date: string,
+ *     memo: string,
+ *     reversedJournalId: ?int,
+ *     postings: list<LibreFinanceJournalBookPosting>,
+ * }
+ * @psalm-type LibreFinanceJournalBook = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     from: string,
+ *     through: string,
+ *     snapshot: string,
+ *     journalCount: int,
+ *     debitMinor: string,
+ *     creditMinor: string,
+ *     journals: list<LibreFinanceJournalBookEntry>,
+ *     nextCursor: array{afterDate: string, afterId: int}|null,
+ * }
  * @psalm-type LibreFinanceIncomeStatement = array{
  *     currency: string,
  *     currencyPrecision: int,
