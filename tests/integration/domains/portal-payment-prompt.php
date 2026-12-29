@@ -68,6 +68,13 @@ $audits = static function (int $spaceId, string $entity, int $entityId, string $
     return array_map('strval', $q->executeQuery()->fetchFirstColumn());
 };
 
+$version = static function (int $destinationId) use ($db): int {
+    $q = $db->getQueryBuilder();
+    $q->select('updated_at')->from('lf_payee_destinations')
+        ->where($q->expr()->eq('id', $q->createNamedParameter($destinationId, IQueryBuilder::PARAM_INT)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+
 // --- the migration ---
 $t->record('the prompt settings table exists', $db->tableExists('lf_payee_prompts'), 'schema');
 $probe = $db->getQueryBuilder();
@@ -124,23 +131,31 @@ $neighbourKey = (int)$t->check('and a key of the other member', $a, 'POST', $bas
 
 // --- the member confirms (HTTP, portal account B) ---
 $mine = '/portal/spaces/' . $id . '/contacts/' . $member . '/payment-destinations';
-$t->check('without a grant nothing is confirmed', $b, 'POST', $mine . '/' . $finance . '/confirm', null, 404,
+$t->check('without a grant nothing is confirmed', $b, 'POST', $mine . '/' . $finance . '/confirm', ['updatedAt' => $version($finance)], 404,
     $code('portal_grant_not_found'));
 $t->check('grant B the portal of the member', $a, 'POST', $base . '/portal-grants', ['uid' => $b, 'contactId' => $member], 201);
 $t->check('another contact\'s destination cannot be confirmed through the granted contact', $b, 'POST',
-    $mine . '/' . $neighbourKey . '/confirm', null, 404, $code('payee_destination_not_found'));
+    $mine . '/' . $neighbourKey . '/confirm', ['updatedAt' => $version($neighbourKey)], 404, $code('payee_destination_not_found'));
 $t->check('nor through the other contact', $b, 'POST', '/portal/spaces/' . $id . '/contacts/' . $neighbour
-    . '/payment-destinations/' . $neighbourKey . '/confirm', null, 404, $code('portal_grant_not_found'));
+    . '/payment-destinations/' . $neighbourKey . '/confirm', ['updatedAt' => $version($neighbourKey)], 404,
+    $code('portal_grant_not_found'));
 $sent = $t->check('details the member sends count as confirmed by the member', $b, 'POST', $mine,
     ['method' => 'pix_key', 'keyType' => 'email', 'pixKey' => 'prompt.' . $tag . '@example.org'], 201,
     static fn(array $r): bool => $r['status'] === 'pending' && is_int($r['userConfirmedAt']));
 $t->check('details waiting for the finance team cannot be confirmed', $b, 'POST', $mine . '/' . (int)$sent['id'] . '/confirm',
-    null, 409, $code('payee_destination_unconfirmed'));
-$t->check('the member confirms the finance team\'s key', $b, 'POST', $mine . '/' . $finance . '/confirm', null, 200,
+    ['updatedAt' => (int)$sent['updatedAt']], 409, $code('payee_destination_unconfirmed'));
+$listed = $t->check('the portal list gives the version the member reviews', $b, 'GET', $mine, null, 200,
+    static fn(array $r): bool => is_int($r['destinations'][0]['updatedAt'] ?? null));
+$reviewed = (int)array_column($listed['destinations'], 'updatedAt', 'id')[$finance];
+$t->check('details changed since they were reviewed are not confirmed', $b, 'POST', $mine . '/' . $finance . '/confirm',
+    ['updatedAt' => $reviewed - 1], 409, $code('concurrent_change'));
+$t->check('the member confirms the finance team\'s key', $b, 'POST', $mine . '/' . $finance . '/confirm', ['updatedAt' => $reviewed], 200,
     static fn(array $r): bool => $r['id'] === $finance && is_int($r['userConfirmedAt']) && $r['status'] === 'confirmed'
         && !array_key_exists('pixKey', $r));
-$t->record('the confirmation is audited in the member\'s name',
-    $audits($id, 'payee_destination', $finance, 'payee_destination.user_confirmed') === [$b], 'audit');
+$t->check('confirming the same version again is fine', $b, 'POST', $mine . '/' . $finance . '/confirm',
+    ['updatedAt' => $reviewed], 200, static fn(array $r): bool => $r['updatedAt'] === $reviewed);
+$t->record('each confirmation is audited in the member\'s name',
+    $audits($id, 'payee_destination', $finance, 'payee_destination.user_confirmed') === [$b, $b], 'audit');
 $t->check('the finance team sees who confirmed it', $a, 'GET', $staff, null, 200,
     static function (array $r) use ($finance, $b): bool {
         foreach ($r['destinations'] as $d) {
@@ -154,7 +169,8 @@ $t->check('new data from the finance team needs the member again', $a, 'PUT', $s
     ['method' => 'pix_key', 'keyType' => 'email', 'pixKey' => 'financeiro.' . $tag . '@example.org'], 200,
     static fn(array $r): bool => $r['userConfirmedAt'] === null && $r['userConfirmedBy'] === null);
 $t->check('an archived destination cannot be confirmed', $b, 'DELETE', $mine . '/' . (int)$sent['id'], null, 200);
-$t->check('confirming it is a conflict', $b, 'POST', $mine . '/' . (int)$sent['id'] . '/confirm', null, 409,
+$t->check('confirming it is a conflict', $b, 'POST', $mine . '/' . (int)$sent['id'] . '/confirm',
+    ['updatedAt' => $version((int)$sent['id'])], 409,
     $code('payee_destination_archived'));
 $until = $t->check('"not now" waits for the next day', $b, 'POST', '/portal/payment-details/postpone', null, 200,
     static fn(array $r): bool => $r['postponedUntil'] > time() && $r['postponedUntil'] <= time() + 86400 + 3600)['postponedUntil'];
@@ -208,12 +224,12 @@ try {
     $t->check('off', $a, 'PUT', $setting, ['mode' => 'off', 'intervalMonths' => 0], 200);
     $t->record('off asks nothing', $ask()['show'] === false, 'prompt');
     $t->check('missing and confirm, once', $a, 'PUT', $setting, ['mode' => 'missing_and_confirm', 'intervalMonths' => 0], 200);
-    $as(static fn() => $destinations->portalConfirm($id, $member, $finance));
-    $as(static fn() => $destinations->portalConfirm($id, $neighbour, $neighbourKey));
+    $as(static fn() => $destinations->portalConfirm($id, $member, $finance, $version($finance)));
+    $as(static fn() => $destinations->portalConfirm($id, $neighbour, $neighbourKey, $version($neighbourKey)));
     $t->record('confirmed keys are not asked again', $reasons($ask()) === [$empty => 'missing'], 'prompt');
     $refused = null;
     try {
-        $as(static fn() => $destinations->portalConfirm((int)$id, $member, $neighbourKey));
+        $as(static fn() => $destinations->portalConfirm((int)$id, $member, $neighbourKey, $version($neighbourKey)));
     } catch (\DomainException $e) {
         $refused = $e->getMessage();
     }
@@ -261,11 +277,19 @@ try {
     $t->check('remove the membership', $a, 'DELETE', '/spaces/' . $memberSpace . '/members/' . $uid, null, 200);
     $prompts->notifyDue();
     $t->record('back in the portal, a new cycle notifies again', $recorded() === ['payee_prompt_missing'], json_encode($recorded()));
+    $t->check('the workspace stops asking', $a, 'PUT', $setting, ['mode' => 'off', 'intervalMonths' => 0], 200);
+    $prompts->notifyDue();
+    $t->record('the job withdraws the notification of an account no longer asked', $recorded() === []
+        && $config->getUserValue($uid, 'librefinance', PayeePromptService::NOTIFIED_FLAG_KEY, '') === '', json_encode($recorded()));
+    $t->check('the workspace asks again', $a, 'PUT', $setting, ['mode' => 'missing_and_confirm', 'intervalMonths' => 12], 200);
+    $prompts->notifyDue();
+    $t->record('and the job notifies again', $recorded() === ['payee_prompt_missing'], json_encode($recorded()));
     $t->check('the finance team registers a key for the contact without details', $a, 'POST', $base . '/contacts/' . $empty
         . '/payment-destinations', ['method' => 'pix_key', 'keyType' => 'email', 'pixKey' => 'semdados.' . $tag . '@example.org'], 201);
     $r = $ask();
     $t->record('that key is now asked to be confirmed', $reasons($r) === [$empty => 'confirm'] && $r['reason'] === 'confirm', 'prompt');
-    $as(static fn() => $destinations->portalConfirm($id, $empty, (int)$r['prompts'][0]['destinationId']));
+    $as(static fn() => $destinations->portalConfirm($id, $empty, (int)$r['prompts'][0]['destinationId'],
+        $version((int)$r['prompts'][0]['destinationId'])));
     $t->record('everything confirmed: nothing is asked', $ask()['show'] === false, 'prompt');
     $t->record('and opening the portal withdrew the notification', $recorded() === []
         && $config->getUserValue($uid, 'librefinance', PayeePromptService::NOTIFIED_KEY, '') === '', 'notify');
