@@ -18,8 +18,9 @@ import { KNOWN_BANKS, destinationPayload, emptyDestinationDraft, portalPaymentSu
 const props = defineProps({
   grant: { type: Object, required: true },
 })
-// After details were sent, preferred or removed (the payment details wizard follows it).
-const emit = defineEmits(['changed'])
+// After details were sent, preferred or removed (the payment details wizard follows it); busy while a form
+// is open or a request is saving.
+const emit = defineEmits(['changed', 'busy'])
 
 const methods = [
   { value: 'pix_key', label: t('librefinance', 'Pix key') },
@@ -53,6 +54,8 @@ const problem = ref('')
 const notice = ref('')
 const draft = ref(null)
 let sequence = 0
+
+watch(() => Boolean(working.value || draft.value), value => emit('busy', value), { immediate: true })
 
 const summary = computed(() => portalPaymentSummary(destinations.value, maxPending.value))
 const base = computed(() => '/apps/librefinance/api/portal/spaces/' + Number(props.grant.spaceId) + '/contacts/'

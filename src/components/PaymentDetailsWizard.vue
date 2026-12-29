@@ -26,6 +26,10 @@ const destinations = ref([])
 const loadingList = ref(false)
 const working = ref(false)
 const problem = ref('')
+// The embedded form is saving, or holds details not sent yet: finishing the step would lose them.
+const formBusy = ref(false)
+// A close asked while a confirmation is saved: postponed once it settles.
+let closeRequested = false
 
 const current = computed(() => nextPrompt(prompts.value, handled.value))
 const grant = computed(() => current.value
@@ -66,6 +70,7 @@ onMounted(async () => {
 
 function begin() {
   step.value = 'intro'
+  formBusy.value = false
   problem.value = ''
   destinations.value = []
 }
@@ -100,13 +105,24 @@ async function confirmCorrect() {
   problem.value = ''
   try {
     await axios.post(generateUrl('/apps/librefinance/api/portal/spaces/' + Number(g.spaceId) + '/contacts/'
-      + Number(g.contactId) + '/payment-destinations/' + Number(target.id) + '/confirm'))
+      + Number(g.contactId) + '/payment-destinations/' + Number(target.id) + '/confirm'),
+    { updatedAt: Number(target.updatedAt) })
     emit('changed')
     await go({ confirmed: true })
-  } catch {
-    problem.value = t('librefinance', 'Your confirmation could not be saved. Try again later.')
+  } catch (error) {
+    if (error?.response?.data?.error === 'concurrent_change') {
+      // The finance team changed these details meanwhile: show them again before any confirmation.
+      await loadDestinations()
+      problem.value = t('librefinance', 'These payment details changed meanwhile. Check them again.')
+    } else {
+      problem.value = t('librefinance', 'Your confirmation could not be saved. Try again later.')
+    }
   } finally {
     working.value = false
+    if (closeRequested) {
+      closeRequested = false
+      postpone()
+    }
   }
 }
 
@@ -121,7 +137,10 @@ function nextContact() {
 }
 
 async function postpone() {
-  if (working.value) return
+  if (working.value) {
+    closeRequested = true
+    return
+  }
   working.value = true
   try {
     await axios.post(generateUrl('/apps/librefinance/api/portal/payment-details/postpone'))
@@ -202,10 +221,11 @@ function onOpen(value) {
       </template>
 
       <template v-else-if="step === 'details' && grant">
-        <PortalPaymentDetails :grant="grant" @changed="emit('changed')" />
+        <PortalPaymentDetails :grant="grant" @changed="emit('changed')" @busy="formBusy = $event" />
+        <p v-if="formBusy" class="lf-muted">{{ t('librefinance', 'Send or cancel the details you are filling in to finish.') }}</p>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" :disabled="working" @click="postpone">{{ t('librefinance', 'Not now') }}</NcButton>
-          <NcButton variant="primary" :disabled="working" @click="go()">{{ t('librefinance', 'Done') }}</NcButton>
+          <NcButton variant="primary" :disabled="working || formBusy" @click="go()">{{ t('librefinance', 'Done') }}</NcButton>
         </div>
       </template>
 
