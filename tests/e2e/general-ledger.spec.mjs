@@ -235,7 +235,7 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
   let view = await open(ledger.id)
   const apply = view.getByRole('button', { name: 'Aplicar período', exact: true })
   const metrics = view.locator('.lf-report-metrics[data-currency="BRL"]')
-  const rows = view.locator('.lf-data-table tbody tr')
+  const rows = view.locator('.lf-table-scroll:not([data-breakdown] *) .lf-data-table tbody tr')
   await period(view, '2026-01-01', '2099-12-31')
 
   // Drill-down: the aggregate (5000 + 52 = 5052; the outside posting is excluded) and its pages (50 + 3 rows).
@@ -353,7 +353,7 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
     await readOnly.locator('#lf-summary-through').fill('2099-12-31')
     await readOnly.getByRole('button', { name: 'Aplicar período', exact: true }).click()
     await expect(readOnly.locator('.lf-report-metrics[data-currency="BRL"]')).toContainText('50,52')
-    await expect(readOnly.locator('.lf-data-table tbody tr')).toHaveCount(50)
+    await expect(readOnly.locator('.lf-table-scroll:not([data-breakdown] *) .lf-data-table tbody tr')).toHaveCount(50)
     const denied = viewer.waitForResponse(r => /\/financial-summary\/export\?/.test(r.url()))
     await readOnly.getByRole('button', { name: 'Exportar CSV', exact: true }).click()
     expect((await denied).status()).toBe(403)
@@ -388,7 +388,7 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
   await choose(view, '#lf-summary-source', 'Faturas e contas a pagar')
   await view.getByRole('button', { name: 'Aplicar período', exact: true }).click()
   await expect(view.locator('.lf-report-metrics[data-currency="BRL"]')).toContainText('90,00')
-  await expect(view.locator('.lf-data-table tbody tr')).toHaveCount(1)
+  await expect(view.locator('.lf-table-scroll:not([data-breakdown] *) .lf-data-table tbody tr')).toHaveCount(1)
   let invoiceLines = await exportCsv(view, 'librefinance-income-2026-03-01-2026-03-31.csv')
   let invoiceHeader = invoiceLines[0].split(',')
   let row = cells(invoiceLines[1])
@@ -449,7 +449,7 @@ test('audit of inconsistencies shows unsupported evidence, exports CSV and drill
   // Unsupported evidence is never shown as a clean result.
   for (const check of ['fiscal_tax_postings', 'bank_statement_balance', 'member_capital', 'annual_reserve']) {
     await expect(view.locator('[data-check="' + check + '"]')).toHaveAttribute('data-status', 'unsupported')
-    await expect(view.locator('[data-check="' + check + '"]')).toContainText('Sem suporte')
+    await expect(view.locator('[data-check="' + check + '"]')).toContainText('Não verificado aqui')
   }
   const download = page.waitForEvent('download')
   await view.getByRole('button', { name: 'Exportar CSV', exact: true }).click()

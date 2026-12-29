@@ -94,11 +94,12 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   const panel = page.locator('#lf-bank-connections')
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('Conexões bancárias')
-  await expect(panel).toContainText('nenhum banco é contatado')
-  await expect(panel).toContainText('nenhum banco é sincronizado automaticamente')
+  await expect(panel).toContainText('continuam esperando a sua conferência')
+  await expect(panel).toContainText('nenhum pagamento é feito por esta conexão')
   // No field accepts a password, token or any raw credential.
   await expect(panel.locator('input[type=password], input[name*=secret i], input[name*=token i]')).toHaveCount(0)
 
+  await panel.getByText('Nova conexão', { exact: true }).click()
   await panel.locator('#lf-connection-provider').click()
   await page.getByRole('option', { name: 'Synthetic provider' }).click()
   await panel.locator('#lf-connection-account').click()

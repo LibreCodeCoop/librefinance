@@ -10,13 +10,13 @@ test('organizational dimensions: create, look up, relabel and archive synthetic 
   const route = '/index.php/apps/librefinance/?spaceId=' + id + '&view=categories&forceLanguage=en'
   await page.goto(route)
   const section = page.locator('[data-testid="lf-dimensions"]')
-  await expect(section.getByRole('heading', { name: 'Classification', exact: true })).toBeVisible()
-  await expect(section.getByText('Not defined', { exact: true })).toBeVisible()
+  await expect(section.getByRole('heading', { name: 'Other classifications', exact: true })).toBeVisible()
+  await expect(section.getByText('Optional.', { exact: false })).toBeVisible()
 
   const tag = Date.now().toString(36)
   // Create a synthetic dimension definition.
-  await section.getByRole('button', { name: 'New field', exact: true }).click()
-  let dialog = page.getByRole('dialog', { name: 'New field' })
+  await section.getByRole('button', { name: 'New classification', exact: true }).click()
+  let dialog = page.getByRole('dialog', { name: 'New classification' })
   await dialog.getByRole('textbox', { name: 'Code', exact: true }).fill('PROJECT_' + tag)
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Synthetic projects')
   let created = page.waitForResponse(r => r.url().includes('/dimensions') && r.request().method() === 'POST')
@@ -187,7 +187,7 @@ test('organizational dimensions: create, look up, relabel and archive synthetic 
     await viewer.goto(route)
     const viewerSection = viewer.locator('[data-testid="lf-dimensions"]')
     await expect(viewerSection.locator('[data-testid="lf-dimension-values"]')).toContainText('Synthetic programme')
-    await expect(viewerSection.getByRole('button', { name: 'New field', exact: true })).toHaveCount(0)
+    await expect(viewerSection.getByRole('button', { name: 'New classification', exact: true })).toHaveCount(0)
     await expect(viewerSection.getByRole('button', { name: 'New record', exact: true })).toHaveCount(0)
   } finally {
     await context.close()

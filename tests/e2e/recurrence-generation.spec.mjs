@@ -183,7 +183,7 @@ test('a blocked occurrence shows its reason and other statuses show only their l
   const rows = generation.locator('tbody tr')
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Bloqueado')
-  await expect(rows.first().getByTestId('recurrence-blocked-reason')).toContainText('A moeda do espaço mudou')
+  await expect(rows.first().getByTestId('recurrence-blocked-reason')).toContainText('A moeda da gestão mudou')
   await expect(rows.nth(1)).toContainText('Pendente')
   await expect(rows.nth(1).getByTestId('recurrence-blocked-reason')).toHaveCount(0)
 })

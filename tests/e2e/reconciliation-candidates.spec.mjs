@@ -32,7 +32,7 @@ test('reconciliation suggestions find unloaded journals, ignore stale results an
   const first = await post('first', 3210, 'Synthetic candidate same day')
   const second = await post('second', 3210, 'Synthetic candidate near date', '2026-11-23')
   for (let n = 0; n < 51; n++) {
-    await post('distractor-' + n, 100, 'Synthetic distractor ' + n)
+    await post('distractor-' + n, 100, 'Synthetic distractor ' + n, '2026-11-24')
   }
   const loaded = await request('GET', '/journals', 200)
   expect(loaded.journals).toHaveLength(50)
@@ -55,12 +55,12 @@ test('reconciliation suggestions find unloaded journals, ignore stale results an
   const url = '/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view='
   await page.goto(url + 'banking')
   const row = name => page.getByRole('row').filter({ hasText: name })
-  const dialog = page.getByRole('dialog', { name: 'Conciliar movimentação', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
   const suggestions = dialog.getByRole('region', { name: 'Sugestões de conciliação', exact: true })
   const trigger = suggestions.getByRole('button', { name: 'Buscar sugestões de conciliação', exact: true })
   const confirm = dialog.getByRole('button', { name: 'Confirmar conciliação', exact: true })
   async function open(name) {
-    await row(name).getByRole('button', { name: 'Conciliar movimento ' + (name.endsWith('target') ? target.id : other.id), exact: true }).click()
+    await row(name).getByRole('button', { name: 'Conferir movimento ' + (name.endsWith('target') ? target.id : other.id), exact: true }).click()
     await expect(dialog).toBeVisible()
     await expect(confirm).toBeDisabled()
   }
@@ -181,11 +181,11 @@ test('batch review confirms unique pairs and reports row-level outcomes without 
   const rowOne = statement.transactions.find(row => row.external_id === 'b-one-' + tag)
   const rowTwo = statement.transactions.find(row => row.external_id === 'b-two-' + tag)
   await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=banking')
-  const dialog = page.getByRole('dialog', { name: 'Conciliar movimentação', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
   const batch = page.getByRole('dialog', { name: 'Confirmar lote de conciliação', exact: true })
   async function queue(name, row) {
     await page.getByRole('row').filter({ hasText: name })
-      .getByRole('button', { name: 'Conciliar movimento ' + row.id, exact: true }).click()
+      .getByRole('button', { name: 'Conferir movimento ' + row.id, exact: true }).click()
     await expect(dialog).toBeVisible()
     const suggestions = dialog.getByRole('region', { name: 'Sugestões de conciliação', exact: true })
     await suggestions.getByRole('button', { name: 'Buscar sugestões de conciliação', exact: true }).click()
@@ -305,7 +305,7 @@ test('native historical effects: read-only plan, one movement reconciled to an e
   const workspace = accountsBundle.workspace
   const neutral = page.locator('[data-testid="lf-neutral-import"]')
   const review = neutral.locator('[data-testid="lf-neutral-review-result"]')
-  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  const confirmLabel = neutral.getByText('Confirmo a gestão de origem, o destino', { exact: false })
 
   // Stage 1: bind the synthetic instance and import only the bank account through the UI.
   await goToView(page, 'Migração de dados')

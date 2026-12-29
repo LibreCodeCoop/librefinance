@@ -113,7 +113,7 @@ test('statement preview cancels, rejects stale evidence and confirms only curren
   expect(importRequests.every(request => /^[0-9a-f]{64}$/.test(request.previewHash))).toBe(true)
   const entries = (await get('/transactions')).transactions
   expect(entries).toHaveLength(2)
-  expect(entries.map(row => row.external_id)).toEqual(['preview-b', 'preview-a'])
+  expect(entries.map(row => row.external_id)).toEqual(['preview-a', 'preview-b'])
   expect(entries.map(row => row.status)).toEqual(['pending', 'pending'])
   expect(await get('/accounts')).toEqual(before.accounts)
   expect(await get('/journals')).toEqual(before.journals)
@@ -180,9 +180,8 @@ test('derived OFX export downloads in the browser and denies another workspace',
   await period.getByRole('button', { name: 'Apply period', exact: true }).click()
   await expect(page.getByText('It is not an original bank statement.')).toBeVisible()
   await expect(page.locator('#lf-bank-derived-notice')).toContainText('Derived export, not a bank original')
-  // Imported without a preserved original: reported, never shown as verified.
-  await expect(page.locator('td.lf-bank-original[data-source-status="source_unpreserved"]').first())
-    .toContainText('Original not preserved')
+  // Imported without a preserved original: no movement claims to have one.
+  await expect(page.locator('td.lf-bank-original')).toHaveCount(0)
   if (process.env.LF_STATEMENT_PREVIEW_CAPTURE === '1') {
     await page.screenshot({ path: 'test-results/derived-export-notice.png', fullPage: true })
   }
@@ -245,8 +244,12 @@ test('account review compares an explicit statement balance read-only and never 
   await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking&forceLanguage=en')
   await (await openListFilter(page, 'lf-bank', 'account', 'Account'))
     .getByRole('button', { name: account.name }).first().click()
+  // The filters float over the panel until they are closed.
+  await page.locator('#lf-bank-account').click()
+  await page.locator('#lf-bank-toggle').click()
   const review = page.locator('#lf-bank-review')
   await expect(review).toBeVisible()
+  await review.locator('summary').first().click()
   await review.locator('#lf-bank-review-cutoff').fill('2026-11-30')
 
   // No statement evidence: unknown, never zero.
@@ -260,7 +263,7 @@ test('account review compares an explicit statement balance read-only and never 
     .toHaveText('No statement balance evidence was supplied.')
 
   // Explicit complete evidence explains the difference exactly.
-  await review.locator('#lf-bank-review-balance').fill('8500')
+  await review.locator('#lf-bank-review-balance').fill('85.00')
   await review.locator('#lf-bank-review-date').fill('2026-11-30')
   await review.locator('#lf-bank-review-from').fill('2026-11-01')
   await review.locator('#lf-bank-review-through').fill('2026-11-30')
@@ -324,7 +327,7 @@ test('account review is reachable without movements, drops stale evidence and ig
   await expect(page.locator('#lf-bank-review-statement')).toHaveText('Unknown')
 
   // Editing any evidence field hides the result that no longer applies.
-  await review.locator('#lf-bank-review-balance').fill('100')
+  await review.locator('#lf-bank-review-balance').fill('1.00')
   await expect(page.locator('#lf-bank-review-result')).toHaveCount(0)
 
   // File reads are controlled deferred promises: one per File.text() call.

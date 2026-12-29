@@ -37,8 +37,8 @@ test('new SaaS administrator can open environment setup without creating a ledge
   await expect(entry).toBeVisible()
   await entry.click()
   await expect(page.getByRole('heading', { name: 'Gestões financeiras' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Ambientes LibreFinance' })).toBeVisible()
-  await expect(page.getByText('Nenhum ambiente SaaS está disponível para esta conta.')).toBeVisible()
+  // Nothing about environments for someone who has none.
+  await expect(page.getByRole('heading', { name: 'Ambientes LibreFinance' })).toHaveCount(0)
   expect(createdBooks).toBe(0)
 })
 
@@ -54,7 +54,7 @@ test('eligible group shows suspended SaaS environment without financial grants',
   await expect(group.getByRole('button', { name: /Ativar ambiente/ })).toHaveCount(0)
 })
 
-test('SaaS environment panel explains an empty enabled-group list after loading', async ({ page }) => {
+test('SaaS environment panel stays out of the way without an enabled group', async ({ page }) => {
   await login(page)
   await makeSpace(page, 'personal')
   await page.route('**/apps/librefinance/api/saas/v1/environments', route => {
@@ -62,9 +62,8 @@ test('SaaS environment panel explains an empty enabled-group list after loading'
     return route.fulfill({ status: 200, json: { environments: [], nextCursor: null } })
   })
   await goToView(page, 'Gestões financeiras')
-  await expect(page.getByRole('heading', { name: 'Ambientes LibreFinance' })).toBeVisible()
-  await expect(page.getByText('Nenhum ambiente SaaS está disponível para esta conta.')).toBeVisible()
-  await expect(page.getByText('As gestões pessoais existentes continuam independentes.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Minhas gestões' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Ambientes LibreFinance' })).toHaveCount(0)
   await expect(page.getByRole('list', { name: 'Ambientes SaaS disponíveis' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Ativar ambiente' })).toHaveCount(0)
 })
@@ -316,7 +315,7 @@ test('@extensions manage owned workspaces and hide the select when only one rema
   // Wait for the active and archived lists to finish refreshing in sequence.
   await expect(page.getByRole('list',{name:'Gestões financeiras arquivadas'})
     .getByText('Revised finance workspace')).toHaveCount(0)
-  await expect(page.getByRole('list',{name:'Áreas de minha propriedade'})
+  await expect(page.getByRole('list',{name:'Gestões que são minhas'})
     .getByText('Revised finance workspace')).toBeVisible()
 })
 
