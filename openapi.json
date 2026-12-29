@@ -942,6 +942,7 @@
                     "amountMinor",
                     "kind",
                     "state",
+                    "counterparty",
                     "countsAsCash",
                     "accountId",
                     "obligationId",
@@ -984,6 +985,10 @@
                     },
                     "state": {
                         "type": "string"
+                    },
+                    "counterparty": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "countsAsCash": {
                         "type": "boolean"
@@ -2780,6 +2785,7 @@
                     "amount_minor",
                     "description",
                     "status",
+                    "counterparty",
                     "matched_journal_id",
                     "source_id",
                     "source_status"
@@ -2808,6 +2814,10 @@
                     },
                     "status": {
                         "type": "string"
+                    },
+                    "counterparty": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "matched_journal_id": {
                         "type": "integer",

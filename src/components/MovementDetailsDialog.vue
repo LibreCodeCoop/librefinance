@@ -129,6 +129,7 @@ watch(() => w.activeId.value, () => emit('close'))
     <div v-if="row" class="lf-dialog-form">
       <div class="lf-invoice-detail-title">
         <h3>{{ row.description || '—' }}</h3>
+        <strong v-if="row.counterparty">{{ row.counterparty }}</strong>
         <span :class="['lf-state', stateClass]">{{ stateLabel }}</span>
         <span class="lf-muted">{{ typeLabel }}</span>
       </div>

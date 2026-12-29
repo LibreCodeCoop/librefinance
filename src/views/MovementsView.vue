@@ -1057,6 +1057,7 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       <template #cell-description="{ row }">
         <a href="#" class="lf-activity-description" data-testid="movement-description"
           :title="row.description" @click.prevent="openDetails(row)"><strong class="lf-clamp">{{row.description}}</strong></a>
+        <span v-if="row.counterparty" class="lf-activity-sub" data-testid="movement-counterparty">{{ row.counterparty }}</span>
         <span v-if="row.source==='statement'" class="lf-muted lf-activity-sub">
           {{ t('librefinance', 'Statement not yet reviewed; does not change the balance.') }}
         </span>

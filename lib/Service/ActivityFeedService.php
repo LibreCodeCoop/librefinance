@@ -100,8 +100,10 @@ final class ActivityFeedService {
         $items = array_slice($items, 0, self::PAGE_SIZE);
         $last = $items === [] ? null : end($items);
         $instants = $this->instants($spaceId, $items);
+        $names = $this->counterparties($spaceId, $items);
         foreach ($items as &$item) {
             unset($item['sourceRank']);
+            $item['counterparty'] = $names[$item['source'] . ':' . $item['sourceId']] ?? null;
             $item['occurredAt'] = $instants[$item['source'] . ':' . $item['sourceId']] ?? null;
         }
         unset($item);
@@ -162,6 +164,37 @@ final class ActivityFeedService {
             $keep('statement', $q->executeQuery()->fetchAllAssociative());
         }
         return array_filter($found, static fn(int $at): bool => $at > 0);
+    }
+
+    /**
+     * Who paid or was paid, as told by the bank on the statement line: the line
+     * itself or the one a posted movement was matched with.
+     *
+     * @param list<array<string,mixed>> $items
+     * @return array<string,string> keyed by "source:id"
+     */
+    private function counterparties(int $spaceId, array $items): array {
+        $found = [];
+        foreach (['journal' => 'matched_journal_id', 'statement' => 'id'] as $source => $column) {
+            $ids = [];
+            foreach ($items as $item) {
+                if ($item['source'] === $source) {
+                    $ids[] = (int)$item['sourceId'];
+                }
+            }
+            if ($ids === []) {
+                continue;
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->selectAlias($column, 'ref')->addSelect('counterparty')->from('lfb_transactions')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in($column, $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($q->expr()->isNotNull('counterparty'))->orderBy('id', 'ASC');
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $found[$source . ':' . (int)$row['ref']] ??= (string)$row['counterparty'];
+            }
+        }
+        return $found;
     }
 
     /** @return ?array{key:string|int,rank:int,id:int} */
@@ -266,8 +299,16 @@ final class ActivityFeedService {
                 $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
         }
         if ($term !== '') {
-            $q->andWhere($q->expr()->iLike('j.memo',
-                $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')));
+            // The bank line of the entry may name who paid or was paid.
+            $like = $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%');
+            $line = $this->db->getQueryBuilder();
+            $line->select('bt.matched_journal_id')->from('lfb_transactions', 'bt')
+                ->where($line->expr()->eq('bt.space_id',
+                    $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($line->expr()->isNotNull('bt.matched_journal_id'))
+                ->andWhere($line->expr()->iLike('bt.counterparty', $like));
+            $q->andWhere($q->expr()->orX($q->expr()->iLike('j.memo', $like),
+                $q->expr()->in('j.id', $q->createFunction($line->getSQL()))));
         }
         if ($direction !== 'all') {
             $q->andHaving($direction === 'in'
@@ -424,8 +465,9 @@ final class ActivityFeedService {
                 : $q->expr()->lt('b.amount_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
         }
         if ($term !== '') {
-            $q->andWhere($q->expr()->iLike('b.description',
-                $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%')));
+            $like = $q->createNamedParameter('%' . $this->db->escapeLikeParameter($term) . '%');
+            $q->andWhere($q->expr()->orX($q->expr()->iLike('b.description', $like),
+                $q->expr()->iLike('b.counterparty', $like)));
         }
         $this->applyAmountRange($q, 'ABS(b.amount_minor)', $filters, false);
         $this->applyDateRange($q, 'b.booking_date', $from, $through);
