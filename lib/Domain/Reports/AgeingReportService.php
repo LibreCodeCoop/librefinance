@@ -19,6 +19,8 @@ use OCP\IDBConnection;
  * Outstanding = original amount minus only the settlements whose paid_on is on
  * or before the cutoff. The current paid_minor is used solely to PROVE that the
  * settlement history is complete; it is never used as a historical balance.
+ * An imported document has no settlements: its dated source payments
+ * (lfi_hist_payments) are its history, under the very same completeness proof.
  * A cancellation is dated only by its native audit event (exactly one
  * 'obligation.cancelled' row, no payment history): its UTC day on or before
  * the cutoff is a verified_cancelled zero; a later day means the title was
@@ -56,7 +58,8 @@ final class AgeingReportService {
 
     /** @return array<string,mixed> */
     public function detail(int $spaceId, string $asOf, string $direction, int $partyId = 0,
-        string $currency = '', int $afterId = 0, int $limit = self::PAGE_SIZE, bool $export = false): array {
+        string $currency = '', int $afterId = 0, int $limit = self::PAGE_SIZE, bool $export = false,
+        bool $openOnly = false): array {
         $scope = $this->scope($spaceId, $asOf, $direction, $partyId, $currency, $export);
         if ($afterId < 0) {
             throw new DomainException('invalid_cursor');
@@ -65,7 +68,8 @@ final class AgeingReportService {
         if ($limit < 1 || $limit > $max) {
             throw new DomainException('invalid_limit');
         }
-        return $this->budget->run($spaceId, fn(): array => $this->readDetail($scope, $afterId, $limit));
+        return $this->budget->run($spaceId, fn(): array => $openOnly
+            ? $this->readOpenDetail($scope, $afterId, $limit) : $this->readDetail($scope, $afterId, $limit));
     }
 
     /**
@@ -210,8 +214,9 @@ final class AgeingReportService {
         }
         $ids = array_map(static fn(array $r): int => (int)$r['id'], $rows);
         $sums = $this->settled($scope['spaceId'], $ids, $scope['asOf']);
-        $current = $this->currentPaid($scope['spaceId'], $ids);
         $links = $this->links($scope['spaceId'], $ids);
+        $imported = $this->importedPayments($scope['spaceId'], array_values($links), $scope['asOf']);
+        $current = $this->currentPaid($scope['spaceId'], $ids);
         $verifiedCancelled = $this->verifiedCancelledInvoices($scope['spaceId'], array_values($links));
         $cutoffEnd = (new \DateTimeImmutable($scope['asOf'], new \DateTimeZone('UTC')))
             ->modify('+1 day')->getTimestamp() - 1;
@@ -226,8 +231,9 @@ final class AgeingReportService {
         foreach ($rows as $row) {
             $id = (int)$row['id'];
             $amount = (int)$row['amount_minor'];
-            $totalSettled = $sums[$id]['all'] ?? 0;
-            $settledByCutoff = $sums[$id]['upTo'] ?? 0;
+            $source = $imported[$links[$id] ?? 0] ?? ['all' => 0, 'upTo' => 0];
+            $totalSettled = ($sums[$id]['all'] ?? 0) + $source['all'];
+            $settledByCutoff = ($sums[$id]['upTo'] ?? 0) + $source['upTo'];
             $evidence = 'verified';
             $reason = null;
             $cancelledByCutoff = false;
@@ -342,6 +348,35 @@ final class AgeingReportService {
         $sums = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $sums[(int)$row['obligation_id']] = ['all' => (int)$row['all_minor'], 'upTo' => (int)$row['up_to_minor']];
+        }
+        return $sums;
+    }
+
+    /**
+     * Dated source payments of imported documents, summed like settled().
+     * An imported payment always has the direction of its document.
+     *
+     * @param list<int> $invoiceIds
+     * @return array<int,array{all:int,upTo:int}> by document identifier
+     */
+    private function importedPayments(int $spaceId, array $invoiceIds, string $through): array {
+        if ($invoiceIds === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $cutoff = $q->createNamedParameter($through);
+        $q->select('invoice_id')
+            ->selectAlias($q->createFunction('SUM(amount_minor)'), 'all_minor')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN booking_date <= ' . $cutoff
+                . ' THEN amount_minor ELSE 0 END)'), 'up_to_minor')
+            ->from('lfi_hist_payments')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('invoice_id',
+                $q->createNamedParameter($invoiceIds, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->groupBy('invoice_id');
+        $sums = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $sums[(int)$row['invoice_id']] = ['all' => (int)$row['all_minor'], 'upTo' => (int)$row['up_to_minor']];
         }
         return $sums;
     }
@@ -521,6 +556,48 @@ final class AgeingReportService {
      * @return array<string,mixed>
      */
     private function readDetail(array $scope, int $afterId, int $limit): array {
+        $this->requireCursor($scope, $afterId);
+        $rows = $this->obligations($scope, $afterId, $limit + 1)->executeQuery()->fetchAllAssociative();
+        $hasMore = count($rows) > $limit;
+        $rows = array_slice($rows, 0, $limit);
+        return self::detailPage($scope, $this->classify($scope, $rows), $hasMore ? (int)end($rows)['id'] : null);
+    }
+
+    /**
+     * Only the titles that still matter at the cutoff: with an outstanding balance, or with a
+     * balance that cannot be proven (never hidden). Settled and cancelled titles are skipped.
+     *
+     * @param array<string,mixed> $scope
+     * @return array<string,mixed>
+     */
+    private function readOpenDetail(array $scope, int $afterId, int $limit): array {
+        $this->requireCursor($scope, $afterId);
+        $items = [];
+        $scanned = 0;
+        do {
+            $rows = $this->obligations($scope, $afterId, self::CHUNK)->executeQuery()->fetchAllAssociative();
+            $scanned += count($rows);
+            if ($scanned > self::MAX_SCAN) {
+                throw new DomainException('ageing_scope_too_large');
+            }
+            foreach ($this->classify($scope, $rows) as $item) {
+                if (!in_array($item['state'], ['outstanding', 'evidence_unavailable'], true)) {
+                    continue;
+                }
+                if (count($items) === $limit) {
+                    return self::detailPage($scope, $items, (int)end($items)['id']);
+                }
+                $items[] = $item;
+            }
+            if ($rows !== []) {
+                $afterId = (int)end($rows)['id'];
+            }
+        } while (count($rows) === self::CHUNK);
+        return self::detailPage($scope, $items, null);
+    }
+
+    /** @param array<string,mixed> $scope */
+    private function requireCursor(array $scope, int $afterId): void {
         if ($afterId > 0) {
             $probe = $this->obligations($scope, $afterId - 1, 1)->executeQuery()->fetchAssociative();
             if ($probe === false || (int)$probe['id'] !== $afterId) {
@@ -528,16 +605,20 @@ final class AgeingReportService {
                 throw new DomainException('invalid_cursor');
             }
         }
-        $rows = $this->obligations($scope, $afterId, $limit + 1)->executeQuery()->fetchAllAssociative();
-        $hasMore = count($rows) > $limit;
-        $rows = array_slice($rows, 0, $limit);
-        $items = $this->classify($scope, $rows);
+    }
+
+    /**
+     * @param array<string,mixed> $scope
+     * @param list<array<string,mixed>> $items
+     * @return array<string,mixed>
+     */
+    private static function detailPage(array $scope, array $items, ?int $nextAfterId): array {
         return [
             'asOf' => $scope['asOf'], 'direction' => $scope['direction'],
             'partyId' => $scope['partyId'] > 0 ? $scope['partyId'] : null,
             'currencyFilter' => $scope['currency'] !== '' ? $scope['currency'] : null,
             'items' => $items,
-            'nextAfterId' => $hasMore ? (int)end($rows)['id'] : null,
+            'nextAfterId' => $nextAfterId,
         ];
     }
 }

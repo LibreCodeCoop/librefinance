@@ -864,6 +864,21 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertContains('category_parent_cycle', self::codes(self::build($cycle), 'categories'));
     }
 
+    public function testRepeatedLinesReconciledApartAreOnlyInformation(): void {
+        $severity = static function (array $lines): string {
+            $found = array_values(array_filter(self::build(['bankLines' => $lines])['findings'],
+                static fn(array $f): bool => $f['code'] === 'bank_line_duplicate'));
+            self::assertCount(1, $found);
+            return $found[0]['severity'];
+        };
+        $line = static fn(int $id, ?int $journal): array => self::line($id, $journal === null ? 'pending' : 'matched',
+            $journal, 900, '2026-01-04', 'same');
+        self::assertSame('info', $severity([$line(1, 10), $line(2, 11)]));
+        self::assertSame('warning', $severity([$line(1, 10), $line(2, 10)]));
+        self::assertSame('warning', $severity([$line(1, 10), $line(2, null)]));
+        self::assertSame('warning', $severity([$line(1, null), $line(2, null)]));
+    }
+
     public function testInvalidUtf8BankDescriptionStillGroupsDuplicates(): void {
         $facts = ['bankLines' => [
             self::line(1, 'pending', null, 900, '2026-01-04', "bad\xFF"),

@@ -2381,6 +2381,8 @@
     "Verified zero balance: {count} titles" : "Quitados: {count} títulos",
     "Evidence unavailable: {count} titles, original amount {amount}. Their balance at the cutoff is not included above." : "Evidência indisponível: {count} títulos, valor original {amount}. O saldo deles na data de corte não está incluído acima.",
     "Titles at the cutoff" : "Títulos na data de corte",
+    "Only open titles" : "Só títulos em aberto",
+    "No open titles at this cutoff" : "Nenhum título em aberto nesta data de corte",
     "Original amount" : "Valor original",
     "More titles" : "Mais títulos",
     "Ready to link" : "Pronto para vincular",

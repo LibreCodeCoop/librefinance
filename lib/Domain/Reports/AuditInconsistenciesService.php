@@ -771,6 +771,7 @@ final class AuditInconsistenciesService {
             $matches[(int)$m['id']] = $m;
         }
         $groups = [];
+        $journalOf = [];
         $unmatched = [];
         foreach ($facts['bankLines'] ?? [] as $t) {
             $id = (int)$t['id'];
@@ -779,6 +780,7 @@ final class AuditInconsistenciesService {
             $key = (int)$t['bank_account_id'] . '|' . (string)$t['booking_date'] . '|'
                 . (string)$t['amount_minor'] . '|' . hash('sha256', (string)$t['description']);
             $groups[$key][] = $id;
+            $journalOf[$id] = (int)$t['matched_journal_id'];
             $status = (string)$t['status'];
             if (!(($status === 'matched' && $matched) || ($status === 'pending' && !$matched))) {
                 $out[] = self::finding('bank_lines', 'bank_line_match_state_mismatch', 'error', 'bank_transaction',
@@ -822,7 +824,12 @@ final class AuditInconsistenciesService {
             if (count($ids) > 1) {
                 sort($ids);
                 $first = array_shift($ids);
-                $out[] = self::finding('bank_lines', 'bank_line_duplicate', 'warning', 'bank_transaction', $first,
+                // Equal lines each reconciled with its own journal were already told apart by a person or
+                // by the source: worth knowing, not a problem to solve.
+                $journals = array_map(static fn(int $id): int => $journalOf[$id] ?? 0, [$first, ...$ids]);
+                $severity = in_array(0, $journals, true) || count(array_unique($journals)) < count($journals)
+                    ? 'warning' : 'info';
+                $out[] = self::finding('bank_lines', 'bank_line_duplicate', $severity, 'bank_transaction', $first,
                     [], array_map(static fn(int $id): array => ['bank_transaction', $id], $ids), $scale);
             }
         }
