@@ -36,9 +36,14 @@ $expectedCounts = [
 // historical rows must keep NULL, nothing is inferred or backfilled. Only a snapshot taken
 // on an intermediate-phase run may lack them.
 $additiveNullable = [
-    'lf_contacts' => ['logo_version', 'user_id', 'default_attributed_contact_id'],
-    'lf_journals' => ['attributed_contact_id'],
+    'lf_contacts' => ['logo_version', 'user_id'],
     'lfb_transactions' => ['counterparty'],
+];
+// Transitional columns added and dropped again after the intermediate (Version008100, Version008400):
+// the target has none of them.
+$droppedColumns = [
+    'lf_contacts' => ['default_attributed_contact_id'],
+    'lf_journals' => ['attributed_contact_id'],
     'lfi_invoices' => ['attributed_contact_id'],
     'lfi_invoice_lines' => ['attributed_contact_id'],
 ];
@@ -56,6 +61,12 @@ foreach ($tables as $table) {
             }
             if (($row[$column] ?? null) !== null) {
                 throw new RuntimeException("Invented historical value in $table.$column");
+            }
+            unset($row[$column]);
+        }
+        foreach ($droppedColumns[$table] ?? [] as $column) {
+            if ($onTarget && array_key_exists($column, $row)) {
+                throw new RuntimeException("Dropped column still present: $table.$column");
             }
             unset($row[$column]);
         }

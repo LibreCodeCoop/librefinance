@@ -75,6 +75,13 @@ final class ContactMergeServiceTest extends TestCase {
                 }
             }
         }
+        // Columns a later migration dropped again keep no contact.
+        $dropping = (string)file_get_contents(__DIR__ . '/../../../../lib/Migration/Version008400Date20261229180000.php');
+        foreach (['lfi_invoices', 'lfi_invoice_lines', 'lf_journals'] as $table) {
+            self::assertStringContainsString("'$table' => ['attributed_contact_id',", $dropping);
+            unset($found[$table]['attributed_contact_id']);
+        }
+        $found = array_filter($found);
         $sorted = static function (array $columns): array {
             sort($columns);
             return $columns;
