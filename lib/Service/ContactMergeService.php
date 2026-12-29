@@ -404,7 +404,6 @@ final class ContactMergeService {
         }
     }
 
-    /** A later import of the same source records lands on the kept contact, never re-creating a merged one. @param list<int> $merged */
     /** Values of contact fields (custom fields of type contact) that named a merged contact name the kept one. */
     private function repointContactValues(int $spaceId, int $contactId, array $merged): void {
         $f = $this->db->getQueryBuilder();
@@ -426,6 +425,7 @@ final class ContactMergeService {
         $q->executeStatement();
     }
 
+    /** A later import of the same source records lands on the kept contact, never re-creating a merged one. @param list<int> $merged */
     private function moveImportMappings(int $spaceId, int $contactId, array $merged): void {
         $q = $this->db->getQueryBuilder();
         $q->update('lfm_records')->set('target_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT))
