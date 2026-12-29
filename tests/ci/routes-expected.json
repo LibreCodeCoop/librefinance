@@ -466,11 +466,6 @@
       "route": "librefinance.journal.reverse"
     },
     {
-      "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/attributed-contact",
-      "request": "PUT",
-      "route": "librefinance.journal.setattributedcontact"
-    },
-    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/category",
       "request": "PUT",
       "route": "librefinance.journal.setcategory"
@@ -849,11 +844,6 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/category",
       "request": "PUT",
       "route": "librefinance.invoice.setcategory"
-    },
-    {
-      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/attributed-contact",
-      "request": "PUT",
-      "route": "librefinance.invoice.setattributedcontact"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/allocations",

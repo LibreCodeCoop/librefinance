@@ -54,50 +54,6 @@ final class ContactMergeServiceTest extends TestCase {
             [self::contact(2, 'vendor', ['user_id' => 'alice'])]));
     }
 
-    public function testTheKeptSupplierTakesAMergedDefaultCustomerWhenItHasNone(): void {
-        $values = ContactMergeService::mergedValues(self::contact(1, 'vendor', ['default_attributed_contact_id' => null]),
-            [self::contact(2, 'vendor', ['default_attributed_contact_id' => 9])]);
-        self::assertSame(['default_attributed_contact_id' => 9], $values);
-        // Its own default stays.
-        self::assertSame([], ContactMergeService::mergedValues(self::contact(1, 'vendor', ['default_attributed_contact_id' => 8]),
-            [self::contact(2, 'vendor', ['default_attributed_contact_id' => 9])]));
-        // A default naming the kept or a merged contact would be a self reference: the next one is taken.
-        self::assertSame(['default_attributed_contact_id' => 9], ContactMergeService::mergedValues(
-            self::contact(1, 'vendor', ['default_attributed_contact_id' => 3]), [
-                self::contact(2, 'vendor', ['default_attributed_contact_id' => 1]),
-                self::contact(3, 'vendor', ['default_attributed_contact_id' => 2]),
-                self::contact(4, 'vendor', ['default_attributed_contact_id' => 9]),
-            ]));
-        self::assertSame([], ContactMergeService::mergedValues(self::contact(1, 'vendor'),
-            [self::contact(2, 'vendor', ['default_attributed_contact_id' => 1])]));
-    }
-
-    public function testTemplateLineAttributionsFollowTheMerge(): void {
-        $lines = [
-            ['description' => 'Hosting', 'attributedContactId' => 5],
-            ['description' => 'Domain', 'attributedContactId' => '6'],
-            ['description' => 'Support'],
-            ['description' => 'Kept', 'attributedContactId' => 1],
-            ['description' => 'Other', 'attributedContactId' => 9],
-        ];
-        // 5 and 6 merged into 1; the template belongs to 20.
-        self::assertSame([
-            ['description' => 'Hosting', 'attributedContactId' => 1],
-            ['description' => 'Domain', 'attributedContactId' => 1],
-            ['description' => 'Support'],
-            ['description' => 'Kept', 'attributedContactId' => 1],
-            ['description' => 'Other', 'attributedContactId' => 9],
-        ], ContactMergeService::repointLines($lines, 1, [5, 6], 20));
-        // A template of the kept contact drops the attributions that now name itself.
-        self::assertSame([
-            ['description' => 'Hosting'],
-            ['description' => 'Domain'],
-            ['description' => 'Support'],
-            ['description' => 'Kept'],
-            ['description' => 'Other', 'attributedContactId' => 9],
-        ], ContactMergeService::repointLines($lines, 1, [5, 6], 1));
-    }
-
     public function testContactsOfDifferentAccountsAreNotMerged(): void {
         $this->expectExceptionMessage('contact_merge_account_conflict');
         ContactMergeService::mergedValues(self::contact(1, 'vendor', ['user_id' => 'alice']),
@@ -119,6 +75,13 @@ final class ContactMergeServiceTest extends TestCase {
                 }
             }
         }
+        // Columns a later migration dropped again keep no contact.
+        $dropping = (string)file_get_contents(__DIR__ . '/../../../../lib/Migration/Version008400Date20261229180000.php');
+        foreach (['lfi_invoices', 'lfi_invoice_lines', 'lf_journals'] as $table) {
+            self::assertStringContainsString("'$table' => ['attributed_contact_id',", $dropping);
+            unset($found[$table]['attributed_contact_id']);
+        }
+        $found = array_filter($found);
         $sorted = static function (array $columns): array {
             sort($columns);
             return $columns;

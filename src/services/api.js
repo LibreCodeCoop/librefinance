@@ -950,12 +950,6 @@ export function financeError(error) {
     || (status === 404 && code === 'tax_rule_not_found')) {
     return t('librefinance', 'Review the selected tax and withholding rules for the document date and jurisdiction.')
   }
-  if (status === 422 && code === 'attributed_contact_same_as_document') {
-    return t('librefinance', 'The attributed customer must be another contact than the customer or supplier of the document.')
-  }
-  if (status === 404 && code === 'attributed_contact_not_found') {
-    return t('librefinance', 'The attributed customer was not found or is archived.')
-  }
   if ([401, 403, 404].includes(status)) {
     return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')
   }

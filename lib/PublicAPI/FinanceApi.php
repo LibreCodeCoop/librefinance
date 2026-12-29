@@ -1722,9 +1722,6 @@ class FinanceApi {
      * A reversed journal is flagged (reversed) and its reversal is a separate journal event
      * (reversalOfJournalId); the module decides how to net them.
      *
-     * attributedContactId is the customer the event's money belongs to: the document's attributed
-     * customer when the event has a document and it names one, else the movement's (journal), else null.
-     *
      * Every event is in the book currency. An imported source payment recorded in another currency (legitimate:
      * e.g. a USD bank account in a BRL book) is never converted nor mixed in: it is skipped, and the page
      * reports skippedForeignCurrency (how many such rows this page walked past; summed over the whole walk,
@@ -1748,7 +1745,7 @@ class FinanceApi {
      * @return array{from:string,through:string,currency:string,currencyPrecision:?int,
      *     currencyMetadataVersion:int,events:list<array{eventKey:string,source:string,bookedOn:string,
      *     direction:string,amountMinor:int,currency:string,documentId:?int,journalId:?int,
-     *     bankAccountId:?int,categoryId:?int,attributedContactId:?int,reversed:bool,reversalOfJournalId:?int}>,
+     *     bankAccountId:?int,categoryId:?int,reversed:bool,reversalOfJournalId:?int}>,
      *     skippedForeignCurrency:int,skippedForeignCurrencyKeys:list<string>,nextCursor:?string}
      */
     public function cashEvents(int $spaceId, string $moduleId, string $from, string $through,
@@ -1827,8 +1824,6 @@ class FinanceApi {
             $q = $this->db->getQueryBuilder();
             $q->select('al.id', 'al.invoice_id', 'al.bank_account_id', 'al.journal_id', 'al.amount_minor',
                 'j.effective_on', 'j.category_id', 'j.reversed_journal_id', 'i.kind')
-                ->selectAlias('i.attributed_contact_id', 'document_attributed_id')
-                ->selectAlias('j.attributed_contact_id', 'journal_attributed_id')
                 ->from('lfi_allocations', 'al')
                 ->innerJoin('al', 'lf_journals', 'j', 'j.id = al.journal_id AND j.space_id = al.space_id')
                 ->innerJoin('al', 'lfi_invoices', 'i', 'i.id = al.invoice_id AND i.space_id = al.space_id')
@@ -1861,9 +1856,6 @@ class FinanceApi {
                     'documentId' => (int)$row['invoice_id'], 'journalId' => (int)$row['journal_id'],
                     'bankAccountId' => (int)$row['bank_account_id'],
                     'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
-                    // The document's attributed customer, else the movement's.
-                    'attributedContactId' => self::nullableId($row['document_attributed_id'] ?? null)
-                        ?? self::nullableId($row['journal_attributed_id'] ?? null),
                     'reversed' => false,
                     'reversalOfJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id']];
                 if (count($out) >= $max) {
@@ -1917,7 +1909,6 @@ class FinanceApi {
             $q = $this->db->getQueryBuilder();
             $q->select('h.id', 'h.invoice_id', 'h.source_tx_id', 'h.booking_date', 'h.direction', 'h.amount_minor',
                 'h.currency', 'h.account_id', 'h.source_system', 'h.source_company_id')
-                ->selectAlias('i.attributed_contact_id', 'document_attributed_id')
                 ->from('lfi_hist_payments', 'h')
                 // The document must be of the same space: a stray row never attaches to another space's document.
                 ->innerJoin('h', 'lfi_invoices', 'i', 'i.id = h.invoice_id AND i.space_id = h.space_id')
@@ -1962,8 +1953,6 @@ class FinanceApi {
                     'journalId' => $journal === null ? null : (int)$journal['id'],
                     'bankAccountId' => (int)$row['account_id'],
                     'categoryId' => $journal === null || $journal['category_id'] === null ? null : (int)$journal['category_id'],
-                    'attributedContactId' => self::nullableId($row['document_attributed_id'] ?? null)
-                        ?? self::nullableId($journal['attributed_contact_id'] ?? null),
                     'reversed' => false,
                     'reversalOfJournalId' => null];
                 if (count($out) >= $max) {
@@ -1990,13 +1979,13 @@ class FinanceApi {
      * Posted journals of this space by external key.
      *
      * @param list<string> $keys
-     * @return array<string,array{id:int|string,category_id:int|string|null,attributed_contact_id:int|string|null}>
+     * @return array<string,array{id:int|string,category_id:int|string|null}>
      */
     private function journalsByKey(int $spaceId, array $keys): array {
         $found = [];
         foreach (array_chunk(array_values(array_unique($keys)), 500) as $part) {
             $q = $this->db->getQueryBuilder();
-            $q->select('id', 'external_key', 'category_id', 'attributed_contact_id')->from('lf_journals')
+            $q->select('id', 'external_key', 'category_id')->from('lf_journals')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('posted')))
                 ->andWhere($q->expr()->in('external_key', $q->createNamedParameter($part, IQueryBuilder::PARAM_STR_ARRAY)));
@@ -2036,8 +2025,7 @@ class FinanceApi {
         $batch = max($max, 50);
         while (count($out) < $max) {
             $q = $this->db->getQueryBuilder();
-            $q->select('j.id', 'j.effective_on', 'j.external_key', 'j.category_id', 'j.reversed_journal_id',
-                'j.attributed_contact_id')
+            $q->select('j.id', 'j.effective_on', 'j.external_key', 'j.category_id', 'j.reversed_journal_id')
                 ->from('lf_journals', 'j')
                 ->where($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
@@ -2072,7 +2060,6 @@ class FinanceApi {
                     'documentId' => null, 'journalId' => $id,
                     'bankAccountId' => count($accounts) === 1 ? $accounts[0] : null,
                     'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
-                    'attributedContactId' => self::nullableId($row['attributed_contact_id'] ?? null),
                     'reversed' => false,
                     'reversalOfJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id']];
                 if (count($out) >= $max) {
@@ -2208,10 +2195,6 @@ class FinanceApi {
         return ['discountMinor' => $reconciled['discountMinor'], 'taxComponents' => $components];
     }
 
-    private static function nullableId(mixed $value): ?int {
-        return $value === null ? null : (int)$value;
-    }
-
     private static function encodeCashCursor(int $source, int $afterId, string $from, string $through): string {
         $json = json_encode(['v' => 1, 's' => $source, 'id' => $afterId,
             'w' => substr(hash('sha256', $from . '|' . $through), 0, 16)], JSON_THROW_ON_ERROR);
@@ -2251,10 +2234,6 @@ class FinanceApi {
      * historical recorded-withholding line, taxRuleId null with taxComponents ({taxRuleId, code, sourceTaxId,
      * kind, rateBps, inclusive, taxMinor, withheldMinor, baseMinor, recorded}) and the line discountMinor,
      * read from the stored snapshot (see lineTaxComponents()).
-     *
-     * attributedContactId names the customer whose cost (bill) or revenue (sales invoice) the document is
-     * when it is not its own contact, null for none. A line's attributedContactId is its own exception;
-     * null there means the line inherits the document's.
      *
      * Authorized by invoice.read, and obligations.read unless only sales invoices are requested.
      *
@@ -2301,7 +2280,7 @@ class FinanceApi {
         $meta = CurrencyMetadata::readMetadata($currency);
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'kind', 'number', 'status', 'contact_id', 'category_id', 'currency', 'issue_on', 'due_on',
-            'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor', 'attributed_contact_id')
+            'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor')
             ->from('lfi_invoices')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('status', $q->createNamedParameter($statuses ?? self::DOCUMENT_STATUSES,
@@ -2333,7 +2312,7 @@ class FinanceApi {
         if ($docIds !== []) {
             $l = $this->db->getQueryBuilder();
             $l->select('id', 'invoice_id', 'line_no', 'description', 'quantity', 'unit_price_minor', 'tax_rule_id',
-                'tax_snapshot', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'attributed_contact_id')
+                'tax_snapshot', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor')
                 ->from('lfi_invoice_lines')
                 ->where($l->expr()->eq('space_id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($l->expr()->in('invoice_id', $l->createNamedParameter($docIds, IQueryBuilder::PARAM_INT_ARRAY)))
@@ -2344,8 +2323,7 @@ class FinanceApi {
                     'unitPriceMinor' => (int)$line['unit_price_minor'],
                     'baseMinor' => (int)$line['base_minor'], 'taxMinor' => (int)$line['tax_minor'],
                     'withheldMinor' => (int)$line['withheld_minor'], 'totalMinor' => (int)$line['total_minor'],
-                    'taxRuleId' => $line['tax_rule_id'] === null ? null : (int)$line['tax_rule_id'],
-                    'attributedContactId' => self::nullableId($line['attributed_contact_id'])]
+                    'taxRuleId' => $line['tax_rule_id'] === null ? null : (int)$line['tax_rule_id']]
                     + self::lineTaxComponents($line);
             }
             $o = $this->db->getQueryBuilder();
@@ -2387,7 +2365,6 @@ class FinanceApi {
                 'sourceStatus' => $origin === null ? null : (string)$origin['source_status'],
                 'contactId' => $row['contact_id'] === null ? null : (int)$row['contact_id'],
                 'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
-                'attributedContactId' => self::nullableId($row['attributed_contact_id']),
                 'currency' => (string)$row['currency'],
                 'issueOn' => (string)$row['issue_on'], 'dueOn' => (string)$row['due_on'],
                 'subtotalMinor' => (int)$row['subtotal_minor'], 'taxMinor' => (int)$row['tax_minor'],
