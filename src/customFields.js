@@ -51,6 +51,15 @@ export function fieldText(field, value, { yes = 'Yes', no = 'No', formatDate = v
 /** The values of a record, which the API gives as a map by field id (or an empty list). */
 export const valuesOf = values => (values && !Array.isArray(values) ? values : {})
 
+/**
+ * Only the values of active fields: a value of an inactive field (or of a module that was turned
+ * off) stays stored on the server and is never sent back.
+ */
+export function activeValues(values, fields) {
+  const active = new Set((fields || []).filter(field => field.active).map(field => String(field.id)))
+  return Object.fromEntries(Object.entries(valuesOf(values)).filter(([id]) => active.has(String(id))))
+}
+
 /** Whether some item of a document has a value of its own in one of the item fields. */
 export function hasLineValues(lines) {
   return lines.some(line => Object.values(valuesOf(line.customFields))

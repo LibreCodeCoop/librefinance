@@ -863,6 +863,7 @@ final class InvoiceService {
             // Authoritative re-validation inside the transaction, serialized with
             // required-definition creation (the prepareDraft result is only a fast pre-check).
             $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind,true);
+            $this->customFields->requireLineContacts($spaceId,$kind,$lineCustom);
             $this->insert('lfi_invoices',[
                 'space_id'=>$spaceId,'number'=>$number,'kind'=>$kind,'status'=>'draft',
                 'contact_id'=>$contactId,'currency'=>$currency,
@@ -927,6 +928,8 @@ final class InvoiceService {
             $this->attribution->requireDocumentAttributionChange($spaceId,$attributedContactId,
                 array_column($details,'attributed_contact_id'),$contactId,$storedAttribution,
                 $this->storedLineAttributions($spaceId,$invoiceId));
+            // The contacts the items name, read again in the transaction that writes them.
+            $this->customFields->requireLineContacts($spaceId,$kind,$lineCustom);
             // Compare-and-swap shared with issue(): exactly one of an edit and
             // an issue can move this draft version.
             $q=$this->db->getQueryBuilder();

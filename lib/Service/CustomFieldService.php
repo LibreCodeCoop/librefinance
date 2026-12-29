@@ -976,10 +976,18 @@ final class CustomFieldService {
      */
     public function validateLineValues(int $spaceId, string $documentKind, array $lines): array {
         $result = [];
+        $carried = null;
         foreach ($lines as $index => $line) {
             $submitted = is_array($line) ? ($line['customFields'] ?? []) : [];
             if (!is_array($submitted)) {
                 throw new DomainException('invalid_custom_field_value');
+            }
+            if ($submitted !== []) {
+                // A value of an inactive field, or of a module whose app is disabled, may come back
+                // from a form that read it: it is not taken from the request (the stored one is
+                // carried, see carryLineValues()).
+                $carried ??= $this->carriedFieldIds($spaceId, $documentKind . '_line');
+                $submitted = array_diff_key($submitted, $carried);
             }
             if ($submitted !== []) {
                 $result[$index] = $this->validateValues($spaceId, $submitted, true, 0, $documentKind . '_line');
@@ -1012,10 +1020,51 @@ final class CustomFieldService {
     }
 
     /**
+     * The contacts that validated item values name still exist in the workspace: called again inside
+     * the transaction that writes the items (validateLineValues() ran before it).
+     *
+     * @param array<int,array<int,string>> $lineValues JSON by field id, by line index
+     */
+    public function requireLineContacts(int $spaceId, string $documentKind, array $lineValues): void {
+        $pairs = [];
+        foreach ($lineValues as $byField) {
+            foreach ($byField as $fieldId => $json) {
+                $pairs[] = [(int)$fieldId, $json];
+            }
+        }
+        if ($pairs === []) {
+            return;
+        }
+        $fields = [];
+        foreach ($this->definitions($spaceId, $documentKind . '_line') as $field) {
+            $fields[$field['id']] = $field;
+        }
+        $this->requireContactValues($spaceId, $fields, $pairs);
+    }
+
+    /** @return array<string,true> ids (as strings) of inactive fields and of fields of disabled apps */
+    private function carriedFieldIds(int $spaceId, string $entityKind): array {
+        $this->syncModuleFields($spaceId);
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'active', 'owner_app')->from('lf_custom_fields')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter($entityKind)));
+        $ids = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $owner = $row['owner_app'] ?? null;
+            if (!(bool)$row['active'] || ($owner !== null && !$this->moduleFields->ownerEnabled((string)$owner))) {
+                $ids[(string)$row['id']] = true;
+            }
+        }
+        return $ids;
+    }
+
+    /**
      * The values each rewritten item of a draft keeps, by line index. The lines of a draft are
      * replaced on every edit (new line ids), so values follow the stored line each item names by
      * `id`; a request whose lines name no id at all (an older client) keeps them by position.
-     * A new item starts empty. What the request gives for an item replaces the carried value
+     * A new item starts empty, and so does a second item naming an id already taken. What the
+     * request gives for an item replaces the carried value
      * (null clears it); values of removed items are dropped.
      *
      * @param list<int> $oldLineIds stored line ids in line order
@@ -1033,9 +1082,15 @@ final class CustomFieldService {
             }
         }
         $result = [];
+        $used = [];
         foreach (array_values($lines) as $index => $line) {
             $id = is_array($line) && isset($line['id']) && is_int($line['id']) ? $line['id'] : null;
-            $source = $byId ? ($id !== null && in_array($id, $oldLineIds, true) ? $id : null) : ($oldLineIds[$index] ?? null);
+            // Each stored line gives its values once: a second item naming the same id starts empty.
+            $source = $byId ? ($id !== null && in_array($id, $oldLineIds, true) && !isset($used[$id]) ? $id : null)
+                : ($oldLineIds[$index] ?? null);
+            if ($byId && $source !== null) {
+                $used[$source] = true;
+            }
             $values = array_replace($source !== null ? ($stored[$source] ?? []) : [], $submitted[$index] ?? []);
             $values = array_filter($values, static fn(string $json): bool => $json !== 'null');
             if ($values !== []) {

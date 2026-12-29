@@ -41,7 +41,7 @@ import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import LfCustomFieldCell from '../components/LfCustomFieldCell.vue'
 import { useCustomFieldList } from '../composables/useCustomFieldList.js'
-import { fieldFiltersParam, parseFieldFilters, serializeFieldFilters } from '../customFields.js'
+import { activeValues, fieldFiltersParam, parseFieldFilters, serializeFieldFilters } from '../customFields.js'
 import { buildInvoiceLinePayload, cancelInvoice, financeApi, financeError, financeRead, invoiceSourceEvidence, normalizeInvoiceLine } from '../services/api.js'
 import { formatMinorUnits, ledgerLocale, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
 import { loadFieldDefinitions } from '../customFieldDefinitions.js'
@@ -735,6 +735,10 @@ async function duplicateInvoice(invoice) {
     const lines=(response.lines||[]).filter(line=>!['librefinance.historical-withholding.v1',
       'librefinance.historical-adjustment.v1'].includes(line.tax_snapshot?.contractVersion))
     const term=Math.max(0,Math.round((Date.parse(source.due_on)-Date.parse(source.issue_on))/86400000))||0
+    // Only values of active fields are copied: the others are not offered on a new document.
+    const [fields,itemFields]=await Promise.all([source.kind,source.kind+'_line']
+      .map(kind=>loadFieldDefinitions(spaceId,kind).catch(()=>[])))
+    if(spaceId!==Number(activeId.value))return
     closeDetails(false)
     creationKind.value=source.kind
     form.value={number:'',kind:source.kind,contactId:Number(source.contact_id)||0,
@@ -744,8 +748,8 @@ async function duplicateInvoice(invoice) {
       lines:lines.length?lines.map(line=>({...normalizeInvoiceLine(line,{
         amountInput:minor=>w.amountInput(minor,source),
         discountInput:minor=>formatMinorUnits(minor,discountPrecision()),
-      }),id:undefined})):[newLine()],
-      customFields:{...(source.custom_fields||{})}}
+      }),id:undefined,customFields:activeValues(line.custom_fields,itemFields)})):[newLine()],
+      customFields:activeValues(source.custom_fields,fields)}
     duplicateCategoryId.value=source.category_id??null
     duplicateSource.value=source.number
     creationStep.value='details'
@@ -800,20 +804,20 @@ async function saveEdit() {
   const inSpace=()=>String(requestSpace)===String(activeId.value)
   const release=acquireBusy();editError.value='';success.value='';error.value=''
   try{
-    const lines=form.lines.map(line=>buildInvoiceLinePayload(line,linePayloadOptions))
+    // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
+    const kind=editTarget.value.kind
+    const [definitions,itemDefinitions]=await Promise.all([kind,kind+'_line']
+      .map(entityKind=>financeApi(current,requestSpace,'/custom-fields/'+encodeURIComponent(entityKind))))
+    // The workspace or edit session may have changed during the GET; never send the PUT then.
+    if(session!==editSession||requestSpace!==activeId.value)return
+    const lines=form.lines.map(line=>buildInvoiceLinePayload(
+      {...line,customFields:activeValues(line.customFields,itemDefinitions.fields)},linePayloadOptions))
     const submitted={
       expectedVersion,contactId:Number(form.contactId),
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
       region:form.region.trim()||null,lines,
     }
-    // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
-    const definitions=await financeApi(current,requestSpace,
-      '/custom-fields/'+encodeURIComponent(editTarget.value.kind))
-    // The workspace or edit session may have changed during the GET; never send the PUT then.
-    if(session!==editSession||requestSpace!==activeId.value)return
-    const activeIds=new Set(definitions.fields.filter(field=>field.active).map(field=>String(field.id)))
-    const customFields=Object.fromEntries(Object.entries(form.customFields||{})
-      .filter(([key])=>activeIds.has(String(key))))
+    const customFields=activeValues(form.customFields,definitions.fields)
     await financeApi(current,requestSpace,'/invoices/'+id,'PUT',{...submitted,customFields})
     // Completed in a workspace that is no longer active: publish nothing and do not refresh another list.
     if(!inSpace())return

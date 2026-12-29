@@ -49,6 +49,12 @@ final class CustomFieldServiceTest extends TestCase {
             CustomFieldService::carryLineValues([101, 102, 103], $lines, self::STORED, []));
     }
 
+    public function testAStoredLineGivesItsValuesOnce(): void {
+        $lines = [['id' => 101], ['id' => 101]];
+        self::assertSame([0 => [7 => '12', 8 => '"a"']],
+            CustomFieldService::carryLineValues([101, 102], $lines, self::STORED, []));
+    }
+
     public function testAnIdOfAnotherDocumentCarriesNothing(): void {
         self::assertSame([], CustomFieldService::carryLineValues([101], [['id' => 999]], self::STORED, []));
     }

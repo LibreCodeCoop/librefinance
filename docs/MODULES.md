@@ -540,8 +540,10 @@ public function handle(Event $event): void {
   A draft update replaces its lines (new ids), so the request may send each
   line's former `id`: its values follow it, and the line's `customFields` (by
   field id, `null` clears) override them. Without any `id`, values follow lines
-  by position. The screens offer item fields in a "Fields per item" mode of the
-  items table; turning it off clears them.
+  by position. Each stored line gives its values once. A value of an inactive
+  field, or of a field whose app is disabled, sent back by a form is ignored:
+  the stored value is carried. The screens offer item fields in a "Fields per
+  item" mode of the items table; turning it off clears them.
 - Values beside a record that is no longer a draft (a posted movement, an
   issued document, its items, a contact) are written with
   `PUT /api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}`

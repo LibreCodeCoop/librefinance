@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FILTER_ANY, FILTER_NONE, clearLineValues, contactDefault, customFieldColumns, fieldApplies,
+import { FILTER_ANY, FILTER_NONE, activeValues, clearLineValues, contactDefault, customFieldColumns, fieldApplies,
   fieldFilterOptions, fieldFiltersParam, fieldSections, fieldText, hasLineValues, parseFieldFilters,
   serializeFieldFilters, setFieldFilterParams, valuesOf } from '../../src/customFields.js'
 
@@ -43,6 +43,13 @@ test('the per-item mode is on while some item has a value, and turning it off cl
   clearLineValues(lines, [moduleField])
   assert.deepEqual(lines.map(line => line.customFields), [{ 7: null }, { 7: null }, { 7: null }])
   assert.equal(hasLineValues(lines), false)
+})
+
+test('only the values of active fields are sent back', () => {
+  const inactive = { ...other, active: false }
+  assert.deepEqual(activeValues({ 1: 'a', 7: 3, 9: 'Gold', 44: 'x' }, [own, moduleField, inactive]), { 1: 'a', 7: 3 })
+  assert.deepEqual(activeValues([], [own]), {})
+  assert.deepEqual(activeValues({ 1: 'a' }, undefined), {})
 })
 
 test('a new document takes the default from its contact only when the contact is known', () => {
