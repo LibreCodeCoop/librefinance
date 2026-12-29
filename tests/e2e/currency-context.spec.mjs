@@ -159,7 +159,8 @@ test('multi-leg journals display the full functional total and every account', a
   await expect(page.getByRole('row').filter({ hasText: control.memo }).locator('.lf-numeric')).toContainText('12,34')
   await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=dashboard')
   const recent = page.locator('.lf-activity-list li').filter({ hasText: fixture.memo })
-  await expect(recent.locator('.lf-activity-value')).toContainText('120,00')
+  // The overview lists money that moved, as in Movements: what entered the account, without the part kept as an expense.
+  await expect(recent.locator('.lf-activity-value')).toContainText('100,00')
   await page.unrouteAll({ behavior: 'wait' })
 })
 

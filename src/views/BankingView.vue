@@ -259,8 +259,8 @@ const formatChoices=computed(()=>allowedFormats.value.map(value=>({
 })))
 const statuses=[
   {value:'all',label:t('librefinance', 'All statuses')},
-  {value:'pending',label:t('librefinance', 'Pending movements')},
-  {value:'matched',label:t('librefinance', 'Reconciled movements')},
+  {value:'pending',label:t('librefinance', 'Pending review')},
+  {value:'matched',label:t('librefinance', 'Reviewed')},
 ]
 // The statement's account, status and applied period live in the URL, so a
 // reload keeps them and the link can be shared (the server authorizes reads).
@@ -413,6 +413,8 @@ const canExport = computed(() => Number(chosenAccount.value) > 0
 const requireVerified = ref(false)
 const exporting = ref(false)
 const exportError = ref('')
+// The original file is a column only when some listed movement came with one.
+const anyOriginal = computed(() => rows.value.some(row => row.source_status === 'preserved'))
 // Recorded originals of the loaded movements, keyed by source ID.
 const sources = ref({})
 function rememberSources(list) {
@@ -684,9 +686,22 @@ let reviewGeneration=0
 let fileToken=0
 const reviewOfx=ref('')
 const reviewOfxName=ref('')
+// The balance is typed as money, like every other amount; an overdrawn account has a minus sign.
+const reviewBalanceMinor=computed(()=>{
+  const raw=reviewBalance.value.trim()
+  if (raw==='') return null
+  const negative=raw.startsWith('-')
+  const amount=(negative?raw.slice(1):raw).trim()
+  if (/^0+(?:[.,]0+)?$/.test(amount)) return 0
+  try {
+    const minor=w.parseMoney(amount, w.accountById(chosenAccount.value))
+    return negative?-minor:minor
+  } catch { return undefined }
+})
+const reviewBalanceInput=minor=>(minor<0?'-':'')+w.amountInput(Math.abs(minor), w.accountById(chosenAccount.value))
 const canReview=computed(()=>Number(chosenAccount.value)>0 && Boolean(reviewCutoff.value) && !reviewing.value
-  && (reviewOfx.value !== '' || ((reviewBalance.value.trim()==='' || /^-?\d{1,13}$/.test(reviewBalance.value.trim()))
-    && (reviewBalance.value.trim()==='')===(reviewStatementDate.value===''))))
+  && (reviewOfx.value !== '' || (reviewBalanceMinor.value!==undefined
+    && (reviewBalanceMinor.value===null)===(reviewStatementDate.value===''))))
 async function pickReviewOfx(files) {
   reviewError.value=''
   // Any new pick, valid or not, invalidates reads still in flight.
@@ -745,10 +760,9 @@ async function runReview() {
   reviewing.value=true
   reviewError.value=''
   try {
-    const raw=reviewBalance.value.trim()
     const out=await loadStatementBalance(activeId.value,{
       bankAccountId:Number(chosenAccount.value), cutoff:reviewCutoff.value, ofx:reviewOfx.value,
-      statementBalanceMinor:raw===''?null:Number(raw),
+      statementBalanceMinor:reviewBalanceMinor.value??null,
       statementDate:reviewStatementDate.value, periodFrom:reviewFrom.value,
       periodThrough:reviewThrough.value,
     })
@@ -775,7 +789,7 @@ async function useBankBalance() {
     liveBalance.value=balance
     reviewCutoff.value=balance.date
     reviewStatementDate.value=balance.date
-    reviewBalance.value=String(balance.balanceMinor)
+    reviewBalance.value=reviewBalanceInput(Number(balance.balanceMinor))
     if (!reviewFrom.value || reviewFrom.value>balance.date) reviewFrom.value=balance.date.slice(0,8)+'01'
     reviewThrough.value=balance.date
     // Let the evidence watcher run first, or it would discard this review.
@@ -1181,9 +1195,6 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         </NcButton>
       </template>
     </LfPageHeader>
-    <p v-if="embedded" class="lf-muted lf-bank-intro">
-      {{ t('librefinance', 'Review what appeared in the bank statement. If the money has already been recorded, just review it. It will not be posted twice.') }}
-    </p>
     <details v-if="rows.length || transfers.length" class="lf-finance-explanation">
       <summary>{{ t('librefinance', 'How does reconciliation work?') }}</summary>
       <p>{{ t('librefinance', 'Imported movements do not change the ledger balance until they are reconciled. 1. Import a CSV or OFX statement for review. 2. Find a pending movement. 3. Link it to a journal entry with the same account and amount. Review both sides of historical transfers. Real-time bank synchronization is not supported here.') }}</p>
@@ -1227,9 +1238,10 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
           <template #icon><LfRecordLogo :record="choice.account" :size="20" /></template>
           {{choice.label}}</NcButton>
       </div>
-      <section v-if="Number(chosenAccount)>0" id="lf-bank-review" class="lf-finance-explanation"
-        :aria-label="t('librefinance', 'Statement balance review')">
-        <h3>{{ t('librefinance', 'Statement balance review') }}</h3>
+      <details v-if="Number(chosenAccount)>0" id="lf-bank-review" class="lf-finance-explanation"
+        :open="!rows.length||undefined">
+        <summary>{{ t('librefinance', 'Compare the balance with the bank') }}</summary>
+        <p class="lf-muted">{{ t('librefinance', 'Enter the balance shown by the bank on a date, or choose its OFX file. Nothing is changed: this only shows the difference and what explains it.') }}</p>
         <form class="lf-filter-row" @submit.prevent="runReview">
           <LfDateField id="lf-bank-review-cutoff" v-model="reviewCutoff" :label="t('librefinance', 'Cutoff')" />
           <NcFilePicker id="lf-bank-review-ofx" :disabled="reviewing" variant="secondary"
@@ -1238,8 +1250,9 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
           <span v-if="reviewOfxName" class="lf-muted">{{ reviewOfxName }}</span>
           <NcButton v-if="reviewOfxName" variant="tertiary" type="button" @click="clearReviewOfx">{{ t('librefinance', 'Remove file') }}</NcButton>
           <template v-if="!reviewOfx">
-            <NcTextField id="lf-bank-review-balance" v-model="reviewBalance" inputmode="numeric"
-              :label="t('librefinance', 'Statement balance (minor units)')" />
+            <NcTextField id="lf-bank-review-balance" v-model="reviewBalance" inputmode="decimal"
+              :placeholder="w.amountInput(0)" :error="reviewBalanceMinor===undefined"
+              :label="t('librefinance', 'Statement balance')" />
             <LfDateField id="lf-bank-review-date" v-model="reviewStatementDate" :label="t('librefinance', 'Statement date')" />
             <LfDateField id="lf-bank-review-from" v-model="reviewFrom" :label="t('librefinance', 'Coverage from')" />
             <LfDateField id="lf-bank-review-through" v-model="reviewThrough" :label="t('librefinance', 'Coverage through')" />
@@ -1295,7 +1308,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
             </ul>
           </details>
         </div>
-      </section>
+      </details>
       <section v-if="Number(chosenAccount)>0 && closings && closings.closings.length" id="lf-bank-closings"
         class="lf-finance-explanation" :aria-label="t('librefinance', 'Imported reconciliation history')">
         <h3>{{ t('librefinance', 'Imported reconciliation history') }}</h3>
@@ -1335,12 +1348,6 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         <span v-if="period.from && period.through"> · </span>
         <span v-if="period.through">{{ t('librefinance', 'Through') }}: <time :datetime="period.through">{{ formatLedgerDate(period.through) }}</time></span>
       </p>
-      <p v-if="rows.length" class="lf-dialog-help">
-        {{ next
-          ? t('librefinance', 'Movements loaded for this filter: {count}. More pages are available.', { count: rows.length }, { escape: false, sanitize: false })
-          : t('librefinance', 'Movements loaded for this filter: {count}.', { count: rows.length }, { escape: false, sanitize: false }) }}
-        {{ t('librefinance', 'This list is not used to estimate full statement totals.') }}
-      </p>
       <div v-if="(busy || refreshing) && !rows.length"
         class="lf-loading" role="status">
         <NcLoadingIcon :size="44" /> {{ t('librefinance', 'Loading banking data…') }}
@@ -1372,7 +1379,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
                 scope="loaded" @sort="localSort.sort" />
-            </th><th class="lf-col-secondary">{{ t('librefinance', 'Original statement') }}</th>
+            </th><th v-if="anyOriginal" class="lf-col-secondary">{{ t('librefinance', 'Original statement') }}</th>
             <th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody :class="{ 'lf-refreshing': refreshing }" :inert="refreshing"><tr v-for="row in orderedRows" :key="row.id">
@@ -1382,11 +1389,12 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
               <div v-if="row.counterparty && !row.pix?.payerName">{{ row.counterparty }}</div>
               <div v-if="row.pix" class="lf-muted" :data-pix-payer="row.id">{{ row.pix.payerName
                 ? t('librefinance', 'Pix from {payer}', {payer: row.pix.payerName}) : t('librefinance', 'Pix') }}</div></td>
-            <td class="lf-numeric">{{money(row.amount_minor, row)}}</td>
+            <td class="lf-numeric"><strong :class="Number(row.amount_minor)<0?'lf-amount-out':'lf-amount-in'">{{money(row.amount_minor, row)}}</strong></td>
             <td :class="columnClass.status"><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
-              {{row.status==='matched'?t('librefinance', 'Reconciled'):t('librefinance', 'Pending')}}</span></td>
-            <td class="lf-bank-original lf-col-secondary" :data-source-status="row.source_status">
-              <span :class="row.source_status==='preserved' && originalOf(row)?.evidenceStatus!=='unavailable'?'lf-state lf-state-good':'lf-state lf-state-warning'">
+              {{row.status==='matched'?t('librefinance', 'Reviewed'):t('librefinance', 'Pending review')}}</span></td>
+            <td v-if="anyOriginal" class="lf-bank-original lf-col-secondary" :data-source-status="row.source_status">
+              <!-- Only a file that should be there and is not deserves attention. -->
+              <span :class="row.source_status==='preserved' && originalOf(row)?.evidenceStatus==='unavailable'?'lf-state lf-state-warning':'lf-muted'">
                 {{row.source_status!=='preserved'?t('librefinance', 'Original not preserved')
                   :originalOf(row)?.evidenceStatus==='unavailable'?t('librefinance', 'Original unavailable')
                   :t('librefinance', 'Original preserved')}}</span>
@@ -1396,10 +1404,10 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
               </template>
             </td>
             <td v-if="writable"><NcButton v-if="row.status==='pending'"
-              variant="tertiary" :aria-label="t('librefinance', 'Reconcile movement {id}', { id: row.id }, { escape: false, sanitize: false })"
+              variant="tertiary" :aria-label="t('librefinance', 'Review movement {id}', { id: row.id }, { escape: false, sanitize: false })"
               @click="chooseReconciliation(row)">
               <template #icon><NcIconSvgWrapper :path="mdiLinkVariant" :size="20" /></template>
-              {{ t('librefinance', 'Reconcile') }}
+              {{ t('librefinance', 'Review') }}
             </NcButton>
             <ReconciliationSuggestions v-else-if="row.status==='matched'" matched
               :transaction-id="Number(row.id)" :disabled="busy" @release="openRelease(row)" /></td>
@@ -1449,10 +1457,11 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
     </section>
     <section v-if="showConnections" id="lf-bank-connections" class="lf-surface">
       <h2>{{ t('librefinance', 'Bank connections') }}</h2>
-      <p class="lf-muted">{{ t('librefinance', 'A connection links one bank account to a provider app through a secret reference. Credentials are never entered or shown here, and without an explicit per-connection opt-in no bank is synchronized automatically. With the opt-in, scheduled synchronization only prepares pending evidence for review. Manual CSV and OFX import stays available.') }}</p>
-      <p class="lf-muted">{{ t('librefinance', 'Creating, pausing, resuming or revoking a connection never calls the bank: no bank is contacted.') }}</p>
+      <p class="lf-muted">{{ t('librefinance', 'A connected account brings its statement when you update it, or by itself if automatic updates are on. The movements still wait for your review here, and no payment is made through this connection. Bank access is configured by the administrator.') }}</p>
       <NcNoteCard v-if="connectionError" type="error" role="alert">{{ connectionError }}</NcNoteCard>
-      <form v-if="canManageConnections && providerChoices.length" class="lf-dialog-form" @submit.prevent="addConnection">
+      <details v-if="canManageConnections && providerChoices.length" id="lf-connection-new" class="lf-finance-explanation">
+      <summary>{{ t('librefinance', 'New connection') }}</summary>
+      <form class="lf-dialog-form" @submit.prevent="addConnection">
         <LfSelect id="lf-connection-provider" v-model="connectionProvider" :label="t('librefinance', 'Provider')"
           :options="[{value:'',label:t('librefinance', 'Select a provider')},...providerChoices]" :disabled="connectionBusy" />
         <LfSelect id="lf-connection-account" v-model="connectionAccount" :label="t('librefinance', 'Bank account')"
@@ -1465,6 +1474,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
           {{ t('librefinance', 'Create connection') }}
         </NcButton>
       </form>
+      </details>
       <NcEmptyContent v-if="!connections.length" :name="t('librefinance', 'No bank connections')"
         :description="t('librefinance', 'Create a connection to prepare a provider app for future automatic statements.')" />
       <div v-else class="lf-table-scroll">
@@ -1594,7 +1604,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         </div>
       </form>
     </NcDialog>
-    <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="Boolean(reconcile)" :name="t('librefinance', 'Reconcile movement')"
+    <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="Boolean(reconcile)" :name="t('librefinance', 'Review movement')"
       :no-close="recordingBusy" @update:open="!$event && closeReconciliation()">
       <div v-if="reconcile && recording" class="lf-dialog-form">
         <div class="lf-dialog-summary">

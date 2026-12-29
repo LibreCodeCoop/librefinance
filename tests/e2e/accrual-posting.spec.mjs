@@ -92,6 +92,6 @@ test('sales are recorded at the issue and their receipt settles the receivable',
   const payment = page.getByRole('dialog', { name: 'Registrar recebimento' })
   // The revenue is already recorded, so there is nothing to classify.
   await expect(payment.locator('#lf-cash-counter')).toHaveCount(0)
-  await payment.getByRole('button', { name: 'Registrar sem duplicar' }).click()
+  await payment.getByRole('button', { name: 'Registrar recebimento', exact: true }).click()
   await expect.poll(accounts).toMatchObject({ [receivable]: 10000, [revenue]: -10000 })
 })

@@ -158,29 +158,22 @@ async function recordPayment() {
       : kind === 'receivable' ? t('librefinance', 'Record receipt') : t('librefinance', 'Record payment')"
     @update:open="close">
     <form class="lf-dialog-form" @submit.prevent="recordPayment">
-      <NcNoteCard type="info">
+      <p v-if="record" class="lf-cash-target"><strong>{{record.description || record.number}}</strong> ·
+        {{ t('librefinance', 'Outstanding: {amount}', { amount: w.money(outstanding, record) }, { escape: false, sanitize: false }) }}</p>
+      <p class="lf-muted">
         {{ existing
           ? t('librefinance', 'Link a payment or receipt that has already been recorded. The money will not be counted twice.')
-          : t('librefinance', 'Record the payment or receipt for this bill. The balance will be updated automatically. No transfer will be sent to the bank.') }}
-      </NcNoteCard>
+          : t('librefinance', 'Updates the account balance here. Nothing is sent to the bank.') }}
+      </p>
       <NcNoteCard v-if="taxed" type="error">
         {{ t('librefinance', 'This invoice has taxes or withholdings that require review. It is not safe to record the amount automatically. Link an already reviewed movement.') }}
       </NcNoteCard>
-      <NcNoteCard v-if="source === 'invoice' && !existing" type="warning">
-        {{ t('librefinance', 'Confirming an invoice does not mean receiving or paying. This action records the money now. If it was already recorded, link an existing movement to avoid duplication.') }}
-      </NcNoteCard>
-      <NcNoteCard v-if="source !== 'invoice' && !existing && counterOptions.length>1"
-        type="info">
-        {{ t('librefinance', 'Choose the movement type corresponding to the payment or receipt.') }}
-      </NcNoteCard>
-      <p v-if="record"><strong>{{record.description || record.number}}</strong> ·
-        {{ t('librefinance', 'Outstanding: {amount}', { amount: w.money(outstanding, record) }, { escape: false, sanitize: false }) }}</p>
       <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
       <LfSelect id="lf-cash-bank" v-model="bankId"
         :label="t('librefinance', 'Bank or cash account')" :options="bankOptions"
         :disabled="busy" />
       <LfSelect v-if="!existing && !accrued && counterOptions.length"
-        id="lf-cash-counter" v-model="counterId" :label="t('librefinance', 'Movement type')"
+        id="lf-cash-counter" v-model="counterId" :label="t('librefinance', 'Income or expense account')"
         :options="counterOptions" :disabled="busy" />
       <LfSelect v-else-if="existing" id="lf-existing-journal" v-model="journalId"
         :label="t('librefinance', 'Previously recorded movement')" :options="journalOptions"
@@ -193,14 +186,15 @@ async function recordPayment() {
       <NcNoteCard v-if="!bankOptions.length || (!existing && !counterOptions.length)" type="warning">
         {{ t('librefinance', 'An active financial account and compatible classification account must be registered in More tools → Chart of accounts.') }}
       </NcNoteCard>
-      <NcTextField v-model="amount" :label="t('librefinance', 'Amount received or paid')"
+      <NcTextField v-model="amount" :label="kind === 'receivable' ? t('librefinance', 'Amount received') : t('librefinance', 'Amount paid')"
         inputmode="decimal" required :disabled="busy" />
-      <LfDateField id="lf-cash-date" v-model="date" :label="t('librefinance', 'Movement date')" />
+      <LfDateField id="lf-cash-date" v-model="date" :label="kind === 'receivable' ? t('librefinance', 'Receipt date') : t('librefinance', 'Payment date')" />
       <div class="lf-form-actions">
         <NcButton variant="tertiary" :disabled="busy" @click="close">{{ t('librefinance', 'Cancel') }}</NcButton>
         <NcButton variant="primary" type="submit" :disabled="!valid">
           {{busy ? t('librefinance', 'Recording…') : existing
-            ? t('librefinance', 'Link without duplication') : t('librefinance', 'Record without duplication')}}
+            ? t('librefinance', 'Link movement')
+              : kind === 'receivable' ? t('librefinance', 'Record receipt') : t('librefinance', 'Record payment')}}
         </NcButton>
       </div>
     </form>

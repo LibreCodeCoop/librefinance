@@ -384,8 +384,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 54 ]; then
-  echo "FAIL: Expected 54 core tables including the ledger query budget and calendar copies; found $count" >&2
+if [ "$count" -ne 57 ]; then
+  echo "FAIL: Expected 57 core tables including the calendar copies and the accrual tables; found $count" >&2
   exit 1
 fi
 
@@ -454,7 +454,7 @@ assert_integration_complete() {
 # retains the local/preflight full integration run and its original ordering.
 lf_integration_core() {
   # Run native PHP integration suites inside the same Nextcloud PHP runtime.
-  for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
+  for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields list-preferences evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
   done
   echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."
@@ -463,7 +463,7 @@ lf_integration_core() {
 lf_integration_finance() {
   # banking.php already requires banking-provider-staging.php before its final
   # completion marker; calling the latter directly reruns the entire suite.
-  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing payments payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
+  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing payments payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   echo "PASS: Native banking, obligations, invoicing and payments integration suites."

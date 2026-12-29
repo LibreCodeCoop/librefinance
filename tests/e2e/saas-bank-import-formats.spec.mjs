@@ -135,7 +135,6 @@ test('contextual statement toolbar waits for effective policy and never offers f
     await page.goto(url)
     await response
     await expect(page.getByRole('heading',{name:'Extrato da conta',exact:true})).toBeVisible()
-    await expect(page.locator('.lf-bank-intro')).toBeVisible()
     await expect(action).toHaveCount(0)
     await expect(dialog).toHaveCount(0)
   }

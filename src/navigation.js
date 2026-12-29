@@ -268,7 +268,10 @@ export function breadcrumbTrail(sections, view, labels = {}) {
     const group = entry.group ? siblings.find(item => item.group === entry.group) : null
     if (group) crumbs.push({ key: 'group:' + entry.group, id: group.id, name: entry.groupLabel })
   }
-  crumbs.push({ key: 'view:' + view, id: view, name: labels[view] || entry?.title || PAGE_NAMES[view] || view })
+  const name = labels[view] || entry?.title || PAGE_NAMES[view] || view
+  // A group named after its only screen would say the same thing twice.
+  if (crumbs.length > 1 && crumbs.at(-1).name === name) crumbs.pop()
+  crumbs.push({ key: 'view:' + view, id: view, name })
   return crumbs
 }
 

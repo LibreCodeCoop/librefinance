@@ -22,7 +22,7 @@ import {
   mdiReceiptTextOutline, mdiCashClock, mdiChartLine, mdiAccountMultipleOutline,
   mdiFileUploadOutline, mdiCogOutline, mdiShapeOutline, mdiRobotOutline,
   mdiDomain, mdiFileDocumentOutline, mdiBookOpenPageVariantOutline,
-  mdiPlus, mdiRefresh, mdiMagnify, mdiArrowDownLeft, mdiArrowUpRight,
+  mdiRefresh, mdiMagnify, mdiArrowDownLeft, mdiArrowUpRight,
   mdiFolderAccountOutline, mdiCartOutline, mdiAccountGroupOutline,
 } from '@mdi/js'
 import {
@@ -554,7 +554,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
           <div class="lf-context-actions">
             <span class="lf-context-currency">{{ space.currency }}</span>
             <NcButton v-if="writable && readyView === 'dashboard'" variant="primary" @click="openEntry">
-              <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
+              <template #icon><NcIconSvgWrapper :path="mdiSwapHorizontal" :size="20" /></template>
               {{ t('librefinance', 'View financial movements') }}
             </NcButton>
             <NcButton variant="tertiary" :aria-label="t('librefinance', 'Refresh data')"

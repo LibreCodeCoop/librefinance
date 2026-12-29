@@ -104,16 +104,13 @@ const columnClass = { kind: 'lf-col-detail', bank: 'lf-col-secondary' }
   <div class="lf-payment-settings">
     <div class="lf-section-heading lf-payment-toolbar">
       <p v-if="methods.length" class="lf-muted">
-        {{ t('librefinance', 'Methods used to classify entries. They do not represent provider integrations.') }}
+        {{ t('librefinance', 'Registered payment methods do not move money or enable automatic integration with banks, cards or providers.') }}
       </p>
       <NcButton v-if="manager" variant="primary" :disabled="loading" @click="begin()">
         <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
         {{ t('librefinance', 'New payment method') }}
       </NcButton>
     </div>
-    <NcNoteCard v-if="methods.length" type="info">
-      {{ t('librefinance', 'Registered payment methods do not move money or enable automatic integration with banks, cards or providers.') }}
-    </NcNoteCard>
     <NcNoteCard v-if="problem && !dialog" type="error" role="alert">{{ problem }}</NcNoteCard>
     <div v-if="loading && !methods.length" class="lf-loading" role="status">
       <NcLoadingIcon :size="36" /> {{ t('librefinance', 'Loading payment methods…') }}

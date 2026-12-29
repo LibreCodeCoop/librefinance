@@ -80,13 +80,13 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
 
   // The detail marks the commercial cancellation as distinct from a fiscal one and offers no actions.
   const cancelledDetail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
-  await expect(cancelledDetail).toContainText('Cancelado (comercial)')
+  await expect(cancelledDetail).toContainText('Cancelada')
   await expect(cancelledDetail).toContainText('Não é um cancelamento fiscal')
   await expect(cancelledDetail).toContainText('Cliente desistiu do pedido')
   await expect(cancelledDetail.getByRole('button', { name: 'Cancelar venda' })).toHaveCount(0)
   await expect(cancelledDetail.getByRole('button', { name: 'Registrar recebimento' })).toHaveCount(0)
   await closeDialog(cancelledDetail)
-  await expect(row('CANCEL-INV')).toContainText('Cancelado (comercial)')
+  await expect(row('CANCEL-INV')).toContainText('Cancelada')
 
   // An unpaid supplier bill is cancelled through the purchase wording.
   await openRowAction(row('CANCEL-BILL'), 'Ver detalhes')

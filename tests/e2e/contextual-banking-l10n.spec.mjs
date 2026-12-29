@@ -39,7 +39,7 @@ test('contextual bank statement localizes import and preserves exact evidence ac
   await expect(row).toHaveCount(1)
   await expect(row.locator('time')).toHaveAttribute('datetime', date)
   await expect(row.locator('.lf-numeric')).toHaveText(amount)
-  await expect(row).toContainText('Pendente')
+  await expect(row).toContainText('A conferir')
   const stored = await page.request.get('/index.php/apps/librefinance/api/spaces/' + id + '/transactions', {
     headers: { requesttoken: await page.evaluate(() => OC.requestToken) },
   })

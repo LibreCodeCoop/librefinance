@@ -36,6 +36,7 @@ import LfSearchField from '../components/LfSearchField.vue'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { oneOf } from '../urlFilters.js'
 import { financeApi, financeError, financeRead } from '../services/api.js'
+import { formatTaxId } from '../taxId.js'
 import { readLogoFile } from '../recordLogo.js'
 
 const props = defineProps({ section: { type: String, default: 'contacts' } })
@@ -542,7 +543,7 @@ async function merged() {
           <strong>{{ c.name }}</strong></span></template>
         <template #cell-kind="{ row: c }">{{ contactKinds.find(k=>k.value===c.kind)?.label || c.kind }}</template>
         <template #cell-email="{ row: c }">{{ c.email||'—' }}</template>
-        <template #cell-tax_id="{ row: c }">{{ c.tax_id||'—' }}</template>
+        <template #cell-tax_id="{ row: c }">{{ formatTaxId(c.tax_id)||'—' }}</template>
         <template #cell-city="{ row: c }">{{ c.profile?.billingAddress?.city||'—' }}</template>
         <template #cell-active="{ row: c }">{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</template>
         <template #actions="{ row: c }"><NcButton variant="tertiary"

@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import LfColorDot from './LfColorDot.vue'
+import { formatTaxId } from '../taxId.js'
 import LfRecordLogo from './LfRecordLogo.vue'
 
 const props = defineProps({
@@ -23,7 +24,7 @@ const props = defineProps({
 // Options with a colour (categories), an account or a contact (its image) show it beside the name.
 const decorated = computed(() => props.options.some(option => option.color || option.account || option.contact))
 // What tells contacts with similar names apart.
-const contactDetail = contact => [contact?.email, contact?.tax_id].filter(Boolean).join(' · ')
+const contactDetail = contact => [contact?.email, formatTaxId(contact?.tax_id)].filter(Boolean).join(' · ')
 const emit = defineEmits(['update:modelValue'])
 const selected = computed(() => props.options.find(option =>
   String(option.value) === String(props.modelValue)) ?? null)

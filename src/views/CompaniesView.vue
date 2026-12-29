@@ -27,6 +27,7 @@ import { financeApi, financeError, financeRead } from '../services/api.js'
 import { generateUrl } from '@nextcloud/router'
 import { countryOptions } from '../countries.js'
 import { ledgerLocale } from '../money.js'
+import { formatTaxId } from '../taxId.js'
 import { readLogoFile } from '../recordLogo.js'
 const w = inject('lfWorkspace')
 const { companies, companyNextAfterId, manager, busy, companyEditId,
@@ -210,7 +211,7 @@ async function save() {
               </span>
               <small v-if="company.trade_name" class="lf-muted">{{ company.trade_name }}</small></td>
             <td>{{ company.country }}</td>
-            <td>{{ company.tax_id || t('librefinance', 'Not provided') }}</td>
+            <td>{{ formatTaxId(company.tax_id) || t('librefinance', 'Not provided') }}</td>
             <td><span :class="company.active?'lf-state lf-state-good':'lf-state'">
               {{ company.active?t('librefinance', 'Active company'):t('librefinance', 'Inactive company') }}</span></td>
             <td v-if="manager"><NcButton variant="tertiary"

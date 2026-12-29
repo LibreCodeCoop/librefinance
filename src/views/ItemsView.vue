@@ -63,6 +63,9 @@ const localSort = useLoadedSort('')
 // Sort Unit by what the table displays (label, else code); missing sorts last.
 const sortAccessors = { unit_label: row => row.unit_label || row.unit_code || null }
 const shownItems = computed(() => localSort.order(searchTerm.value ? searchResults.value : items.value, sortAccessors))
+// Most catalogues keep one price only: the other two columns appear when some item uses them.
+const hasPrice = computed(() => ({ sale: shownItems.value.some(item => item.sale_price_minor != null),
+  purchase: shownItems.value.some(item => item.purchase_price_minor != null) }))
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
   const token = ++searchSequence
@@ -311,8 +314,8 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
                 scope="loaded" @sort="localSort.sort" />
             </th>
-            <th class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Sale price') }}</th>
-            <th class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Purchase price') }}</th>
+            <th v-if="hasPrice.sale" class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Sale price') }}</th>
+            <th v-if="hasPrice.purchase" class="lf-numeric lf-col-secondary">{{ t('librefinance', 'Purchase price') }}</th>
             <th>{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody :class="{ 'lf-refreshing': searchLoading }" :inert="searchLoading"><tr v-for="i in shownItems" :key="i.id" :data-item-sku="i.sku">
@@ -321,8 +324,8 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
             <td :class="columnClass.unit_label">{{ unitText(i) }}</td>
             <td class="lf-numeric">{{ money(i.unit_price_minor, i) }}</td>
             <td :class="columnClass.active">{{ i.active?t('librefinance', 'Active'):t('librefinance', 'Inactive') }}</td>
-            <td data-col="sale" class="lf-col-secondary lf-nowrap" style="text-align: end">{{ priceCell(i.sale_price_minor, i) }}</td>
-            <td data-col="purchase" class="lf-col-secondary lf-nowrap" style="text-align: end">{{ priceCell(i.purchase_price_minor, i) }}</td>
+            <td v-if="hasPrice.sale" data-col="sale" class="lf-col-secondary lf-nowrap" style="text-align: end">{{ priceCell(i.sale_price_minor, i) }}</td>
+            <td v-if="hasPrice.purchase" data-col="purchase" class="lf-col-secondary lf-nowrap" style="text-align: end">{{ priceCell(i.purchase_price_minor, i) }}</td>
             <td><NcButton variant="tertiary"
               :aria-label="manager ? t('librefinance', 'Edit {name}', { name: i.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: i.name }, { escape: false, sanitize: false })"
               @click="openItem(i, $event)">

@@ -9,7 +9,6 @@ import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
-import NcPopover from '@nextcloud/vue/components/NcPopover'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 import NcFilePicker from '@nextcloud/vue/components/NcFilePicker'
@@ -56,7 +55,6 @@ const navigate = inject('lfNavigate', () => {})
 const focusedInvoice = inject('lfFocusedInvoice', ref(null))
 const directionHint = inject('lfFinanceDirectionHint', ref('all'))
 const bankContext = inject('lfBankContext', ref(0))
-const moreActionsOpen = ref(false)
 const rows = ref([])
 const nextCursor = ref(null)
 // The paginated list sorts on the server: by date or by the amount shown.
@@ -1037,14 +1035,15 @@ onBeforeUnmount(() => {
   request.stop()
   ++bankFormatSequence
 })
+const overdue = row => row.state === 'planned' && row.date < today()
 const stateLabel = row => ({
-  planned:t('librefinance', 'Planned movement'),posted:row.reversal?t('librefinance', 'Reversal'):t('librefinance', 'Posted movement'),
+  planned:overdue(row)?t('librefinance', 'Overdue'):t('librefinance', 'Planned movement'),posted:row.reversal?t('librefinance', 'Reversal'):t('librefinance', 'Posted movement'),
   pending:t('librefinance', 'Pending review'),
 })[row.state] || row.state
 const directionLabel = row => row.kind==='transfer'?t('librefinance', 'Transfer'):
   row.kind==='in'?t('librefinance', 'Inflow'):t('librefinance', 'Outflow')
 const currency = row => w.money(row.amountMinor, row)
-const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good' })[row.state] || ''
+const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-state-warning', posted: 'lf-state-good' })[row.state] || ''
 </script>
 
 <template>
@@ -1054,8 +1053,9 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       <template #actions>
         <NcActions v-if="w.writable.value && canReviewBank && banks.length && allowedBankFormats.length && !bankFormatsLoading"
           id="lf-import-menu" :menu-name="t('librefinance', 'Import statement')"
-          :aria-label="t('librefinance', 'Import bank statement')" :default-icon="mdiFileUploadOutline"
+          :aria-label="t('librefinance', 'Import bank statement')"
           variant="secondary" force-menu>
+          <template #icon><NcIconSvgWrapper :path="mdiFileUploadOutline" :size="20" /></template>
           <NcActionButton v-if="allowedBankFormats.includes('csv')" close-after-click @click="openImport('csv')">
             <template #icon><NcIconSvgWrapper :path="mdiFileDelimitedOutline" :size="20" /></template>
             {{ t('librefinance', 'CSV file') }}
@@ -1065,17 +1065,9 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
             {{ t('librefinance', 'OFX file') }}
           </NcActionButton>
         </NcActions>
-        <NcPopover v-if="w.writable.value && banks.length>1"
-          v-model:shown="moreActionsOpen" popup-role="dialog">
-          <template #trigger>
-            <NcButton variant="tertiary">{{ t('librefinance', 'More actions') }}</NcButton>
-          </template>
-          <div class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Other financial actions')">
-            <NcButton variant="tertiary" @click="moreActionsOpen=false;startTransfer()">
-              {{ t('librefinance', 'Transfer between accounts') }}
-            </NcButton>
-          </div>
-        </NcPopover>
+        <NcButton v-if="w.writable.value && banks.length>1" variant="secondary" @click="startTransfer">
+          {{ t('librefinance', 'Transfer between accounts') }}
+        </NcButton>
         <NcButton v-if="w.writable.value && canReviewBank" variant="secondary" data-test="pay-in-batch" @click="payInBatch">
           {{ t('librefinance', 'Pay in batch') }}
         </NcButton>
@@ -1139,9 +1131,9 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
         <span v-if="row.source==='statement'" class="lf-muted lf-activity-sub">
           {{ t('librefinance', 'Statement not yet reviewed; does not change the balance.') }}
         </span>
-        <span v-if="row.invoiceId" class="lf-muted lf-activity-sub">{{ t('librefinance', 'Linked to invoice') }}</span>
-        <span v-if="row.kind==='transfer'" class="lf-muted lf-activity-sub">
-          {{ t('librefinance', 'Between own accounts · neither income nor expense') }}
+        <span v-if="row.kind==='transfer'" class="lf-muted lf-activity-sub" data-testid="movement-transfer">
+          <template v-if="row.fromAccountId && row.toAccountId">{{ t('librefinance', 'From {from} to {to}', { from: w.accountNameById(row.fromAccountId), to: w.accountNameById(row.toAccountId) }, { escape: false, sanitize: false }) }}</template>
+          <template v-else>{{ t('librefinance', 'Between own accounts · neither income nor expense') }}</template>
         </span>
       </template>
       <template #cell-type="{ row }">{{directionLabel(row)}}</template>
@@ -1491,14 +1483,3 @@ const stateClass = row => ({ pending: 'lf-state-warning', posted: 'lf-state-good
       @update:open="!$event && (payment=null)" @paid="onPaid" />
   </div>
 </template>
-
-<style scoped>
-/* Nextcloud's -text tokens are the contrast-safe variants for text on the
-   page background in both light and dark themes. */
-#librefinance-app .lf-activity-table .lf-state-good {
-  color: var(--color-success-text, var(--color-success));
-}
-#librefinance-app .lf-activity-table .lf-state-warning {
-  color: var(--color-warning-text, var(--color-warning));
-}
-</style>

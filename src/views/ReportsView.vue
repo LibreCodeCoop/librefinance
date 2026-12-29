@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { getCanonicalLocale, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
@@ -22,6 +22,10 @@ import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { categoryFilterOptions } from '../listFilterOptions.js'
+import { auditAmountLabel, auditFindingLabel, auditRecordLabel } from '../auditFindings.js'
+import { projectedMonthLabel } from '../projectedCashFlow.js'
+import CategoryBreakdown from '../components/CategoryBreakdown.vue'
+import LfContactName from '../components/LfContactName.vue'
 import { formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 import { auditInconsistenciesCsv, cashFlowCsv, financialSummaryCsv } from '../reportCsv.js'
 import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError,
@@ -193,6 +197,15 @@ const summaryLimitationLabels = {
   partial_settlement_components_omitted: t('librefinance', 'Partially settled documents report only the exact cash settled; their components are omitted.'),
   evidence_unavailable_values_omitted: t('librefinance', 'Some documents lack complete evidence; their values are omitted, never shown as zero.'),
   cancelled_documents_excluded: t('librefinance', 'Cancelled documents are excluded.'),
+}
+// Counts stay as they are; decimal amounts follow the user's locale.
+const auditAmount = value => /^-?\d+\.\d+$/.test(String(value))
+  ? new Intl.NumberFormat(getCanonicalLocale(), { minimumFractionDigits: String(value).split('.')[1].length }).format(value)
+  : value ?? '—'
+const summaryEvidenceLabels = {
+  complete: t('librefinance', 'Complete'),
+  partial_settlement: t('librefinance', 'Partially settled'),
+  evidence_unavailable: t('librefinance', 'Evidence unavailable'),
 }
 const summaryReport = ref('income')
 const summaryBasis = ref('accrual')
@@ -410,6 +423,12 @@ const bankOptions = computed(() => [
 const result = ref(null)
 const trial = ref([])
 const trialNext = ref(null)
+// The server pages by record; a trial balance is read by account code.
+const orderedTrial = computed(() => [...trial.value].sort((a, b) =>
+  String(a.code).localeCompare(String(b.code), undefined, { numeric: true })))
+const amountTone = minor => ({ 1: 'lf-amount-in', '-1': 'lf-amount-out' })[Math.sign(Number(minor))] || ''
+// Income and expenses of the same period by category, below the totals.
+const profitByCategory = ref(null)
 const busy = ref(false)
 const catalogBusy = ref(false)
 const catalogFetching = ref(false)
@@ -506,6 +525,7 @@ async function execute() {
   busy.value = true
   error.value = ''
   result.value = null
+  profitByCategory.value = null
   trial.value = []
   trialNext.value = null
   try {
@@ -516,6 +536,11 @@ async function execute() {
     if (query.kind === 'trial_balance') {
       trial.value = response.accounts
       trialNext.value = response.nextAfterId
+    } else if (query.kind === 'profit_loss') {
+      // Optional detail: the totals stay on screen when it cannot be read.
+      financialSummary(query.spaceId, { report: 'profit_loss', from: response.from ?? from.value,
+        through: response.through ?? through.value, basis: 'accrual', source: 'ledger', categoryId: 0, currency: '' })
+        .then(data => { if (token === generation) profitByCategory.value = data }).catch(() => {})
     }
   } catch (e) { if (token === generation) error.value = financeError(e) }
   finally { if (token === generation) busy.value = false }
@@ -572,6 +597,9 @@ function selectReport(key) {
   through.value = saved?.through ?? today
   notice.value = ''
   execute()
+  // The person chose a report: show it, instead of an empty form waiting for a button.
+  if (key === 'ageing') applyAgeing()
+  else if (key === 'financial_summary') applySummary()
 }
 function beginCreate() {
   modalError.value = ''
@@ -739,21 +767,21 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             <div v-else class="lf-table-scroll"><table class="lf-data-table" data-audit-findings>
               <thead><tr>
                 <th>{{ t('librefinance', 'Severity') }}</th>
-                <th>{{ t('librefinance', 'Code') }}</th>
+                <th>{{ t('librefinance', 'What was found') }}</th>
                 <th>{{ t('librefinance', 'Affected record') }}</th>
                 <th>{{ t('librefinance', 'Evidence') }}</th>
                 <th>{{ t('librefinance', 'Drill-down') }}</th>
               </tr></thead>
               <tbody><tr v-for="(finding, index) in auditData.findings" :key="index" :data-code="finding.code">
                 <td>{{ auditSeverityLabels[finding.severity] ?? finding.severity }}</td>
-                <td><code>{{ finding.code }}</code></td>
-                <td>{{ finding.entity.type }} #{{ finding.entity.id }}</td>
-                <td><span v-for="(amount, name) in finding.evidence.amounts" :key="name" class="lf-audit-amount">{{ name }}: {{ amount ?? '—' }} </span>
-                  <small v-for="record in finding.evidence.records" :key="record.type + record.id">{{ record.type }} #{{ record.id }} </small></td>
+                <td :title="finding.code"><strong>{{ auditFindingLabel(finding.code) }}</strong></td>
+                <td>{{ auditRecordLabel(finding.entity.type) }} #{{ finding.entity.id }}</td>
+                <td><span v-for="(amount, name) in finding.evidence.amounts" :key="name" class="lf-audit-amount">{{ auditAmountLabel(name) }}: {{ name === 'bankAccountId' ? w.accountNameById(amount) : auditAmount(amount) }}</span>
+                  <small v-for="record in finding.evidence.records" :key="record.type + record.id">{{ record.type === 'bank_account' ? w.accountNameById(record.id) : auditRecordLabel(record.type) + ' #' + record.id }} </small></td>
                 <td><NcButton v-if="finding.drilldown.type === 'journal' && finding.drilldown.available !== false" variant="tertiary"
                   @click="openAuditJournal(finding)">{{ t('librefinance', 'Open journal') }}</NcButton>
-                  <small v-else-if="finding.drilldown.available === false">{{ finding.drilldown.type }} #{{ finding.drilldown.id }} · {{ finding.drilldown.reason === 'ledger_currency_mismatch' ? t('librefinance', 'Detail unavailable: mixed currencies') : t('librefinance', 'Record not found') }}</small>
-                  <small v-else>{{ finding.drilldown.type }} #{{ finding.drilldown.id }}</small></td>
+                  <small v-else-if="finding.drilldown.available === false">{{ auditRecordLabel(finding.drilldown.type) }} #{{ finding.drilldown.id }} · {{ finding.drilldown.reason === 'ledger_currency_mismatch' ? t('librefinance', 'Detail unavailable: mixed currencies') : t('librefinance', 'Record not found') }}</small>
+                  <template v-else>—</template></td>
               </tr></tbody>
             </table></div>
           </template>
@@ -773,11 +801,12 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             <NcTextField id="lf-ageing-currency" v-model="ageingCurrency" :label="t('librefinance', 'Currency (optional)')" maxlength="3" />
             <NcButton variant="secondary" type="submit" :disabled="ageingBusy">{{ t('librefinance', 'Apply cutoff') }}</NcButton>
           </form>
-          <NcNoteCard type="info">
+          <details class="lf-finance-explanation">
+            <summary>{{ t('librefinance', 'How is this report calculated?') }}</summary>
             <p>{{ t('librefinance', 'Only obligations issued on or before the cutoff are included. The outstanding balance is the original amount minus the settlements paid on or before the cutoff; today’s paid amount is never used for a past date.') }}</p>
             <p>{{ t('librefinance', 'Buckets count days past due at the cutoff, with inclusive limits: not due (0 days or less), 1-30, 31-60, 61-90 and over 90 days. Currencies are never converted or added together.') }}</p>
             <p>{{ t('librefinance', 'A title cancelled in LibreFinance on or before the cutoff day (UTC) is a verified cancellation with no balance; one cancelled after it was still open. Imported or otherwise unproven cancellations and titles whose dated settlements cannot be proven are shown as evidence unavailable, never as a verified zero balance. This report is read-only: it does not collect, remind or post.') }}</p>
-          </NcNoteCard>
+          </details>
           <NcNoteCard v-if="ageingError" type="error" role="alert">{{ ageingError }}</NcNoteCard>
           <div v-if="ageingBusy && !ageingSummaryData" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
           <template v-if="ageingSummaryData">
@@ -823,7 +852,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
                 <th>{{ t('librefinance', 'Status') }}</th>
               </tr></thead>
               <tbody><tr v-for="row in ageingRows" :key="row.id" :data-state="row.state">
-                <td><strong>{{ row.reference }}</strong><small v-if="row.linkedInvoiceId"> {{ t('librefinance', 'Invoice #{id}', { id: row.linkedInvoiceId }, { escape: false, sanitize: false }) }}</small></td>
+                <td><strong>{{ row.description || row.reference }}</strong><small v-if="row.partyId" class="lf-activity-sub"><LfContactName :id="row.partyId" /></small></td>
                 <td><time :datetime="row.dueOn">{{ formatLedgerDate(row.dueOn) }}</time></td>
                 <td>{{ row.currency }}</td>
                 <td class="lf-numeric">{{ ageingAmount(row.amountMinor, row.currency) }}</td>
@@ -847,10 +876,11 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             <LfSelect v-if="summaryReport !== 'tax' && summarySource === 'ledger'" id="lf-summary-category" v-model="summaryCategoryId" :label="t('librefinance', 'Category')" :options="summaryCategoryOptions" />
             <NcButton variant="secondary" type="submit" :disabled="summaryBusy">{{ t('librefinance', 'Apply period') }}</NcButton>
           </form>
-          <NcNoteCard type="info">
+          <details class="lf-finance-explanation">
+            <summary>{{ t('librefinance', 'How is this report calculated?') }}</summary>
             <p>{{ t('librefinance', 'Amounts come from authoritative posted records in exact minor units. Ledger and invoice sources are never added together and currencies are never converted or mixed. A reversal carries the opposite sign.') }}</p>
             <p>{{ t('librefinance', 'Where evidence is incomplete the value is omitted and flagged, never shown as zero. Equivalence with any other product is not claimed.') }}</p>
-          </NcNoteCard>
+          </details>
           <NcNoteCard v-if="summaryError" type="error" role="alert">{{ summaryError }}</NcNoteCard>
           <div v-if="summaryBusy && !summaryData" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
           <template v-if="summaryData">
@@ -859,7 +889,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             </NcNoteCard>
             <NcEmptyContent v-if="!summaryData.currencies.length" :name="t('librefinance', 'No records in this period')" />
             <div v-for="entry in summaryData.currencies" :key="entry.currency" class="lf-report-metrics" :data-currency="entry.currency">
-              <div><span>{{ t('librefinance', 'Currency') }}</span><strong>{{ entry.currency }}</strong></div>
+              <div v-if="summaryData.currencies.length > 1"><span>{{ t('librefinance', 'Currency') }}</span><strong>{{ entry.currency }}</strong></div>
               <div v-if="entry.incomeMinor !== undefined"><span>{{ t('librefinance', 'Income') }}</span><strong>{{ summaryAmount(entry.incomeMinor, entry.currency) }}</strong></div>
               <div v-if="entry.expenseMinor !== undefined"><span>{{ t('librefinance', 'Expenses') }}</span><strong>{{ summaryAmount(entry.expenseMinor, entry.currency) }}</strong></div>
               <div v-if="entry.resultMinor !== undefined"><span>{{ t('librefinance', 'Result') }}</span><strong>{{ summaryAmount(entry.resultMinor, entry.currency) }}</strong></div>
@@ -875,6 +905,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             <div class="lf-report-actions">
               <NcButton :disabled="summaryBusy || summaryExporting" @click="exportSummary">{{ t('librefinance', 'Export CSV') }}</NcButton>
             </div>
+            <CategoryBreakdown v-if="summaryData.breakdown?.length" :rows="summaryData.breakdown" :currencies="summaryData.currencies" />
             <h3>{{ t('librefinance', 'Contributing records') }}</h3>
             <div v-if="summaryRows.length" class="lf-table-scroll"><table class="lf-data-table">
               <thead><tr>
@@ -887,11 +918,11 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
               </tr></thead>
               <tbody><tr v-for="row in summaryRows" :key="row.kind + row.id" :data-evidence="row.evidence">
                 <td><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
-                <td>{{ row.documentNumber ?? row.accountCode ?? row.id }}</td>
+                <td><strong>{{ row.memo || row.documentNumber || row.id }}</strong></td>
                 <td>{{ row.currency }}</td>
                 <td class="lf-numeric">{{ summaryAmount(row.amountMinor, row.currency) }}</td>
                 <td class="lf-numeric">{{ summaryAmount(row.totalMinor ?? row.settledMinor, row.currency) }}</td>
-                <td>{{ row.evidence }}<small v-if="row.unavailableReason"> {{ row.unavailableReason }}</small></td>
+                <td>{{ summaryEvidenceLabels[row.evidence] ?? row.evidence }}<small v-if="row.unavailableReason"> {{ row.unavailableReason }}</small></td>
               </tr></tbody>
             </table></div>
             <NcEmptyContent v-else :name="t('librefinance', 'No records in this period')" />
@@ -906,14 +937,15 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             v-model="bankAccountId" :label="t('librefinance', 'Account')" :options="bankOptions" />
           <NcButton variant="secondary" type="submit" :disabled="busy">{{ t('librefinance', 'Apply period') }}</NcButton>
         </form>
-        <p class="lf-muted">{{currentSaved ? t('librefinance', 'Saved template with an initial period. You can view other dates without changing the template.') : t('librefinance', 'Standard template available in all authorized workspaces.')}}</p>
+        <p v-if="currentSaved" class="lf-muted">{{ t('librefinance', 'Saved template with an initial period. You can view other dates without changing the template.') }}</p>
         <div v-if="busy && !result" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
         <template v-if="result && currentKind === 'profit_loss'">
           <div class="lf-report-metrics">
             <div><span>{{ t('librefinance', 'Income') }}</span><strong>{{ money(result.revenueMinor, result) }}</strong></div>
             <div><span>{{ t('librefinance', 'Expenses') }}</span><strong>{{ money(result.expenseMinor, result) }}</strong></div>
-            <div><span>{{ t('librefinance', 'Result') }}</span><strong>{{ money(result.resultMinor, result) }}</strong></div>
+            <div><span>{{ t('librefinance', 'Result') }}</span><strong :class="amountTone(result.resultMinor)">{{ money(result.resultMinor, result) }}</strong></div>
           </div>
+          <CategoryBreakdown v-if="profitByCategory" :rows="profitByCategory.breakdown" :currencies="profitByCategory.currencies" />
           <p class="lf-muted">{{ t('librefinance', 'Actual result for the period. Excludes forecasts and pending bank statements.') }}</p>
         </template>
         <template v-if="result && currentKind === 'cash_flow'">
@@ -937,7 +969,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
               <th class="lf-numeric">{{ t('librefinance', 'Net change') }}</th>
             </tr></thead>
             <tbody><tr v-for="month in result.months" :key="month.month">
-              <td>{{ month.month }}</td><td class="lf-numeric">{{ money(month.netMinor, result) }}</td>
+              <td>{{ projectedMonthLabel(month.month) }}</td><td class="lf-numeric"><span :class="amountTone(month.netMinor)">{{ money(month.netMinor, result) }}</span></td>
             </tr></tbody>
           </table></div>
           <NcEmptyContent v-else :name="t('librefinance', 'No movements in this period')" />
@@ -949,7 +981,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             <thead><tr><th v-for="column in activeBalanceColumns" :key="column"
               :class="{ 'lf-numeric': column === 'balanceMinor' }">
               {{ balanceColumns.find(field => field.id === column)?.label }}</th></tr></thead>
-            <tbody><tr v-for="account in trial" :key="account.id">
+            <tbody><tr v-for="account in orderedTrial" :key="account.id">
               <td v-for="column in activeBalanceColumns" :key="column"
                 :class="{ 'lf-numeric': column === 'balanceMinor', 'lf-code': column === 'code' }">
                 <strong v-if="column === 'name'">{{ account.name }}</strong>

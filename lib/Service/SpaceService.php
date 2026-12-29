@@ -609,7 +609,8 @@ final class SpaceService {
             $members = array_values(array_filter($members,
                 fn(array $row): bool => $this->groups->isInGroup((string)$row['uid'], $bound)));
         }
-        return $members;
+        return array_map(fn(array $row): array => $row + [
+            'displayName' => $this->users->getDisplayName((string)$row['uid']) ?? (string)$row['uid']], $members);
     }
 
     /** @return array<int, array<string, mixed>> */

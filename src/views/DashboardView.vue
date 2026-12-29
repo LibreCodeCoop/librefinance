@@ -14,12 +14,12 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import {
   mdiWalletOutline, mdiArrowDownLeft, mdiArrowUpRight, mdiChartLine,
-  mdiBankOutline, mdiReceiptTextOutline, mdiCashClock, mdiArrowRight,
+  mdiBankOutline, mdiCashClock, mdiArrowRight,
   mdiCalendarMonthOutline, mdiSwapHorizontal,
 } from '@mdi/js'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, projectedCashFlow } from '../services/api.js'
 import { journalDebitTotal, ledgerLocale } from '../money.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { memberWidgetLabels } from '../portalWidgets.js'
@@ -27,11 +27,11 @@ import { memberWidgetLabels } from '../portalWidgets.js'
 const store = inject('lfWorkspace')
 const navigate = inject('lfNavigate')
 const entryDialog = inject('lfEntryDialog')
+const bankContext = inject('lfBankContext', ref(0))
 const { activeId, accounts, journals, money, naturalBalance, modules, writable, error: workspaceError } = store
 const personal = computed(() => store.space.value?.kind === 'personal')
 const enabled = (id) => modules.value.some(m => m.id === id && m.enabled)
 const reportEnabled = computed(() => enabled('librefinance_reports'))
-const billingEnabled = computed(() => enabled('librefinance_invoicing'))
 const bankEnabled = computed(() => enabled('librefinance_banking'))
 const obligationsEnabled = computed(() => enabled('librefinance_obligations'))
 const profit = ref(null)
@@ -100,8 +100,64 @@ async function load() {
     if (token === generation) loading.value = false
   }
 }
-onMounted(() => { load(); loadWidgetLayout(); loadUserPresentationPolicy() })
-onBeforeUnmount(() => { ++generation; ++layoutSequence; ++presentationSequence })
+// What waits for the person: money overdue or due this month and statement lines to review.
+const upcoming = ref(null)
+const toReview = ref(null)
+let attentionSequence = 0
+async function loadAttention() {
+  const token = ++attentionSequence
+  const spaceId = Number(activeId.value)
+  upcoming.value = null
+  toReview.value = null
+  const current = () => token === attentionSequence && Number(activeId.value) === spaceId
+  // Each figure stands alone: one that cannot be read is left out, never shown as zero.
+  await Promise.all([
+    reportEnabled.value && obligationsEnabled.value && projectedCashFlow(spaceId, { months: 3, includeDrafts: false })
+      .then(data => { if (current()) upcoming.value = data }).catch(() => {}),
+    bankEnabled.value && financeApi('librefinance_banking', spaceId, '/transactions?status=pending')
+      .then(data => { if (current()) toReview.value = { count: data.transactions.length, more: Boolean(data.nextAfterId) } })
+      .catch(() => {}),
+  ])
+}
+function monthEnd(key) {
+  const [year, month] = key.split('-').map(Number)
+  return key + '-' + String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')
+}
+const attention = computed(() => {
+  const data = upcoming.value
+  const month = data?.months?.[0]
+  const amount = minor => money(minor, data)
+  // The list opens with what the card adds up: this month and anything already late.
+  const through = month ? monthEnd(month.month) : ''
+  const cards = data ? [
+    { id: 'receive', label: t('librefinance', 'To receive this month'), value: amount(month?.receivableMinor ?? 0),
+      late: data.overdue.receivableMinor, icon: mdiArrowDownLeft, filter: { direction: 'in', state: 'planned', through } },
+    { id: 'pay', label: t('librefinance', 'To pay this month'), value: amount(month?.payableMinor ?? 0),
+      late: data.overdue.payableMinor, icon: mdiArrowUpRight, filter: { direction: 'out', state: 'planned', through } },
+  ].map(card => ({ ...card, view: 'finance',
+    help: card.late > 0 ? t('librefinance', '{amount} overdue', { amount: amount(card.late) }, { escape: false, sanitize: false })
+      : t('librefinance', 'Nothing overdue') })) : []
+  if (toReview.value) {
+    const { count, more } = toReview.value
+    cards.push({ id: 'review', label: t('librefinance', 'Statement to review'), value: count + (more ? '+' : ''),
+      help: count ? t('librefinance', 'Bank movements waiting for you') : t('librefinance', 'Everything reviewed'),
+      late: 0, icon: mdiBankOutline, view: 'finance', filter: { direction: 'all', state: 'pending' } })
+  }
+  return cards
+})
+watch([activeId, reportEnabled, bankEnabled, obligationsEnabled], loadAttention)
+function openAttention(card) {
+  // The cards speak for every account, so the list must not keep the last one chosen.
+  bankContext.value = 0
+  store.activityFilters.value = { spaceId: Number(activeId.value), ...card.filter }
+  go(card.view)
+}
+onMounted(() => { load(); loadAttention(); loadWidgetLayout(); loadUserPresentationPolicy() })
+onBeforeUnmount(() => { ++generation; ++layoutSequence; ++attentionSequence; ++presentationSequence })
+// Net change in bank and cash accounts; zero for a transfer or an entry without money.
+const cashChange = item => (item.postings || []).reduce((sum, posting) =>
+  sum + (store.accountById(posting.accountId)?.is_bank ? Number(posting.amountMinor) : 0), 0)
+const cashClass = item => ({ 1: 'lf-amount-in', '-1': 'lf-amount-out' })[Math.sign(cashChange(item))] || ''
 const recent = computed(() => journals.value.slice(0, 5))
 const firstUse = computed(() => writable.value && !workspaceError.value && journals.value.length === 0)
 const namedAccounts = computed(() =>
@@ -152,11 +208,11 @@ function barHeight(minor) {
 }
 const shortcuts = computed(() => [
   bankEnabled.value && {
-    id: 'banking', label: t('librefinance', 'Bank reconciliation'),
+    id: 'banking', label: t('librefinance', 'Account statement'),
     help: t('librefinance', 'Review statements and journal entries'), icon: mdiBankOutline,
   },
   obligationsEnabled.value && {
-    id: 'finance', label: t('librefinance', 'Payables and receivables'),
+    id: 'finance', label: t('librefinance', 'Financial movements'),
     help: t('librefinance', 'Expected inflows and outflows in one schedule'), icon: mdiCashClock,
   },
   reportEnabled.value && {
@@ -303,16 +359,16 @@ function go(view) { navigate(view) }
       <NcButton v-if="namedAccounts.length" variant="primary" @click="firstExpense">{{ t('librefinance', 'Record first expense') }}</NcButton>
       <NcButton v-else variant="secondary" @click="go('accounts')">{{ t('librefinance', 'Register financial account') }}</NcButton>
     </div>
-    <div v-else class="lf-overview-subhead">
-      <div>
-        <strong>{{ t('librefinance', 'Your finances in perspective') }}</strong>
-        <span>{{ t('librefinance', 'Consolidated ledger indicators') }}</span>
-      </div>
-      <span class="lf-data-source"><span class="lf-data-source-dot" aria-hidden="true" />
-        {{ loading ? t('librefinance', 'Updating indicators') : t('librefinance', 'Posted data') }}
-        <NcLoadingIcon v-if="loading" :size="18" />
-      </span>
-    </div>
+    <section v-else-if="attention.length" class="lf-attention" data-testid="dashboard-attention"
+      :aria-label="t('librefinance', 'What needs your attention')">
+      <button v-for="card in attention" :key="card.id" type="button" class="lf-attention-card"
+        :data-attention="card.id" @click="openAttention(card)">
+        <span class="lf-attention-icon" aria-hidden="true"><NcIconSvgWrapper :path="card.icon" :size="20" /></span>
+        <span class="lf-attention-text"><small>{{ card.label }}</small><strong>{{ card.value }}</strong>
+          <span :class="card.late > 0 ? 'lf-amount-out' : 'lf-muted'">{{ card.help }}</span></span>
+        <NcIconSvgWrapper :path="mdiArrowRight" :size="18" />
+      </button>
+    </section>
 
     <NcNoteCard v-if="error" type="warning" role="alert">
       {{ t('librefinance', 'Indicators could not be retrieved: {error}. No balance was estimated.', { error }, { escape: false, sanitize: false }) }}
@@ -418,7 +474,7 @@ function go(view) { navigate(view) }
         <NcEmptyContent v-else :name="t('librefinance', 'No cash account registered')"
           :description="t('librefinance', 'Balances appear after accounts are registered and transactions are posted.')" />
         <div v-if="bankEnabled" class="lf-bank-panel-footer">
-          <NcButton variant="secondary" @click="go('banking')">{{ t('librefinance', 'Open bank reconciliation') }}</NcButton>
+          <NcButton variant="secondary" @click="go('banking')">{{ t('librefinance', 'Review statement') }}</NcButton>
         </div>
       </section>
         </template>
@@ -426,15 +482,15 @@ function go(view) { navigate(view) }
       <section class="lf-surface lf-activity-panel">
         <div class="lf-section-heading">
           <div><h2>{{ t('librefinance', 'Recent activity') }}</h2>
-            <p>{{ t('librefinance', 'Latest ledger entries') }}</p></div>
-          <NcButton variant="tertiary" @click="go('transactions')">{{ t('librefinance', 'All journal entries') }}</NcButton>
+            <p>{{ t('librefinance', 'Latest recorded inflows and outflows') }}</p></div>
+          <NcButton variant="tertiary" @click="go('finance')">{{ t('librefinance', 'View movements') }}</NcButton>
         </div>
         <ul v-if="recent.length" class="lf-activity-list">
           <li v-for="item in recent" :key="item.id">
             <span class="lf-activity-symbol" aria-hidden="true"><NcIconSvgWrapper :path="mdiSwapHorizontal" :size="18" /></span>
             <div class="lf-activity-label"><strong>{{ item.memo || t('librefinance', 'Journal entry') }}</strong>
-              <small>{{ formatLedgerDate(item.effective_on) }} · {{ t('librefinance', 'Postings: {count}', { count: item.postings?.length || 0 }, { escape: false, sanitize: false }) }}</small></div>
-            <strong class="lf-activity-value">{{ money(journalDebitTotal(item.postings)) }}</strong>
+              <small>{{ formatLedgerDate(item.effective_on) }}</small></div>
+            <strong :class="['lf-activity-value', cashClass(item)]">{{ money(cashChange(item) || journalDebitTotal(item.postings)) }}</strong>
           </li>
         </ul>
         <NcEmptyContent v-else :name="t('librefinance', 'No journal entries recorded')"

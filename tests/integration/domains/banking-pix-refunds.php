@@ -219,7 +219,7 @@ $pxLinked = array_column($pxView['linked'], 'transactionId', 'endToEndId');
 $t->record('the earlier Pix takes the earlier line and the other line is left alone',
     ($pxLinked[$pxLiveA] ?? null) === $pxLines[1] && ($pxLinked[$pxLiveB] ?? null) === $pxLines[2]
     && array_intersect([$pxLiveA, $pxLiveB], array_column($pxView['pending'], 'endToEndId')) === [], 'linked', $pxView);
-$pxRows = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class)->list($bcId, $bcBank, 'all', $pxLines[0] - 1)['transactions'];
+$pxRows = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class)->list($bcId, $bcBank, 'all')['transactions'];
 $pxByLine = array_column($pxRows, null, 'id');
 $t->record('the statement list shows who paid next to a linked line', ($pxByLine[$pxLines[1]]['pix']['payerName'] ?? null) === 'Live payer A'
     && ($pxByLine[$pxLines[2]]['pix']['endToEndId'] ?? null) === $pxLiveB && array_key_exists('pix', $pxByLine[$pxLines[0]] ?? []) && $pxByLine[$pxLines[0]]['pix'] === null, 'list', $pxRows);

@@ -144,7 +144,7 @@ export function batchStatusLabel(status) {
   case 'executing': return t('librefinance', 'Paying')
   case 'completed': return t('librefinance', 'Paid')
   case 'completed_with_failures': return t('librefinance', 'Finished with failures')
-  case 'cancelled': return t('librefinance', 'Cancelled')
+  case 'cancelled': return t('librefinance', 'Cancelled batch')
   default: return status
   }
 }

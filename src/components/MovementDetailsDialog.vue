@@ -58,12 +58,6 @@ let generation = 0
 const money = minor => w.money(Number(minor), props.row)
 // Same colour as the amount in the list: inflow green, outflow red.
 const amountClass = computed(() => ({ in: 'lf-amount-in', out: 'lf-amount-out' })[props.row?.kind] || '')
-const obligationStatus = status => ({
-  open: t('librefinance', 'Open'),
-  partial: t('librefinance', 'Partially paid'),
-  paid: t('librefinance', 'Paid'),
-  cancelled: t('librefinance', 'Cancelled'),
-})[status] || status
 // Instants follow the user's language and time zone, as everywhere else in Nextcloud.
 const createdAt = value => formatInstant(value)
 const createdIso = value => {
@@ -184,13 +178,15 @@ watch(() => w.activeId.value, () => emit('close'))
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
 
       <dl class="lf-invoice-view-grid" data-testid="movement-details-summary">
-        <div><dt>{{ t('librefinance', 'Date') }}</dt>
+        <div><dt>{{ row.state === 'planned' ? t('librefinance', 'Due date') : t('librefinance', 'Date') }}</dt>
           <dd><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></dd></div>
         <div><dt>{{ t('librefinance', 'Account') }}</dt>
-          <dd><LfAccountName v-if="row.accountId" :id="row.accountId" /><template v-else>—</template></dd></div>
+          <dd><LfAccountName v-if="row.accountId" :id="row.accountId" />
+            <template v-else-if="row.fromAccountId && row.toAccountId">{{ t('librefinance', 'From {from} to {to}', { from: w.accountNameById(row.fromAccountId), to: w.accountNameById(row.toAccountId) }, { escape: false, sanitize: false }) }}</template>
+            <template v-else>—</template></dd></div>
         <div><dt>{{ row.state === 'planned' ? t('librefinance', 'Remaining amount') : t('librefinance', 'Amount') }}</dt>
           <dd :class="['lf-detail-amount', amountClass]" data-testid="movement-details-amount">{{ money(row.amountMinor) }}</dd></div>
-        <div v-if="row.reference"><dt>{{ t('librefinance', 'Reference') }}</dt><dd>{{ row.reference }}</dd></div>
+        <div v-if="row.reference && !row.invoiceId"><dt>{{ t('librefinance', 'Reference') }}</dt><dd>{{ row.reference }}</dd></div>
         <template v-if="journal">
           <div v-if="!categoryEditable"><dt>{{ t('librefinance', 'Category') }}</dt>
             <dd data-testid="movement-details-category"><LfCategory :category-id="journal.category_id" :empty="t('librefinance', 'No category')" /></dd></div>
@@ -210,10 +206,6 @@ watch(() => w.activeId.value, () => emit('close'))
           <div><dt>{{ t('librefinance', 'Contact') }}</dt>
             <dd><LfContactName v-if="obligation.contact_id" :id="obligation.contact_id" /><template v-else>—</template></dd></div>
           <div><dt>{{ t('librefinance', 'Issue date') }}</dt><dd>{{ formatLedgerDate(obligation.issued_on) }}</dd></div>
-          <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd>{{ formatLedgerDate(obligation.due_on) }}</dd></div>
-          <div><dt>{{ t('librefinance', 'Obligation status') }}</dt><dd>{{ obligationStatus(obligation.status) }}</dd></div>
-          <div v-if="obligation.linkedInvoiceId"><dt>{{ t('librefinance', 'Document') }}</dt>
-            <dd>#{{ obligation.linkedInvoiceId }}</dd></div>
         </template>
       </dl>
 

@@ -46,6 +46,7 @@ final class FinancialSummaryService {
     private const CHUNK = 500;
     private const MAX_SCAN = 20000;
     private const MAX_GROUPS = 2000;
+    private const JOURNAL_CATEGORY = 'COALESCE(j.category_id, jai.category_id, jri.category_id)';
     /** Row identifiers of accrued documents' payments, above any posting and exact in JavaScript. */
     private const ACCRUED_ID = 4_000_000_000_000_000;
 
@@ -323,7 +324,7 @@ final class FinancialSummaryService {
     private function ledgerGroups(array $scope, bool $accrued): array {
         $q = $this->db->getQueryBuilder();
         $month = $q->createFunction('SUBSTR(j.effective_on, 1, 7)');
-        $category = $q->createFunction('COALESCE(' . ($accrued ? 'p' : 'j') . '.category_id, 0)');
+        $category = $q->createFunction('COALESCE(' . ($accrued ? 'p.category_id' : self::JOURNAL_CATEGORY) . ', 0)');
         $currency = $accrued ? 'a.currency' : 'p.currency';
         $q->select($currency, 'a.class')
             ->selectAlias($month, 'month')
@@ -348,7 +349,16 @@ final class FinancialSummaryService {
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
             ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
             ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)));
-        $this->ledgerFilter($q, $scope, 'j.category_id', 'p.currency');
+        // The journal that pays a document has no category of its own: it belongs to the category of the
+        // document, and so do both journals of a reversed payment. A history row with reversal journal 0 was
+        // only unlinked and says nothing about its movement. Each journal pays at most one document, so
+        // these joins never repeat a posting.
+        $q->leftJoin('j', 'lfi_allocations', 'ja', 'ja.journal_id = j.id AND ja.space_id = j.space_id')
+            ->leftJoin('ja', 'lfi_invoices', 'jai', 'jai.id = ja.invoice_id AND jai.space_id = ja.space_id')
+            ->leftJoin('j', 'lfi_allocation_reversals', 'jr', 'jr.space_id = j.space_id AND jr.reversal_journal_id > 0'
+                . ' AND (jr.reversal_journal_id = j.id OR jr.journal_id = j.id)')
+            ->leftJoin('jr', 'lfi_invoices', 'jri', 'jri.id = jr.invoice_id AND jri.space_id = jr.space_id');
+        $this->ledgerFilter($q, $scope, $q->createFunction(self::JOURNAL_CATEGORY), 'p.currency');
         if ($scope['basis'] === 'cash') {
             // Realized only: the journal must move a bank/cash account.
             $q->andWhere('EXISTS (SELECT 1 FROM *PREFIX*lf_postings bp INNER JOIN *PREFIX*lf_accounts ba'
@@ -371,7 +381,7 @@ final class FinancialSummaryService {
         $this->ledgerFilter($q, $scope, 'p.category_id', 'a.currency');
     }
 
-    private function ledgerFilter(IQueryBuilder $q, array $scope, string $category, string $currency): void {
+    private function ledgerFilter(IQueryBuilder $q, array $scope, string|\OCP\DB\QueryBuilder\IQueryFunction $category, string $currency): void {
         $q->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($scope['from'])))
             ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($scope['through'])))
@@ -417,7 +427,7 @@ final class FinancialSummaryService {
         $q->select('p.id', 'p.journal_id', $accrued ? 'a.currency' : 'p.currency', 'j.effective_on', 'j.memo', 'j.reversed_journal_id',
             'a.code', 'a.class')->selectAlias('a.id', 'account_id')
             ->selectAlias($accrued ? 'p.realized_minor' : 'p.amount_minor', 'amount_minor')
-            ->selectAlias($accrued ? 'p.category_id' : 'j.category_id', 'category_id');
+            ->selectAlias($accrued ? 'p.category_id' : $q->createFunction(self::JOURNAL_CATEGORY), 'category_id');
         $accrued ? $this->accrualBase($q, $scope) : $this->ledgerBase($q, $scope);
         $q->andWhere($q->expr()->gt('p.id', $q->createNamedParameter($afterId - $offset, IQueryBuilder::PARAM_INT)))
             ->orderBy('p.id', 'ASC')->setMaxResults($limit + 1);

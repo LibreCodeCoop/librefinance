@@ -2787,9 +2787,19 @@ final class LedgerService {
     /** @return array<string, mixed> */
     public function journals(int $spaceId, int $beforeId = 0): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.read');
-        $q = $this->journalQuery($spaceId)->orderBy('id', 'DESC')->setMaxResults(51);
+        // Newest movement first, whatever the order they were recorded in.
+        $q = $this->journalQuery($spaceId)->orderBy('effective_on', 'DESC')->addOrderBy('id', 'DESC')->setMaxResults(51);
         if ($beforeId > 0) {
-            $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
+            $last = $this->journalQuery($spaceId);
+            $last->andWhere($last->expr()->eq('id', $last->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
+            $date = $last->executeQuery()->fetchAssociative()['effective_on'] ?? null;
+            $q->andWhere($date === null
+                ? $q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT))
+                : $q->expr()->orX(
+                    $q->expr()->lt('effective_on', $q->createNamedParameter((string)$date)),
+                    $q->expr()->andX($q->expr()->eq('effective_on', $q->createNamedParameter((string)$date)),
+                        $q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT))),
+                ));
         }
         $rows = $q->executeQuery()->fetchAllAssociative();
         $hasMore = count($rows) > 50;
@@ -2984,7 +2994,9 @@ final class LedgerService {
             $postsById[(int)$post['journal_id']][] = $item;
         }
         $customById = $this->customFields->valuesForEntities($spaceId, 'journal', $ids);
+        $documents = DocumentJournals::of($this->db, $spaceId, $ids);
         foreach ($rows as &$row) {
+            $row['category_id'] ??= $documents[(int)$row['id']]['categoryId'] ?? null;
             $row['id'] = (int)$row['id'];
             $row['custom_fields'] = $customById[$row['id']] ?? [];
             $row['payment_method_id'] = $row['payment_method_id'] === null ? null : (int)$row['payment_method_id'];

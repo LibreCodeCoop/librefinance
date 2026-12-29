@@ -97,7 +97,7 @@ test('a delayed workspace creation respects a cancelled and reopened dialog', as
     await expect(nextDraft).toHaveValue('Synthetic next draft')
     await expect(dialog.getByRole('button', { name: 'Criar gestão independente', exact: true })).toBeEnabled()
     await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click()
-    await expect(page.getByRole('list', { name: 'Áreas de minha propriedade' })
+    await expect(page.getByRole('list', { name: 'Gestões que são minhas' })
       .getByText(newName, { exact: true })).toBeVisible()
     await expect(page.locator('.lf-context-identity')).toContainText(originalName)
     await expect(page).toHaveURL(original.href)

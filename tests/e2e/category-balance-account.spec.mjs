@@ -49,7 +49,7 @@ test('member capital is a category of an equity account and its receipt posts th
     .getByRole('button', { name: 'Registrar recebimento', exact: true }).click()
   const payment = page.getByRole('dialog', { name: 'Registrar recebimento' })
   const paid = page.waitForRequest(request => request.method() === 'POST' && /\/cash-payments$/.test(request.url()))
-  await payment.getByRole('button', { name: 'Registrar sem duplicar' }).click()
+  await payment.getByRole('button', { name: 'Registrar recebimento', exact: true }).click()
   // Two accounts are possible; the one of the invoice's category is already chosen.
   expect((await paid).postDataJSON().counterAccountId).toBe(equity)
   await expect.poll(async () => (await call('get', '/accounts')).accounts

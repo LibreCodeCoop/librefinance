@@ -33,6 +33,8 @@ const amount = minor => money(minor, data.value)
 const items = computed(() => (data.value?.items ?? []).filter(item => item.period === period.value))
 const periodLabel = computed(() => period.value === 'overdue'
   ? t('librefinance', 'Overdue') : projectedMonthLabel(period.value))
+// Two more columns only when there is something to show in them.
+const hasDrafts = computed(() => (data.value?.months ?? []).some(m => m.draftReceivableMinor || m.draftPayableMinor))
 const overdueTotal = computed(() => {
   const o = data.value?.overdue
   return o ? { in: o.receivableMinor + o.draftReceivableMinor, out: o.payableMinor + o.draftPayableMinor, count: o.count } : null
@@ -81,10 +83,11 @@ onBeforeUnmount(() => { generation++ })
       </NcCheckboxRadioSwitch>
       <NcButton variant="secondary" type="submit" :disabled="busy">{{ t('librefinance', 'Refresh') }}</NcButton>
     </form>
-    <NcNoteCard type="info">
+    <details class="lf-finance-explanation">
+      <summary>{{ t('librefinance', 'How is this report calculated?') }}</summary>
       <p>{{ t('librefinance', 'Forecast from today on: open receivables and payables count on their due date for the amount still open. Draft sales and purchases (not confirmed yet) are shown in their own columns, so you can plan with future invoices and bills before issuing them.') }}</p>
       <p>{{ t('librefinance', 'The starting point is the current balance of the bank accounts. Items already past due are listed apart and are not part of the projected balance, because it is unknown when they will be paid.') }}</p>
-    </NcNoteCard>
+    </details>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
     <NcNoteCard v-if="data && data.includeDrafts && !data.draftsAvailable" type="warning">
       {{ t('librefinance', 'Draft documents are not available in this workspace; the forecast uses confirmed receivables and payables only.') }}
@@ -108,23 +111,22 @@ onBeforeUnmount(() => { generation++ })
           <th>{{ t('librefinance', 'Month') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'To receive') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'To pay') }}</th>
-          <th v-if="data.includeDrafts" class="lf-numeric">{{ t('librefinance', 'Draft sales') }}</th>
-          <th v-if="data.includeDrafts" class="lf-numeric">{{ t('librefinance', 'Draft purchases') }}</th>
+          <th v-if="hasDrafts" class="lf-numeric">{{ t('librefinance', 'Draft sales') }}</th>
+          <th v-if="hasDrafts" class="lf-numeric">{{ t('librefinance', 'Draft purchases') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Net') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Projected balance') }}</th>
-          <th />
         </tr></thead>
         <tbody><tr v-for="m in data.months" :key="m.month" :data-month="m.month" :class="{ 'lf-row-selected': period === m.month }">
-          <td>{{ projectedMonthLabel(m.month) }}</td>
+          <td>{{ projectedMonthLabel(m.month) }}
+            <NcButton v-if="m.count" variant="tertiary" size="small" @click="period = m.month">
+              {{ t('librefinance', 'Items ({count})', { count: m.count }, { escape: false, sanitize: false }) }}
+            </NcButton></td>
           <td class="lf-numeric">{{ amount(m.receivableMinor) }}</td>
           <td class="lf-numeric">{{ amount(m.payableMinor) }}</td>
-          <td v-if="data.includeDrafts" class="lf-numeric">{{ amount(m.draftReceivableMinor) }}</td>
-          <td v-if="data.includeDrafts" class="lf-numeric">{{ amount(m.draftPayableMinor) }}</td>
+          <td v-if="hasDrafts" class="lf-numeric">{{ amount(m.draftReceivableMinor) }}</td>
+          <td v-if="hasDrafts" class="lf-numeric">{{ amount(m.draftPayableMinor) }}</td>
           <td class="lf-numeric">{{ amount(m.netMinor) }}</td>
           <td class="lf-numeric"><strong>{{ amount(m.balanceMinor) }}</strong></td>
-          <td><NcButton variant="tertiary" size="small" :disabled="!m.count" @click="period = m.month">
-            {{ t('librefinance', 'Items ({count})', { count: m.count }, { escape: false, sanitize: false }) }}
-          </NcButton></td>
         </tr></tbody>
       </table></div>
       <template v-if="period">
@@ -143,9 +145,9 @@ onBeforeUnmount(() => { generation++ })
               {{ item.direction === 'receivable' ? t('librefinance', 'To receive') : t('librefinance', 'To pay') }}
               <small v-if="item.source === 'draft'" class="lf-state lf-state-warning">{{ t('librefinance', 'Draft') }}</small>
             </td>
-            <td><strong>{{ item.reference }}</strong><small v-if="item.description"> {{ item.description }}</small></td>
+            <td><strong>{{ item.description || item.reference }}</strong></td>
             <td><LfContactName :id="item.contactId ?? 0" :name="item.contactName ?? ''" /></td>
-            <td class="lf-numeric">{{ amount(item.direction === 'payable' ? -item.openMinor : item.openMinor) }}</td>
+            <td class="lf-numeric"><span :class="item.direction === 'payable' ? 'lf-amount-out' : 'lf-amount-in'">{{ amount(item.direction === 'payable' ? -item.openMinor : item.openMinor) }}</span></td>
           </tr></tbody>
         </table></div>
         <NcEmptyContent v-else :name="t('librefinance', 'Nothing expected in this period')" />

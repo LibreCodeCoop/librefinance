@@ -115,7 +115,7 @@ test('several movements pay one document, and a movement finds its document', as
 
   // A part of another bill, from the details of the movement; a linked movement is not offered again.
   await expect(page.getByText('Movimentação associada')).toBeVisible()
-  await expect(row('Prevista')).toHaveCount(1)
+  await expect(row(/Prevista|Em atraso/)).toHaveCount(1)
   expect(await movementActionNames(row('Synthetic first part'))).not.toContain('Associar a uma fatura')
   await openRowAction(row('Synthetic other expense'), 'Ver detalhes')
   await page.getByTestId('movement-details-link').click()

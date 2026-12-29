@@ -93,7 +93,10 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
 
   // The issue-time party identity is immutable and separate from the live contact.
   const partyPanel = issuedDetail.locator('[data-party-snapshot]')
-  await expect(partyPanel).toContainText('Identidade da contraparte na emissão')
+  // It is one click away: most readings of an invoice do not need it.
+  await expect(partyPanel.locator('[data-snapshot-name]')).toBeHidden()
+  await issuedDetail.getByText('Dados do cliente na data de emissão', { exact: true }).click()
+  await expect(partyPanel).toBeVisible()
   await expect(partyPanel.locator('[data-snapshot-name]')).toHaveText('Synthetic customer')
   await request('PUT', '/contacts/' + contact.id, 200,
     { name: 'Renamed customer', kind: 'both', active: false })
@@ -307,7 +310,7 @@ test('invoice row menu edits a draft and duplicates a document into a new draft'
   await goToView(page, 'Faturas')
   const row = number => page.getByRole('row').filter({ hasText: number })
   expect(await movementActionNames(row('ROW-DRAFT'))).toEqual(['Ver detalhes', 'Editar', 'Associar movimentações', 'Duplicar', 'Remover rascunho'])
-  expect(await movementActionNames(row('ROW-ISSUED'))).toEqual(['Ver detalhes', 'Associar movimentações', 'Duplicar'])
+  expect(await movementActionNames(row('ROW-ISSUED'))).toEqual(['Ver detalhes', 'Receber', 'Associar movimentações', 'Duplicar'])
 
   // Edit opens the draft form directly, without a detour through the details.
   await openRowAction(row('ROW-DRAFT'), 'Editar')

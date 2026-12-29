@@ -86,6 +86,7 @@
   font-size: 12px; font-weight: 650;
 }
 .lf-finance-dialog-content .lf-state-good { color: var(--color-success-text, var(--color-success)); }
+.lf-finance-dialog-content .lf-state-error { color: var(--color-error-text, var(--color-main-text)); border-color: currentColor; }
 .lf-finance-dialog-content .lf-state-warning { color: var(--color-warning-text, var(--color-warning)); }
 .lf-finance-dialog-content .lf-detail-amount { font-variant-numeric: tabular-nums; }
 .lf-finance-dialog-content .lf-detail-section { display: grid; gap: 8px; min-width: 0; }
