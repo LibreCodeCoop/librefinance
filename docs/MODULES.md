@@ -475,6 +475,88 @@ The caller module's own minimum role, enablement and policy apply. The owning
 domains (`librefinance_invoicing`, `librefinance_obligations`) are not yet
 required to be enabled for these reads; that mapping is a separate decision.
 
+### Module fields
+
+A module app adds its own fields to core records without core knowing them:
+it listens to `OCA\LibreFinance\PublicAPI\RegisterModuleFieldsEvent` and
+registers one `ModuleFieldDescriptor` per field (contract v1). Core keeps
+each field as a custom field of the workspace owned by the app
+(`lf_custom_fields.owner_app`), so the generic custom field screens, lists,
+filters and APIs carry it. Core has no condition on any module: a field
+exists only because an enabled app declared it.
+
+```php
+// lib/AppInfo/Application.php of the module
+$context->registerEventListener(RegisterModuleFieldsEvent::class, ModuleFieldsListener::class);
+
+// lib/Listener/ModuleFieldsListener.php
+public function handle(Event $event): void {
+    if (!$event instanceof RegisterModuleFieldsEvent) {
+        return;
+    }
+    $event->register(new ModuleFieldDescriptor(
+        appId: 'librefinance_example', key: 'default_sector', entityKinds: ['contact'],
+        type: 'contact', label: 'Default sector',
+        help: 'New bills of this supplier start with this sector.',
+        sectionLabel: 'Example production'));
+    $event->register(new ModuleFieldDescriptor(
+        appId: 'librefinance_example', key: 'sector', entityKinds: ['bill', 'bill_line', 'journal'],
+        type: 'contact', label: 'Sector',
+        help: 'Who this cost belongs to in the production report.',
+        sectionLabel: 'Example production', appliesTo: ['journal' => 'outflow'],
+        defaultFrom: ['entity' => 'contact', 'key' => 'default_sector']));
+}
+```
+
+- Kinds: `company`, `contact`, `item`, `journal`, `invoice`, `bill`, and the
+  items of a document, `invoice_line` and `bill_line`. Types: the custom field
+  types plus `contact` (the id of a contact of the same workspace; a merge
+  repoints it). A key is unique per app (one descriptor may cover several kinds) and
+  never changes type.
+- `label`, `help` (shown behind a "(?)" beside the field) and `sectionLabel`
+  (the heading of the module's fields in forms and details) are plain text.
+- `appliesTo` on `journal`: `any` (default), `outflow` or `inflow`. A movement
+  is an outflow when the sum of its postings on bank accounts is negative, an
+  inflow when positive; a transfer between own accounts (bank legs netting to
+  zero) and a journal without bank legs are neither. The screens offer the
+  field only there and the server refuses a value elsewhere (422
+  `custom_field_not_applicable`).
+- `defaultFrom: {entity: contact, key}` on `invoice`/`bill`: a new document
+  takes the value of that field of the same app on its contact, unless the
+  request gives the field.
+- Synchronisation is lazy: the first read of the workspace's field definitions
+  in a request dispatches the event (once per request) and inserts or updates
+  the app's rows under the workspace lock. A field the app no longer declares
+  is deactivated, a key used by a workspace field or another app is skipped,
+  and the 30 fields per kind limit applies. A listener that throws is logged
+  and ignored.
+- Owned fields are locked: renaming, changing or deactivating them through the
+  REST API answers 409 `module_field_locked`; Field Studio shows them as added
+  by the app. They are listed (and their values returned) only while the app is
+  enabled for the user; values are kept when it is disabled.
+- Item fields (`invoice_line`, `bill_line`) are keyed by the stored line id.
+  A draft update replaces its lines (new ids), so the request may send each
+  line's former `id`: its values follow it, and the line's `customFields` (by
+  field id, `null` clears) override them. Without any `id`, values follow lines
+  by position. The screens offer item fields in a "Fields per item" mode of the
+  items table; turning it off clears them.
+- Values beside a record that is no longer a draft (a posted movement, an
+  issued document, its items, a contact) are written with
+  `PUT /api/spaces/{spaceId}/custom-fields/{entityKind}/values/{entityId}`
+  `{values: {fieldId: value}}` (module fields only; the capability that
+  changes the record, for example `ledger.post` for a journal and
+  `invoice.manage` for documents and their items).
+- Lists show custom fields as optional columns (hidden by default, kept in the
+  user's list preferences) and filter by them: see `customField[]` in
+  docs/API.md.
+- `FinanceApi::moduleFieldValues(spaceId, moduleId, key, entityKind, entityIds)`
+  returns the values of one of the module's own fields by entity id (at most
+  500; `custom_fields.read` plus the record's read capability) and
+  `FinanceApi::setModuleFieldValues(spaceId, moduleId, key, entityKind, values)`
+  writes them (`custom_fields.submit` plus the record's write capability), with
+  the same validation, in one transaction, returning how many records were
+  written. Both accept only fields whose `owner_app` is `moduleId`.
+
 ### Payable documents (bills) created by modules
 
 An extension module that must publish payables (for example an approved cooperative production run: one
