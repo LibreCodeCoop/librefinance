@@ -60055,6 +60055,15 @@
                         }
                     },
                     {
+                        "name": "openOnly",
+                        "in": "query",
+                        "description": "Only titles with an outstanding or unproven balance at the cutoff",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",

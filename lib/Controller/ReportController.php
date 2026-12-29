@@ -334,6 +334,7 @@ final class ReportController extends Controller {
      * @param string $currency Optional ISO currency filter (empty means all)
      * @param string $afterId Cursor: only obligations with a greater identifier
      * @param string $limit Page size, 1 to 50 (validated: 422 outside the range)
+     * @param bool $openOnly Only titles with an outstanding or unproven balance at the cutoff
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAgeingDetail, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Page of obligations with their ageing state at the cutoff
@@ -346,10 +347,10 @@ final class ReportController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/ageing-report/detail')]
     public function ageingDetail(int $spaceId, string $asOf, string $direction, int $partyId = 0,
-        string $currency = '', string $afterId = '0', string $limit = '50'): JSONResponse {
+        string $currency = '', string $afterId = '0', string $limit = '50', bool $openOnly = false): JSONResponse {
         return $this->respond(fn() => $this->ageing->detail(
             $spaceId, $asOf, $direction, $partyId, $currency,
-            $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit')));
+            $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'), false, $openOnly));
     }
 
     /**

@@ -441,6 +441,74 @@ $t->checkModule('viewer cannot export the ageing report', $b, $app, 'GET',
 $t->check('revoke B on ageing space', $a, 'DELETE', $ageBase . '/members/' . $b, null, 200);
 $t->checkModule('revoked member cannot read the ageing drill-down', $b, $app, 'GET', $detail, null, 404);
 
+// Imported documents have no settlements: their dated source payments are the payment history.
+$srcSpace = $t->check('create isolated imported ageing space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic imported ageing ' . $token, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$srcId = (int)$srcSpace['id'];
+$srcBase = '/spaces/' . $srcId;
+$int = \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+$srcTitle = static function (string $label, int $invoiceId, int $amount, string $dueOn, int $paid, array $payments)
+    use ($t, $a, $app, $srcBase, $srcId, $token, $dbo, $int): int {
+    $row = $t->checkModule('imported ageing title ' . $label, $a, $app, 'POST', $srcBase . '/obligations', [
+        'kind' => 'receivable', 'description' => 'Synthetic imported ageing ' . $label, 'amountMinor' => $amount,
+        'issuedOn' => '2026-01-01', 'dueOn' => $dueOn, 'reference' => 'SRC-' . $label . '-' . $token,
+        'contactId' => null], 201);
+    $id = (int)$row['id'];
+    $u = $dbo->getQueryBuilder();
+    $u->update('lfob_obligations')->set('paid_minor', $u->createNamedParameter($paid, $int))
+        ->set('status', $u->createNamedParameter($paid === $amount ? 'settled' : 'partial'))
+        ->where($u->expr()->eq('id', $u->createNamedParameter($id, $int)))->executeStatement();
+    $l = $dbo->getQueryBuilder();
+    $l->insert('lf_invoice_obligation_links')->values([
+        'space_id' => $l->createNamedParameter($srcId, $int),
+        'invoice_id' => $l->createNamedParameter($invoiceId, $int),
+        'obligation_id' => $l->createNamedParameter($id, $int),
+        'created_at' => $l->createNamedParameter(time(), $int)])->executeStatement();
+    foreach ($payments as $n => [$minor, $on]) {
+        $p = $dbo->getQueryBuilder();
+        $source = 'age-' . $label . '-' . $n . '-' . $token;
+        $p->insert('lfi_hist_payments')->values([
+            'space_id' => $p->createNamedParameter($srcId, $int),
+            'invoice_id' => $p->createNamedParameter($invoiceId, $int),
+            'source_tx_id' => $p->createNamedParameter($source), 'booking_date' => $p->createNamedParameter($on),
+            'direction' => $p->createNamedParameter('in'), 'amount_minor' => $p->createNamedParameter($minor, $int),
+            'currency' => $p->createNamedParameter('BRL'), 'scale' => $p->createNamedParameter(2, $int),
+            'account_id' => $p->createNamedParameter(1, $int), 'source_system' => $p->createNamedParameter('synthetic'),
+            'source_company_id' => $p->createNamedParameter('1'), 'source_instance_id' => $p->createNamedParameter('age'),
+            'claim_hash' => $p->createNamedParameter(hash('sha256', $source)),
+            'created_by' => $p->createNamedParameter($a), 'created_at' => $p->createNamedParameter(time(), $int),
+        ])->executeStatement();
+    }
+    return $id;
+};
+// S1 paid before the cutoff; S2 short by 100 after a payment on each side of it; S3 has a payment missing.
+$s1 = $srcTitle('S1', 987701, 5000, '2026-02-10', 5000, [[5000, '2026-02-10']]);
+$s2 = $srcTitle('S2', 987702, 3000, '2026-02-28', 2900, [[1900, '2026-02-12'], [1000, '2026-04-05']]);
+$s3 = $srcTitle('S3', 987703, 700, '2026-03-01', 700, [[600, '2026-03-01']]);
+$srcQuery = '?direction=receivable&currency=BRL&asOf=';
+$srcTotals = static fn(string $outstanding, int $zero): \Closure => static fn(array $v): bool =>
+    $v['currencies'][0]['outstandingMinor'] === $outstanding && $v['currencies'][0]['verifiedZeroCount'] === $zero
+        && $v['currencies'][0]['evidenceUnavailable'] === ['count' => 1, 'originalAmountMinor' => '700'];
+$t->checkModule('imported payments up to the cutoff settle their document', $a, $app, 'GET',
+    $srcBase . '/ageing-report' . $srcQuery . '2026-03-31', null, 200, $srcTotals('1100', 1));
+$t->checkModule('imported payments after the cutoff count only later', $a, $app, 'GET',
+    $srcBase . '/ageing-report' . $srcQuery . '2026-04-05', null, 200, $srcTotals('100', 1));
+$t->checkModule('imported payments never settle a document before their date', $a, $app, 'GET',
+    $srcBase . '/ageing-report' . $srcQuery . '2026-02-01', null, 200, $srcTotals('8000', 0));
+$srcDetail = $srcBase . '/ageing-report/detail' . $srcQuery . '2026-03-31';
+$t->checkModule('ageing detail still lists every title by default', $a, $app, 'GET', $srcDetail, null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'id') === [$s1, $s2, $s3]);
+$t->checkModule('open titles leave out what is settled and keep what is unproven', $a, $app, 'GET',
+    $srcDetail . '&openOnly=1', null, 200, static fn(array $v): bool => $v['nextAfterId'] === null
+        && array_column($v['items'], 'id') === [$s2, $s3]
+        && array_column($v['items'], 'state') === ['outstanding', 'evidence_unavailable']);
+$t->checkModule('open titles page without skipping or repeating', $a, $app, 'GET',
+    $srcDetail . '&openOnly=1&limit=1', null, 200, static fn(array $v): bool => $v['nextAfterId'] === $s2
+        && array_column($v['items'], 'id') === [$s2]);
+$t->checkModule('open titles continue after the cursor', $a, $app, 'GET',
+    $srcDetail . '&openOnly=1&limit=1&afterId=' . $s2, null, 200, static fn(array $v): bool => $v['nextAfterId'] === null
+        && array_column($v['items'], 'id') === [$s3]);
+
 // Migration control totals (#371). Every expected value is hand calculated
 // from the synthetic titles below; the comparator receives independently typed
 // source totals, never the values read back from the destination.
