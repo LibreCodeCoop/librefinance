@@ -100,6 +100,38 @@ $t->check('changes in equity of an invalid date are 422', $a, 'GET', $root . '/e
     static fn (array $r): bool => $r['error'] === 'invalid_date');
 $t->check('outsider cannot read the changes in equity', $b, 'GET', $changes, null, 404);
 
+// --- Cash flow statement and the activity of the accounts ------------------------------
+$cash = $root . '/cash-flow-statement?from=2026-01-01&to=2026-12-31';
+$section = static fn (array $r, string $activity): array => array_column($r['sections'][$activity]['lines'], 'amountMinor', 'accountId');
+$t->check('every account starts as operating', $a, 'GET', $cash, null, 200,
+    static fn (array $r): bool => $r['openingCashMinor'] === 0 && $r['netResultMinor'] === 70000
+        && $section($r, 'operating') === [$acc['EQCAP'] => 500000] && $r['sections']['operating']['totalMinor'] === 570000
+        && $r['sections']['financing'] === ['totalMinor' => 0, 'lines' => []]
+        && $r['changeMinor'] === 570000 && $r['closingCashMinor'] === 570000 && $r['balanced'] === true);
+$activity = static fn (int $id): string => $root . '/accounts/' . $id . '/cash-flow-activity';
+$t->check('capital becomes a financing activity', $a, 'PUT', $activity($acc['EQCAP']), ['activity' => 'financing'], 200,
+    static fn (array $r): bool => $r === ['id' => $acc['EQCAP'], 'cashFlowActivity' => 'financing']);
+$t->check('accounts list the activity', $a, 'GET', $root . '/accounts', null, 200,
+    static function (array $r) use ($acc): bool {
+        $activities = array_column($r['accounts'], 'cash_flow_activity', 'id');
+        return $activities[$acc['EQCAP']] === 'financing' && $activities[$acc['4000']] === 'operating';
+    });
+$cashOk = static fn (array $r): bool => $section($r, 'operating') === [] && $r['sections']['operating']['totalMinor'] === 70000
+    && $section($r, 'financing') === [$acc['EQCAP'] => 500000] && $r['closingCashMinor'] === 570000 && $r['balanced'] === true;
+$t->check('the statement follows the activity', $a, 'GET', $cash, null, 200, $cashOk);
+$t->check('a later period opens with the cash before it', $a, 'GET', $root . '/cash-flow-statement?from=2026-04-01&to=2026-12-31', null, 200,
+    static fn (array $r): bool => $r['openingCashMinor'] === 600000 && $r['netResultMinor'] === -30000
+        && $r['changeMinor'] === -30000 && $r['closingCashMinor'] === 570000 && $r['balanced'] === true);
+$t->check('an unknown activity is 422', $a, 'PUT', $activity($acc['EQCAP']), ['activity' => 'other'], 422,
+    static fn (array $r): bool => $r['error'] === 'invalid_cash_flow_activity');
+$t->check('a cash account has no activity', $a, 'PUT', $activity($acc['1000']), ['activity' => 'investing'], 422,
+    static fn (array $r): bool => $r['error'] === 'account_without_cash_flow_activity');
+$t->check('an unknown account is 404', $a, 'PUT', $activity(2147483647), ['activity' => 'investing'], 404);
+$t->check('outsider cannot set an activity', $b, 'PUT', $activity($acc['EQCAP']), ['activity' => 'investing'], 404);
+$t->check('outsider cannot read the cash flow statement', $b, 'GET', $cash, null, 404);
+$t->check('cash flow of a reversed period is 422', $a, 'GET', $root . '/cash-flow-statement?from=2026-12-31&to=2026-01-01', null, 422,
+    static fn (array $r): bool => $r['error'] === 'invalid_period');
+
 $year = $t->check('create year 2026', $a, 'POST', $root . '/fiscal-years',
     ['key' => 'y2026', 'label' => '2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31'], 201)['year'];
 $yearRoot = $root . '/fiscal-years/' . (int)$year['id'];
@@ -133,6 +165,8 @@ $t->check('the next year opens with the closed equity', $a, 'GET', $root . '/equ
     static fn (array $r): bool => $amounts($r['unclosedResult']) === [0, 0, 0, 0, 0]
         && $amounts($r['totals']) === [570000, 0, 0, 0, 570000]);
 
+$t->check('a closed year keeps its cash flow statement', $a, 'GET', $cash, null, 200, $cashOk);
+
 // --- Journal book ---------------------------------------------------------------------
 $book = $root . '/journal-book?from=2026-01-01&through=2026-12-31';
 $first = $t->check('journal book has every entry of the year in order', $a, 'GET', $book, null, 200,
@@ -165,6 +199,8 @@ $t->check('a reversed period is 422', $a, 'GET', $root . '/journal-book?from=202
 $t->check('outsider cannot read the journal book', $b, 'GET', $book, null, 404);
 $t->check('grant viewer access', $a, 'POST', $root . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('a viewer reads the journal book', $b, 'GET', $book, null, 200, static fn (array $r): bool => $r === $first);
+$t->check('a viewer reads the cash flow statement', $b, 'GET', $cash, null, 200, $cashOk);
+$t->check('a viewer cannot set an activity', $b, 'PUT', $activity($acc['EQCAP']), ['activity' => 'investing'], 403);
 $t->check('a viewer cannot export it', $b, 'GET', $export . $snapshot, null, 403);
 
 // More than one page: numbers go on and the backdated entries come first.

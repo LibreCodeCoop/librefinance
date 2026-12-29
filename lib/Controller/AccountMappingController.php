@@ -27,6 +27,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceAccountMappingList from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountMappingDeleted from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountMappingCompleteness from ResponseDefinitions
+ * @psalm-import-type LibreFinanceAccountCashFlowActivity from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountNature from ResponseDefinitions
  */
 final class AccountMappingController extends ApiController {
@@ -175,5 +176,29 @@ final class AccountMappingController extends ApiController {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}/nature')]
     public function nature(int $spaceId, int $accountId, ?string $nature = null): JSONResponse {
         return $this->run(fn () => $this->mappings->setNature($spaceId, $accountId, $nature));
+    }
+
+    /**
+     * Set the activity of an account in the cash flow statement
+     *
+     * Groups and bank or cash accounts have no activity. Balances and entries
+     * never change.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $accountId Account identifier
+     * @param string $activity operating, investing or financing
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountCashFlowActivity, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Stored activity
+     * 401: Authentication required
+     * 403: Capability accounts.manage denied
+     * 404: Workspace or account not found
+     * 422: Invalid activity, or an account that has none
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}/cash-flow-activity')]
+    public function cashFlowActivity(int $spaceId, int $accountId, string $activity): JSONResponse {
+        return $this->run(fn () => $this->mappings->setCashFlowActivity($spaceId, $accountId, $activity));
     }
 }
