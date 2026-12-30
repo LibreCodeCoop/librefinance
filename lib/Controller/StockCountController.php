@@ -34,6 +34,8 @@ final class StockCountController extends ApiController {
         'stock_second_count_missing' => Http::STATUS_CONFLICT,
         'stock_not_tracked' => Http::STATUS_CONFLICT,
         'stock_would_be_negative' => Http::STATUS_CONFLICT,
+        'stock_value_missing' => Http::STATUS_CONFLICT,
+        'stock_cost_unknown' => Http::STATUS_CONFLICT,
     ];
 
     public function __construct(string $appName, IRequest $request, private StockCountService $counts) {
@@ -177,7 +179,7 @@ final class StockCountController extends ApiController {
      * 401: Authentication required
      * 403: Capability stock.manage denied or module disabled
      * 404: Workspace or count not found
-     * 409: Not in review, products missing from a whole count, changed meanwhile, or a balance would be negative
+     * 409: Not in review, products missing from a whole count, changed meanwhile, a balance would be negative, or with the stock value on a closed fiscal period
      * 422: Missing reason
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]

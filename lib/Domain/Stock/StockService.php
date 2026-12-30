@@ -19,7 +19,7 @@ use OCP\IDBConnection;
 /**
  * How many units of each product a workspace has, and why. Movements are only ever added: a mistake is corrected
  * by a linked movement of the opposite quantity. The balance is the sum of the movements and is stored nowhere.
- * Nothing here posts to the ledger. Decisions and limits: docs/STOCK.md.
+ * Only StockValueService, when a manager turns the stock value on, posts to the ledger. Decisions: docs/STOCK.md.
  */
 final class StockService {
     public const MODULE = 'librefinance_stock';
@@ -33,7 +33,7 @@ final class StockService {
     ];
 
     public function __construct(private IDBConnection $db, private ModuleService $modules, private AccessService $access,
-        private WriteService $write, private BusinessClock $clock) {}
+        private WriteService $write, private BusinessClock $clock, private StockValueService $values) {}
 
     /** @return array<string,mixed> */
     public function list(int $spaceId, int $afterId = 0, string $search = '', bool $belowMinimum = false): array {
@@ -58,7 +58,7 @@ final class StockService {
         $rows = $q->executeQuery()->fetchAllAssociative();
         $more = count($rows) > self::PAGE;
         $rows = array_map(self::product(...), array_slice($rows, 0, self::PAGE));
-        return ['allowNegative' => $this->allowNegative($spaceId), 'products' => $rows,
+        return ['allowNegative' => $this->allowNegative($spaceId), 'valued' => $this->values->enabled($spaceId), 'products' => $rows,
             'nextAfterId' => $more ? $rows[self::PAGE - 1]['itemId'] : null];
     }
 
@@ -66,8 +66,18 @@ final class StockService {
     public function settings(int $spaceId, bool $allowNegative): array {
         $this->require($spaceId, 'stock.manage');
         $values = ['allow_negative' => $allowNegative, 'updated_by' => $this->access->uid(), 'updated_at' => $this->clock->timestamp()];
-        if ($this->db->insertIgnoreConflict('lfs_settings', ['space_id' => $spaceId, ...$values]) === 0) {
+        $this->db->beginTransaction();
+        try {
+            $this->db->insertIgnoreConflict('lfs_settings', ['space_id' => $spaceId, ...$values]);
+            $this->values->lock($spaceId);
+            if ($allowNegative && $this->values->enabled($spaceId)) {
+                throw new DomainException('stock_value_needs_no_negative'); // units that are not there have no cost
+            }
             $this->write->update('lfs_settings', $values, ['space_id' => $spaceId]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
         }
         return ['allowNegative' => $allowNegative];
     }
@@ -136,7 +146,7 @@ final class StockService {
      * @return array<string,mixed>
      */
     public function record(int $spaceId, int $itemId, string $kind, string $quantity, string $date, string $reason,
-        ?string $note, string $requestKey): array {
+        ?string $note, string $requestKey, ?int $costMinor = null, ?int $saleMinor = null): array {
         $reasons = self::REASONS[$kind] ?? null;
         $this->require($spaceId, in_array($kind, ['in', 'out'], true) ? 'stock.record' : 'stock.manage');
         if ($reasons === null) {
@@ -148,7 +158,8 @@ final class StockService {
         }
         $this->checkDate($spaceId, $date);
         $this->checkKey($requestKey);
-        $hash = hash('sha256', json_encode([$itemId, $kind, $quantity, $date, $reason, $note], JSON_THROW_ON_ERROR));
+        $intent = [$itemId, $kind, $quantity, $date, $reason, $note, ...($costMinor === null && $saleMinor === null ? [] : [$costMinor, $saleMinor])];
+        $hash = hash('sha256', json_encode($intent, JSON_THROW_ON_ERROR));
         return $this->append($spaceId, $itemId, $requestKey, $hash,
             function (array $product) use ($spaceId, $itemId, $kind, $quantity, $date, $reason, $note): array {
                 $amount = Quantity::parse($quantity, (int)$product['decimals'], $kind === 'adjustment');
@@ -160,7 +171,7 @@ final class StockService {
                 }
                 return ['kind' => $kind, 'quantity' => $kind === 'out' ? -$amount : $amount, 'moved_on' => $date,
                     'reason' => $reason, 'note' => $note, 'corrects_id' => null];
-            });
+            }, $costMinor, $saleMinor);
     }
 
     /**
@@ -200,7 +211,8 @@ final class StockService {
      * @param callable(array<string,mixed>):array<string,mixed> $build
      * @return array<string,mixed>
      */
-    private function append(int $spaceId, int $itemId, string $requestKey, string $hash, callable $build): array {
+    private function append(int $spaceId, int $itemId, string $requestKey, string $hash, callable $build,
+        ?int $costMinor = null, ?int $saleMinor = null): array {
         $this->db->beginTransaction();
         try {
             // A write comes first: it queues the other movements of this product on every database.
@@ -217,7 +229,7 @@ final class StockService {
             if (!(bool)$product['tracked']) {
                 throw new DomainException('stock_not_tracked');
             }
-            $id = $this->insertMovement($spaceId, $itemId, $build($product), $requestKey, $hash);
+            $id = $this->insertMovement($spaceId, $itemId, $build($product), $requestKey, $hash, $costMinor, $saleMinor);
             $this->db->commit();
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
@@ -229,8 +241,10 @@ final class StockService {
     }
 
     /** Adds one movement; the caller holds the lock of the product. */
-    private function insertMovement(int $spaceId, int $itemId, array $values, string $requestKey, string $hash): int {
-        $balance = $this->balance($spaceId, $itemId) + $values['quantity'];
+    private function insertMovement(int $spaceId, int $itemId, array $values, string $requestKey, string $hash,
+        ?int $costMinor = null, ?int $saleMinor = null): int {
+        $before = $this->balance($spaceId, $itemId);
+        $balance = $before + $values['quantity'];
         if ($balance < 0 && $values['quantity'] < 0 && !$this->allowNegative($spaceId)) {
             throw new DomainException('stock_would_be_negative');
         }
@@ -238,6 +252,7 @@ final class StockService {
             'request_key' => $requestKey, 'payload_hash' => $hash, 'created_by' => $this->access->uid(),
             'created_at' => $this->clock->timestamp()]);
         $id = (int)$this->db->lastInsertId('*PREFIX*lfs_movements');
+        $this->values->record($spaceId, $itemId, $id, $values, $before, $costMinor, $saleMinor);
         $this->audit($spaceId, 'stock.' . $values['kind'], 'stock_movement', $id);
         return $id;
     }

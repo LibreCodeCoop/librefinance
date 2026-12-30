@@ -491,6 +491,26 @@
       "route": "librefinance.stockcount.cancel"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/value",
+      "request": "GET",
+      "route": "librefinance.stockvalue.report"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/value/settings",
+      "request": "GET",
+      "route": "librefinance.stockvalue.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/value/settings",
+      "request": "PUT",
+      "route": "librefinance.stockvalue.saveSettings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/items/{itemId}/value",
+      "request": "PUT",
+      "route": "librefinance.stockvalue.setValue"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/modules",
       "request": "GET",
       "route": "librefinance.module.index"

@@ -3095,6 +3095,7 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceStockList = array{
  *     allowNegative: bool,
+ *     valued: bool,
  *     products: list<LibreFinanceStockProduct>,
  *     nextAfterId: ?int,
  * }
@@ -3127,6 +3128,31 @@ namespace OCA\LibreFinance;
  *     movement: LibreFinanceStockMovement,
  *     product: LibreFinanceStockProduct,
  *     replayed: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceStockValueSettings = array{
+ *     inventoryAccountId: ?int,
+ *     purchasesAccountId: ?int,
+ *     costAccountId: ?int,
+ *     adjustmentsAccountId: ?int,
+ *     openingAccountId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockProductValue = array{
+ *     itemId: int,
+ *     quantity: string,
+ *     valueMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockValueReport = array{
+ *     from: string,
+ *     to: string,
+ *     products: list<array{itemId: int, sku: string, name: string, unit: ?string, quantity: string, valueMinor: ?int}>,
+ *     withoutValue: int,
+ *     totalMinor: int,
+ *     ledgerMinor: int,
+ *     differenceMinor: int,
+ *     margins: list<array{itemId: int, sku: string, name: string, unit: ?string, quantity: string, costMinor: int, saleMinor: int, unpriced: int, marginMinor: ?int}>,
  * }
  *
  * @psalm-type LibreFinanceStockCount = array{

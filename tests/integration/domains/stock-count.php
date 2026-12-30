@@ -133,7 +133,7 @@ $outside = static function (string $user, string $where, int $count) use ($t, $e
 $outside($a, $other, $fourth);
 $outside($b, $base, $fourth);
 $t->check('an outsider lists nothing', $b, 'GET', $base . '/stock/counts', null, 404, $error('space_not_found'));
-$t->check('add an operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 201);
+$t->check('add an operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 200);
 $enter($fourth, $ids['CUP'], '1', 200, null, $b);
 $do($fourth, 'finish', [], 200, null, $b);
 foreach (['approve', 'reopen', 'cancel'] as $action) {

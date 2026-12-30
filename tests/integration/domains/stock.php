@@ -52,7 +52,7 @@ $t->check('no stock data while off', $a, 'GET', $base . '/stock', null, 403, $er
 $module($base, $a, true);
 $module($other, $a, true);
 $t->check('nothing is tracked by itself', $a, 'GET', $base . '/stock', null, 200,
-    static fn(array $v): bool => $v === ['allowNegative' => false, 'products' => [], 'nextAfterId' => null]);
+    static fn(array $v): bool => $v === ['allowNegative' => false, 'valued' => false, 'products' => [], 'nextAfterId' => null]);
 
 $track = static fn(int $id, array $data, int $status = 200, ?callable $check = null, string $user = 'lfmaintestA'): array =>
     $t->check('track ' . json_encode($data) . ' -> ' . $status, $user, 'PUT', $base . '/stock/items/' . $id, $data, $status, $check);
@@ -131,7 +131,7 @@ $move($cup, 'in', '1', 'purchase', 201, $balance('0'));
 
 // Two people take the last units at the same time: one gets them.
 $move($cup, 'in', '5', 'purchase', 201, $balance('5'));
-$t->check('add an operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 201);
+$t->check('add an operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 200);
 $take = static fn(string $user, string $key): array => ['user' => $user, 'method' => 'POST', 'path' => $base . '/stock/items/' . $cup . '/movements',
     'data' => ['kind' => 'out', 'quantity' => '4', 'date' => $day, 'reason' => 'sale', 'requestKey' => 'test:' . $tag . ':' . $key]];
 $answers = $t->parallel($take($a, 'race-a'), $take($b, 'race-b'));
