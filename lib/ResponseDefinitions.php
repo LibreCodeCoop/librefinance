@@ -4403,6 +4403,24 @@ namespace OCA\LibreFinance;
  *     downloadable: bool,
  *     files: list<LibreFinancePortalFile>,
  * }
+ *
+ * @psalm-type LibreFinanceCatalogPage = array{
+ *     saved: bool,
+ *     enabled: bool,
+ *     url: ?string,
+ *     title: string,
+ *     contactKind: string,
+ *     contactValue: string,
+ *     showPrices: bool,
+ *     logoCompanyId: ?int,
+ *     allowed: bool,
+ *     items: list<array{id: int, name: string, kind: string, active: bool, hasSalePrice: bool, logoVersion: ?int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceItemLogo = array{
+ *     itemId: int,
+ *     logoVersion: ?int,
+ * }
  */
 final class ResponseDefinitions {
 }

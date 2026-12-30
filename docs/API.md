@@ -482,6 +482,20 @@ escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sk
 
 Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
 
+## Página pública do catálogo
+
+Só gestores leem e mudam a página. Decisões e revisão de segurança em
+[PUBLIC-CATALOG.md](PUBLIC-CATALOG.md).
+
+- `GET` e `PUT /spaces/{id}/catalog-page`: ligada ou não, link, título, contato, preços,
+  logotipo e itens publicados. Ligar cria o link. Responde 409
+  `catalog_links_not_allowed` quando o administrador não permite.
+- `POST` e `DELETE /spaces/{id}/catalog-page/link`: troca ou revoga o link.
+- `PUT /spaces/{id}/catalog-page/items/{itemId}`: `published` publica ou retira o item.
+- `GET`, `POST` e `DELETE /spaces/{id}/items/{itemId}/logo`: imagem do item.
+
+A página para visitantes, `/catalog/{token}`, é HTML e não faz parte da API.
+
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
 Os filtros de conta, situação e data são aplicados antes da paginação por ID. A resposta mantém `transactions` (até 50 registros) e `nextAfterId`; use os mesmos filtros nas páginas seguintes. Movimentações pendentes são evidências, não lançamentos no razão. Esta consulta não calcula totais de extrato.

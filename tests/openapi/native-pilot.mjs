@@ -55,10 +55,13 @@ const assertBodiless400 = (response, label) => {
 const operationKeys = (spec, prefix = /^\/index\.php/) => Object.entries(spec.paths).flatMap(([path, item]) =>
   methods.filter(method => item[method]).map(method => method.toUpperCase() + ' ' + path.replace(prefix, '')))
 const declaredRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
-const excludedRoutes = declaredRoutes.filter(route => route.route === 'librefinance.page.index')
-assert.equal(excludedRoutes.length, 1)
-assert.equal(excludedRoutes[0].path, '/apps/librefinance/')
-const expectedKeys = declaredRoutes.filter(route => route.route !== 'librefinance.page.index')
+// Pages are HTML for people, not part of the API: the app itself and the public catalog page.
+const isPage = route => route.route === 'librefinance.page.index' || route.route.startsWith('librefinance.publiccatalog.')
+const excludedRoutes = declaredRoutes.filter(isPage)
+assert.deepEqual(excludedRoutes.map(route => route.path), ['/apps/librefinance/', '/apps/librefinance/catalog/{token}', '/apps/librefinance/catalog/{token}/logo',
+  '/apps/librefinance/catalog/{token}/images/{ref}', '/apps/librefinance/spaces/{spaceId}/catalog-preview'])
+assert.ok(excludedRoutes.every(route => route.request === 'GET'))
+const expectedKeys = declaredRoutes.filter(route => !isPage(route))
   .map(route => route.request + ' ' + route.path).sort()
 assert.equal(new Set(expectedKeys).size, expectedKeys.length)
 async function generateNative(version) {
@@ -1300,7 +1303,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const declared = new Set(allRoutes.map(keyOf))
   for (const key of operations.keys()) assert(declared.has(key), key + ': not in routes-expected.json')
   const excluded = allRoutes.filter(route => !operations.has(keyOf(route))).map(route => route.route)
-  assert.deepEqual(excluded, ['librefinance.page.index'])
+  assert.deepEqual(excluded, excludedRoutes.map(route => route.route))
 
 
   const base = '/apps/librefinance/api/spaces/{spaceId}/'

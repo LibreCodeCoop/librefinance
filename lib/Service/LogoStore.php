@@ -10,7 +10,7 @@ use OCP\Files\NotFoundException;
 use OCP\Files\SimpleFS\ISimpleFolder;
 
 /**
- * Images of accounts, companies and contacts, private to a finance space and stored in
+ * Images of accounts, companies, contacts and items, private to a finance space and stored in
  * Nextcloud AppData as {kind}-logos/space-{id}/{kind}-{id}. There is no public URL,
  * external host, SVG, local file path, or shared user folder. Callers authorize first.
  */
@@ -18,6 +18,7 @@ final class LogoStore {
     public const ACCOUNT = 'account';
     public const COMPANY = 'company';
     public const CONTACT = 'contact';
+    public const ITEM = 'item';
 
     private const MAX_BYTES = 524288;
     private const MAX_SIDE = 2048;
