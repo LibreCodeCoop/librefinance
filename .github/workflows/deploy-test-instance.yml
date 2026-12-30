@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Installs main on the test instance. Setup and rules: docs/DEPLOY-TEST.md.
+# Nothing runs until a maintainer protects the "test-instance" environment and then
+# sets the repository variable DEPLOY_TEST_INSTANCE to "enabled".
+name: Deploy to the test instance
+
+on:
+  # Uses the workflow file of main, never the one of a pull request.
+  workflow_run:
+    workflows: [LibreFinance integrated functionality]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A running one is never cancelled; of the waiting ones only the last stays.
+concurrency:
+  group: deploy-test-instance
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the package
+    # A pull request, also one of a fork whose branch is called main, is not a push.
+    if: >-
+      vars.DEPLOY_TEST_INSTANCE == 'enabled' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.package.outputs.commit }}
+      version: ${{ steps.package.outputs.version }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Require the integration checks of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/finance-integration.yml/runs?head_sha=$sha&event=push&branch=main&status=success" --jq .total_count)"
+          if [ "$passed" = 0 ]; then
+            echo "::error::The integration checks of $sha did not pass on main."
+            exit 1
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - run: npm ci --include=dev
+      - run: npm run build
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          # main keeps one version for many commits. Nextcloud runs migrations only when the version
+          # grows, so this package, and only it, gets the number of this run as a fourth part.
+          version="$(sed -n 's:.*<version>\([0-9.]*\)</version>.*:\1:p' appinfo/info.xml).$GITHUB_RUN_NUMBER"
+          sed -i "s:<version>.*</version>:<version>$version</version>:" appinfo/info.xml
+          make appstore
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "version=$version"
+            echo "sha256=$(sha256sum build/artifacts/librefinance.tar.gz | cut -d ' ' -f 1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-instance-package
+          path: build/artifacts/librefinance.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Install on the test instance
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds the host, the user and the key. No code of the repository runs in this job.
+    environment: test-instance
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-instance-package
+      - name: Send the package
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keys="$(mktemp -d)"
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$keys/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$keys/known_hosts"
+          # Messages of ssh may hold the address, so they are not shown.
+          if ! ssh -T -i "$keys/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$keys/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "deploy $COMMIT $VERSION $SHA256" < librefinance.tar.gz 2> /dev/null; then
+            echo "::error::The deploy failed. Details are in deploy.log on the server."
+            exit 1
+          fi
+          echo "Commit \`$COMMIT\` is running on the test instance as version $VERSION." >> "$GITHUB_STEP_SUMMARY"
