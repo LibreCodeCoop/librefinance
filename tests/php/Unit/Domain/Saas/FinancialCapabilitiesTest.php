@@ -32,12 +32,12 @@ final class FinancialCapabilitiesTest extends TestCase {
         'companies.manage', 'invoices.tax.manage', 'obligations.cancel', 'reports.manage',
         'reports.analyze', 'items.manage', 'categories.manage', 'payment_methods.manage',
         'custom_fields.manage', 'modules.configure', 'roles.read', 'currency.rates.manage',
-        'evidence.revoke', 'payees.manage', 'payments.approve',
+        'evidence.revoke', 'payees.manage', 'payments.approve', 'commissions.read', 'commissions.manage',
     ];
 
     private const MATRIX = [
         'viewer' => self::READER,
-        'auditor' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, 'audit.read', 'reports.export'],
+        'auditor' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, 'audit.read', 'reports.export', 'commissions.read'],
         'operator' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, 'reports.export'],
         'manager' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export'],
         'owner' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export', 'roles.manage', 'payments.rules.manage'],

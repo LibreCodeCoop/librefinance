@@ -386,8 +386,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 57 ]; then
-  echo "FAIL: Expected 57 core tables including the calendar copies and the accrual tables; found $count" >&2
+if [ "$count" -ne 62 ]; then
+  echo "FAIL: Expected 62 core tables including the calendar copies, the accrual tables and the commissions; found $count" >&2
   exit 1
 fi
 
@@ -472,7 +472,7 @@ lf_integration_finance() {
 }
 
 lf_integration_reports_import() {
-  for domain_test in reports-ageing reports-cash-flow reports-projected-cash-flow calendar-feeds reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-sales-by-field reports-saved production-read-api module-tax-rules-read module-bill-write module-journal-write import; do
+  for domain_test in reports-ageing reports-cash-flow reports-projected-cash-flow calendar-feeds reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-sales-by-field commissions reports-saved production-read-api module-tax-rules-read module-bill-write module-journal-write import; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/reports-cutover-reconciliation.php"

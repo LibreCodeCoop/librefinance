@@ -23,6 +23,8 @@ use OCP\IDBConnection;
 final class ContactMergeService {
     /** Core tables that keep a contact id: table => columns. Modules move theirs on ContactsMergedEvent. */
     public const REFERENCES = [
+        'lf_commission_closings' => ['contact_id'],
+        'lf_commission_people' => ['contact_id'],
         'lf_member_capital_positions' => ['contact_id'],
         'lf_member_equity' => ['contact_id'],
         'lf_payee_destinations' => ['contact_id'],
