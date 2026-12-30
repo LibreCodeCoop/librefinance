@@ -52,6 +52,11 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Orçamentos (`lf_budgets`, `lf_budget_lines`)
+
+- `lf_budgets`: uma linha por versão do orçamento de doze meses a partir de `first_month`, por dimensão (`dimension_id`, 0 sem dimensão). `state_key` é única por workspace e garante no máximo um rascunho e uma versão aprovada por ano e dimensão; fica nula quando a versão é substituída. Um orçamento aprovado não muda.
+- `lf_budget_lines`: um valor por orçamento, categoria, valor da dimensão (0 sem dimensão) e mês. A ausência da linha significa mês sem orçamento, o que é diferente de zero.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

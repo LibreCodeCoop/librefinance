@@ -1963,6 +1963,18 @@ A sale debits the receivable (total) and the tax that the customer withheld, and
 
 Issuing, reclassifying and cancelling never fail because of the ledger: what cannot be posted waits with its reason. A payment of a recognized document always uses the receivable or payable account, whatever `counterAccountId` was sent, and documents with taxes can then be paid. A payment journal recorded before it was linked to the document is moved to that account by a second journal. A new category moves the recognized amount to its account. These journals are reversed only through the document. Reports on the cash basis take the revenue or expense of each payment from its share of the document. Documents issued before `startOn` stay on the cash basis.
 
+#### Budgets
+
+A budget plans revenue and expenses of twelve months by category, optionally divided by the values of one dimension. It posts nothing and blocks nothing.
+
+- `GET /spaces/{spaceId}/budgets` and `GET /spaces/{spaceId}/budgets/{budgetId}` (`reports.read`) return the budgets, replaced versions included, and one of them with its `lines`.
+- `POST /spaces/{spaceId}/budgets` (`reports.manage`) starts a draft: `firstMonth` (Y-m), `label`, `dimensionId` (0 for none), `warnPercent` (1 to 100, default 80) and `copyFrom`: empty, `current` (the approved budget of the same year, to make its next version), `previous_budget` or `previous_actual` (the year before; only categories that can still be used, in their own direction, with amounts above zero). One draft per year and dimension (409 `budget_draft_exists`).
+- `PUT /spaces/{spaceId}/budgets/{budgetId}` (`reports.manage`) changes a draft: `expectedRevision`, `label`, `warnPercent` and `lines` with `categoryId`, `valueId` when there is a dimension, `month` and `amountMinor` (null removes the budget of that month; zero is a budget). Months that are not sent stay.
+- `POST /spaces/{spaceId}/budgets/{budgetId}/approve` (`reports.manage`) makes it final. An approved budget never changes (409 `budget_approved`); approving its next version marks it `replaced` and keeps it. `DELETE` works on drafts only.
+- `GET /spaces/{spaceId}/budgets/{budgetId}/comparison?basis=accrual|cash` (`reports.read`) returns, by category and month, `budgetMinor`, `actualMinor`, `differenceMinor`, `usedPercent` and `state` (`ok`, `warning`, `over`, `no_budget`). Only expenses are marked `warning` or `over`. A month without a budget has null budget, difference and percentage. In totals, the difference and the percentage count only months with a budget (`comparableMinor`), while `actualMinor` counts all.
+
+Actual amounts are read from `GET /spaces/{spaceId}/financial-summary` (ledger source), so the totals of both are the same. With a dimension, each entry is divided by its allocations and what has none comes with a null `valueId`; only the accrual basis is available then (422 `budget_dimension_basis`). Only the currency of the workspace is compared; other currencies found are listed in `otherCurrencies`.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:
