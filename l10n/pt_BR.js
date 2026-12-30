@@ -3494,6 +3494,7 @@ OC.L10N.register(
     "Deliver by {date}" : "Entregar até {date}",
     "Invoice {number}" : "Fatura {number}",
     "more than the order, accepted by {user}: {reason}" : "mais do que o pedido, aceito por {user}: {reason}",
-    "{item}: quantity, {left} left" : "{item}: quantidade, faltam {left}"
+    "{item}: quantity, {left} left" : "{item}: quantidade, faltam {left}",
+    "This invoice has more than what was taken from its order. Accept the difference in the order first." : "Esta fatura tem mais do que foi tirado do pedido. Aceite a diferença no pedido primeiro."
 },
 "nplurals=2; plural=(n > 1);");
