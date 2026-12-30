@@ -20,7 +20,7 @@ test('only what a quote keeps is sent', () => {
 })
 
 test('a registered item fills the empty first line, then adds lines', () => {
-  const one = addCatalogLine([emptyQuoteLine()], { name: 'Serviço', unit_price_minor: 900 }, inputs.amountInput)
+  const one = addCatalogLine([emptyQuoteLine()], { name: 'Serviço', unit_price_minor: 800, sale_price_minor: 900 }, inputs.amountInput)
   assert.deepEqual([one.length, one[0].description, one[0].price], [1, 'Serviço', '900'])
   assert.equal(addCatalogLine(one, { name: 'Outro', unit_price_minor: 1 }, inputs.amountInput).length, 2)
 })
