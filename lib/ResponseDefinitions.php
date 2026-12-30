@@ -3008,6 +3008,73 @@ namespace OCA\LibreFinance;
  *     country: ?string,
  * }
  *
+ * @psalm-type LibreFinanceSheetError = array{
+ *     field: string,
+ *     code: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetChange = array{
+ *     field: string,
+ *     from: string,
+ *     to: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetMatch = array{
+ *     id: int,
+ *     name: string,
+ *     by: 'taxId'|'email'|'name'|'sku',
+ *     fingerprint: string,
+ *     changes: list<LibreFinanceSheetChange>,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetRow = array{
+ *     row: int,
+ *     status: 'new'|'duplicate'|'imported'|'invalid',
+ *     title: string,
+ *     detail: string,
+ *     sameAsRow: ?int,
+ *     errors: list<LibreFinanceSheetError>,
+ *     matches: list<LibreFinanceSheetMatch>,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetField = array{
+ *     field: string,
+ *     label: string,
+ *     required: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetPreview = array{
+ *     sha256: string,
+ *     columns: list<string>,
+ *     mapping: array<string, int>,
+ *     fields: list<LibreFinanceSheetField>,
+ *     decimal: string,
+ *     dates: string,
+ *     defaultKind: string,
+ *     totals: array{new: int, duplicate: int, imported: int, invalid: int},
+ *     rows: list<LibreFinanceSheetRow>,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetDecision = array{
+ *     row: int,
+ *     action: 'create'|'update'|'skip',
+ *     id?: int,
+ *     fingerprint?: string,
+ *     seen?: list<int>,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetRowResult = array{
+ *     row: int,
+ *     title: string,
+ *     result: 'created'|'updated'|'skipped'|'rejected',
+ *     id: ?int,
+ *     error: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceSheetResult = array{
+ *     results: list<LibreFinanceSheetRowResult>,
+ * }
+ *
  * @psalm-type LibreFinanceContactProfile = array{
  *     contactPerson: ?string,
  *     phone: ?string,

@@ -20,6 +20,7 @@ import LfSelect from '../components/LfSelect.vue'
 import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfUserField from '../components/LfUserField.vue'
+import RecordImportDialog from '../components/RecordImportDialog.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -44,6 +45,7 @@ const w = inject('lfWorkspace')
 const { activeId, manager, busy, contacts, items, contactNextAfterId,
   itemNextAfterId, money, refreshCurrent, loadMoreCatalog, contactAccessEpoch, invalidateContacts, isContactAccessDenied } = w
 const active = computed(() => props.section === 'items' ? 'items' : 'contacts')
+const sheetDialog = ref(false)
 const personal = computed(() => w.space.value?.kind === 'personal')
 const pageTitle = computed(() => active.value === 'items' ? t('librefinance', 'Products and services')
   : personal.value ? t('librefinance', 'People and businesses') : t('librefinance', 'Customers and suppliers'))
@@ -481,9 +483,12 @@ function openMerge() {
     user_id: contactUserBaseline.value || null }
 }
 async function merged() {
-  const spaceId = Number(activeId.value)
   merging.value = null
   closeDialog(true)
+  await reloadList()
+}
+async function reloadList() {
+  const spaceId = Number(activeId.value)
   await refreshCurrent({ preserveView: true })
   if (spaceId === Number(activeId.value) && querying.value) await loadSearch()
 }
@@ -502,6 +507,7 @@ async function merged() {
           : t('librefinance', 'Manage the products and services used in sales and purchases.'))">
       <template #actions>
         <FieldStudioShortcut :entity-kind="active==='contacts'?'contact':'item'" />
+        <NcButton v-if="active === 'contacts'" variant="secondary" data-testid="record-sheet-open" @click="sheetDialog = true">{{ t('librefinance', 'Spreadsheet') }}</NcButton>
         <NcButton v-if="manager" variant="primary" @click="newRecord">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ active === 'contacts' ? t('librefinance', 'New contact') : t('librefinance', 'New product or service') }}
@@ -637,6 +643,7 @@ async function merged() {
     <ContactMergeDialog v-if="merging" :open="Boolean(merging)" :space-id="Number(activeId)" :contact="merging"
       :kind-label="kind => contactKinds.find(k => k.value === kind)?.label || kind"
       @close="merging = null" @merged="merged" />
+    <RecordImportDialog kind="contacts" :open="sheetDialog" :can-import="Boolean(manager)" @close="sheetDialog = false" @changed="reloadList" />
   </div>
 </template>
 
