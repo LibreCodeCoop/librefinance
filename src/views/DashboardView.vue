@@ -18,6 +18,7 @@ import {
   mdiCalendarMonthOutline, mdiSwapHorizontal,
 } from '@mdi/js'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
+import SetupGuide from '../components/SetupGuide.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import { financeApi, financeError, projectedCashFlow } from '../services/api.js'
 import { journalDebitTotal, ledgerLocale } from '../money.js'
@@ -220,6 +221,12 @@ const shortcuts = computed(() => [
     help: t('librefinance', 'Explore the trial balance and cash flow'), icon: mdiChartLine,
   },
 ].filter(Boolean))
+const setupViews = { company: 'companies', account: 'bankAccounts', opening: 'accounts',
+  categories: 'categories', contacts: 'contacts', people: 'access' }
+function openSetupStep(step) {
+  if (step === 'entry') firstExpense()
+  else go(setupViews[step])
+}
 function firstExpense() {
   if (!writable.value || !namedAccounts.value.length) return
   store.direction.value = 'expense'
@@ -369,6 +376,8 @@ function go(view) { navigate(view) }
         <NcIconSvgWrapper :path="mdiArrowRight" :size="18" />
       </button>
     </section>
+
+    <SetupGuide v-if="activeId" :space-id="Number(activeId)" @open="openSetupStep" />
 
     <NcNoteCard v-if="error" type="warning" role="alert">
       {{ t('librefinance', 'Indicators could not be retrieved: {error}. No balance was estimated.', { error }, { escape: false, sanitize: false }) }}

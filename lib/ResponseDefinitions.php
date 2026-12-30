@@ -3144,6 +3144,18 @@ namespace OCA\LibreFinance;
  *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
+ * @psalm-type LibreFinanceSetupStep = array{
+ *     id: 'company'|'account'|'opening'|'categories'|'contacts'|'people'|'entry',
+ *     done: bool,
+ *     skipped: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSetupGuide = array{
+ *     purpose: 'personal'|'business'|'organization',
+ *     hidden: bool,
+ *     steps: list<LibreFinanceSetupStep>,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }

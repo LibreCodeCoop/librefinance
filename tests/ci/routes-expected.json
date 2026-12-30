@@ -116,6 +116,16 @@
       "route": "librefinance.customfield.create"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/setup-guide",
+      "request": "GET",
+      "route": "librefinance.setupguide.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/setup-guide",
+      "request": "PUT",
+      "route": "librefinance.setupguide.save"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/company-fields/{fieldId}",
       "request": "PUT",
       "route": "librefinance.customfield.update"
