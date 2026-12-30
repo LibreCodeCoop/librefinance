@@ -32,6 +32,7 @@ import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
+import InvoiceTermsPanel from '../components/InvoiceTermsPanel.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
 import LfCategory from '../components/LfCategory.vue'
@@ -1475,6 +1476,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             </li>
           </ul>
         </section>
+        <InvoiceTermsPanel v-if="!['removed','archived','cancelled'].includes(chosen.status)" :key="'terms-'+activeId+':'+chosen.id"
+          :invoice="chosen" @changed="showInvoice(chosen.id, true)" />
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <div v-if="chosen.status==='draft'&&(manager||writable)" class="lf-invoice-detail-actions">
           <template v-if="writable">

@@ -52,6 +52,16 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Condições de pagamento (`lfi_terms`, `lfi_holidays`, `lfi_invoice_terms`, `lfi_installments`, `lfi_late_charges`)
+
+`Version008530Date20261230300000` é aditiva.
+
+- `lfi_terms`: condições reutilizáveis, com nome único por espaço, `definition` (JSON em pontos-base) e `version` contra gravação concorrente.
+- `lfi_holidays`: os feriados que o espaço cadastrou, um por data.
+- `lfi_invoice_terms`: a cópia da condição que cada documento recebeu, única por documento. Mudar a condição não a altera.
+- `lfi_installments`: vencimento e valor de cada parcela. São recalculadas só enquanto o documento é rascunho; a emissão é recusada se a soma ou o último vencimento não conferem.
+- `lfi_late_charges`: cada decisão sobre encargos por atraso, com posição única por documento, multa, juros, motivo e o título criado quando houve cobrança. Nunca é alterada.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

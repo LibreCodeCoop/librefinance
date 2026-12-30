@@ -60,6 +60,7 @@ final class InvoiceService {
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
         private AccrualPostingService $accruals,
+        private PaymentTermsService $terms,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -921,6 +922,8 @@ final class InvoiceService {
             $this->saveLineValues($spaceId,$kind,$oldLineIds,$lineIds,
                 CustomFieldService::carryLineValues($oldLineIds,$lines,$storedLineValues,$lineCustom));
             $this->customFields->saveValues($spaceId,$invoiceId,$custom,$kind);
+            // A draft with payment terms takes its due date and installments from them.
+            $this->terms->follow($spaceId,$invoiceId);
             $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
             $this->commitTransaction();
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>'draft',
@@ -1747,6 +1750,7 @@ final class InvoiceService {
             if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
                 throw new DomainException('invoice_concurrent_change');
             }
+            $this->terms->assertSealed($spaceId,$invoiceId,$inv);
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // Historical imports never invent a verified issue-time identity.

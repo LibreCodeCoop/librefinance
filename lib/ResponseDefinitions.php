@@ -4365,6 +4365,106 @@ namespace OCA\LibreFinance;
  *     currencyPrecision: ?int,
  * }
  *
+ * @psalm-type LibreFinancePaymentTermInstallment = array{
+ *     days: int,
+ *     shareBps: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentTermDiscount = array{
+ *     withinDays: int,
+ *     bps: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentTermLateCharges = array{
+ *     graceDays: int,
+ *     fineBps: int,
+ *     monthlyInterestBps: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentTermDefinition = array{
+ *     installments: list<LibreFinancePaymentTermInstallment>,
+ *     businessDays?: 'next'|'none',
+ *     discount?: ?LibreFinancePaymentTermDiscount,
+ *     late?: ?LibreFinancePaymentTermLateCharges,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentTerm = array{
+ *     id: int,
+ *     name: string,
+ *     active: bool,
+ *     version: int,
+ *     installments: list<LibreFinancePaymentTermInstallment>,
+ *     businessDays: 'next'|'none',
+ *     discount: ?LibreFinancePaymentTermDiscount,
+ *     late: ?LibreFinancePaymentTermLateCharges,
+ * }
+ *
+ * @psalm-type LibreFinanceHoliday = array{
+ *     on: string,
+ *     name: string,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentTerms = array{
+ *     terms: list<LibreFinancePaymentTerm>,
+ *     holidays: list<LibreFinanceHoliday>,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceInstallment = array{
+ *     position: int,
+ *     dueOn: string,
+ *     amountMinor: int,
+ *     paidMinor: int,
+ *     overdue: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceEarlyDiscount = array{
+ *     until: string,
+ *     discountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceLateInstallment = array{
+ *     position: int,
+ *     daysLate: int,
+ *     overdueMinor: int,
+ *     fineMinor: int,
+ *     interestMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceLateDecision = array{
+ *     id: int,
+ *     action: 'charge'|'waive',
+ *     throughOn: string,
+ *     fineMinor: int,
+ *     interestMinor: int,
+ *     reason: ?string,
+ *     obligationId: ?int,
+ *     actorUid: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceLateCharges = array{
+ *     graceDays: int,
+ *     fineBps: int,
+ *     monthlyInterestBps: int,
+ *     fineMinor: int,
+ *     interestMinor: int,
+ *     installments: list<LibreFinanceInvoiceLateInstallment>,
+ *     pendingFineMinor: int,
+ *     pendingInterestMinor: int,
+ *     decisions: list<LibreFinanceInvoiceLateDecision>,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceTerms = array{
+ *     invoiceId: int,
+ *     version: int,
+ *     on: string,
+ *     termId: ?int,
+ *     name: ?string,
+ *     installments: list<LibreFinanceInvoiceInstallment>,
+ *     discount: ?LibreFinanceInvoiceEarlyDiscount,
+ *     late: ?LibreFinanceInvoiceLateCharges,
+ * }
+ *
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }
