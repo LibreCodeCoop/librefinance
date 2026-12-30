@@ -208,6 +208,7 @@ $rule = static function (string $name, array $checks, ScopeContext $scope) use (
 $matching = static function (FinancialEvent $event) use ($manager, $entity, $operation, $tag): array {
     $matcher = $manager->getRuleMatcher();
     $matcher->setEventName($event::class);
+    $matcher->setEntity($entity);
     $matcher->setOperation($operation);
     $entity->prepareRuleMatcher($matcher, $event::class, $event);
     $names = array_filter(array_column($matcher->getFlows(false), 'name'), static fn(string $n): bool => str_ends_with($n, $tag));
