@@ -13,7 +13,7 @@ test('a sale above the credit limit needs an approval', async ({ page }) => {
 
   await page.reload()
   await goToView(page, 'Clientes e fornecedores')
-  await page.getByText('Cliente a prazo').first().click()
+  await page.getByRole('button', { name: 'Editar Cliente a prazo' }).click()
   const credit = page.getByTestId('customer-credit')
   await credit.getByLabel('Limite de crédito (vazio para nenhum)').fill('100,00')
   await credit.getByRole('button', { name: 'Salvar limite de crédito' }).click()
@@ -26,7 +26,7 @@ test('a sale above the credit limit needs an approval', async ({ page }) => {
 
   await page.reload()
   await goToView(page, 'Faturas')
-  await page.getByText('PRAZO-1').first().click()
+  await page.getByRole('link', { name: 'PRAZO-1' }).click()
   await expect(credit.getByTestId('credit-exceeded')).toContainText('Acima do limite de crédito')
   await credit.getByLabel('Motivo da exceção').fill('Pagamento combinado')
   await credit.scrollIntoViewIfNeeded()
