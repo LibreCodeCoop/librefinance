@@ -52,6 +52,11 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Sessões de caixa (`lfcr_sessions`, `lfcr_adjustments`)
+
+- `lfcr_sessions`: uma sessão por linha. `open_account_id` repete a conta enquanto a sessão está aberta e fica nula depois; a chave única (space_id, open_account_id) permite uma só sessão aberta por caixa. `first_journal_id` e `last_journal_id` delimitam os lançamentos da sessão. Uma linha fechada não é mais alterada.
+- `lfcr_adjustments`: diferenças aprovadas, com o lançamento e, se a aprovação foi desfeita, o estorno. `active_session_id` fica nulo depois do estorno, então só há uma aprovação em vigor por sessão.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

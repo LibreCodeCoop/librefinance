@@ -2203,6 +2203,76 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceCashSession = array{
+ *     id: int,
+ *     accountId: int,
+ *     accountName: string,
+ *     currency: string,
+ *     status: string,
+ *     openedOn: string,
+ *     openedBy: string,
+ *     closedOn: ?string,
+ *     closedBy: ?string,
+ *     bookMinor: int,
+ *     openingMinor: int,
+ *     inMinor: int,
+ *     outMinor: int,
+ *     countedMinor: ?int,
+ *     openingDifferenceMinor: int,
+ *     expectedMinor: int,
+ *     countDifferenceMinor: ?int,
+ *     differenceMinor: ?int,
+ *     explanation: string,
+ *     approval: string,
+ *     adjustmentJournalId: ?int,
+ *     approvedBy: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceCashSessionList = array{
+ *     sessions: list<LibreFinanceCashSession>,
+ * }
+ *
+ * @psalm-type LibreFinanceCashSessionEntry = array{
+ *     journalId: int,
+ *     date: string,
+ *     memo: string,
+ *     amountMinor: int,
+ *     createdBy: string,
+ * }
+ *
+ * @psalm-type LibreFinanceCashSessionDetail = array{
+ *     id: int,
+ *     accountId: int,
+ *     accountName: string,
+ *     currency: string,
+ *     status: string,
+ *     openedOn: string,
+ *     openedBy: string,
+ *     closedOn: ?string,
+ *     closedBy: ?string,
+ *     bookMinor: int,
+ *     openingMinor: int,
+ *     inMinor: int,
+ *     outMinor: int,
+ *     countedMinor: ?int,
+ *     openingDifferenceMinor: int,
+ *     expectedMinor: int,
+ *     countDifferenceMinor: ?int,
+ *     differenceMinor: ?int,
+ *     explanation: string,
+ *     approval: string,
+ *     adjustmentJournalId: ?int,
+ *     approvedBy: ?string,
+ *     entries: list<LibreFinanceCashSessionEntry>,
+ *     moreEntries: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceCashRegister = array{
+ *     accountId: int,
+ *     bookMinor: int,
+ *     openSessionId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,
