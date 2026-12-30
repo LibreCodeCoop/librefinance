@@ -563,6 +563,19 @@ Regras em [SALES-BY-FIELD.md](SALES-BY-FIELD.md).
 | `GET …/sales-by-field/detail` | as mesmas | Faturas que formam os totais; `value` é o JSON do valor, `null` para faturas sem valor |
 | `GET …/sales-by-field/export` | também `reports.export` | Páginas de 250 faturas |
 
+### Comissões
+
+Regras em [COMMISSIONS.md](COMMISSIONS.md). `value` é o JSON do valor do campo da fatura, por exemplo `"Ana"`.
+
+| Rota | Capacidade | Efeito |
+| --- | --- | --- |
+| `GET /spaces/{spaceId}/commissions?month=AAAA-MM` | `commissions.read` | Comissões do mês com venda e regra de cada linha |
+| `POST /spaces/{spaceId}/commissions/closings` | `commissions.manage` e `obligations.manage` | Fecha o mês de um vendedor e cria a conta a pagar; `previewHash` é o da conferência |
+| `GET /spaces/{spaceId}/commission-plan` | `commissions.read` | Campo, regras e quem recebe |
+| `PUT …/commission-plan`, `PUT …/commission-plan/people` | `commissions.manage` | Escolhe o campo; escolhe o contato de um vendedor |
+| `POST …/commission-plan/rules`, `POST …/rules/{ruleId}/end` | `commissions.manage` | Cria ou encerra uma regra em mês aberto |
+| `GET /portal/spaces/{spaceId}/contacts/{contactId}/commissions?month=AAAA-MM` | acesso do portal ao contato | Só as comissões do contato |
+
 ### Lotes de pagamento
 
 Pagamentos que saem da conta de uma conexão bancária cujo provedor implementa
