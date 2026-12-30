@@ -32,6 +32,7 @@ import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
+import InvoicePdfPanel from '../components/InvoicePdfPanel.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
 import LfCategory from '../components/LfCategory.vue'
@@ -242,6 +243,8 @@ const success=ref('')
 const newInvoice=ref(false)
 const newRule=ref(false)
 const chosen=ref(null)
+// A PDF saved in Files is a new file of the document.
+const filesRevision=ref(0)
 // The category selector follows the shown document (and its stored classification).
 watch(()=>chosen.value?.id+':'+chosen.value?.category_id,()=>{
   chosenCategoryId.value=Number(chosen.value?.category_id)||0
@@ -1475,6 +1478,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             </li>
           </ul>
         </section>
+        <InvoicePdfPanel v-if="chosen.kind==='invoice'&&!['removed','archived'].includes(chosen.status)"
+          :key="'pdf-'+activeId+':'+chosen.id" :invoice="chosen" @saved="filesRevision++" />
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <div v-if="chosen.status==='draft'&&(manager||writable)" class="lf-invoice-detail-actions">
           <template v-if="writable">
@@ -1516,7 +1521,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         </details>
         <details class="lf-invoice-files" data-testid="invoice-files">
           <summary>{{ t('librefinance', 'Files') }}</summary>
-          <EvidenceLinkPanel :key="activeId + ':' + chosen.id" :space-id="Number(activeId)"
+          <EvidenceLinkPanel :key="activeId + ':' + chosen.id + ':' + filesRevision" :space-id="Number(activeId)"
             subject-type="document" :subject-id="'invoice:' + chosen.id" :subject-label="chosen.number"
             :can-link="writable" :can-revoke="manager"
             :upload-kind="chosen.kind === 'bill' ? 'supplier_document' : ''" />

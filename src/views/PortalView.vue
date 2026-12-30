@@ -76,6 +76,9 @@ function documentBase(grant, documentId) {
 function downloadUrl(documentId, evidenceId) {
   return generateUrl(documentBase(current.value, documentId) + '/' + encodeURIComponent(evidenceId))
 }
+function pdfUrl(documentId) {
+  return generateUrl(documentBase(current.value, documentId).replace(/files$/, 'pdf'))
+}
 async function toggleFiles(doc) {
   if (files.value[doc.id]) {
     const next = { ...files.value }
@@ -221,6 +224,7 @@ watch(() => props.grants, () => {
                     <NcButton variant="tertiary" :aria-expanded="files[doc.id] ? 'true' : 'false'" @click="toggleFiles(doc)">
                       {{ files[doc.id] ? t('librefinance', 'Hide files') : t('librefinance', 'Show files') }}
                     </NcButton>
+                    <a v-if="doc.pdfVersion" :href="pdfUrl(doc.id)" download class="lf-portal__send">{{ t('librefinance', 'Download PDF') }}</a>
                     <label v-if="doc.status !== 'cancelled'" class="lf-portal__send">
                       <NcLoadingIcon v-if="sending === doc.id" :size="20" />
                       <span v-else>{{ t('librefinance', 'Send file') }}</span>

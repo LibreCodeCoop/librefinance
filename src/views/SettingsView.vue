@@ -17,6 +17,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import FieldStudioManager from '../components/FieldStudioManager.vue'
 import PaymentMethodsManager from '../components/PaymentMethodsManager.vue'
 import FileSettingsManager from '../components/FileSettingsManager.vue'
+import DocumentSettingsManager from '../components/DocumentSettingsManager.vue'
 import PortalSettingsManager from '../components/PortalSettingsManager.vue'
 import { financeApi, financeError } from '../services/api.js'
 const w=inject('lfWorkspace')
@@ -61,6 +62,7 @@ const coreModuleLabels = {
 }
 const current = computed(() => sections[props.sectionKey] || sections.access)
 const section = computed(() => current.value.panel)
+const invoicingEnabled = computed(() => modules.value.some(m => m.id === 'librefinance_invoicing' && m.enabled))
 const shareDialog=ref('')
 const removeTarget=ref(null)
 const governanceGroup=ref(null)
@@ -441,6 +443,9 @@ async function confirmRemoval() {
     </section>
     <section v-if="section==='files'" class="lf-surface">
       <FileSettingsManager />
+    </section>
+    <section v-if="section==='files'&&invoicingEnabled" class="lf-surface">
+      <DocumentSettingsManager />
     </section>
     <section v-if="section==='portal'" class="lf-surface">
       <PortalSettingsManager />
