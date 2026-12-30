@@ -421,6 +421,66 @@
       "route": "librefinance.item.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/items/{itemId}/logo",
+      "request": "GET",
+      "route": "librefinance.catalogpage.logo"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/items/{itemId}/logo",
+      "request": "POST",
+      "route": "librefinance.catalogpage.uploadlogo"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/items/{itemId}/logo",
+      "request": "DELETE",
+      "route": "librefinance.catalogpage.removelogo"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/catalog-page",
+      "request": "GET",
+      "route": "librefinance.catalogpage.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/catalog-page",
+      "request": "PUT",
+      "route": "librefinance.catalogpage.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/catalog-page/link",
+      "request": "POST",
+      "route": "librefinance.catalogpage.replacelink"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/catalog-page/link",
+      "request": "DELETE",
+      "route": "librefinance.catalogpage.revokelink"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/catalog-page/items/{itemId}",
+      "request": "PUT",
+      "route": "librefinance.catalogpage.publish"
+    },
+    {
+      "path": "/apps/librefinance/catalog/{token}",
+      "request": "GET",
+      "route": "librefinance.publiccatalog.show"
+    },
+    {
+      "path": "/apps/librefinance/catalog/{token}/logo",
+      "request": "GET",
+      "route": "librefinance.publiccatalog.logo"
+    },
+    {
+      "path": "/apps/librefinance/catalog/{token}/images/{ref}",
+      "request": "GET",
+      "route": "librefinance.publiccatalog.image"
+    },
+    {
+      "path": "/apps/librefinance/spaces/{spaceId}/catalog-preview",
+      "request": "GET",
+      "route": "librefinance.publiccatalog.preview"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/modules",
       "request": "GET",
       "route": "librefinance.module.index"

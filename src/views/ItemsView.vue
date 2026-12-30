@@ -14,6 +14,7 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
+import CatalogPageDialog from '../components/CatalogPageDialog.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSearchField from '../components/LfSearchField.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
@@ -274,6 +275,8 @@ async function save() {
     problem.value = financeError(e)
   } finally { if (token === dialogGeneration) working.value = false }
 }
+const publicPage = ref(false)
+watch(activeId, () => { publicPage.value = false })
 // List columns that leave first when space is short (see style.css).
 const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku: 'lf-col-detail', active: 'lf-col-detail' }
 </script>
@@ -286,12 +289,14 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
         : t('librefinance', 'Manage the products and services used in sales and purchases.')">
       <template #actions>
         <FieldStudioShortcut entity-kind="item" />
+        <NcButton v-if="manager" variant="secondary" data-testid="catalog-page-open" @click="publicPage = true">{{ t('librefinance', 'Public page') }}</NcButton>
         <NcButton v-if="manager" variant="primary" @click="newRecord">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ t('librefinance', 'New product or service') }}
         </NcButton>
       </template>
     </LfPageHeader>
+    <CatalogPageDialog v-if="publicPage" @close="publicPage = false" />
     <section class="lf-surface">
       <div class="lf-section-heading">
         <h2>{{ t('librefinance', 'Item catalog') }}</h2>
