@@ -196,6 +196,21 @@
       "route": "librefinance.record.unlink"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}/cards",
+      "request": "GET",
+      "route": "librefinance.record.cards"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}/cards",
+      "request": "POST",
+      "route": "librefinance.record.linkcard"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}/cards/{id}",
+      "request": "DELETE",
+      "route": "librefinance.record.unlinkcard"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/kind",
       "request": "PUT",
       "route": "librefinance.account.setkind"

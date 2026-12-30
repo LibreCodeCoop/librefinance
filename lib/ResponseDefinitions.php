@@ -3160,6 +3160,12 @@ namespace OCA\LibreFinance;
  *     conversations: list<array{id: int, url: string, createdBy: string, createdAt: int, people: int, mine: bool}>,
  * }
  *
+ * @psalm-type LibreFinanceCards = array{
+ *     available: bool,
+ *     url: string,
+ *     cards: list<array{id: int, boardId: int, stackId: int, cardId: int, removable: bool}>,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }

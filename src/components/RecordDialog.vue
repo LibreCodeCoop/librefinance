@@ -8,6 +8,7 @@ import { t } from '@nextcloud/l10n'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import RecordCards from './RecordCards.vue'
 import RecordConversations from './RecordConversations.vue'
 import { formatLedgerDate } from '../date.js'
 import { financeApi, financeError } from '../services/api.js'
@@ -47,6 +48,7 @@ watch(() => [props.spaceId, props.record], async () => {
         <div><dt>{{ t('librefinance', 'Due date') }}</dt><dd><time :datetime="data.dueOn">{{ formatLedgerDate(data.dueOn) }}</time></dd></div>
       </dl>
       <RecordConversations :space-id="spaceId" :record="record" />
+      <RecordCards :space-id="spaceId" :record="record" />
     </div>
   </NcDialog>
 </template>

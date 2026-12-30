@@ -18,6 +18,7 @@ import { movementCategoryOptions } from '../categories.js'
 import LfCategory from './LfCategory.vue'
 import { formatInstant, formatLedgerDate } from '../date.js'
 import LfCustomFieldValues from './LfCustomFieldValues.vue'
+import RecordCards from './RecordCards.vue'
 import RecordConversations from './RecordConversations.vue'
 
 const props = defineProps({
@@ -218,8 +219,9 @@ watch(() => w.activeId.value, () => emit('close'))
       </dl>
 
       <details v-if="obligation && !row.invoiceId" class="lf-invoice-files" data-testid="movement-conversations">
-        <summary>{{ t('librefinance', 'Link and conversations') }}</summary>
+        <summary>{{ t('librefinance', 'Link, conversations and cards') }}</summary>
         <RecordConversations :space-id="Number(w.activeId.value)" :record="'obligation-' + obligation.id" />
+        <RecordCards :space-id="Number(w.activeId.value)" :record="'obligation-' + obligation.id" />
       </details>
 
       <template v-if="journal">

@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Controller;
 
 use OCA\LibreFinance\ResponseDefinitions;
+use OCA\LibreFinance\Service\CardService;
 use OCA\LibreFinance\Service\ConversationService;
 use OCA\LibreFinance\Service\RecordService;
 use OCP\AppFramework\Http;
@@ -23,9 +24,11 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceRecord from ResponseDefinitions
  * @psalm-import-type LibreFinanceConversations from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCards from ResponseDefinitions
  */
 final class RecordController extends ApiController {
-    public function __construct(string $appName, IRequest $request, private RecordService $records, private ConversationService $conversations) {
+    public function __construct(string $appName, IRequest $request, private RecordService $records, private ConversationService $conversations,
+        private CardService $cards) {
         parent::__construct($appName, $request);
     }
 
@@ -106,5 +109,67 @@ final class RecordController extends ApiController {
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/records/{record}/conversations/{id}')]
     public function unlink(int $spaceId, string $record, int $id): JSONResponse {
         return $this->respond(fn(): array => $this->conversations->unlink($spaceId, $record, $id));
+    }
+
+    /**
+     * List the numbers of the Deck cards linked to a record
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $record invoice-<id> or obligation-<id>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCards, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
+     *
+     * 200: Linked cards, and whether the caller can use Deck. Deck itself decides who reads each card
+     * 401: Authentication required
+     * 403: Reading denied or module disabled
+     * 404: Workspace, record or link not found
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/records/{record}/cards')]
+    public function cards(int $spaceId, string $record): JSONResponse {
+        return $this->respond(fn(): array => $this->cards->list($spaceId, $record));
+    }
+
+    /**
+     * Link a Deck card to a record; linking it again changes nothing
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $record invoice-<id> or obligation-<id>
+     * @param int $boardId Board of the card
+     * @param int $stackId List of the card
+     * @param int $cardId Card identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCards, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Card linked
+     * 401: Authentication required
+     * 403: Reading denied or module disabled
+     * 404: Workspace, record or link not found
+     * 422: Invalid number
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/records/{record}/cards')]
+    public function linkCard(int $spaceId, string $record, int $boardId, int $stackId, int $cardId): JSONResponse {
+        return $this->respond(fn(): array => $this->cards->link($spaceId, $record, $boardId, $stackId, $cardId));
+    }
+
+    /**
+     * Forget the link of a card; the card stays in Deck
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $record invoice-<id> or obligation-<id>
+     * @param int $id Link identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCards, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
+     *
+     * 200: Link removed
+     * 401: Authentication required
+     * 403: Reading denied or module disabled
+     * 404: Workspace, record or link not found
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/records/{record}/cards/{id}')]
+    public function unlinkCard(int $spaceId, string $record, int $id): JSONResponse {
+        return $this->respond(fn(): array => $this->cards->unlink($spaceId, $record, $id));
     }
 }

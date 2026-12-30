@@ -2158,7 +2158,7 @@ Cada pessoa escolhe, por espaço, como os vencimentos aparecem nas suas agendas,
 
 ## Link de um registro e conversas no Talk
 
-`GET /api/spaces/{spaceId}/records/{record}`, em que `record` é `invoice-<id>` ou `obligation-<id>`, devolve tipo, número, situação, vencimento e o link. `GET`, `POST {people}` e `DELETE .../{id}` em `/records/{record}/conversations` listam, iniciam e desassociam conversas do Talk. Todas exigem a leitura do registro. As regras de acesso estão em [NEXTCLOUD-APPS.md](NEXTCLOUD-APPS.md).
+`GET /api/spaces/{spaceId}/records/{record}`, em que `record` é `invoice-<id>` ou `obligation-<id>`, devolve tipo, número, situação, vencimento e o link. `GET`, `POST {people}` e `DELETE .../{id}` em `/records/{record}/conversations` listam, iniciam e desassociam conversas do Talk. `GET`, `POST {boardId, stackId, cardId}` e `DELETE .../{id}` em `/records/{record}/cards` listam, associam e desassociam cartões do Deck, só pelos números. Todas exigem a leitura do registro. As regras de acesso estão em [NEXTCLOUD-APPS.md](NEXTCLOUD-APPS.md).
 
 ## Contratos não implementados
 Permissões granulares adicionais, estoque, contabilidade de múltiplas moedas, notas fiscais efetivamente emitidas, sincronização bancária online, migração integral do Akaunting, fechamento fiscal e demonstrações contábeis formais continuam fora desta versão. A importação pertence ao core; a NFS-e brasileira permanece um aplicativo opcional independente. A interface IA usa `OCP\\TaskProcessing` com prévia de dados e consentimento; o transporte MCP oferece quatro ferramentas de leitura, sem ferramentas de pagamento/contabilização. Ver [OpenAPI](OPENAPI.md), [MCP/IA](MCP-AI.md) e [testes](TESTING.md).
