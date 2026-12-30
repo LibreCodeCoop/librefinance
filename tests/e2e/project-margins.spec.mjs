@@ -22,7 +22,7 @@ test('a sale is divided among projects and the margin report shows what is missi
     lines: [{ description: 'Serviço', quantity: 1, unitPriceMinor: 100001 }] })
   await call('post', '/invoices/' + sale.id + '/issue', {})
 
-  await page.goto('/index.php/apps/librefinance/?forceLanguage=pt_BR&spaceId=' + id + '&view=invoices')
+  await page.goto('/index.php/apps/librefinance/?forceLanguage=pt_BR&spaceId=' + id + '&view=documents')
   await page.getByRole('row').filter({ hasText: 'P-1' }).getByText('P-1').first().click()
   const split = page.getByTestId('invoice-split')
   await split.getByText('Projetos e dimensões').click()
