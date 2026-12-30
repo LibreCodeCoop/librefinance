@@ -141,7 +141,7 @@ onBeforeUnmount(() => { ++generation })
           <thead><tr>
             <th scope="col">{{ t('librefinance', 'Expected on') }}</th><th scope="col">{{ t('librefinance', 'Payment method') }}</th>
             <th scope="col" class="lf-col-tablet">{{ t('librefinance', 'Store') }}</th><th scope="col" class="lf-col-secondary">{{ t('librefinance', 'Day of the sales') }}</th>
-            <th scope="col" class="lf-numeric">{{ t('librefinance', 'Open') }}</th>
+            <th scope="col" class="lf-numeric">{{ t('librefinance', 'Outstanding') }}</th>
           </tr></thead>
           <tbody><tr v-for="row in deposits" :key="row.id">
             <td>{{ row.expectedOn ? formatLedgerDate(row.expectedOn) : '—' }}</td><td>{{ row.method }}</td>
