@@ -17,6 +17,7 @@ import { categoryOptions, documentCounterparts } from '../categories.js'
 import { formatLedgerDate } from '../date.js'
 import { latestRequest } from '../latestRequest.js'
 import { financeError, financeRead, recordStatementLine, statementRecordError } from '../services/api.js'
+import { bankSuggestion } from '../services/bankRules.js'
 import { nearAmountRange, openBillChoices, recordableCategory } from '../statementRecord.js'
 
 // Records the money of a statement line that is not in LibreFinance yet and reviews the
@@ -97,6 +98,18 @@ function applySearch(value) {
   loadBills()
 }
 watch(canPay, loadBills, { immediate: true })
+
+// What a classification rule of the workspace suggests. Optional: without it the panel works as before.
+const suggestion = ref(null)
+bankSuggestion(spaceId.value, props.line.id).then(found => { if (alive) suggestion.value = found }, () => {})
+const suggestedBill = computed(() => bills.value.find(item => suggestion.value?.obligationId
+  && Number(item.obligationId) === suggestion.value.obligationId))
+const suggestedCategory = computed(() => categoryChoices.value.find(option => suggestion.value?.categoryId
+  && Number(option.value) === suggestion.value.categoryId))
+function useSuggestedCategory() {
+  choose('entry')
+  categoryId.value = suggestedCategory.value.value
+}
 function billNote(item) {
   if (item.leftMinor === 0) return t('librefinance', 'Same amount')
   return item.leftMinor > 0
@@ -194,6 +207,25 @@ async function record(separateMoney = false) {
       <p class="lf-dialog-help">
         {{ t('librefinance', 'Say what this money is. LibreFinance records it with the date, account and amount of the statement and marks the line as reviewed.') }}
       </p>
+      <NcNoteCard v-if="suggestion" type="info" data-testid="statement-suggestion">
+        <p>{{ t('librefinance', 'The rule “{rule}” suggests: {what}', { rule: suggestion.ruleName,
+          what: [suggestion.categoryName, suggestion.contactName].filter(Boolean).join(' · ') }, { escape: false, sanitize: false }) }}</p>
+        <div class="lf-statement-choices">
+          <NcButton v-if="suggestedBill" variant="secondary" :disabled="disabled" data-testid="statement-suggested-bill"
+            @click="choose('bill', suggestedBill)">
+            {{ incoming ? t('librefinance', 'Receive {bill}', { bill: suggestedBill.description }, { escape: false, sanitize: false })
+              : t('librefinance', 'Pay {bill}', { bill: suggestedBill.description }, { escape: false, sanitize: false }) }}
+          </NcButton>
+          <NcButton v-if="suggestedCategory" variant="secondary" :disabled="disabled" data-testid="statement-suggested-category"
+            @click="useSuggestedCategory">
+            {{ t('librefinance', 'Use the category {category}', { category: suggestion.categoryName }, { escape: false, sanitize: false }) }}
+          </NcButton>
+          <NcButton v-if="suggestion.contactName && canPay && !suggestedBill" variant="secondary" :disabled="disabled || billsLoading"
+            @click="applySearch(suggestion.contactName)">
+            {{ t('librefinance', 'Look for bills of {contact}', { contact: suggestion.contactName }, { escape: false, sanitize: false }) }}
+          </NcButton>
+        </div>
+      </NcNoteCard>
       <template v-if="canPay">
         <h4 class="lf-dialog-section-heading">
           {{ search.trim()

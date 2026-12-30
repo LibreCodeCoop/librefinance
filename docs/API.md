@@ -1799,6 +1799,33 @@ esta conta em datas próximas; vale para todos os `kind`),
 amount_exceeds_balance e invoice_overpayment (o extrato tem mais que o saldo em
 aberto), invoice_tax_allocation_required (a fatura exige informar as retenções)
 e fiscal_period_closed.
+### Regras de classificação
+
+Regras por texto, valor, conta e direção que sugerem uma categoria e um
+contato para uma linha pendente do extrato. Uma regra **só sugere**: não lança,
+não concilia e não é guardada no lançamento, então mudar ou excluir uma regra
+nunca altera o que já foi conferido.
+
+- `GET /spaces/{id}/bank-rules` (`bank.read`): regras na ordem em que são
+  tentadas (`position`, depois `id`).
+- `POST /spaces/{id}/bank-rules`, `PUT` e `DELETE /spaces/{id}/bank-rules/{ruleId}`
+  (`bank.manage`): `name`, `text` (contido na descrição ou no nome da outra
+  parte, sem diferenciar maiúsculas nem acentos), `direction` (`any`, `in`,
+  `out`), `bankAccountId`, `amountMin` e `amountMax` (valor absoluto em
+  unidades mínimas), `categoryId`, `contactId`, `position` e `active`. É preciso
+  um texto ou um valor (422 `bank_rule_too_broad`) e uma categoria ou um contato
+  (422 `bank_rule_without_suggestion`). Limite de 200 regras por gestão.
+- `POST /spaces/{id}/bank-rules/test` (`bank.read`, somente leitura): aplica as
+  condições às 1000 linhas mais recentes e devolve quantas servem e as 20 mais
+  recentes, com a categoria que cada linha conferida recebeu.
+- `GET /spaces/{id}/transactions/{transactionId}/suggestion` (`bank.read`): a
+  sugestão da primeira regra ativa que serve, com `ruleId` e `ruleName`, ou
+  `null`. `obligationId` é a única conta em aberto do contato com exatamente
+  este saldo; com duas ou mais, vem `null` e a pessoa escolhe.
+
+Conta, categoria e contato são sempre procurados na própria gestão; um
+identificador de outra responde 404.
+
 ### Os dois extratos de uma transferência entre contas próprias
 
 Uma transferência é um só lançamento e aparece nos dois extratos. Cada linha é

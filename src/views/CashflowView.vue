@@ -240,6 +240,10 @@ onBeforeUnmount(() => { ++generation })
         <NcButton v-if="isBanking" variant="tertiary" @click="navigate('finance')">
           {{ t('librefinance', 'Back to transactions') }}
         </NcButton>
+        <NcButton v-if="isBanking && hasBank && bankingView" variant="secondary" data-testid="bank-rules-open"
+          @click="bankingView.openRules()">
+          {{ t('librefinance', 'Classification rules') }}
+        </NcButton>
         <NcButton v-if="isBanking && hasBank && bankingView?.canImport"
           variant="primary" @click="startImport">
           <template #icon><NcIconSvgWrapper :path="mdiFileUploadOutline" :size="20" /></template>
