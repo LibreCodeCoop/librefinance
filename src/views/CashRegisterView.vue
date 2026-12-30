@@ -40,7 +40,7 @@ const registers = computed(() => (accounts.value || []).filter(a => a.active && 
 const leaves = classes => (accounts.value || []).filter(a => a.active && a.kind !== 'group' && classes.includes(a.class) && Number(a.id) !== Number(accountId.value))
   .map(a => ({ value: Number(a.id), label: a.code + ' · ' + a.name }))
 const otherAccounts = computed(() => leaves(['asset', 'liability', 'equity']))
-const differenceAccounts = computed(() => leaves(['expense', 'income', 'asset', 'liability']))
+const differenceAccounts = computed(() => leaves(['expense', 'revenue', 'asset', 'liability']))
 const closed = computed(() => sessions.value.filter(session => session.status === 'closed'))
 const typed = computed(() => dialog.value === 'open' ? countDifference(form.value.amount, register.value?.bookMinor ?? 0, parseMoney)
   : dialog.value === 'close' ? countDifference(form.value.amount, current.value.expectedMinor, parseMoney) : null)

@@ -23,7 +23,7 @@ $account = static fn(string $code, string $class, array $data = []): int => (int
     $data + ['code' => $code, 'name' => 'Synthetic ' . $code, 'class' => $class], 201)['id'];
 $register = $account('1090', 'asset', ['isBank' => true]);
 $losses = $account('5900', 'expense');
-$sales = $account('4900', 'income');
+$sales = $account('4900', 'revenue');
 $balance = static fn(): int => (int)array_column($t->check('read balances', $a, 'GET', $base . '/accounts', null, 200)['accounts'], 'balance_minor', 'id')[$register];
 $serial = 0;
 $sale = static function (int $amount) use ($t, $a, $base, $register, $sales, $tag, &$serial): int {
