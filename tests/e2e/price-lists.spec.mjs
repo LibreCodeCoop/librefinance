@@ -43,6 +43,6 @@ test('creates a price list and uses its price in an invoice', async ({ page }) =
   await expect(picker).toContainText('87,50')
   await page.screenshot({ path: 'test-results/item-price.png' })
   await picker.getByRole('button', { name: 'Adicionar item' }).click()
-  await expect(page.getByLabel('Linha 1 descrição')).toHaveValue('Cadeira')
+  await expect(page.getByLabel('Descrição da linha 1')).toHaveValue('Cadeira')
   await expect(page.getByTestId('invoice-line-amount').first()).toContainText('875,00')
 })
