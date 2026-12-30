@@ -1963,6 +1963,17 @@ A sale debits the receivable (total) and the tax that the customer withheld, and
 
 Issuing, reclassifying and cancelling never fail because of the ledger: what cannot be posted waits with its reason. A payment of a recognized document always uses the receivable or payable account, whatever `counterAccountId` was sent, and documents with taxes can then be paid. A payment journal recorded before it was linked to the document is moved to that account by a second journal. A new category moves the recognized amount to its account. These journals are reversed only through the document. Reports on the cash basis take the revenue or expense of each payment from its share of the document. Documents issued before `startOn` stay on the cash basis.
 
+### Sales invoices in USD and EUR
+
+For workspaces in BRL. See [FOREIGN-INVOICES.md](FOREIGN-INVOICES.md) for the accounting choices, which still need review.
+
+- `GET` and `PUT /spaces/{spaceId}/foreign-invoice-settings` (`accounts.read`, `accounts.manage`): accounts of exchange gains, losses and bank fees.
+- `POST /spaces/{spaceId}/foreign-invoices`, `PUT /spaces/{spaceId}/foreign-invoices/{invoiceId}` (`invoice.manage`): a draft with items in USD or EUR and the `rateId` of a recorded rate. Without a valid rate the answer is 422 `exchange_rate_missing` or `exchange_rate_after_issue`.
+- `GET /spaces/{spaceId}/foreign-invoices/{invoiceId}` (`invoice.read`): both currencies, the rate and the payments in force.
+- `POST /spaces/{spaceId}/foreign-invoices/{invoiceId}/payments` (`invoice.manage` and `ledger.post`): `foreignMinor` in the currency of the invoice, `receivedMinor` and `feeMinor` in BRL. Idempotent by `operationKey`.
+
+The invoice is issued, classified, cancelled and has its payments reversed by the ordinary invoice routes. The ordinary edit and payment routes refuse it with `invoice_foreign_currency` and `foreign_payment_required`. Invoice lists and details have `foreign`, null for ordinary invoices.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:

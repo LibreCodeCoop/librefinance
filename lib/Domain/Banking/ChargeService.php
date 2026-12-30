@@ -124,6 +124,13 @@ class ChargeService {
         if ($invoice['currency'] !== 'BRL') {
             throw new DomainException('payment_currency_mismatch');
         }
+        $f = $this->db->getQueryBuilder();
+        $f->select('id')->from('lfi_foreign_invoices')->where($f->expr()->eq('space_id', $f->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($f->expr()->eq('invoice_id', $f->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
+        if ($f->executeQuery()->fetchOne() !== false) {
+            // The customer owes another currency: a charge in reais would settle a different amount.
+            throw new DomainException('payment_currency_mismatch');
+        }
         $amount = $invoice['total_minor'] - $invoice['paid_minor'] - $this->historicalPaid($spaceId, $invoiceId);
         if ($amount < 1) {
             throw new DomainException('charge_nothing_due');

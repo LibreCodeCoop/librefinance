@@ -7,6 +7,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Domain\Invoicing;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\ExactConversion;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
 use OCA\LibreFinance\Service\AccrualPostingService;
@@ -243,7 +244,11 @@ final class InvoiceService {
         }
         // One batched read; documents without a verified identity stay "unknown".
         $origins=$this->origins->originFor($spaceId,array_map(static fn(array $row):int=>(int)$row['id'],$rows));
-        foreach($rows as &$row){$row['origin']=$origins[(int)$row['id']];}
+        $foreign=$this->foreignTerms($spaceId,array_map(static fn(array $row):int=>(int)$row['id'],$rows));
+        foreach($rows as &$row){
+            $row['origin']=$origins[(int)$row['id']];
+            $row['foreign']=self::presentForeign($foreign[(int)$row['id']]??null);
+        }
         unset($row);
         $last=$rows===[]?null:end($rows);
         $nextKey=$more&&$sortKey!==null?(string)($last['sort_key']??''):null;
@@ -548,6 +553,7 @@ final class InvoiceService {
         $cast['custom_fields']=$this->customFields->valuesForEntities($spaceId,
             $cast['kind'],[$invoiceId])[$invoiceId]??[];
         $cast['origin']=$this->origins->originFor($spaceId,[$invoiceId])[$invoiceId];
+        $cast['foreign']=self::presentForeign($this->foreignTerms($spaceId,[$invoiceId])[$invoiceId]??null);
         // Historical evidence is reported apart from recorded settlements; the
         // remaining payable balance is total - evidence - allocations.
         $historical=$this->historicalPaid($spaceId,$invoiceId);
@@ -870,11 +876,13 @@ final class InvoiceService {
      */
     public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
-        array $customFields=[]):array {
+        array $customFields=[],bool $foreign=false):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $current=$this->find($spaceId,$invoiceId);
         if(!$current){throw new DomainException('invoice_not_found');}
         InvoiceDraftRevision::assertEditable($current,$expectedVersion);
+        // Lines in another currency are corrected by ForeignInvoiceService, which writes both sides.
+        if(!$foreign&&$this->foreignTerms($spaceId,[$invoiceId])!==[]){throw new DomainException('invoice_foreign_currency');}
         $kind=(string)$current['kind'];
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
             'currency'=>$currency,'custom'=>$custom,'lineCustom'=>$lineCustom]=$this->prepareDraft($spaceId,$kind,$invoiceId,false,
@@ -1747,6 +1755,11 @@ final class InvoiceService {
             if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
                 throw new DomainException('invoice_concurrent_change');
             }
+            $foreign=$this->foreignTerms($spaceId,[$invoiceId])[$invoiceId]??null;
+            if($foreign!==null&&($foreign['rate_on']>(string)$inv['issue_on']||(int)$inv['total_minor']!==ExactConversion::convert(
+                $foreign['total_minor'],$foreign['source_precision'],$foreign['target_precision'],$foreign['rate']))){
+                throw new DomainException('exchange_rate_missing');
+            }
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // Historical imports never invent a verified issue-time identity.
@@ -1849,13 +1862,13 @@ final class InvoiceService {
      * returns the original allocation with replayed=true and no new effect.
      */
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
-        int $journalId,int $amountMinor,?string $operationKey=null):array {
+        int $journalId,int $amountMinor,?string $operationKey=null,?int $receivedMinor=null):array {
         return $this->allocateAttempt($spaceId,$invoiceId,$bankAccountId,$journalId,
-            $amountMinor,$operationKey,0);
+            $amountMinor,$operationKey,0,$receivedMinor);
     }
 
     private function allocateAttempt(int $spaceId,int $invoiceId,int $bankAccountId,
-        int $journalId,int $amountMinor,?string $operationKey,int $attempt):array {
+        int $journalId,int $amountMinor,?string $operationKey,int $attempt,?int $receivedMinor=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         if($operationKey!==null&&preg_match('/^[A-Za-z0-9_.:-]{12,64}$/D',$operationKey)!==1){
             throw new DomainException('invalid_idempotency_key');
@@ -1892,7 +1905,11 @@ final class InvoiceService {
             // that evidence is never a settlement and is never paid twice.
             $payableTotal=(int)$inv['total_minor']-$this->historicalPaid($spaceId,$invoiceId);
             if($amount>$payableTotal){throw new DomainException('invoice_overpayment');}
-            $signed=$inv['kind']==='invoice'?$amountMinor:-$amountMinor;
+            // A payment in another currency settles one amount and brings another to the bank account.
+            if($receivedMinor===null&&$this->foreignTerms($spaceId,[$invoiceId])!==[]){
+                throw new DomainException('foreign_payment_required');
+            }
+            $signed=($inv['kind']==='invoice'?1:-1)*($receivedMinor??$amountMinor);
             // Lock order shared with posting: covering period first, then the
             // bank account, then the journal and claim rows.
             try{
@@ -2008,6 +2025,10 @@ final class InvoiceService {
         if(!$row){throw new DomainException('allocation_not_found');}
         if((int)$row['journal_id']!==$journalId){throw new DomainException('invoice_concurrent_change');}
         $amount=(int)$row['amount_minor'];
+        // Its entry also holds the bank fee and the exchange difference: it is reversed, never left behind.
+        if($reversalJournalId===0&&$this->foreignTerms($spaceId,[$invoiceId])!==[]){
+            throw new DomainException('payment_unlink_unavailable');
+        }
         $inv=$this->find($spaceId,$invoiceId);
         if(!$inv){throw new DomainException('invoice_not_found');}
         if(!in_array($inv['status'],['partially_paid','paid'],true)||(int)$inv['paid_minor']<$amount){
@@ -2054,6 +2075,32 @@ final class InvoiceService {
         return ['allocationId'=>$allocationId,'invoiceId'=>$invoiceId,'journalId'=>$journalId,
             'bankAccountId'=>(int)$row['bank_account_id'],'amountMinor'=>$amount,
             'createdAt'=>(int)$row['created_at'],'status'=>$status,'paidMinor'=>$paid];
+    }
+
+    /**
+     * What invoices in another currency say, by invoice; ordinary ones are absent.
+     *
+     * @param list<int> $invoiceIds
+     * @return array<int,array{currency:string,total_minor:int,rate:string,rate_on:string,source_precision:int,target_precision:int}>
+     */
+    private function foreignTerms(int $spaceId,array $invoiceIds):array {
+        if($invoiceIds===[]){return [];}
+        $q=$this->db->getQueryBuilder();
+        $q->select('invoice_id','currency','total_minor','rate','rate_on','source_precision','target_precision')->from('lfi_foreign_invoices')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('invoice_id',$q->createNamedParameter($invoiceIds,IQueryBuilder::PARAM_INT_ARRAY)));
+        $terms=[];
+        foreach($q->executeQuery()->fetchAllAssociative() as $r){
+            $terms[(int)$r['invoice_id']]=['currency'=>(string)$r['currency'],'total_minor'=>(int)$r['total_minor'],'rate'=>(string)$r['rate'],
+                'rate_on'=>(string)$r['rate_on'],'source_precision'=>(int)$r['source_precision'],'target_precision'=>(int)$r['target_precision']];
+        }
+        return $terms;
+    }
+
+    /** @return array{currency:string,totalMinor:int,rate:string,rateOn:string}|null */
+    private static function presentForeign(?array $terms):?array {
+        return $terms===null?null:['currency'=>$terms['currency'],'totalMinor'=>$terms['total_minor'],
+            'rate'=>$terms['rate'],'rateOn'=>$terms['rate_on']];
     }
 
     /** @return array<string,mixed>|null */

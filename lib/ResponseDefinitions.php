@@ -2203,6 +2203,54 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceForeignInvoiceSettings = array{
+ *     available: bool,
+ *     gainAccountId: ?int,
+ *     lossAccountId: ?int,
+ *     feeAccountId: ?int,
+ *     version: int,
+ * }
+ *
+ * @psalm-type LibreFinanceForeignInvoiceLine = array{
+ *     number: int,
+ *     description: string,
+ *     quantity: int,
+ *     unitPriceMinor: int,
+ *     totalMinor: int,
+ *     bookMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceForeignInvoicePayment = array{
+ *     allocationId: int,
+ *     journalId: int,
+ *     paidOn: string,
+ *     foreignMinor: int,
+ *     receivedMinor: int,
+ *     feeMinor: int,
+ *     settledMinor: int,
+ *     differenceMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceForeignInvoice = array{
+ *     invoiceId: int,
+ *     version: int,
+ *     status: string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     paidMinor: int,
+ *     openMinor: int,
+ *     bookCurrency: string,
+ *     bookTotalMinor: int,
+ *     bookPaidMinor: int,
+ *     rateId: int,
+ *     rate: string,
+ *     rateOn: string,
+ *     rateSourceType: string,
+ *     rateSourceRef: string,
+ *     lines: list<LibreFinanceForeignInvoiceLine>,
+ *     payments: list<LibreFinanceForeignInvoicePayment>,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,
@@ -3619,6 +3667,7 @@ namespace OCA\LibreFinance;
  *     category_id: ?int,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
+ *     foreign: ?array{currency: string, totalMinor: int, rate: string, rateOn: string},
  * }
  *
  * @psalm-type LibreFinanceInvoiceList = array{
@@ -3729,6 +3778,7 @@ namespace OCA\LibreFinance;
  *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
+ *     foreign: ?array{currency: string, totalMinor: int, rate: string, rateOn: string},
  *     historical_paid_minor?: int,
  *     remaining_minor?: int,
  * }
