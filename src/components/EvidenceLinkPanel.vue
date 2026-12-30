@@ -10,8 +10,9 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import EvidenceBulkPreview from './EvidenceBulkPreview.vue'
+import EvidenceSignature from './EvidenceSignature.vue'
 import {
-  confirmEvidenceLinks, evidenceErrorCode, financeError, listEvidence, previewEvidenceLinks,
+  confirmEvidenceLinks, financeApi, evidenceErrorCode, financeError, listEvidence, previewEvidenceLinks,
   readEvidence, revokeEvidence, uploadErrorMessage, uploadEvidenceFile,
 } from '../services/api.js'
 
@@ -185,6 +186,23 @@ watch(() => [props.spaceId, props.subjectType, props.subjectId], () => {
   loadLinked()
 })
 onMounted(loadLinked)
+
+// Signature requests in LibreSign. Files and evidence work the same when this cannot be read.
+const signatures = ref({ available: false, requests: [] })
+let signatureSequence = 0
+async function loadSignatures() {
+  const token = ++signatureSequence
+  const query = new URLSearchParams({ subjectType: props.subjectType, subjectId: props.subjectId })
+  try {
+    const result = await financeApi('librefinance', props.spaceId, '/signatures?' + query, 'GET')
+    if (token === signatureSequence) signatures.value = result
+  } catch {
+    if (token === signatureSequence) signatures.value = { available: false, requests: [] }
+  }
+}
+watch(() => linked.value.map(item => item.evidenceId + item.state).join(), ids => { if (ids) loadSignatures() }, { immediate: true })
+const signatureOf = item => signatures.value.requests.find(request => request.evidenceId === item.evidenceId) || null
+const showSignature = item => item.fileId && item.state === 'active' && (signatureOf(item) || (signatures.value.available && props.canLink))
 onBeforeUnmount(() => { ++generation; ++listGeneration })
 
 const busy = computed(() => ['previewing', 'confirming', 'uploading'].includes(phase.value))
@@ -564,7 +582,8 @@ async function revoke(index) {
           <th scope="col">{{ t('librefinance', 'Actions') }}</th>
         </tr></thead>
         <tbody>
-          <tr v-for="(item, index) in linked" :key="item.evidenceId" data-testid="evidence-linked-row">
+          <template v-for="(item, index) in linked" :key="item.evidenceId">
+          <tr data-testid="evidence-linked-row">
             <td>{{ item.fileId ?? '—' }}</td>
             <td>
               <template v-if="item.sha256"><code>{{ item.versionId }}</code><br><code>{{ item.sha256 }}</code></template>
@@ -580,6 +599,11 @@ async function revoke(index) {
                 @click="revoke(index)">{{ t('librefinance', 'Revoke link') }}</NcButton>
             </td>
           </tr>
+          <tr v-if="showSignature(item)">
+            <td colspan="5"><EvidenceSignature :space-id="spaceId" :file="item" :request="signatureOf(item)"
+              :available="signatures.available" :can-request="canLink" @changed="loadSignatures" /></td>
+          </tr>
+          </template>
         </tbody>
       </table>
     </div>

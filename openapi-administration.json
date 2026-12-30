@@ -1574,6 +1574,10 @@
             "description": "Environment administration never implies access to financial entries."
         },
         {
+            "name": "signature",
+            "description": "Signature requests in LibreSign for the files of a record."
+        },
+        {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
         },

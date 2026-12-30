@@ -326,6 +326,26 @@
       "route": "librefinance.category.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/signatures",
+      "request": "GET",
+      "route": "librefinance.signature.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/signatures",
+      "request": "POST",
+      "route": "librefinance.signature.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/signatures/{id}",
+      "request": "PUT",
+      "route": "librefinance.signature.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/signatures/{id}",
+      "request": "DELETE",
+      "route": "librefinance.signature.destroy"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/categories/{categoryId}",
       "request": "DELETE",
       "route": "librefinance.category.destroy"
