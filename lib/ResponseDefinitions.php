@@ -4403,6 +4403,43 @@ namespace OCA\LibreFinance;
  *     downloadable: bool,
  *     files: list<LibreFinancePortalFile>,
  * }
+ *
+ * @psalm-type LibreFinanceSupplierInvoice = array{
+ *     id: int,
+ *     accessKey: string,
+ *     model: string,
+ *     series: int,
+ *     number: int,
+ *     issuedOn: string,
+ *     issuerTaxId: string,
+ *     issuerName: string,
+ *     totalMinor: int,
+ *     cancelled: bool,
+ *     invoiceId: ?int,
+ *     invoiceNumber: ?string,
+ *     invoiceStatus: ?string,
+ *     importedBy: string,
+ *     importedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSupplierInvoiceList = array{
+ *     supplierInvoices: list<LibreFinanceSupplierInvoice>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceSupplierInvoiceDetail = LibreFinanceSupplierInvoice&array{
+ *     items: list<array{code: string, description: string, unit: string, quantity: string, netMinor: int}>,
+ *     installments: list<array{dueOn: string, minor: int}>,
+ *     lines: list<array{description: string, quantity: int, unitPriceMinor: int}>,
+ *     contactId: ?int,
+ *     recipientTaxId: ?string,
+ *     forThisWorkspace: ?bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSupplierInvoiceImport = array{
+ *     result: 'imported'|'existing'|'cancelled',
+ *     supplierInvoice: LibreFinanceSupplierInvoiceDetail,
+ * }
  */
 final class ResponseDefinitions {
 }

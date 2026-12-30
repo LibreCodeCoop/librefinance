@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Synthetic: no real company, invoice or signature. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe35261298765432000198550010000001231876543213" versao="4.00">
+      <ide>
+        <cUF>35</cUF><cNF>87654321</cNF><natOp>Venda</natOp><mod>55</mod><serie>1</serie><nNF>123</nNF>
+        <dhEmi>2026-12-10T23:30:00-03:00</dhEmi><tpNF>1</tpNF><tpEmis>1</tpEmis><tpAmb>1</tpAmb><finNFe>1</finNFe>
+      </ide>
+      <emit><CNPJ>98765432000198</CNPJ><xNome>Synthetic Paper Supplier</xNome></emit>
+      <dest><CNPJ>99999999000191</CNPJ><xNome>Synthetic Buyer</xNome></dest>
+      <det nItem="1">
+        <prod>
+          <cProd>P-1</cProd><cEAN>SEM GTIN</cEAN><xProd>Synthetic paper &amp; envelopes</xProd><NCM>48025610</NCM><CFOP>5102</CFOP>
+          <uCom>CX</uCom><qCom>10.0000</qCom><vUnCom>25.0000000000</vUnCom><vProd>250.00</vProd><indTot>1</indTot>
+        </prod>
+      </det>
+      <det nItem="2">
+        <prod>
+          <cProd>P-2</cProd><cEAN>SEM GTIN</cEAN><xProd>Synthetic cable</xProd><NCM>48025610</NCM><CFOP>5102</CFOP>
+          <uCom>M</uCom><qCom>2.5000</qCom><vUnCom>4.0000000000</vUnCom><vProd>10.00</vProd><indTot>1</indTot>
+        </prod>
+      </det>
+      <det nItem="3">
+        <prod>
+          <cProd>P-3</cProd><cEAN>SEM GTIN</cEAN><xProd>Synthetic pens</xProd><NCM>48025610</NCM><CFOP>5102</CFOP>
+          <uCom>UN</uCom><qCom>3.0000</qCom><vUnCom>4.0000000000</vUnCom><vProd>12.00</vProd><vDesc>2.00</vDesc><indTot>1</indTot>
+        </prod>
+      </det>
+      <total><ICMSTot><vProd>272.00</vProd><vFrete>15.00</vFrete><vDesc>2.00</vDesc><vIPI>5.50</vIPI><vNF>290.50</vNF></ICMSTot></total>
+      <cobr>
+        <fat><nFat>123</nFat><vOrig>290.50</vOrig><vLiq>290.50</vLiq></fat>
+        <dup><nDup>001</nDup><dVenc>2027-01-10</dVenc><vDup>145.25</vDup></dup>
+        <dup><nDup>002</nDup><dVenc>2027-02-10</dVenc><vDup>145.25</vDup></dup>
+      </cobr>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00"><infProt><tpAmb>1</tpAmb><chNFe>35261298765432000198550010000001231876543213</chNFe><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe>
+</nfeProc>

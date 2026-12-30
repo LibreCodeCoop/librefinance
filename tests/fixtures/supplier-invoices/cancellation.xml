@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Synthetic: no real company, invoice or signature. -->
+<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">
+  <evento versao="1.00">
+    <infEvento Id="ID1101113526129876543200019855001000000123187654321301"><cOrgao>35</cOrgao><tpAmb>1</tpAmb><chNFe>35261298765432000198550010000001231876543213</chNFe><tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento></infEvento>
+  </evento>
+  <retEvento versao="1.00"><infEvento><tpAmb>1</tpAmb><cStat>135</cStat><chNFe>35261298765432000198550010000001231876543213</chNFe><tpEvento>110111</tpEvento></infEvento></retEvento>
+</procEventoNFe>

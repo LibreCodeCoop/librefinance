@@ -1281,6 +1281,31 @@
       "route": "librefinance.paymentworkflow.unlinkinvoice"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/supplier-invoices",
+      "request": "GET",
+      "route": "librefinance.supplierinvoice.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/supplier-invoices",
+      "request": "POST",
+      "route": "librefinance.supplierinvoice.import"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/supplier-invoices/{receivedId}",
+      "request": "GET",
+      "route": "librefinance.supplierinvoice.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/supplier-invoices/{receivedId}/original",
+      "request": "GET",
+      "route": "librefinance.supplierinvoice.original"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/supplier-invoices/{receivedId}/bill",
+      "request": "POST",
+      "route": "librefinance.supplierinvoice.bill"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/obligations/{obligationId}/cash-payments",
       "request": "POST",
       "route": "librefinance.paymentworkflow.obligation"
