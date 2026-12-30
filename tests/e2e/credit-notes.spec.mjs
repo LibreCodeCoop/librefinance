@@ -41,10 +41,8 @@ test('a paid sale is credited, and the credit settles another sale and is refund
   await section.getByTestId('invoice-credit-new').click()
   await form.getByLabel('Valor').fill('50,00')
   await form.getByLabel('Motivo').fill('Devolução parcial')
-  if (process.env.LF_E2E_SHOTS) {
-    await form.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/credit-form.png' })
-  }
+  await form.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: test.info().outputPath('credit-form.png') })
   await form.getByTestId('invoice-credit-confirm').click()
   await expect(section.getByTestId('invoice-credit-available')).toContainText('50,00')
 
@@ -61,10 +59,8 @@ test('a paid sale is credited, and the credit settles another sale and is refund
   await form.getByTestId('invoice-credit-confirm').click()
   await expect(section.getByTestId('invoice-credit-available')).toHaveCount(0)
   await expect(section.getByTestId('invoice-credit-use')).toHaveCount(2)
-  if (process.env.LF_E2E_SHOTS) {
-    await section.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/credit-used.png' })
-  }
+  await section.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: test.info().outputPath('credit-used.png') })
   await section.getByTestId('invoice-credit-undo').last().click()
   await form.getByLabel('Motivo').fill('Reembolso não aconteceu')
   await form.getByTestId('invoice-credit-confirm').click()
