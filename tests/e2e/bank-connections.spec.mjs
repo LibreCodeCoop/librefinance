@@ -70,7 +70,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
     posts.push({ path: url.pathname, data })
     if (!action) {
       const row = { id: connections.length + 1, spaceId, bankAccountId: data.bankAccountId,
-        providerId: data.providerId, appId: 'librefinance_synthbank', currency: data.currency,
+        providerId: data.providerId, providerName: 'Synthetic provider', appId: 'librefinance_synthbank', currency: data.currency,
         credentialReference: data.credentialReference,
         providerAccountBound: Boolean(data.providerAccountRef),
         providerAccountMask: data.providerAccountRef ? '********' + data.providerAccountRef.slice(-4) : null,
@@ -106,6 +106,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await page.getByRole('option', { name: account.name }).first().click()
   await panel.getByRole('button', { name: 'Criar conexão', exact: true }).click()
   const row = panel.locator('tr[data-connection="1"]')
+  await expect(row).toContainText('Synthetic provider')
   await expect(row).toContainText('Ativo')
   expect(posts[0].data.credentialReference).toBe('synthbank/space-' + spaceId + '/account-' + account.id)
   expect(Object.keys(posts[0].data).sort()).toEqual(['bankAccountId', 'credentialReference', 'currency', 'providerId'])
