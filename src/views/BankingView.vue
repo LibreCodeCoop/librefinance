@@ -27,6 +27,7 @@ import LfSelect from '../components/LfSelect.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
+import BankRulesDialog from '../components/BankRulesDialog.vue'
 import StatementRecordPanel from '../components/StatementRecordPanel.vue'
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import PixReceivedDialog from '../components/PixReceivedDialog.vue'
@@ -79,6 +80,7 @@ const busy=ref(false)
 const error=ref('')
 const success=ref('')
 const importDialog=ref(false)
+const rulesDialog=ref(false)
 const importError=ref('')
 const importAccount=ref(0)
 const statementFile=ref(null)
@@ -1173,7 +1175,8 @@ const transferSections = computed(() => [
   { key: 'imported', rows: orderedTransfers.value.filter(item => item.origin !== 'native') },
 ].filter(section => section.rows.length))
 // The embedded toolbar uses the same resolved authority as this dialog.
-defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog })
+defineExpose({ canImport, openImportDialog, canRecordTransfer, openTransferDialog,
+  openRules: () => { rulesDialog.value = true } })
 onMounted(() => { load(); loadConnections(); livePixTimer=setInterval(()=>{ if (!document.hidden) loadLivePix() }, 60000) })
 onBeforeUnmount(() => { ++generation; request.stop(); ++formatPolicySequence; clearInterval(livePixTimer) })
 // List columns that leave first when space is short (see style.css).
@@ -1698,5 +1701,6 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         </div>
       </form>
     </NcDialog>
+    <BankRulesDialog :open="rulesDialog" @close="rulesDialog = false" />
   </div>
 </template>

@@ -33,6 +33,7 @@ final class ContactMergeService {
         'lfi_rec_templates' => ['contact_id'],
         'lfob_obligations' => ['contact_id'],
         'lfob_rec_templates' => ['contact_id'],
+        'lfb_rules' => ['contact_id'],
     ];
     private const MAX_MERGED = 50;
     private const KINDS = ['customer', 'vendor', 'both', 'payee'];

@@ -528,6 +528,40 @@ namespace OCA\LibreFinance;
  *     sourceKind?: string,
  * }
  *
+ * @psalm-type LibreFinanceBankRule = array{
+ *     id: int,
+ *     name: string,
+ *     active: bool,
+ *     position: int,
+ *     text: string,
+ *     direction: string,
+ *     bankAccountId: ?int,
+ *     amountMin: ?int,
+ *     amountMax: ?int,
+ *     categoryId: ?int,
+ *     contactId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankRuleList = array{rules: list<LibreFinanceBankRule>}
+ *
+ * @psalm-type LibreFinanceBankRuleTest = array{
+ *     scanned: int,
+ *     matched: int,
+ *     lines: list<array{id: int, date: string, accountId: int, amountMinor: int, description: string, reviewed: bool, category: ?string}>,
+ * }
+ *
+ * @psalm-type LibreFinanceBankSuggestion = array{
+ *     suggestion: ?array{
+ *         ruleId: int,
+ *         ruleName: string,
+ *         categoryId: ?int,
+ *         categoryName: ?string,
+ *         contactId: ?int,
+ *         contactName: ?string,
+ *         obligationId: ?int,
+ *     },
+ * }
+ *
  * @psalm-type LibreFinanceBankMatch = array{
  *     id: int,
  *     status: string,

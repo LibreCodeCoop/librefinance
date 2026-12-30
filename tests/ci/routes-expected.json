@@ -781,6 +781,36 @@
       "route": "librefinance.reconciliation.candidates"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/bank-rules",
+      "request": "GET",
+      "route": "librefinance.bankrule.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/bank-rules",
+      "request": "POST",
+      "route": "librefinance.bankrule.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/bank-rules/{ruleId}",
+      "request": "PUT",
+      "route": "librefinance.bankrule.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/bank-rules/{ruleId}",
+      "request": "DELETE",
+      "route": "librefinance.bankrule.delete"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/bank-rules/test",
+      "request": "POST",
+      "route": "librefinance.bankrule.test"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/suggestion",
+      "request": "GET",
+      "route": "librefinance.bankrule.suggestion"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/reconciliation-matches/batch",
       "request": "POST",
       "route": "librefinance.reconciliation.confirmbatch"
