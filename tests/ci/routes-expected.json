@@ -1121,6 +1121,21 @@
       "route": "librefinance.import.confirmsourcebinding"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/report-schedules",
+      "request": "GET",
+      "route": "librefinance.reportschedule.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/report-schedules",
+      "request": "POST",
+      "route": "librefinance.reportschedule.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/report-schedules/{scheduleId}",
+      "request": "DELETE",
+      "route": "librefinance.reportschedule.delete"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/review",
       "request": "POST",
       "route": "librefinance.import.neutralreview"

@@ -19,6 +19,7 @@ import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import LfContactSelect from '../components/LfContactSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
+import ReportSchedules from '../components/ReportSchedules.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { categoryFilterOptions } from '../listFilterOptions.js'
@@ -680,7 +681,28 @@ async function deleteReport() {
   } catch (e) { error.value = financeError(e) }
   finally { catalogBusy.value = false }
 }
-onMounted(async () => { await Promise.all([loadSaved(), execute()]) })
+// The link of a scheduled e-mail opens the saved report on the period that it announced.
+const linked = new URLSearchParams(window.location.search)
+async function openLinkedReport() {
+  const key = 'saved:' + Number(linked.get('report'))
+  if (!catalog.value.some(row => 'saved:' + row.id === key)) return false
+  // Opened once: coming back to this screen later must not open it again.
+  const url = new URL(window.location.href)
+  for (const name of ['report', 'from', 'through']) url.searchParams.delete(name)
+  window.history.replaceState(window.history.state, '', url.pathname + url.search)
+  selectReport(key)
+  if ([linked.get('from'), linked.get('through')].every(day => /^\d{4}-\d{2}-\d{2}$/.test(day || ''))) {
+    from.value = linked.get('from')
+    through.value = linked.get('through')
+    await execute()
+  }
+  return true
+}
+onMounted(async () => {
+  if (!linked.get('report')) return Promise.all([loadSaved(), execute()])
+  await loadSaved()
+  if (!await openLinkedReport()) await execute()
+})
 onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
 </script>
 <template>
@@ -744,6 +766,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             </NcButton>
           </div>
         </div>
+        <ReportSchedules v-if="manager && currentSaved" :space-id="Number(activeId)" :report-id="currentSaved.id" />
         <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
