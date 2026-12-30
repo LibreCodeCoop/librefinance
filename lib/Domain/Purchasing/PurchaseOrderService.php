@@ -13,6 +13,7 @@ use OCA\LibreFinance\Service\AccessService;
 use OCA\LibreFinance\Service\BusinessClock;
 use OCA\LibreFinance\Service\ModuleService;
 use OCA\LibreFinance\Service\WriteService;
+use OCP\DB\QueryBuilder\ICompositeExpression;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -434,7 +435,7 @@ final class PurchaseOrderService {
         $lines = $this->linesOf($spaceId, [$orderId])[$orderId] ?? [];
         $q = $this->takes($spaceId, $orderId);
         $q->selectAlias('i.number', 'invoice_number')->selectAlias('i.status', 'invoice_status')->addSelect('i.subtotal_minor')
-            ->leftJoin('t', 'lfi_invoices', 'i', $q->expr()->andX($q->expr()->eq('i.id', 't.invoice_id'), $q->expr()->eq('i.space_id', 't.space_id')))
+            ->leftJoin('t', 'lfi_invoices', 'i', $this->liveBill($q))
             ->orderBy('t.id', 'ASC');
         $takes = $q->executeQuery()->fetchAllAssociative();
         $takeLines = $this->takeLines($spaceId, array_map(static fn(array $take): int => (int)$take['id'], $takes));
@@ -504,6 +505,12 @@ final class PurchaseOrderService {
         return $q;
     }
 
+    /** A removed draft stays in the table as an audited mark: for the order it no longer exists. */
+    private function liveBill(IQueryBuilder $q): ICompositeExpression {
+        return $q->expr()->andX($q->expr()->eq('i.id', 't.invoice_id'), $q->expr()->eq('i.space_id', 't.space_id'),
+            $q->expr()->neq('i.status', $q->createNamedParameter('removed')));
+    }
+
     private function hasTakes(int $spaceId, int $orderId): bool {
         foreach ($this->linesOf($spaceId, [$orderId])[$orderId] ?? [] as $line) {
             if ($line['received'] !== 0 || $line['billed'] !== 0) {
@@ -542,7 +549,7 @@ final class PurchaseOrderService {
         $q = $this->db->getQueryBuilder();
         $q->select('l.line_id', 't.kind')->selectAlias($q->createFunction('SUM(l.quantity)'), 'total')->from('lfp_takes', 't')
             ->innerJoin('t', 'lfp_take_lines', 'l', $q->expr()->eq('l.take_id', 't.id'))
-            ->leftJoin('t', 'lfi_invoices', 'i', $q->expr()->andX($q->expr()->eq('i.id', 't.invoice_id'), $q->expr()->eq('i.space_id', 't.space_id')))
+            ->leftJoin('t', 'lfi_invoices', 'i', $this->liveBill($q))
             ->where($q->expr()->eq('t.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('t.order_id', $q->createNamedParameter($orderIds, IQueryBuilder::PARAM_INT_ARRAY)))
             ->andWhere($q->expr()->orX($q->expr()->eq('t.kind', $q->createNamedParameter('receipt')), $q->expr()->neq('i.status', $q->createNamedParameter('cancelled'))))
