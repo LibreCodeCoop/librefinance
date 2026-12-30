@@ -21,7 +21,7 @@ final class FinancialCapabilitiesTest extends TestCase {
     private const OPERATOR = [
         'ledger.post', 'bank.reconcile', 'invoice.manage', 'obligations.manage',
         'bank.import_statement', 'bank.use', 'companies.resolve', 'categories.use',
-        'payment_methods.use', 'custom_fields.submit', 'evidence.link', 'payments.prepare',
+        'payment_methods.use', 'custom_fields.submit', 'evidence.link', 'payments.prepare', 'expenses.submit',
     ];
     private const EVIDENCE_READER = ['evidence.read'];
     // Full payment destinations (personal data): never the plain viewer.
@@ -32,12 +32,12 @@ final class FinancialCapabilitiesTest extends TestCase {
         'companies.manage', 'invoices.tax.manage', 'obligations.cancel', 'reports.manage',
         'reports.analyze', 'items.manage', 'categories.manage', 'payment_methods.manage',
         'custom_fields.manage', 'modules.configure', 'roles.read', 'currency.rates.manage',
-        'evidence.revoke', 'payees.manage', 'payments.approve',
+        'evidence.revoke', 'payees.manage', 'payments.approve', 'expenses.read', 'expenses.review',
     ];
 
     private const MATRIX = [
-        'viewer' => self::READER,
-        'auditor' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, 'audit.read', 'reports.export'],
+        'viewer' => [...self::READER, 'expenses.submit'],
+        'auditor' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, 'audit.read', 'reports.export', 'expenses.read'],
         'operator' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, 'reports.export'],
         'manager' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export'],
         'owner' => [...self::READER, ...self::EVIDENCE_READER, ...self::PAYEE_READER, ...self::OPERATOR, ...self::MANAGER, 'audit.read', 'reports.export', 'roles.manage', 'payments.rules.manage'],
