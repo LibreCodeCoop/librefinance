@@ -128,7 +128,7 @@ onBeforeUnmount(() => { alive = false })
       <p v-if="!rates.length && !busy" class="lf-muted">{{ t('librefinance', 'No exchange rate is recorded up to the date of issue. The invoice cannot be saved without one.') }}</p>
       <NcButton v-if="manager && !adding" variant="tertiary" data-testid="foreign-rate-add" @click="beginRate">{{ t('librefinance', 'Record a rate') }}</NcButton>
       <div v-if="adding" class="lf-filter-row" data-testid="foreign-rate-form">
-        <NcTextField v-model="newRate.rate" :label="t('librefinance', 'Rate')" inputmode="decimal" />
+        <NcTextField v-model="newRate.rate" :label="t('librefinance', 'Exchange rate')" inputmode="decimal" />
         <LfDateField id="lf-foreign-rate-date" v-model="newRate.effectiveOn" :label="t('librefinance', 'Date of the rate')" />
         <NcTextField v-model="newRate.sourceRef" :label="t('librefinance', 'Source, such as PTAX-venda')" maxlength="96" />
         <NcButton :disabled="busy || !newRate.rate || !newRate.sourceRef" data-testid="foreign-rate-save" @click="addRate">{{ t('librefinance', 'Save rate') }}</NcButton>

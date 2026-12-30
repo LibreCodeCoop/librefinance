@@ -30,7 +30,7 @@ test('an invoice in dollars is created, confirmed and partly received with a gai
   await page.getByRole('option').filter({ hasText: 'Cliente no exterior' }).first().click()
   await form.getByTestId('foreign-rate-add').click()
   const rate = form.getByTestId('foreign-rate-form')
-  await rate.getByRole('textbox', { name: 'Taxa', exact: true }).fill('5,25')
+  await rate.getByRole('textbox', { name: 'Taxa de câmbio', exact: true }).fill('5,25')
   await rate.getByRole('textbox', { name: 'Fonte, como PTAX-venda' }).fill('teste')
   await rate.getByTestId('foreign-rate-save').click()
   await expect(rate).toHaveCount(0)

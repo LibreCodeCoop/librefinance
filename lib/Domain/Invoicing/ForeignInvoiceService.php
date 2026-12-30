@@ -217,7 +217,7 @@ final class ForeignInvoiceService {
             if (($journal['replayed'] ?? false) === true) {
                 throw new DomainException('idempotency_conflict');
             }
-            $allocation = $this->invoices->allocate($spaceId, $invoiceId, $bankAccountId, (int)$journal['id'], $settled, null, $receivedMinor);
+            $allocation = $this->invoices->allocateReceived($spaceId, $invoiceId, $bankAccountId, (int)$journal['id'], $settled, $receivedMinor);
             $this->write->insert('lfi_foreign_payments', ['space_id' => $spaceId, 'invoice_id' => $invoiceId, 'allocation_id' => (int)$allocation['id'],
                 'journal_id' => (int)$journal['id'], 'paid_on' => $paidOn, 'foreign_minor' => $foreignMinor, 'received_minor' => $receivedMinor,
                 'fee_minor' => $feeMinor, 'settled_minor' => $settled, 'difference_minor' => $difference, 'operation_key' => $operationKey,

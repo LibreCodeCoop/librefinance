@@ -1862,9 +1862,18 @@ final class InvoiceService {
      * returns the original allocation with replayed=true and no new effect.
      */
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
-        int $journalId,int $amountMinor,?string $operationKey=null,?int $receivedMinor=null):array {
+        int $journalId,int $amountMinor,?string $operationKey=null):array {
         return $this->allocateAttempt($spaceId,$invoiceId,$bankAccountId,$journalId,
-            $amountMinor,$operationKey,0,$receivedMinor);
+            $amountMinor,$operationKey,0);
+    }
+    /**
+     * A payment in a foreign currency settles $amountMinor of the document while $receivedMinor reached the bank.
+     * @return array<string,mixed>
+     */
+    public function allocateReceived(int $spaceId,int $invoiceId,int $bankAccountId,
+        int $journalId,int $amountMinor,int $receivedMinor):array {
+        return $this->allocateAttempt($spaceId,$invoiceId,$bankAccountId,$journalId,
+            $amountMinor,null,0,$receivedMinor);
     }
 
     private function allocateAttempt(int $spaceId,int $invoiceId,int $bankAccountId,
