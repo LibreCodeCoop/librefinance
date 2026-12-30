@@ -29,6 +29,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
+import CustomerCredit from '../components/CustomerCredit.vue'
 import ContactMergeDialog from '../components/ContactMergeDialog.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
@@ -631,6 +632,8 @@ async function merged() {
           </NcButton>
         </div>
       </form>
+      <CustomerCredit v-if="dialog === 'contacts' && editId && ['customer', 'both'].includes(form.kind) && w.modules.value.some(m => m.id === 'librefinance_invoicing' && m.enabled)"
+        :key="'credit:' + activeId + ':' + editId" editable :contact-id="Number(editId)" />
       <PayeeDestinationsPanel v-if="dialog === 'contacts' && editId" :key="activeId + ':' + editId"
         :contact-id="Number(editId)" :contact-name="form.name" :contact-tax-id="form.taxId" />
     </NcDialog>

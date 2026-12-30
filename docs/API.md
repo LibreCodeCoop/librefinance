@@ -327,6 +327,20 @@ conta no Nextcloud apaga os acessos de portal dela.
 - Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
   removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
 
+### Limite de crédito do cliente (#636)
+
+Rotas em `/api/spaces/{spaceId}/contacts/{contactId}/credit`.
+
+- `GET ?invoiceId=`: quanto o cliente deve, quanto está vencido e, com um rascunho de venda, quanto passaria a dever. Exige `invoice.read`.
+- `PUT`: `limitMinor` (nulo remove) e `mode`: `warn` só avisa; `approval` impede emitir sem aprovação. Exige `contacts.manage`.
+- `POST /approvals`: `invoiceId`, `exposureMinor` e `reason`. Exige `contacts.manage`.
+
+Conta o que está em aberto agora nos títulos a receber do cliente, na moeda do espaço, mais o rascunho. Dever exatamente o limite é permitido.
+Ao emitir, a conta é refeita e pode responder 409 `credit_limit_exceeded`. Uma aprovação vale até o valor que quem aprovou viu: se o cliente dever mais, é preciso aprovar de novo.
+
+Quem não tem `contacts.manage` recebe `visible: false`, sem o limite e sem saber se ele foi passado.
+Importações históricas e compras não são conferidas.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo

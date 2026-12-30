@@ -4365,6 +4365,32 @@ namespace OCA\LibreFinance;
  *     currencyPrecision: ?int,
  * }
  *
+ * @psalm-type LibreFinanceCreditLimit = array{
+ *     limitMinor: int,
+ *     mode: 'warn'|'approval',
+ * }
+ *
+ * @psalm-type LibreFinanceCreditApproval = array{
+ *     exposureMinor: int,
+ *     limitMinor: int,
+ *     reason: string,
+ *     approvedBy: string,
+ *     approvedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceCreditStatus = array{
+ *     contactId: int,
+ *     currency: string,
+ *     openMinor: int,
+ *     overdueMinor: int,
+ *     draftMinor: int,
+ *     exposureMinor: int,
+ *     visible: bool,
+ *     limit: ?LibreFinanceCreditLimit,
+ *     exceeded: ?bool,
+ *     approvals: list<LibreFinanceCreditApproval>,
+ * }
+ *
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }

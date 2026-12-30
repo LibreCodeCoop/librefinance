@@ -3375,6 +3375,26 @@
     "All batches" : "Todos",
     "Cancelled batch" : "Cancelado",
     "People and groups with access to this workspace. Administrators of the server or of a group may also open workspaces they manage." : "Pessoas e grupos com acesso a esta gestão. Quem administra o servidor ou um grupo também pode abrir as gestões que administra.",
-    "When do I need another workspace?" : "Quando preciso de outra gestão?"
+    "When do I need another workspace?" : "Quando preciso de outra gestão?",
+    "Give a reason." : "Informe um motivo.",
+    "The amounts changed meanwhile. Review them and approve again." : "Os valores mudaram nesse meio-tempo. Confira e aprove de novo.",
+    "This sale is within the limit now." : "Esta venda está dentro do limite agora.",
+    "Require approval" : "Exigir aprovação",
+    "Only warn" : "Só avisar",
+    "Exception recorded. The sale can be confirmed." : "Exceção registrada. A venda pode ser confirmada.",
+    "Enter a valid amount, or leave it empty for no limit." : "Digite um valor válido ou deixe vazio para não limitar.",
+    "This customer has no credit limit." : "Este cliente não tem limite de crédito.",
+    "Credit limit saved." : "Limite de crédito salvo.",
+    "Customer credit" : "Crédito do cliente",
+    "Above the credit limit: {exposure} for a limit of {limit}." : "Acima do limite de crédito: {exposure} para um limite de {limit}.",
+    "An approval is needed to confirm it." : "É preciso uma aprovação para confirmar.",
+    "This customer owes {open}, of which {overdue} overdue." : "Este cliente deve {open}, dos quais {overdue} vencidos.",
+    "Up to {amount} approved by {user} on {date}: {reason}" : "Até {amount}, aprovado por {user} em {date}: {reason}",
+    "Reason for the exception" : "Motivo da exceção",
+    "Approve exception" : "Aprovar exceção",
+    "Credit limit (empty for none)" : "Limite de crédito (vazio para nenhum)",
+    "Above the limit" : "Acima do limite",
+    "Save credit limit" : "Salvar limite de crédito",
+    "This sale is above the credit limit of the customer and needs an approval." : "Esta venda passa do limite de crédito do cliente e precisa de aprovação."
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }
