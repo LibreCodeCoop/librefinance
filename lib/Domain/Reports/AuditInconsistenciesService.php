@@ -451,7 +451,7 @@ final class AuditInconsistenciesService {
         foreach ($facts['bankLines'] ?? [] as $b) {
             $ids['bank'][(int)$b['id']] = true;
         }
-        $targets = [self::INVOICING => ['(?:invoice|accrual)', 'invoice', 'invoices', 'invoice'],
+        $targets = [self::INVOICING => ['(?:invoice|accrual|credit)', 'invoice', 'invoices', 'invoice'],
             self::OBLIGATIONS => ['obligation', 'obligation', 'obligations', 'obligation'],
             self::BANKING => ['bank', 'bank', 'bankLines', 'bank_transaction']];
         foreach ($facts['claims'] ?? [] as $c) {
@@ -505,7 +505,8 @@ final class AuditInconsistenciesService {
         $out = [];
         $allocated = [];
         $allocOverflow = [];
-        foreach ($facts['allocations'] ?? [] as $a) {
+        // A credit settles a document like a payment does, without a journal of the bank.
+        foreach ([...($facts['allocations'] ?? []), ...($facts['creditUses'] ?? [])] as $a) {
             $iid = (int)$a['invoice_id'];
             if (isset($allocOverflow[$iid])) {
                 continue;
@@ -1006,6 +1007,17 @@ final class AuditInconsistenciesService {
         $q->select('id', 'invoice_id', 'amount_minor')->from('lfi_allocations')
             ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
         $this->load('allocations', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'invoice_id', 'amount_minor')->from('lfi_credit_uses')
+            ->where($this->sp($q, 'space_id', $spaceId))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter('application')))
+            ->andWhere($q->expr()->isNull('reversed_at'))->orderBy('id');
+        $this->load('creditUses', $q, $facts, $un);
+        if (isset($un['creditUses'])) {
+            // Without them the sum of a document's settlements is unknown, exactly as without its payments.
+            $un['allocations'] ??= $un['creditUses'];
+        }
 
         $q = $b();
         $q->select('a.id', 'a.invoice_id', 'a.journal_id', 'a.amount_minor')
