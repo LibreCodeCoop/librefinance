@@ -17,7 +17,7 @@ use OCA\LibreFinance\Domain\Mail\CustomerMailer;
 use OCA\LibreFinance\Domain\Mail\MailLog;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccessService;
-use OCA\LibreFinance\Service\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
