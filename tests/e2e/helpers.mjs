@@ -63,7 +63,7 @@ export async function goToView(page, view) {
     return
   }
   const parent = ({
-    'Movimentações':'Financeiro', 'Faturas':'Financeiro',
+    'Movimentações':'Financeiro', 'Faturas':'Financeiro', 'Reembolsos':'Financeiro',
     'Contas e bancos':'Gerenciar',
     'Regras tributárias': 'Gerenciar',
     'Plano de contas': 'Gerenciar',
