@@ -3453,6 +3453,7 @@ OC.L10N.register(
     "Your answer was not recorded. Review the fields and try again." : "Sua resposta não foi registrada. Confira os campos e tente de novo.",
     "Your name" : "Seu nome",
     "Duplicate quote" : "Duplicar orçamento",
-    "Open quotes" : "Em aberto"
+    "Open quotes" : "Em aberto",
+    "Withdrawn" : "Cancelado"
 },
 "nplurals=2; plural=(n > 1);");
