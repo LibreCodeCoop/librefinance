@@ -44,6 +44,6 @@ final class RecordLink {
 
     /** @return array{view:string,spaceId:int,record:string} */
     public function query(): array {
-        return ['view' => $this->type === 'invoice' ? 'invoices' : 'finance', 'spaceId' => $this->spaceId, 'record' => $this->record()];
+        return ['view' => $this->type === 'invoice' ? 'documents' : 'finance', 'spaceId' => $this->spaceId, 'record' => $this->record()];
     }
 }

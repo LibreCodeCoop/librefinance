@@ -47,7 +47,7 @@ test('a link opens the record, and a conversation starts with chosen people', as
     }
     return route.fulfill({ json: { canStart: true, url: 'https://cloud.example.org/', conversations } })
   })
-  await page.goto(`${APP}?view=invoices&spaceId=${id}&record=invoice-${invoice.id}`)
+  await page.goto(`${APP}?view=documents&spaceId=${id}&record=invoice-${invoice.id}`)
   const details = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(details).toContainText('RI-' + tag)
   await details.getByText('Link, conversas e cartões').click()
