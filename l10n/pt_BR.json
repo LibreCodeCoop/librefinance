@@ -3375,6 +3375,26 @@
     "All batches" : "Todos",
     "Cancelled batch" : "Cancelado",
     "People and groups with access to this workspace. Administrators of the server or of a group may also open workspaces they manage." : "Pessoas e grupos com acesso a esta gestão. Quem administra o servidor ou um grupo também pode abrir as gestões que administra.",
-    "When do I need another workspace?" : "Quando preciso de outra gestão?"
+    "When do I need another workspace?" : "Quando preciso de outra gestão?",
+    "Due date reminders" : "Lembretes de vencimento",
+    "Get a Nextcloud notification before open payables and receivables are due, on the due date and when they become overdue. Only you see your choice." : "Receba uma notificação do Nextcloud antes do vencimento de contas a pagar e a receber em aberto, no dia do vencimento e quando ficarem vencidas. Só você vê a sua escolha.",
+    "Reminders of {name} updated." : "Lembretes de {name} atualizados.",
+    "Notify me about due dates" : "Avisar sobre vencimentos",
+    "Add alarms to the due dates in my calendars" : "Adicionar alarmes aos vencimentos nas minhas agendas",
+    "With both on, you are reminded twice: by the notification and by the calendar. Calendar alarms show the name and amount of the item." : "Com os dois ligados, você recebe dois lembretes: a notificação e o alarme da agenda. Os alarmes da agenda mostram o nome e o valor do item.",
+    "Alarms need the financial dates shown in your calendars, in the section above. They show the name and amount of the item." : "Os alarmes dependem das datas financeiras nas suas agendas, na seção acima. Eles mostram o nome e o valor do item.",
+    "Remind me about" : "Lembrar sobre",
+    "When to remind" : "Quando lembrar",
+    "Show names and amounts in the notification (they can appear on a locked screen)" : "Mostrar nomes e valores na notificação (podem aparecer na tela bloqueada)",
+    "Only on the due date" : "Só no dia do vencimento",
+    "Only payables" : "Só contas a pagar",
+    "Only receivables" : "Só contas a receber",
+    "To pay: %s" : "A pagar: %s",
+    "To receive: %s" : "A receber: %s",
+    "_%n day before and on the due date_::_%n days before and on the due date_" : ["%n dia antes e no vencimento", "%n dias antes e no vencimento"],
+    "_%n item is due on %s_::_%n items are due on %s_" : ["%n item vence em %s", "%n itens vencem em %s"],
+    "_%n item is due today_::_%n items are due today_" : ["%n item vence hoje", "%n itens vencem hoje"],
+    "_%n item due on %s is overdue_::_%n items due on %s are overdue_" : ["%n item com vencimento em %s está vencido", "%n itens com vencimento em %s estão vencidos"],
+    "_and %n more_::_and %n more_" : ["e mais %n", "e mais %n"]
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }

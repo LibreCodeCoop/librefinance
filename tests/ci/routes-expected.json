@@ -951,6 +951,16 @@
       "route": "librefinance.report.projectedcashflow"
     },
     {
+      "path": "/apps/librefinance/api/due-reminders",
+      "request": "GET",
+      "route": "librefinance.duereminder.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/due-reminders",
+      "request": "PUT",
+      "route": "librefinance.duereminder.update"
+    },
+    {
       "path": "/apps/librefinance/api/calendar-feeds",
       "request": "GET",
       "route": "librefinance.calendar.index"

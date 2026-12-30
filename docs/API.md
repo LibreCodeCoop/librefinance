@@ -2156,6 +2156,24 @@ Cada pessoa escolhe, por espaço, como os vencimentos aparecem nas suas agendas,
 - `GET /calendar-feeds` lista os espaços da pessoa com `mode` (`off`, `calendar` ou `copy`), o endereço CalDAV (`davUrl`) e, no modo cópia, `calendarId`, `lastSyncAt` e `lastError`; `calendars` traz as agendas próprias da pessoa que aceitam eventos e `copyAvailable` diz se a cópia está disponível.
 - `PUT /spaces/{spaceId}/calendar-feed` com `mode`: `calendar` publica uma agenda própria do espaço, somente leitura, na casa de agendas da pessoa (integração de agendas do app dav, como faz o Deck; URI `app-generated--librefinance--space-{id}`); `copy` copia os eventos para a agenda `calendarId` da pessoa, ou para uma agenda nova criada para o espaço com `calendarId=0`; `off` desliga. Os modos são exclusivos, então um evento nunca aparece duas vezes. Na cópia, só objetos `librefinance-{espaço}-*.ics` são criados, alterados ou removidos; os outros eventos da agenda nunca são tocados. O job `SyncCalendarsJob` (15 minutos) refaz a cópia a partir dos lançamentos, então edições feitas no cliente não permanecem; se o acesso ao espaço for perdido, os eventos copiados são removidos e `lastError` registra o motivo. Desligar remove os eventos copiados e mantém a agenda.
 
+## Lembretes de vencimento
+
+Cada pessoa liga, por espaço, notificações nativas do Nextcloud sobre títulos a pagar e a receber em aberto. Tudo vem desligado. São até três avisos por título: alguns dias antes, no dia do vencimento e quando fica vencido. Os títulos do mesmo dia ficam em uma só notificação, que abre a lista já filtrada naquele dia.
+
+- **Texto:** por padrão só a quantidade de itens. Com `showDetails`, aparecem o espaço, até cinco descrições e o valor em aberto. O texto é lido dos lançamentos sempre que a notificação é mostrada: pagar, cancelar ou mudar o vencimento corrige ou remove o aviso. Um texto já enviado por push ao celular fica como estava até o próximo ciclo do job.
+- **O que nunca gera lembrete:** itens pagos, cancelados, rascunhos e recorrências ainda não geradas.
+- **Acesso:** `obligations.read` é verificado ao salvar, ao enviar e ao mostrar. Quem perde o acesso deixa de ver até os avisos já enviados.
+- **Datas:** o dia e a hora são os do espaço ([DATES.md](DATES.md)). Nada é enviado antes das 8h. Só é avisado como vencido o que venceu depois que a pessoa ligou os lembretes e há no máximo 7 dias.
+- **Sem repetição:** cada título é avisado uma vez por pessoa, data de vencimento e fase, mesmo que o job rode de novo, atrasado ou em paralelo. Um título novo em um dia já avisado substitui a notificação do dia. Um dia com mais de 200 títulos novos é avisado uma vez, inteiro.
+- **Job:** `DueRemindersJob` roda a cada 15 minutos e para depois de 20 segundos ou 200 escolhas; o resto fica para o ciclo seguinte.
+
+Rotas:
+
+- `GET /due-reminders` lista os espaços da pessoa com a escolha de cada um.
+- `PUT /spaces/{spaceId}/due-reminders` com `notifications`, `kinds` (`payable`, `receivable` ou `both`), `daysBefore` (0 a 30), `showDetails` e `calendarAlarms` substitui a escolha. Desligar `notifications` remove na hora os avisos pendentes.
+
+`calendarAlarms` é uma escolha separada: acrescenta alarmes às 9h (`daysBefore` dias antes e no dia) aos eventos de títulos em aberto da seção anterior. Na cópia para uma agenda da pessoa, o próprio Nextcloud avisa; na agenda somente leitura, só os clientes que respeitam alarmes. O alarme mostra o título do evento, com nome e valor. Com as duas opções ligadas a pessoa recebe os dois avisos, e a tela diz isso.
+
 ## Contratos não implementados
 Permissões granulares adicionais, estoque, contabilidade de múltiplas moedas, notas fiscais efetivamente emitidas, sincronização bancária online, migração integral do Akaunting, fechamento fiscal e demonstrações contábeis formais continuam fora desta versão. A importação pertence ao core; a NFS-e brasileira permanece um aplicativo opcional independente. A interface IA usa `OCP\\TaskProcessing` com prévia de dados e consentimento; o transporte MCP oferece quatro ferramentas de leitura, sem ferramentas de pagamento/contabilização. Ver [OpenAPI](OPENAPI.md), [MCP/IA](MCP-AI.md) e [testes](TESTING.md).
 
