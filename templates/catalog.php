@@ -21,7 +21,8 @@ $kinds = ['' => $l->t('Products and services'), 'product' => $l->t('Products'), 
     .lf-catalog a:focus-visible, .lf-catalog input:focus-visible, .lf-catalog select:focus-visible, .lf-catalog button:focus-visible { outline: 2px solid var(--color-main-text); outline-offset: 2px; }
     .lf-catalog__search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 24px; }
     .lf-catalog__search label { display: block; margin-bottom: 4px; }
-    .lf-catalog__search input, .lf-catalog__search select, .lf-catalog__search button { min-height: 44px; margin: 0; }
+    .lf-catalog__search input, .lf-catalog__search select, .lf-catalog__search button { min-height: 44px; margin: 0 !important; }
+    .lf-catalog__search select { padding-inline: 12px 36px; background-repeat: no-repeat; background-position: right 10px center; }
     .lf-catalog__search input { width: 260px; max-width: 100%; }
     .lf-catalog__items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
     .lf-catalog__items li { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--color-border-dark); border-radius: 12px; overflow-wrap: anywhere; }

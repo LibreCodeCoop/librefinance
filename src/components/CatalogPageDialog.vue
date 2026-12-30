@@ -149,7 +149,7 @@ const image = (item, content) => run(async () => {
         <section>
           <h3>{{ t('librefinance', 'Published items') }}</h3>
           <LfSearchField :model-value="term" :label="t('librefinance', 'Find an item to publish')" @search="find($event.trim())" />
-          <ul v-if="found.length" class="lf-catalog-list"><li v-for="item in found" :key="item.id"><span>{{ item.name }} <small class="lf-code">{{ item.sku }}</small></span>
+          <ul v-if="found.length" class="lf-catalog-list"><li v-for="item in found" :key="item.id"><span class="lf-catalog-name">{{ item.name }} <small class="lf-code">{{ item.sku }}</small></span>
             <span v-if="published.has(item.id)" class="lf-state">{{ t('librefinance', 'Published') }}</span>
             <NcButton v-else size="small" variant="secondary" :disabled="busy" :aria-label="t('librefinance', 'Publish {name}', { name: item.name }, { escape: false, sanitize: false })" @click="publish(item.id, true)">{{ t('librefinance', 'Publish') }}</NcButton></li></ul>
           <ul v-if="page.items.length" class="lf-catalog-list" data-testid="catalog-published"><li v-for="item in page.items" :key="item.id">
@@ -175,11 +175,12 @@ const image = (item, content) => run(async () => {
 .lf-catalog-link code { overflow-wrap: anywhere; user-select: all; }
 .lf-catalog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lf-catalog-list { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.lf-catalog-list + .lf-catalog-list { margin-top: 24px; }
 .lf-catalog-list li {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px;
   border: 1px solid var(--color-border); border-radius: var(--border-radius-large); overflow-wrap: anywhere;
 }
-.lf-catalog-list li > span:first-child, .lf-catalog-name { flex: 1 1 160px; }
+.lf-catalog-name { flex: 1 1 160px; }
 .lf-catalog-name small { display: block; color: var(--color-text-maxcontrast); }
 .lf-catalog-list img { object-fit: contain; border-radius: var(--border-radius-small, 4px); }
 </style>
