@@ -18,6 +18,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import LfContactSelect from '../components/LfContactSelect.vue'
+import FinancialStatementReport from '../components/FinancialStatementReport.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
@@ -38,6 +39,8 @@ const reportKinds = [
   { value: 'profit_loss', label: t('librefinance', 'Profit and loss for the period'), help: t('librefinance', 'Income, expenses and result by period'), icon: mdiChartLine },
   { value: 'cash_flow', label: t('librefinance', 'Actual cash flow'), help: t('librefinance', 'Cash inflows, outflows and ledger balance'), icon: mdiCashMultiple },
   { value: 'projected_cash_flow', label: t('librefinance', 'Projected cash flow'), help: t('librefinance', 'What comes in and goes out by month, from open receivables, payables and drafts'), icon: mdiCashMultiple },
+  { value: 'income_statement', label: t('librefinance', 'Income statement'), help: t('librefinance', 'Revenue, expenses and result of a period by ledger account'), icon: mdiChartLine },
+  { value: 'balance_sheet', label: t('librefinance', 'Balance sheet'), help: t('librefinance', 'Assets, liabilities and equity at a date'), icon: mdiTableLarge },
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
@@ -46,7 +49,7 @@ const reportKinds = [
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
 // Live, non-saveable views: they read their own endpoints with their own filters.
-const liveReportKinds = ['general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
+const liveReportKinds = ['income_statement', 'balance_sheet', 'general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
 const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
@@ -610,7 +613,21 @@ async function loadSaved(afterId = null) {
     catalogError.value = financeError(e)
   } finally { catalogBusy.value = false; catalogFetching.value = false }
 }
+// From an amount of a statement to the entries of its account, and back to the same statement.
+const ledgerStart = ref(null)
+const statementStart = ref(null)
+function openLedger(start) {
+  selectReport('general_ledger')
+  ledgerStart.value = start
+}
+function backToStatement() {
+  const { statement } = ledgerStart.value
+  selectReport(statement.kind)
+  statementStart.value = statement
+}
 function selectReport(key) {
+  ledgerStart.value = null
+  statementStart.value = null
   bankAccountId.value = 0
   selected.value = key
   const saved = key.startsWith('saved:')
@@ -756,8 +773,15 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             </NcButton>
           </div>
         </div>
-        <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
+        <template v-if="currentKind === 'general_ledger'">
+          <NcButton v-if="ledgerStart" variant="tertiary" data-testid="back-to-statement" @click="backToStatement">
+            {{ t('librefinance', 'Back to {report}', { report: reportKinds.find(item => item.value === ledgerStart.statement.kind).label }, { escape: false, sanitize: false }) }}
+          </NcButton>
+          <GeneralLedgerReport :key="ledgerStart ? 'from-statement' : 'ledger'" :initial="ledgerStart" />
+        </template>
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
+        <FinancialStatementReport v-else-if="['income_statement', 'balance_sheet'].includes(currentKind)" :kind="currentKind"
+          :initial="statementStart" @open-ledger="openLedger" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
           <NcNoteCard type="info">
