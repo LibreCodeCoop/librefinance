@@ -2203,6 +2203,76 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceCreditUse = array{
+ *     id: int,
+ *     kind: string,
+ *     invoiceId: int,
+ *     invoiceNumber: string,
+ *     bankAccountId: ?int,
+ *     amountMinor: int,
+ *     usedOn: string,
+ *     journalId: ?int,
+ *     reversed: bool,
+ *     reversalJournalId: ?int,
+ *     reversalReason: ?string,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceCredit = array{
+ *     id: int,
+ *     number: string,
+ *     kind: string,
+ *     status: string,
+ *     invoiceId: int,
+ *     contactId: int,
+ *     issueOn: string,
+ *     reason: string,
+ *     currency: string,
+ *     subtotalMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ *     availableMinor: int,
+ *     journalId: ?int,
+ *     voidJournalId: ?int,
+ *     voidReason: ?string,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     uses: list<LibreFinanceCreditUse>,
+ * }
+ *
+ * @psalm-type LibreFinanceCreditResult = array{
+ *     replayed: bool,
+ *     id: int,
+ *     number: string,
+ *     kind: string,
+ *     status: string,
+ *     invoiceId: int,
+ *     contactId: int,
+ *     issueOn: string,
+ *     reason: string,
+ *     currency: string,
+ *     subtotalMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ *     availableMinor: int,
+ *     journalId: ?int,
+ *     voidJournalId: ?int,
+ *     voidReason: ?string,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     uses: list<LibreFinanceCreditUse>,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceCredits = array{
+ *     invoiceId: int,
+ *     currency: string,
+ *     creditableMinor: int,
+ *     notes: list<LibreFinanceCredit>,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,

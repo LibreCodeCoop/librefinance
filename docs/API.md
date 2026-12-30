@@ -1963,6 +1963,25 @@ A sale debits the receivable (total) and the tax that the customer withheld, and
 
 Issuing, reclassifying and cancelling never fail because of the ledger: what cannot be posted waits with its reason. A payment of a recognized document always uses the receivable or payable account, whatever `counterAccountId` was sent, and documents with taxes can then be paid. A payment journal recorded before it was linked to the document is moved to that account by a second journal. A new category moves the recognized amount to its account. These journals are reversed only through the document. Reports on the cash basis take the revenue or expense of each payment from its share of the document. Documents issued before `startOn` stay on the cash basis.
 
+#### Credit notes and refunds
+
+A credit note corrects an issued sale or bill without changing it. It is a commercial and accounting record: it does not cancel a fiscal document and sends no money.
+
+- `GET /spaces/{spaceId}/invoices/{invoiceId}/credit-notes` (`invoice.read`) returns `notes`, void ones included, and `creditableMinor`, what is left to credit.
+- `POST /spaces/{spaceId}/invoices/{invoiceId}/credit-notes` (`invoice.issue`) takes `amountMinor` (tax included), `issueOn`, `reason`, `operationKey` and the optional `number`. Base, tax and withholding follow the proportion of the document, and the credits of a document together give back exactly its values.
+- `GET /spaces/{spaceId}/credits/{creditId}` (`invoice.read`) returns one credit with its `uses`.
+- `POST /spaces/{spaceId}/credits/{creditId}/applications` (`invoice.manage`) settles part of another document of the same contact and direction: `invoiceId`, `amountMinor`, `usedOn`, `operationKey`.
+- `POST /spaces/{spaceId}/credits/{creditId}/refunds` (`invoice.manage`) records a refund that already happened: `bankAccountId`, `amountMinor`, `paidOn`, `operationKey`.
+- `POST /spaces/{spaceId}/credits/{creditId}/uses/{useId}/reverse` (`invoice.manage` and `ledger.reverse`) undoes one of them, and `POST /spaces/{spaceId}/credits/{creditId}/void` (`invoice.issue` and `ledger.reverse`) voids a credit note that was not used elsewhere. Both take a `reason`, reverse the journal with today's date and keep the history.
+
+The credit note settles first what is open of its own document (`paid_minor` of a document therefore includes credits). Only the rest, money that was really received or paid, is `availableMinor`. While it is in force, the payments that back it cannot be reversed or unlinked (409 `invoice_has_credit_notes`).
+
+Ledger: a document recognized at its issue gets the inverse of its own journal for the credited part, and the credit stays in the same receivable or payable until it is used. A document on the cash basis was never posted, so its credit note posts nothing; a refund then debits or credits the revenue or expense in `counterAccountId`. The same field is required to apply a credit when only one of the two documents is on the cash basis. A document on the cash basis with taxes cannot be refunded or settled across bases (422 `invoice_tax_allocation_required`), as with its payments.
+
+Every creation is idempotent by `operationKey` (12 to 64 characters): the same request returns the first result with `replayed: true`, and another request with the same key gets 409 `idempotency_conflict`. Other conflicts: `credit_exceeds_invoice`, `credit_exceeds_available`, `credit_exceeds_open_amount`, `credit_in_use`, `credit_void`, `accrual_not_posted` (the document still waits for its accrual posting) and `fiscal_period_closed`. The credit and the documents change by version, so simultaneous requests never spend the same amount twice.
+
+The financial summary by documents shows documents at their issued value and says so with the limitation `credit_notes_not_deducted`; the ledger source deducts the credits.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:
