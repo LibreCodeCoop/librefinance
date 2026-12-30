@@ -114,7 +114,7 @@ function back() {
           <input ref="input" type="file" accept=".xml,text/xml,application/xml" class="hidden-visually" tabindex="-1" :aria-label="t('librefinance', 'Import an XML file')" data-testid="supplier-invoice-file" @change="upload">
         </div>
         <div v-if="rows.length" class="lf-table-scroll">
-          <table class="lf-data-table" :aria-busy="busy">
+          <table class="lf-dialog-table" :aria-busy="busy">
             <thead><tr><th>{{ t('librefinance', 'Supplier') }}</th><th>{{ t('librefinance', 'Number') }}</th><th class="lf-col-detail">{{ t('librefinance', 'Issue date') }}</th>
               <th class="lf-numeric">{{ t('librefinance', 'Total') }}</th><th>{{ t('librefinance', 'Status') }}</th><th>{{ t('librefinance', 'Actions') }}</th></tr></thead>
             <tbody><tr v-for="row in rows" :key="row.id"><td>{{ row.issuerName }}</td><td>{{ row.number }}/{{ row.series }}</td><td class="lf-col-detail">{{ formatLedgerDate(row.issuedOn) }}</td>
@@ -134,7 +134,7 @@ function back() {
         <div class="lf-section-heading"><h3>{{ chosen.issuerName }} · {{ chosen.number }}/{{ chosen.series }}</h3><strong>{{ w.money(chosen.totalMinor) }}</strong></div>
         <p>{{ formatTaxId(chosen.issuerTaxId) }} · {{ formatLedgerDate(chosen.issuedOn) }} · {{ billState(chosen) }}<template v-if="chosen.invoiceNumber"> · {{ chosen.invoiceNumber }}</template><br>
           <small class="lf-code">{{ chosen.accessKey }}</small></p>
-        <div class="lf-table-scroll"><table class="lf-data-table" data-testid="supplier-invoice-lines">
+        <div class="lf-table-scroll"><table class="lf-dialog-table" data-testid="supplier-invoice-lines">
           <thead><tr><th>{{ t('librefinance', 'Lines of the bill') }}</th><th class="lf-numeric">{{ t('librefinance', 'Quantity') }}</th><th class="lf-numeric">{{ t('librefinance', 'Unit price') }}</th></tr></thead>
           <tbody><tr v-for="(line, index) in chosen.lines" :key="index"><td>{{ line.description }}</td><td class="lf-numeric">{{ line.quantity }}</td><td class="lf-numeric">{{ w.money(line.unitPriceMinor) }}</td></tr></tbody>
         </table></div>
