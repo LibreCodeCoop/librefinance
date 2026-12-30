@@ -553,6 +553,16 @@ um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
 `available: true`, enquanto os provedores automáticos habilitados continuam com
 `available: false`.
 
+### Recibo de pagamento impresso
+
+Regras em [RECEIPTS.md](RECEIPTS.md).
+
+| Rota | Capacidade | Efeito |
+| --- | --- | --- |
+| `GET /spaces/{spaceId}/journals/{journalId}/receipt` | `ledger.read` | Conteúdo do recibo não fiscal; 409 `receipt_not_payment` para transferência ou estorno |
+| `POST /spaces/{spaceId}/journals/{journalId}/receipt/prints` | `ledger.read` | Numera a impressão e informa se é cópia; nenhum registro financeiro muda |
+| `GET`, `PUT /spaces/{spaceId}/receipt-layout` | `ledger.read`, `workspace.configure` | Largura (`58` ou `80`), logotipo, documento do cliente (`hidden` ou `short`) e mensagem |
+
 ### Lotes de pagamento
 
 Pagamentos que saem da conta de uma conexão bancária cujo provedor implementa
