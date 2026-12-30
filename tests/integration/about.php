@@ -29,8 +29,9 @@ $t->check('any user reads the versions, without server internals', $a, 'GET', '/
         && $v['phpVersion'] === null && $v['database'] === null && $v['administrator'] === false && $v['support'] === null);
 $t->check('a user cannot set the support contact', $a, 'PUT', '/about/support', $contact, 403);
 
-$admin = $users->get('admin');
-$t->record('the lab has an administrator', $admin !== null && $groups->isAdmin('admin'), 'local assertion', []);
+// The name of the administrator is different in each lab.
+$admin = array_values($groups->get('admin')?->getUsers() ?? [])[0] ?? null;
+$t->record('the lab has an administrator', $admin !== null, 'local assertion', []);
 $service = \OC::$server->get(AboutService::class);
 $session->setUser($users->get($a));
 $denied = '';
