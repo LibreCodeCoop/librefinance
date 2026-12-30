@@ -77,19 +77,20 @@ onMounted(async () => {
 
 <template>
   <NcDialog open size="large" content-classes="lf-finance-dialog-content" :name="t('librefinance', 'Rules and salespeople')" @update:open="emit('close')">
+    <div class="lf-dialog-form">
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-    <LfSelect id="lf-commission-field" :model-value="plan.fieldId ?? ''" :options="fields" :disabled="busy || !!plan.lastClosedMonth"
+    <LfSelect id="lf-commission-field" class="lf-field" :model-value="plan.fieldId ?? ''" :options="fields" :disabled="busy || !!plan.lastClosedMonth"
       :label="t('librefinance', 'Invoice field that says who sold')" @update:model-value="fieldId => send('PUT', '', { fieldId })" />
     <template v-if="plan.fieldId">
       <template v-if="plan.options.length">
-        <h3>{{ t('librefinance', 'Who receives') }}</h3>
-        <LfContactSelect v-for="(value, index) in plan.options" :id="'lf-commission-person-' + index" :key="value" :model-value="paid(value)"
+        <h4>{{ t('librefinance', 'Who receives') }}</h4>
+        <div class="lf-form-grid"><LfContactSelect v-for="(value, index) in plan.options" class="lf-field" :id="'lf-commission-person-' + index" :key="value" :model-value="paid(value)"
           :label="value" :disabled="busy" :none="t('librefinance', 'No contact')"
-          @update:model-value="contactId => send('PUT', '/people', { value: JSON.stringify(value), contactId: contactId || null })" />
+          @update:model-value="contactId => send('PUT', '/people', { value: JSON.stringify(value), contactId: contactId || null })" /></div>
       </template>
-      <h3>{{ t('librefinance', 'Rules') }}</h3>
+      <h4>{{ t('librefinance', 'Rules') }}</h4>
       <p class="lf-muted">{{ t('librefinance', 'The most specific rule wins. A rule counts by the month the invoice was issued, and closed months never change.') }}</p>
-      <div v-if="plan.rules.length" class="lf-table-scroll"><table class="lf-data-table" data-testid="commission-rules">
+      <div v-if="plan.rules.length" class="lf-detail-table-scroll"><table class="lf-detail-table" data-testid="commission-rules">
         <thead><tr><th scope="col">{{ t('librefinance', 'Salesperson') }}</th><th scope="col">{{ t('librefinance', 'Item') }}</th><th scope="col">{{ t('librefinance', 'Rule') }}</th>
           <th scope="col">{{ t('librefinance', 'From') }}</th><th scope="col">{{ t('librefinance', 'Through') }}</th></tr></thead>
         <tbody><tr v-for="rule in plan.rules" :key="rule.id">
@@ -100,15 +101,16 @@ onMounted(async () => {
         </tr></tbody>
       </table></div>
       <form class="lf-form-grid" @submit.prevent="add">
-        <LfContactSelect v-if="byContact" id="lf-commission-who" v-model="contactWho" :label="t('librefinance', 'Salesperson')" :none="t('librefinance', 'Every salesperson')" />
-        <LfSelect v-else id="lf-commission-who" v-model="who" :options="people" :label="t('librefinance', 'Salesperson')" />
+        <LfContactSelect v-if="byContact" class="lf-field" id="lf-commission-who" v-model="contactWho" :label="t('librefinance', 'Salesperson')" :none="t('librefinance', 'Every salesperson')" />
+        <LfSelect v-else class="lf-field" id="lf-commission-who" v-model="who" :options="people" :label="t('librefinance', 'Salesperson')" />
         <NcTextField v-model="product" :label="t('librefinance', 'Item description (empty for every item)')" maxlength="255" />
-        <NcTextField v-model="rate" :label="t('librefinance', 'Percentage')" inputmode="decimal" required />
-        <LfSelect id="lf-commission-basis" v-model="basis" :options="bases" :label="t('librefinance', 'Calculated on')" />
-        <LfSelect id="lf-commission-starts" v-model="starts" :options="months" :label="t('librefinance', 'Invoices issued from')" />
+        <NcTextField v-model="rate" :label="t('librefinance', 'Percentage')" inputmode="decimal" />
+        <LfSelect class="lf-field" id="lf-commission-basis" v-model="basis" :options="bases" :label="t('librefinance', 'Calculated on')" />
+        <LfSelect class="lf-field" id="lf-commission-starts" v-model="starts" :options="months" :label="t('librefinance', 'Invoices issued from')" />
         <NcButton variant="primary" type="submit" :disabled="busy || !starts">{{ t('librefinance', 'Add rule') }}</NcButton>
       </form>
     </template>
+    </div>
     <template #actions><NcButton @click="emit('close')">{{ t('librefinance', 'Close') }}</NcButton></template>
   </NcDialog>
 </template>
