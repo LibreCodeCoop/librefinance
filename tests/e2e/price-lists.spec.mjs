@@ -34,6 +34,7 @@ test('creates a price list and uses its price in an invoice', async ({ page }) =
 
   await goToView(page, 'Faturas')
   await page.getByRole('button', { name: 'Nova fatura' }).first().click()
+  await page.getByRole('button', { name: /Venda Vou cobrar/ }).click()
   const picker = page.getByTestId('item-price')
   await picker.locator('#lf-invoice-price-item').click()
   await page.getByRole('option').filter({ hasText: 'Cadeira' }).first().click()
