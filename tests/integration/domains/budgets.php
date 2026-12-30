@@ -74,7 +74,7 @@ foreach ([[$line($rent, '2027-01', 1)], [$line($rent, '2026-01', -1)], [$line($r
     $save($draft, $bad, 422, $error('invalid_budget_line'));
 }
 $save($draft, [$line($capital, '2026-01', 1)], 422, $error('budget_category_incompatible'));
-$save($draft, [$line(999999999, '2026-01', 1)], 404);
+$save($draft, [$line(999999999, '2026-01', 1)], 422, $error('budget_category_incompatible'));
 $save($draft, [$line($rent, '2026-01', 1, $north)], 422, $error('budget_value_incompatible'));
 $draft = $save($draft, [$line($rent, '2026-01', 100000), $line($rent, '2026-02', 100000), $line($travel, '2026-02', 0),
     $line($travel, '2026-03', 500), $line($sales, '2026-02', 150000)]);
