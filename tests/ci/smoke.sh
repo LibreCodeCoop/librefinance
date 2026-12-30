@@ -14,7 +14,7 @@ if [ "$LF_INTEGRATION_SHARD" != all ] && { [ "${LF_BROWSER_DEBUG_ONLY:-0}" = 1 ]
 fi
 # API-only labs do not require Node or frontend assets. Real browser runs do.
 if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
-  for asset in js/main.js js/admin.js css/main.css css/admin.css; do
+  for asset in js/main.js js/admin.js js/flow.js css/main.css css/admin.css; do
     if [ ! -s "$asset" ]; then
       echo "Missing $asset; run npm ci --include=dev and npm run build before browser tests" >&2
       exit 2
@@ -456,7 +456,7 @@ assert_integration_complete() {
 # retains the local/preflight full integration run and its original ordering.
 lf_integration_core() {
   # Run native PHP integration suites inside the same Nextcloud PHP runtime.
-  for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields module-fields list-preferences evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
+  for script in basic financial-events personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields module-fields list-preferences evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
   done
   echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."

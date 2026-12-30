@@ -3144,6 +3144,11 @@ namespace OCA\LibreFinance;
  *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
+ * @psalm-type LibreFinanceEventSettings = array{
+ *     available: list<string>,
+ *     enabled: list<string>,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }
