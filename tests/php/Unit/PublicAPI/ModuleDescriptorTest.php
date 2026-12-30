@@ -112,7 +112,7 @@ final class ModuleDescriptorTest extends TestCase {
 
     public function testAllowlistedBuiltInAppsMayUseCorePage(): void {
         foreach (['librefinance_reports', 'librefinance_obligations', 'librefinance_banking',
-            'librefinance_invoicing', 'librefinance_import'] as $appId) {
+            'librefinance_invoicing', 'librefinance_import', 'librefinance_stock'] as $appId) {
             $descriptor = new ModuleDescriptor($appId, 'Built-in', 'Synthetic', 'librefinance.page.index');
             self::assertSame('librefinance.page.index', $descriptor->routeName);
         }
