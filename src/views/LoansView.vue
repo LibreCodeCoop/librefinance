@@ -173,7 +173,7 @@ onBeforeUnmount(() => { alive = false })
       <form class="lf-dialog-form" data-testid="loan-form" @submit.prevent="plan ? record() : preview()">
         <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
         <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" />
-        <LfContactSelect id="lf-loan-contact" v-model="form.contactId" :label="t('librefinance', 'Lender')" />
+        <LfContactSelect id="lf-loan-contact" v-model="form.contactId" :label="t('librefinance', 'Lender')" :none="t('librefinance', 'No lender')" />
         <LfSelect id="lf-loan-method" v-model="form.method" :label="t('librefinance', 'Installments')" @update:model-value="plan = null"
           :options="[{ value: 'fixed', label: t('librefinance', 'Equal installments') }, { value: 'constant', label: t('librefinance', 'Constant amortization: installments that decrease') }]" />
         <div class="lf-filter-row">
