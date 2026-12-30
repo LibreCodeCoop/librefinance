@@ -190,7 +190,7 @@ class SupplierInvoiceService {
     private function supplier(int $spaceId, string $taxId): ?int {
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_contacts')->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('active', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->in('tax_id', $q->createNamedParameter([$taxId, self::punctuated($taxId)], IQueryBuilder::PARAM_STR_ARRAY)))->setMaxResults(2);
         $ids = $q->executeQuery()->fetchFirstColumn();
         return count($ids) === 1 ? (int)$ids[0] : null;
