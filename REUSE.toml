@@ -12,6 +12,7 @@ path = [
     "composer.json",
     "composer.lock",
     "docs/evidence/ux/*.png",
+    "docs/examples/daily-sales*",
     "l10n/.gitkeep",
     "l10n/*.js",
     "l10n/*.json",
