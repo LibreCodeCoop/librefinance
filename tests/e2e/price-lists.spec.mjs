@@ -22,7 +22,7 @@ test('creates a price list and uses its price in an invoice', async ({ page }) =
   await form.locator('#lf-price-item-0').click()
   await page.getByRole('option').filter({ hasText: 'Cadeira' }).first().click()
   await form.getByLabel('A partir da quantidade').fill('10')
-  await form.getByLabel('Valor', { exact: true }).fill('12,5')
+  await form.getByLabel('Preço ou desconto').fill('12,5')
   await page.screenshot({ path: 'test-results/price-list-form.png' })
   await form.getByRole('button', { name: 'Salvar lista de preços' }).click()
   await expect(dialog).toContainText('Atacado')

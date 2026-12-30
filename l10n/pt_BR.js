@@ -3421,6 +3421,7 @@ OC.L10N.register(
     "This workspace reached the limit of price lists." : "Este espaço chegou ao limite de listas de preços.",
     "Give the price list a name." : "Dê um nome à lista de preços.",
     "Choose at least one customer." : "Escolha pelo menos um cliente.",
-    "The end must not be before the start." : "O fim não pode ser antes do início."
+    "The end must not be before the start." : "O fim não pode ser antes do início.",
+    "Price or discount" : "Preço ou desconto"
 },
 "nplurals=2; plural=(n > 1);");

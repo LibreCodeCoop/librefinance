@@ -109,7 +109,7 @@ const period = list => list.validFrom && list.validThrough ? formatLedgerDate(li
           <LfSelect :id="'lf-price-item-' + index" v-model="rule.itemId" :label="t('librefinance', 'Product or service')" :options="itemOptions" />
           <NcTextField v-model="rule.minQuantity" :label="t('librefinance', 'From quantity')" inputmode="numeric" />
           <LfSelect :id="'lf-price-mode-' + index" v-model="rule.mode" :label="t('librefinance', 'Kind of price')" :options="modes" />
-          <NcTextField v-model="rule.value" :label="t('librefinance', 'Value')" inputmode="decimal" />
+          <NcTextField v-model="rule.value" :label="t('librefinance', 'Price or discount')" inputmode="decimal" />
           <NcButton v-if="form.rules.length > 1" variant="tertiary" @click="form.rules.splice(index, 1)">{{ t('librefinance', 'Remove') }}</NcButton>
         </div>
         <NcButton variant="secondary" @click="form.rules.push(emptyRule())">{{ t('librefinance', 'Add price') }}</NcButton>
