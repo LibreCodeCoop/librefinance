@@ -15,7 +15,7 @@ use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccessService;
 use OCA\LibreFinance\Service\BusinessClock;
-use OCA\LibreFinance\Service\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Service\WriteService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
