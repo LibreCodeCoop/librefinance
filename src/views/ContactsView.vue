@@ -44,7 +44,8 @@ const props = defineProps({ section: { type: String, default: 'contacts' } })
 const w = inject('lfWorkspace')
 const { activeId, manager, busy, contacts, items, contactNextAfterId,
   itemNextAfterId, money, refreshCurrent, loadMoreCatalog, contactAccessEpoch, invalidateContacts, isContactAccessDenied } = w
-const canInvoice = computed(() => (w.modules.value || []).some(module => module.id === 'librefinance_invoicing' && module.enabled))
+const canInvoice = computed(() => w.modulesLoadedFor.value === Number(activeId.value)
+  && w.modules.value.some(module => module.id === 'librefinance_invoicing' && module.enabled))
 const active = computed(() => props.section === 'items' ? 'items' : 'contacts')
 const personal = computed(() => w.space.value?.kind === 'personal')
 const pageTitle = computed(() => active.value === 'items' ? t('librefinance', 'Products and services')
