@@ -70,18 +70,22 @@ $t->checkModule('a viewer does not export', $b, $app, 'GET', str_replace('/finan
     $dataset('2026-01-01', '2026-12-31', '&snapshot=' . $snapshot)), null, 403);
 
 // Closing the year moves the result to equity. The months of a closed year keep what happened in them.
-$year = $t->check('create the year', $a, 'POST', $base . '/fiscal-years',
-    ['key' => 'y2026', 'label' => '2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31'], 201)['year'];
-$yearRoot = $base . '/fiscal-years/' . (int)$year['id'];
-$year = $t->check('create its period', $a, 'POST', $yearRoot . '/periods', ['key' => 'y2026-all', 'label' => 'Year',
-    'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31', 'expectedRevision' => $year['revision']], 201)['year'];
-$t->check('prepare the year', $a, 'POST', $yearRoot . '/prepare', ['expectedRevision' => $year['revision']], 200);
+// The earlier year is closed first: its result cannot stay open behind a closed one.
 $equity = (int)$t->check('create retained earnings', $a, 'POST', $base . '/accounts',
     ['code' => 'EQRES', 'name' => 'Synthetic retained earnings', 'class' => 'equity'], 201)['id'];
 $closing = ['remainderAccountId' => $equity, 'rules' => []];
-$preview = $t->check('preview the closing', $a, 'POST', $yearRoot . '/closing/preview', $closing, 200);
-$closed = $t->check('close the year', $a, 'POST', $yearRoot . '/closing/confirm',
-    $closing + ['previewHash' => $preview['previewHash'], 'confirmed' => true], 201);
+$closed = [];
+foreach (['2025', '2026'] as $name) {
+    $year = $t->check('create the year ' . $name, $a, 'POST', $base . '/fiscal-years',
+        ['key' => 'y' . $name, 'label' => $name, 'startsOn' => $name . '-01-01', 'endsOn' => $name . '-12-31'], 201)['year'];
+    $yearRoot = $base . '/fiscal-years/' . (int)$year['id'];
+    $year = $t->check('create its period', $a, 'POST', $yearRoot . '/periods', ['key' => 'y' . $name . '-all', 'label' => 'Year',
+        'startsOn' => $name . '-01-01', 'endsOn' => $name . '-12-31', 'expectedRevision' => $year['revision']], 201)['year'];
+    $t->check('prepare the year ' . $name, $a, 'POST', $yearRoot . '/prepare', ['expectedRevision' => $year['revision']], 200);
+    $preview = $t->check('preview the closing', $a, 'POST', $yearRoot . '/closing/preview', $closing, 200);
+    $closed = $t->check('close the year ' . $name, $a, 'POST', $yearRoot . '/closing/confirm',
+        $closing + ['previewHash' => $preview['previewHash'], 'confirmed' => true], 201);
+}
 $t->checkModule('a closed year keeps its months', $a, $app, 'GET', $dataset('2026-01-01', '2026-12-31'), null, 200, $matches);
 $t->checkModule('and lists only its own entries', $a, $app, 'GET', $base
     . '/financial-summary/detail?report=income_expense&from=2026-01-01&through=2026-12-31', null, 200,
