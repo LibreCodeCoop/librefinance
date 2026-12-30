@@ -3144,6 +3144,40 @@ namespace OCA\LibreFinance;
  *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
+ * @psalm-type LibreFinanceReportDelivery = array{
+ *     from: string,
+ *     through: string,
+ *     status: 'sending'|'sent'|'failed'|'skipped',
+ *     error: ?string,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceReportRecipient = array{
+ *     uid: string,
+ *     displayName: string,
+ *     last: ?LibreFinanceReportDelivery,
+ * }
+ *
+ * @psalm-type LibreFinanceReportSchedule = array{
+ *     id: int,
+ *     reportId: int,
+ *     frequency: 'weekly'|'monthly',
+ *     channel: 'files'|'email',
+ *     nextOn: string,
+ *     stoppedReason: ?string,
+ *     recipients: list<LibreFinanceReportRecipient>,
+ * }
+ *
+ * @psalm-type LibreFinanceReportScheduleList = array{
+ *     timeZone: string,
+ *     schedules: list<LibreFinanceReportSchedule>,
+ * }
+ *
+ * @psalm-type LibreFinanceReportScheduleDeleted = array{
+ *     id: int,
+ *     deleted: bool,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }
