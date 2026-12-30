@@ -5,7 +5,7 @@ import { t } from '@nextcloud/l10n'
 import { financeApi, financeError } from './api.js'
 
 const api = (spaceId, path = '', method = 'GET', data = undefined) =>
-  financeApi('librefinance', '/spaces/' + spaceId + '/purchase-orders' + path, method, data)
+  financeApi('librefinance', spaceId, '/purchase-orders' + path, method, data)
 
 export const purchaseOrders = (spaceId, { beforeId = 0, status = '' } = {}) => api(spaceId, '?' + new URLSearchParams({ beforeId, status }))
 export const purchaseOrder = (spaceId, id) => api(spaceId, '/' + id)
@@ -14,8 +14,8 @@ export const decidePurchaseOrder = (spaceId, id, data) => api(spaceId, '/' + id 
 export const receivePurchaseOrder = (spaceId, id, data) => api(spaceId, '/' + id + '/receipts', 'POST', data)
 export const undoPurchaseReceipt = (spaceId, id, receiptId, note) => api(spaceId, '/' + id + '/receipts/' + receiptId + '/undo', 'POST', { note })
 export const billPurchaseOrder = (spaceId, id, data) => api(spaceId, '/' + id + '/bills', 'POST', data)
-export const purchaseSettings = spaceId => financeApi('librefinance', '/spaces/' + spaceId + '/purchase-order-settings')
-export const savePurchaseSettings = (spaceId, data) => financeApi('librefinance', '/spaces/' + spaceId + '/purchase-order-settings', 'PUT', data)
+export const purchaseSettings = spaceId => financeApi('librefinance', spaceId, '/purchase-order-settings')
+export const savePurchaseSettings = (spaceId, data) => financeApi('librefinance', spaceId, '/purchase-order-settings', 'PUT', data)
 
 export function purchaseError(error) {
   return {
