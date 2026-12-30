@@ -3376,7 +3376,7 @@
     "Cancelled batch" : "Cancelado",
     "People and groups with access to this workspace. Administrators of the server or of a group may also open workspaces they manage." : "Pessoas e grupos com acesso a esta gestão. Quem administra o servidor ou um grupo também pode abrir as gestões que administra.",
     "When do I need another workspace?" : "Quando preciso de outra gestão?",
-    "{percent}% in {days} days" : "{percent}% em {days} dias",
+    "{share} in {days} days" : "{share} em {days} dias",
     "Review the term: the shares must add up to 100%, the days must grow, and rates have at most two decimals." : "Confira a condição: as partes devem somar 100%, os dias devem crescer e as taxas têm no máximo duas casas decimais.",
     "Write one holiday per line, starting with the date as YYYY-MM-DD." : "Escreva um feriado por linha, começando pela data no formato AAAA-MM-DD.",
     "Payment terms" : "Condições de pagamento",

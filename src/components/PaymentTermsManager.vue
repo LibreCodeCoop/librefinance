@@ -23,7 +23,7 @@ const dialogProblem = ref('')
 const saved = ref(false)
 const busy = ref(false)
 let sequence = 0
-const summary = term => term.installments.map(row => t('librefinance', '{percent}% in {days} days', { percent: bpsToPercent(row.shareBps), days: row.days })).join(' · ')
+const summary = term => term.installments.map(row => t('librefinance', '{share} in {days} days', { share: bpsToPercent(row.shareBps) + '%', days: row.days })).join(' · ')
 
 function show(data) {
   terms.value = data.terms
