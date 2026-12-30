@@ -42,7 +42,7 @@ const path = '/contacts/' + Number(props.contact.id) + '/statement'
 const query = () => new URLSearchParams({ from: from.value, through: through.value, direction: direction.value })
 const pdfUrl = computed(() => generateUrl('/apps/librefinance/api/spaces/' + Number(activeId.value) + path) + '/pdf?' + query()
   + (language.value ? '&language=' + encodeURIComponent(language.value) : ''))
-const money = (minor, account) => formatLedgerMoney(Number(minor), account.currency)
+const money = (minor, account) => formatLedgerMoney(Number(minor), account.currency, undefined, account.currencyPrecision)
 
 function entryLabel(entry) {
   const options = { escape: false, sanitize: false }
