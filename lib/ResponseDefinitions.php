@@ -2284,6 +2284,44 @@ namespace OCA\LibreFinance;
  *     totals: array{income: LibreFinanceBudgetTotal, expense: LibreFinanceBudgetTotal},
  * }
  *
+ * @psalm-type LibreFinanceDocumentSplit = array{
+ *     invoiceId: int,
+ *     version: int,
+ *     totalMinor: int,
+ *     currency: string,
+ *     parts: list<array{definitionId: int, valueId: int, label: string, amountMinor: int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceProjectMarginAmounts = array{
+ *     invoicedMinor: ?int,
+ *     receivedMinor: ?int,
+ *     revenueMinor: int,
+ *     expenseMinor: ?int,
+ *     marginMinor: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceProjectMarginValue = array{
+ *     valueId: int,
+ *     label: string,
+ *     invoicedMinor: ?int,
+ *     receivedMinor: ?int,
+ *     revenueMinor: int,
+ *     expenseMinor: ?int,
+ *     marginMinor: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceProjectMargins = array{
+ *     definitionId: int,
+ *     from: string,
+ *     through: string,
+ *     currency: string,
+ *     documentsAvailable: bool,
+ *     otherCurrencies: list<string>,
+ *     values: list<LibreFinanceProjectMarginValue>,
+ *     unassigned: LibreFinanceProjectMarginAmounts,
+ *     total: LibreFinanceProjectMarginAmounts,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,

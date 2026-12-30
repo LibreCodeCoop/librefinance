@@ -30,7 +30,9 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
 
 // Invoice charges by Pix or boleto are checked in their own group below.
 const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
-const invoicingPath = path => !chargePath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Division of a document among projects, also checked below.
+const projectPath = path => /\/(invoices\/\{invoiceId\}\/split|dimensions\/\{definitionId\}\/margins)$/.test(path)
+const invoicingPath = path => !chargePath(path) && !projectPath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
@@ -2156,6 +2158,25 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.deepEqual(body.properties.method.enum ?? ['pix', 'boleto'], ['pix', 'boleto'])
   console.log('Strict native OpenAPI group: 4 invoice charge operations verified')
+}
+
+// Projects: costs that nobody recorded are null in the contract, never zero.
+{
+  const native = native30.standard
+  const operations = new Map(Object.entries(native.paths)
+    .filter(([path]) => projectPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+      ['get', 'put'].filter(method => item[method]).map(method =>
+        [method.toUpperCase() + ' ' + path.replace(/^\/index\.php\/apps\/librefinance\/api\/spaces\/\{spaceId\}/, ''), item[method]])))
+  assert.deepEqual([...operations.keys()].sort(), ['GET /dimensions/{definitionId}/margins', 'GET /invoices/{invoiceId}/split',
+    'PUT /invoices/{invoiceId}/split'])
+  for (const [key, operation] of operations) {
+    for (const status of ['200', '401', '403', '404', ...(key.includes('GET /inv') ? [] : ['409', '422'])]) {
+      assert(Object.keys(operation.responses).includes(status), key + ': ' + status)
+    }
+  }
+  const amounts = native.components.schemas.ProjectMarginAmounts.properties
+  assert(amounts.expenseMinor.nullable && amounts.marginMinor.nullable && !amounts.revenueMinor.nullable)
+  console.log('Strict native OpenAPI group: 3 project operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).

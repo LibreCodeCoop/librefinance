@@ -266,6 +266,21 @@
       "route": "librefinance.accrual.post"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/split",
+      "request": "GET",
+      "route": "librefinance.projectmargin.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/split",
+      "request": "PUT",
+      "route": "librefinance.projectmargin.replace"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/margins",
+      "request": "GET",
+      "route": "librefinance.projectmargin.margins"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/budgets",
       "request": "GET",
       "route": "librefinance.budget.index"

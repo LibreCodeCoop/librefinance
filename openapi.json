@@ -4901,6 +4901,62 @@
                     }
                 }
             },
+            "DocumentSplit": {
+                "type": "object",
+                "required": [
+                    "invoiceId",
+                    "version",
+                    "totalMinor",
+                    "currency",
+                    "parts"
+                ],
+                "properties": {
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "parts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "definitionId",
+                                "valueId",
+                                "label",
+                                "amountMinor"
+                            ],
+                            "properties": {
+                                "definitionId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "valueId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "label": {
+                                    "type": "string"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             "Environment": {
                 "type": "object",
                 "required": [
@@ -15796,6 +15852,137 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    }
+                }
+            },
+            "ProjectMarginAmounts": {
+                "type": "object",
+                "required": [
+                    "invoicedMinor",
+                    "receivedMinor",
+                    "revenueMinor",
+                    "expenseMinor",
+                    "marginMinor"
+                ],
+                "properties": {
+                    "invoicedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "receivedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "revenueMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "expenseMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "marginMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "ProjectMarginValue": {
+                "type": "object",
+                "required": [
+                    "valueId",
+                    "label",
+                    "invoicedMinor",
+                    "receivedMinor",
+                    "revenueMinor",
+                    "expenseMinor",
+                    "marginMinor"
+                ],
+                "properties": {
+                    "valueId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "invoicedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "receivedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "revenueMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "expenseMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "marginMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "ProjectMargins": {
+                "type": "object",
+                "required": [
+                    "definitionId",
+                    "from",
+                    "through",
+                    "currency",
+                    "documentsAvailable",
+                    "otherCurrencies",
+                    "values",
+                    "unassigned",
+                    "total"
+                ],
+                "properties": {
+                    "definitionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "through": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "documentsAvailable": {
+                        "type": "boolean"
+                    },
+                    "otherCurrencies": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "values": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ProjectMarginValue"
+                        }
+                    },
+                    "unassigned": {
+                        "$ref": "#/components/schemas/ProjectMarginAmounts"
+                    },
+                    "total": {
+                        "$ref": "#/components/schemas/ProjectMarginAmounts"
                     }
                 }
             },
@@ -58790,6 +58977,438 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/split": {
+            "get": {
+                "operationId": "project_margin-show",
+                "summary": "How a document is divided among projects and other dimension values",
+                "tags": [
+                    "project_margin"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Division of the document; a dimension without parts is unassigned",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentSplit"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or document not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "project_margin-replace",
+                "summary": "Divide an issued document among values of one dimension",
+                "tags": [
+                    "project_margin"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "definitionId",
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "definitionId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Dimension"
+                                    },
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the document last read"
+                                    },
+                                    "parts": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Amounts in minor units that add up to the total of the document; empty to leave it unassigned",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "valueId",
+                                                "amountMinor"
+                                            ],
+                                            "properties": {
+                                                "valueId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "amountMinor": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Division as saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentSplit"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, document, dimension or value not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The document is not issued, changed meanwhile, or a value cannot be used on its date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid part, or the parts do not add up to the total",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/margins": {
+            "get": {
+                "operationId": "project_margin-margins",
+                "summary": "Invoiced, received, revenue, expense and margin by project or other dimension value",
+                "tags": [
+                    "project_margin"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "definitionId",
+                        "in": "path",
+                        "description": "Dimension",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "First day (Y-m-d)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Last day (Y-m-d)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Amounts by value, unassigned and total; expense and margin are null where no cost was recorded",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProjectMargins"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or dimension not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The ledger changed during the report",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid period, or too much to read",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many reports at once",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/spaces/{spaceId}/exchange-rates": {
             "get": {
                 "operationId": "rate_history-index",
@@ -70486,6 +71105,10 @@
         {
             "name": "portal_payee_destination",
             "description": "\"Meus dados de pagamento\" in the portal: a Nextcloud account granted the portal view of a contact keeps the Pix keys and bank accounts the workspace pays that contact with. Only that contact, only masked values, and nothing sent here pays before the finance team confirms it. A grant is not a membership: every other endpoint still refuses the account."
+        },
+        {
+            "name": "project_margin",
+            "description": "Documents divided among the values of a dimension, such as projects, and the margin of each value."
         },
         {
             "name": "saas_policy",
