@@ -22,7 +22,7 @@ use OCP\IDBConnection;
 final class JournalBookService {
     private const MODULE = 'librefinance_reports';
     private const PAGE_SIZE = 50;
-    private const EXPORT_PAGE_SIZE = 100;
+    private const EXPORT_PAGE_SIZE = 1000;
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db,
         private LedgerQueryBudget $budget) {}
