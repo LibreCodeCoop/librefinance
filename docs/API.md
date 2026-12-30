@@ -1927,6 +1927,23 @@ Parâmetros da agenda: `startOn` (primeira emissão), `count` (1 a 24), `stepMon
 
 Identidade da ocorrência: chave única `(template_id, occurrence_index)` em `lfi_rec_occurrences` e identidade de origem `librefinance.recurrence` / `template-{id}` / `invoice|bill` / `occurrence-{índice}` registrada por `OriginIdentityService`; o rascunho recebe o número determinístico `{prefixo}-{modelo}-{índice}`. O job `GenerateRecurringCommercialDocumentsJob` (`TimedJob` de 15 minutos, sem execução paralela, registrado pela migração `Version004300Date20261213043705` e na aprovação) processa até 50 ocorrências vencidas por lote, no máximo 10 lotes por execução. Cada ocorrência é reivindicada de forma condicional (`pending` → `claimed`; uma reivindicação abandonada há mais de 10 minutos é retomada), de modo que repetições e trabalhadores concorrentes não duplicam rascunhos. Atua como o aprovador atual e revalida capacidade `invoice.manage`, moeda, parte ativa e impostos aplicáveis (o total recalculado deve ser igual ao aprovado). Se algo falhar, a ocorrência fica `blocked` com código estável (`permission_denied`, `space_not_found`, `approver_unavailable`, `currency_mismatch`, `amount_changed`, `invoice_number_conflict`, `contact_not_found`, `tax_rule_not_found`…) e nenhum rascunho é criado. Um conflito de número com documento alheio bloqueia; só um rascunho idêntico sem nenhuma identidade (resto de uma tentativa interrompida) é adotado em vez de duplicado.
 
+#### Contratos (#608)
+
+Rotas em `/api/spaces/{spaceId}/contracts`, com o módulo de faturamento. As decisões estão em [CONTRACTS.md](CONTRACTS.md).
+
+| Rota | Capacidade | Contrato |
+|---|---|---|
+| `GET .../contracts?kind=&status=&expiring=&afterId=` | `invoice.read` | Lista paginada com totais; `expiring=1` traz os que estão em período de aviso ou vencidos |
+| `POST .../contracts`, `PUT .../contracts/{contractId}` | `invoice.manage` | Cadastra e edita. Em vigor, só título, notas, responsável, renovação e aviso mudam (409 `contract_terms_locked`) |
+| `GET .../contracts/{contractId}` | `invoice.read` | Contrato, períodos com o documento de cada um e versões |
+| `GET .../contracts/{contractId}/billing-preview` | `invoice.read` | Datas e valores que a ativação criaria; não grava nada |
+| `POST .../contracts/{contractId}/activate` | `invoice.manage` | Aprova a prévia (`approvedIssueOn`, `approvedTotalsMinor`) ou vincula a recorrência `templateId` |
+| `POST .../contracts/{contractId}/amendments/preview` | `invoice.read` | Mudança período a período; não grava nada |
+| `POST .../contracts/{contractId}/amendments` | `invoice.manage` | Aprova a prévia. Recebe `effectiveOn`, `reason` e `percent` ou `lines`, `dueDays`, `changeEnd` com `endsOn` |
+| `POST .../contracts/{contractId}/suspend`, `/resume`, `/end` | `invoice.manage` | Controlam a cobrança; `reason` é obrigatório para suspender e encerrar |
+
+Toda escrita em um contrato existente leva `expectedVersion`; uma versão antiga retorna 409 `concurrent_change`. Uma prévia divergente retorna 409 `preview_changed`. Um contrato de outra gestão retorna 404. Pausar, retomar ou interromper diretamente uma recorrência vinculada retorna 409 `recurrence_managed_by_contract`.
+
 `GET /spaces/{spaceId}/invoices` aceita `issueFrom` e `issueThrough` como limites inclusivos opcionais em datas ISO gregorianas (`YYYY-MM-DD`). O filtro restringe a data de emissão (`issue_on`) antes da paginação e é combinado com kind, status e cursor. Datas inválidas ou intervalo invertido retornam o erro `invalid_invoice_period` (422).
 
 #### Draft correction and removal

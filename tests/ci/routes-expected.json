@@ -1789,6 +1789,61 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts",
+      "request": "GET",
+      "route": "librefinance.contract.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}",
+      "request": "GET",
+      "route": "librefinance.contract.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts",
+      "request": "POST",
+      "route": "librefinance.contract.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}",
+      "request": "PUT",
+      "route": "librefinance.contract.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/billing-preview",
+      "request": "GET",
+      "route": "librefinance.contract.billingpreview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/activate",
+      "request": "POST",
+      "route": "librefinance.contract.activate"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/amendments/preview",
+      "request": "POST",
+      "route": "librefinance.contract.amendmentpreview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/amendments",
+      "request": "POST",
+      "route": "librefinance.contract.amend"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/suspend",
+      "request": "POST",
+      "route": "librefinance.contract.suspend"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/resume",
+      "request": "POST",
+      "route": "librefinance.contract.resume"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/end",
+      "request": "POST",
+      "route": "librefinance.contract.end"
     }
   ],
   "librefinance_nfse": [

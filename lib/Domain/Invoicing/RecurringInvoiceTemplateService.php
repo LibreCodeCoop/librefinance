@@ -102,10 +102,11 @@ class RecurringInvoiceTemplateService {
      * @param array<string,mixed> $spec
      * @param list<mixed> $approvedIssueOn
      * @param list<mixed> $approvedTotalsMinor
+     * @param ?int $contractId contract that manages the template (ContractService only)
      * @return array<string,mixed>
      */
     public function approve(int $spaceId, string $requestKey, array $spec, array $approvedIssueOn,
-        array $approvedTotalsMinor): array {
+        array $approvedTotalsMinor, ?int $contractId = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         if (!preg_match('/^[A-Za-z0-9._:-]{8,64}$/D', $requestKey)) {
             throw new DomainException('invalid_request_key');
@@ -138,7 +139,7 @@ class RecurringInvoiceTemplateService {
                 'materialized_through' => $window['complete'] ? null : $window['through'],
                 'status' => 'active', 'approved_by' => $uid, 'approved_at' => $now,
                 'version' => 0, 'updated_at' => $now,
-            ]);
+            ] + ($contractId === null ? [] : ['contract_id' => $contractId]));
             $templateId = (int)$this->db->lastInsertId('*PREFIX*' . self::TEMPLATES);
             foreach ($preview['occurrences'] as $o) {
                 $this->insertOccurrence($spaceId, $templateId, (int)$o['index'], $o, (int)$o['totalMinor'], $now);
@@ -178,8 +179,8 @@ class RecurringInvoiceTemplateService {
     }
 
     /** @return array<string,mixed> */
-    public function pause(int $spaceId, int $templateId): array {
-        return $this->transition($spaceId, $templateId, 'active', 'paused');
+    public function pause(int $spaceId, int $templateId, bool $byContract = false): array {
+        return $this->transition($spaceId, $templateId, 'active', 'paused', $byContract);
     }
 
     /**
@@ -189,20 +190,21 @@ class RecurringInvoiceTemplateService {
      *
      * @return array<string,mixed>
      */
-    public function resume(int $spaceId, int $templateId): array {
-        return $this->transition($spaceId, $templateId, 'paused', 'active');
+    public function resume(int $spaceId, int $templateId, bool $byContract = false): array {
+        return $this->transition($spaceId, $templateId, 'paused', 'active', $byContract);
     }
 
     /** @return array<string,mixed> */
-    public function stop(int $spaceId, int $templateId): array {
-        return $this->transition($spaceId, $templateId, ['active', 'paused'], 'stopped');
+    public function stop(int $spaceId, int $templateId, bool $byContract = false): array {
+        return $this->transition($spaceId, $templateId, ['active', 'paused'], 'stopped', $byContract);
     }
 
     /**
      * @param string|list<string> $from
      * @return array<string,mixed>
      */
-    private function transition(int $spaceId, int $templateId, string|array $from, string $to): array {
+    private function transition(int $spaceId, int $templateId, string|array $from, string $to,
+        bool $byContract): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $uid = $this->uid();
         $from = (array)$from;
@@ -214,6 +216,9 @@ class RecurringInvoiceTemplateService {
                 return $this->present($current);
             }
             $from[] = 'active';
+        } elseif (!$byContract && ($current['contract_id'] ?? null) !== null) {
+            // Its state follows the contract: suspend, resume or end the contract instead.
+            throw new DomainException('recurrence_managed_by_contract');
         }
         if ($current['status'] === 'stopped' || !in_array($current['status'], $from, true)) {
             throw new DomainException('recurrence_stopped');
@@ -248,6 +253,240 @@ class RecurringInvoiceTemplateService {
             throw $e;
         }
         return $this->present($this->requireTemplate($spaceId, $templateId));
+    }
+
+    /**
+     * Give an approved template to a contract with the same party and kind. Only ContractService
+     * calls this, inside its transaction.
+     *
+     * @return array<string,mixed>
+     */
+    public function attachToContract(int $spaceId, int $templateId, int $contractId, string $kind, int $contactId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $current = $this->requireTemplate($spaceId, $templateId);
+        if ($current['status'] !== 'active' || (string)$current['kind'] !== $kind
+            || (int)$current['contact_id'] !== $contactId) {
+            throw new DomainException('contract_recurrence_mismatch');
+        }
+        $q = $this->db->getQueryBuilder();
+        $linked = $q->update(self::TEMPLATES)
+            ->set('contract_id', $q->createNamedParameter($contractId, IQueryBuilder::PARAM_INT))
+            ->set('version', $q->createFunction('version + 1'))
+            ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNull('contract_id'))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+            ->executeStatement();
+        if ($linked !== 1) {
+            throw new DomainException('contract_recurrence_mismatch');
+        }
+        return $this->present($this->requireTemplate($spaceId, $templateId));
+    }
+
+    /**
+     * What a change of the lines, payment term or end date does to the periods from $effectiveOn on.
+     * Read-only. A period that already has a document (or is getting one now) is never touched; it is
+     * listed apart. The occurrence index stays the identity of the period, so the change can never
+     * produce a second document for it.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @param array{untilOn:?string}|null $end null keeps the end of the rule; untilOn null means no end
+     * @return array{changes:list<array<string,mixed>>,alreadyCreated:list<array<string,mixed>>}
+     */
+    public function planChange(int $spaceId, int $templateId, string $effectiveOn, array $lines, int $dueDays,
+        ?array $end): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
+        self::assertDate($effectiveOn);
+        if ($dueDays < 0 || $dueDays > 365) {
+            throw new DomainException('invalid_invoice_period');
+        }
+        $tpl = $this->requireTemplate($spaceId, $templateId);
+        if ($tpl['status'] !== 'active') {
+            throw new DomainException('recurrence_stopped');
+        }
+        if ((int)$tpl['next_index'] > 0 && $tpl['materialized_through'] !== null
+            && $effectiveOn > (string)$tpl['materialized_through']) {
+            // Periods between the stored ones and that date would take the new terms too early.
+            throw new DomainException('contract_change_too_far');
+        }
+        $spec = self::specFromRow($tpl);
+        $region = $spec['region'];
+        $total = fn(string $issueOn): int => (int)$this->invoices->previewTotals($spaceId, $issueOn, $lines,
+            $spec['country'], $region)['totalMinor'];
+        $untilOn = $end['untilOn'] ?? null;
+        if ($untilOn !== null) {
+            self::assertDate($untilOn);
+            if ($untilOn < $effectiveOn) {
+                throw new DomainException('invalid_contract_period');
+            }
+        }
+        $today = $this->clock->today($spaceId);
+        $changes = [];
+        $created = [];
+        $last = 0;
+        foreach ($this->occurrenceRows($templateId) as $o) {
+            $issueOn = (string)$o['issue_on'];
+            $last = max($last, (int)$o['occurrence_index']);
+            $row = ['index' => (int)$o['occurrence_index'], 'issueOn' => $issueOn];
+            if (in_array($o['status'], ['created', 'claimed'], true)) {
+                if ($issueOn >= $effectiveOn) {
+                    $created[] = $row + ['totalMinor' => (int)$o['expected_total_minor'],
+                        'invoiceId' => $o['invoice_id'] === null ? null : (int)$o['invoice_id']];
+                }
+                continue;
+            }
+            $open = $o['status'] !== 'cancelled';
+            if ($open && $untilOn !== null && $issueOn > $untilOn) {
+                $changes[] = $row + ['change' => 'cancelled', 'dueOn' => (string)$o['due_on'],
+                    'previousTotalMinor' => (int)$o['expected_total_minor'], 'totalMinor' => 0];
+                continue;
+            }
+            // Periods cut by an earlier end date come back when the contract is extended.
+            $restored = !$open && $end !== null && $issueOn >= $today && ($untilOn === null || $issueOn <= $untilOn);
+            if ($issueOn < $effectiveOn || (!$open && !$restored)) {
+                continue;
+            }
+            $changes[] = $row + ['change' => $open ? 'updated' : 'added',
+                'dueOn' => RecurrenceRule::plusDays($issueOn, $dueDays),
+                'previousTotalMinor' => $open ? (int)$o['expected_total_minor'] : 0, 'totalMinor' => $total($issueOn)];
+        }
+        if ($end !== null) {
+            $window = self::window(['rule' => self::ruleEnding($spec['rule'], $untilOn), 'dueDays' => $dueDays] + $spec,
+                $last + 1, $this->firstHorizon($spaceId, max($effectiveOn, $spec['startOn'])));
+            foreach ($window['slots'] as $index => $slot) {
+                // An extension bills from now on, never a period that passed without a contract.
+                if ($slot['issueOn'] < max($effectiveOn, $today)) {
+                    continue;
+                }
+                $changes[] = ['index' => $index, 'issueOn' => $slot['issueOn'], 'change' => 'added',
+                    'dueOn' => $slot['dueOn'], 'previousTotalMinor' => 0, 'totalMinor' => $total($slot['issueOn'])];
+            }
+        }
+        return ['changes' => $changes, 'alreadyCreated' => $created];
+    }
+
+    /**
+     * Apply exactly the reviewed planChange(). Only ContractService calls this, inside its
+     * transaction, so the contract version and the schedule change together or not at all.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @param array{untilOn:?string}|null $end
+     * @param list<mixed> $approvedIssueOn
+     * @param list<mixed> $approvedTotalsMinor
+     * @return array<string,mixed> the applied plan
+     */
+    public function applyChange(int $spaceId, int $templateId, string $effectiveOn, array $lines, int $dueDays,
+        ?array $end, array $approvedIssueOn, array $approvedTotalsMinor): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $uid = $this->uid();
+        $tpl = $this->requireTemplate($spaceId, $templateId);
+        $plan = $this->planChange($spaceId, $templateId, $effectiveOn, $lines, $dueDays, $end);
+        if (array_values($approvedIssueOn) !== array_column($plan['changes'], 'issueOn')
+            || array_values($approvedTotalsMinor) !== array_column($plan['changes'], 'totalMinor')) {
+            throw new DomainException('preview_changed');
+        }
+        $now = time();
+        $q = $this->db->getQueryBuilder();
+        $q->update(self::TEMPLATES)
+            ->set('lines_json', $q->createNamedParameter(json_encode($lines, JSON_THROW_ON_ERROR)))
+            ->set('due_days', $q->createNamedParameter($dueDays, IQueryBuilder::PARAM_INT))
+            ->set('approved_by', $q->createNamedParameter($uid))
+            ->set('approved_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->set('version', $q->createFunction('version + 1'))
+            ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('version', $q->createNamedParameter((int)$tpl['version'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('next_index', $q->createNamedParameter((int)$tpl['next_index'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')));
+        if ($end !== null) {
+            $rule = self::ruleEnding(RecurrenceRule::fromRow($tpl), $end['untilOn']);
+            $indexes = array_column($this->occurrenceRows($templateId), 'occurrence_index');
+            $window = self::window(['rule' => $rule, 'startOn' => (string)$tpl['start_on'], 'dueDays' => $dueDays],
+                ($indexes === [] ? 0 : (int)max($indexes)) + 1,
+                $this->firstHorizon($spaceId, max($effectiveOn, (string)$tpl['start_on'])));
+            $q->set('limit_by', $q->createNamedParameter($rule->limitBy))
+                ->set('until_on', $q->createNamedParameter($rule->untilOn,
+                    $rule->untilOn === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_STR))
+                ->set('occurrence_count', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))
+                ->set('next_index', $q->createNamedParameter($window['complete'] ? 0 : $window['nextIndex'], IQueryBuilder::PARAM_INT))
+                ->set('materialized_through', $window['complete'] ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $q->createNamedParameter($window['through']));
+        }
+        if ($q->executeStatement() !== 1) {
+            throw new DomainException('preview_changed');
+        }
+        // Periods before the change (and one being generated right now) keep the lines they were approved with.
+        $q = $this->db->getQueryBuilder();
+        $q->update(self::OCCURRENCES)
+            ->set('lines_json', $q->createNamedParameter((string)$tpl['lines_json']))
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->isNull('lines_json'))
+            ->andWhere($q->expr()->orX(
+                $q->expr()->eq('status', $q->createNamedParameter('claimed')),
+                $q->expr()->andX(
+                    $q->expr()->in('status', $q->createNamedParameter(['pending', 'blocked'], IQueryBuilder::PARAM_STR_ARRAY)),
+                    $q->expr()->lt('issue_on', $q->createNamedParameter($effectiveOn)),
+                ),
+            ))
+            ->executeStatement();
+        $stored = array_flip(array_map('intval', array_column($this->occurrenceRows($templateId), 'occurrence_index')));
+        foreach ($plan['changes'] as $c) {
+            if (!isset($stored[$c['index']])) {
+                $this->insertOccurrence($spaceId, $templateId, $c['index'], $c + ['generateOn' =>
+                    RecurrenceRule::minusDays($c['issueOn'], (int)($tpl['lead_days'] ?? 0))], $c['totalMinor'], $now);
+                continue;
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->update(self::OCCURRENCES)
+                ->set('status', $q->createNamedParameter($c['change'] === 'cancelled' ? 'cancelled' : 'pending'))
+                ->set('blocked_reason', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT));
+            if ($c['change'] !== 'cancelled') {
+                $q->set('expected_total_minor', $q->createNamedParameter($c['totalMinor'], IQueryBuilder::PARAM_INT))
+                    ->set('due_on', $q->createNamedParameter($c['dueOn']))
+                    ->set('lines_json', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                    ->set('attempts', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT));
+            }
+            $changed = $q->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('occurrence_index', $q->createNamedParameter($c['index'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('status', $q->createNamedParameter(
+                    $c['change'] === 'added' ? ['cancelled'] : ['pending', 'blocked'], IQueryBuilder::PARAM_STR_ARRAY)))
+                ->andWhere($q->expr()->isNull('invoice_id'))
+                ->executeStatement();
+            if ($changed !== 1) {
+                // A worker took the period between the review and now.
+                throw new DomainException('preview_changed');
+            }
+        }
+        return $plan;
+    }
+
+    /** Cancel the open periods dated from $from up to the day before $before (a suspended contract). */
+    public function skipPeriods(int $spaceId, int $templateId, string $from, string $before): int {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $this->requireTemplate($spaceId, $templateId);
+        $q = $this->db->getQueryBuilder();
+        return $q->update(self::OCCURRENCES)
+            ->set('status', $q->createNamedParameter('cancelled'))
+            ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('status', $q->createNamedParameter(['pending', 'blocked'], IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($q->expr()->gte('issue_on', $q->createNamedParameter($from)))
+            ->andWhere($q->expr()->lt('issue_on', $q->createNamedParameter($before)))
+            ->executeStatement();
+    }
+
+    private static function ruleEnding(RecurrenceRule $rule, ?string $untilOn): RecurrenceRule {
+        return RecurrenceRule::of($rule->frequency, $rule->interval, $untilOn === null ? 'never' : 'until', 0,
+            $untilOn, $rule->endOfMonth, $rule->leadDays);
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function occurrenceRows(int $templateId): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from(self::OCCURRENCES)
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('occurrence_index', 'ASC');
+        return $q->executeQuery()->fetchAllAssociative();
     }
 
     /** @param array<string,mixed> $template */
@@ -659,7 +898,8 @@ class RecurringInvoiceTemplateService {
             if ((string)$tpl['currency'] !== $this->finance->currency($spaceId, self::MODULE)) {
                 throw new DomainException('currency_mismatch');
             }
-            $lines = json_decode((string)$tpl['lines_json'], true, 16, JSON_THROW_ON_ERROR);
+            // A period approved before the template changed keeps its own lines.
+            $lines = json_decode((string)($occ['lines_json'] ?? $tpl['lines_json']), true, 16, JSON_THROW_ON_ERROR);
             $totals = $this->invoices->previewTotals($spaceId, (string)$occ['issue_on'], $lines,
                 (string)$tpl['country'], $tpl['region'] === null ? null : (string)$tpl['region']);
             if ((int)$totals['totalMinor'] !== (int)$occ['expected_total_minor']) {
@@ -1004,6 +1244,7 @@ class RecurringInvoiceTemplateService {
             'extendError' => ($r['extend_error'] ?? null) === null ? null : (string)$r['extend_error'],
             'status' => (string)$r['status'], 'approvedBy' => (string)$r['approved_by'],
             'approvedAt' => (int)$r['approved_at'], 'version' => (int)$r['version'],
+            'contractId' => ($r['contract_id'] ?? null) === null ? null : (int)$r['contract_id'],
             'occurrences' => $occurrences];
     }
 }

@@ -560,7 +560,7 @@ final class InvoiceController extends Controller {
      * 401: Authentication required
      * 403: Capability invoice.manage denied
      * 404: Workspace or template not found
-     * 409: recurrence_stopped when the template is stopped
+     * 409: recurrence_stopped when the template is stopped, recurrence_managed_by_contract when a contract controls it
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -579,7 +579,7 @@ final class InvoiceController extends Controller {
      * 401: Authentication required
      * 403: Capability invoice.manage denied
      * 404: Workspace or template not found
-     * 409: recurrence_stopped when the template is stopped
+     * 409: recurrence_stopped when the template is stopped, recurrence_managed_by_contract when a contract controls it
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -598,7 +598,7 @@ final class InvoiceController extends Controller {
      * 401: Authentication required
      * 403: Capability invoice.manage denied
      * 404: Workspace or template not found
-     * 409: recurrence_stopped when the template cannot change state
+     * 409: recurrence_stopped when the template cannot change state, recurrence_managed_by_contract when a contract controls it
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -625,7 +625,7 @@ final class InvoiceController extends Controller {
                 'invoice_already_linked','origin_identity_conflict',
                 'invoice_has_dependents','invoice_dependency_unknown',
                 'invoice_not_cancellable','invoice_archived','idempotency_conflict',
-                'fiscal_period_closed','preview_changed','recurrence_stopped' => 409,
+                'fiscal_period_closed','preview_changed','recurrence_stopped','recurrence_managed_by_contract' => 409,
                 'authentication_required'=>401,
                 default=>422,
             });

@@ -118,13 +118,14 @@ watch(() => props.spaceId, () => load())
         {{ template.numberPrefix }}-{{ template.id }} ·
         <span class="lf-state">{{ stateLabel(template.status) }}</span>
       </h4>
+      <p v-if="template.contractId" class="lf-muted">{{ t('librefinance', 'Controlled by a contract. Suspend, resume or end it in Contracts.') }}</p>
       <div v-if="canWrite" class="lf-form-actions">
-        <NcButton v-if="template.status === 'active'" size="small" variant="secondary" :disabled="busy"
+        <NcButton v-if="template.status === 'active' && !template.contractId" size="small" variant="secondary" :disabled="busy"
           @click="act(template, 'pause')">{{ t('librefinance', 'Pause') }}</NcButton>
-        <NcButton v-if="template.status === 'paused' || (template.status === 'active' && template.occurrences.some(o => o.status === 'blocked'))"
+        <NcButton v-if="(template.status === 'paused' && !template.contractId) || (template.status === 'active' && template.occurrences.some(o => o.status === 'blocked'))"
           size="small" variant="secondary" :disabled="busy"
           @click="act(template, 'resume')">{{ t('librefinance', 'Resume') }}</NcButton>
-        <NcButton v-if="template.status !== 'stopped'" size="small" variant="tertiary" :disabled="busy"
+        <NcButton v-if="template.status !== 'stopped' && !template.contractId" size="small" variant="tertiary" :disabled="busy"
           @click="stopTarget = template">{{ t('librefinance', 'Stop') }}</NcButton>
       </div>
       <div class="lf-table-scroll">
