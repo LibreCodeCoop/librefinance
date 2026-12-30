@@ -52,6 +52,17 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Listas de preços (`lfi_price_lists`, `lfi_price_rules`, `lfi_price_customers`, `lfi_discount_limits`)
+
+`Version008550Date20261230500000` é aditiva.
+
+- `lfi_price_lists`: nome, alcance (`everyone` ou `customers`), moeda, período opcional, ativa ou não, e `revision`.
+- `lfi_price_rules`: por item e quantidade mínima, um preço (`price`), um percentual (`percent`, em centésimos de por cento) ou um valor a menos (`fixed`).
+- `lfi_price_customers`: os clientes de uma lista. É assim que se forma um grupo: não há outro cadastro de grupos.
+- `lfi_discount_limits`: o maior desconto de cada papel; sem linha, sem limite.
+
+Nenhum documento aponta para uma lista. O preço é copiado para a linha, então mudar uma lista não muda documento salvo.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

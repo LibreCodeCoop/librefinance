@@ -327,6 +327,23 @@ conta no Nextcloud apaga os acessos de portal dela.
 - Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
   removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
 
+### Listas de preços e limites de desconto (#633)
+
+Rotas em `/api/spaces/{spaceId}`. Ler exige `invoice.read`; mudar listas, `items.manage`; mudar limites, o papel de proprietário.
+
+- `GET /price-lists`, `POST /price-lists` e `PUT /price-lists/{listId}` (com `expectedRevision`). Todas devolvem as listas e os limites.
+- `GET /item-price?itemId=&contactId=&quantity=&on=`: o preço do item e a regra que o definiu; `rule` nulo é o preço do catálogo.
+- `PUT /discount-limits`: `[{role: operator|manager, maxBps}]`.
+
+Quando mais de uma regra serve, o resultado é sempre o mesmo:
+
+1. uma lista para clientes escolhidos vence uma lista para todos, mesmo que seja mais cara;
+2. dentro da lista, vale a maior quantidade mínima já atingida;
+3. entre listas do mesmo tipo, vale o menor preço e, no empate, a lista mais antiga.
+
+O limite de desconto é conferido ao criar e ao editar uma venda, e responde 409 `discount_limit_exceeded`. Uma linha com o nome exato de um item cadastrado é
+comparada com o preço que as regras dão a ele; preço menor e desconto contam juntos. Uma linha com outro nome não tem preço de referência: só o desconto dela conta.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo

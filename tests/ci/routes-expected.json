@@ -1789,6 +1789,31 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/price-lists",
+      "request": "GET",
+      "route": "librefinance.pricelist.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/price-lists",
+      "request": "POST",
+      "route": "librefinance.pricelist.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/price-lists/{listId}",
+      "request": "PUT",
+      "route": "librefinance.pricelist.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/item-price",
+      "request": "GET",
+      "route": "librefinance.pricelist.price"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/discount-limits",
+      "request": "PUT",
+      "route": "librefinance.pricelist.limits"
     }
   ],
   "librefinance_nfse": [

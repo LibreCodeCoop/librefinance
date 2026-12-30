@@ -34,6 +34,7 @@ import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
+import ItemPricePicker from '../components/ItemPricePicker.vue'
 import LfCategory from '../components/LfCategory.vue'
 import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
@@ -531,6 +532,13 @@ async function perform(task,notice) {
 function addLine() {
   if(form.value.lines.length>=1000){error.value=t('librefinance', 'Maximum of 1000 invoice lines');return}
   form.value.lines.push(newLine())
+}
+// A registered item takes the empty first line, or a new one, with the tax of the others.
+function addPriced(lines,item) {
+  const last=lines.at(-1)
+  const empty=lines.length===1&&!last.description.trim()&&!String(last.price).trim()
+  const line={...newLine(),...(last&&!last.components?{taxRuleId:last.taxRuleId}:{}),...item}
+  if(empty)lines[0]=line;else if(lines.length<1000)lines.push(line)
 }
 async function create() {
   if(form.value.lines.some(line=>!line.description.trim()
@@ -1255,6 +1263,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
           v-bind="linePayloadOptions" :format-amount="minor=>money(minor)" :line-fields="lineFields[creationKind]||[]"
           @add="addLine" @load-taxes="more('tax')" />
+        <ItemPricePicker v-if="!isPurchase" id-prefix="lf-invoice-price" :contact-id="Number(form.contactId)" :on="form.issueOn"
+          :disabled="busy||!writable" @add="item=>addPriced(form.lines,item)" />
         <InvoiceDuplicateCandidates v-if="newInvoice" :key="activeId + ':' + creationKind"
           :kind="creationKind" :contact-id="Number(form.contactId)" :reference="form.number"
           :issue-on="form.issueOn" :date-valid="duplicateDateValid" />
@@ -1289,6 +1299,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
           v-bind="linePayloadOptions" :format-amount="minor=>money(minor,editTarget)" :line-fields="lineFields[editTarget.kind]||[]"
           @add="addEditLine" @load-taxes="more('tax')" />
+        <ItemPricePicker v-if="!editPurchase" id-prefix="lf-edit-price" :contact-id="Number(editForm.contactId)" :on="editForm.issueOn"
+          :disabled="busy||!writable" @add="item=>addPriced(editForm.lines,item)" />
         <CustomFieldsPanel :key="activeId+':'+editTarget.kind+':'+editTarget.id"
           v-model="editForm.customFields" :entity-kind="editTarget.kind" />
         </fieldset>
