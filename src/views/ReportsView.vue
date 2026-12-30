@@ -20,6 +20,7 @@ import LfSelect from '../components/LfSelect.vue'
 import LfContactSelect from '../components/LfContactSelect.vue'
 import BudgetReport from '../components/BudgetReport.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
+import ProjectMarginReport from '../components/ProjectMarginReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { categoryFilterOptions } from '../listFilterOptions.js'
@@ -40,6 +41,7 @@ const reportKinds = [
   { value: 'cash_flow', label: t('librefinance', 'Actual cash flow'), help: t('librefinance', 'Cash inflows, outflows and ledger balance'), icon: mdiCashMultiple },
   { value: 'projected_cash_flow', label: t('librefinance', 'Projected cash flow'), help: t('librefinance', 'What comes in and goes out by month, from open receivables, payables and drafts'), icon: mdiCashMultiple },
   { value: 'budget', label: t('librefinance', 'Budget and actual'), help: t('librefinance', 'Planned revenue and expenses by month beside what happened'), icon: mdiChartLine },
+  { value: 'project_margin', label: t('librefinance', 'Margin by project'), help: t('librefinance', 'Invoiced, received, spent and margin by project, cost centre or other dimension'), icon: mdiChartLine },
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
@@ -48,7 +50,7 @@ const reportKinds = [
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
 // Live, non-saveable views: they read their own endpoints with their own filters.
-const liveReportKinds = ['general_ledger', 'projected_cash_flow', 'budget', 'ageing', 'member_equity', 'financial_summary', 'audit']
+const liveReportKinds = ['general_ledger', 'projected_cash_flow', 'budget', 'project_margin', 'ageing', 'member_equity', 'financial_summary', 'audit']
 const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
@@ -750,6 +752,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
         <BudgetReport v-else-if="currentKind === 'budget'" />
+        <ProjectMarginReport v-else-if="currentKind === 'project_margin'" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
           <NcNoteCard type="info">
             <p>{{ t('librefinance', 'This audit is read-only. It never changes, repairs or hides a financial record. A check that is unverified or unsupported is not a clean result.') }}</p>

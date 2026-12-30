@@ -1570,6 +1570,10 @@
             "description": "\"Meus dados de pagamento\" in the portal: a Nextcloud account granted the portal view of a contact keeps the Pix keys and bank accounts the workspace pays that contact with. Only that contact, only masked values, and nothing sent here pays before the finance team confirms it. A grant is not a membership: every other endpoint still refuses the account."
         },
         {
+            "name": "project_margin",
+            "description": "Documents divided among the values of a dimension, such as projects, and the margin of each value."
+        },
+        {
             "name": "saas_policy",
             "description": "Phase-one instance policy configuration. Never opens financial workspaces. Per-environment and per-user APIs will require authenticated tenant scopes."
         },

@@ -57,6 +57,10 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_budgets`: uma linha por versão do orçamento de doze meses a partir de `first_month`, por dimensão (`dimension_id`, 0 sem dimensão). `state_key` é única por workspace e garante no máximo um rascunho e uma versão aprovada por ano e dimensão; fica nula quando a versão é substituída. Um orçamento aprovado não muda.
 - `lf_budget_lines`: um valor por orçamento, categoria, valor da dimensão (0 sem dimensão) e mês. A ausência da linha significa mês sem orçamento, o que é diferente de zero.
 
+## Divisão de documentos (`lfi_dim_splits`)
+
+- Uma linha por documento emitido e valor de dimensão (projeto, por exemplo). Os valores de um documento em uma dimensão somam exatamente o total dele. É uma classificação gerencial: pode ser trocada e não altera o livro-razão.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

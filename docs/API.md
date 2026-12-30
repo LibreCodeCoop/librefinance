@@ -1975,6 +1975,13 @@ A budget plans revenue and expenses of twelve months by category, optionally div
 
 Actual amounts are read from `GET /spaces/{spaceId}/financial-summary` (ledger source), so the totals of both are the same. With a dimension, each entry is divided by its allocations and what has none comes with a null `valueId`; only the accrual basis is available then (422 `budget_dimension_basis`). Only the currency of the workspace is compared; other currencies found are listed in `otherCurrencies`.
 
+#### Projects and other dimensions
+
+- `GET /spaces/{spaceId}/invoices/{invoiceId}/split` (`invoice.read`) and `PUT` on the same path (`invoice.manage`) read and replace the division of an issued document among the values of one dimension: `definitionId`, `expectedVersion` and `parts` with `valueId` and `amountMinor`. The parts add up exactly to the total of the document (422 `document_split_unbalanced`); no parts leaves it unassigned. A value and another that contains it are never used together. It is a classification: nothing is posted, and the version of the document grows.
+- `GET /spaces/{spaceId}/dimensions/{definitionId}/margins?from=&through=` (`reports.read`) returns, by value, `unassigned` and `total`: `invoicedMinor` (total of the sales issued in the period, taxes included), `receivedMinor` (payments minus reversals on their own dates), `revenueMinor`, `expenseMinor` and `marginMinor`. The first two are null for who may not read documents. `expenseMinor` and `marginMinor` are null when no cost was recorded; that is not zero.
+
+Revenue and expense come from the ledger on the accrual basis. The allocations of an entry come first; an entry without them that recognizes, pays or reverses a divided document follows that division; the rest is unassigned. The total is therefore the total of `GET /spaces/{spaceId}/financial-summary` for the same period. An entry that settles documents in more than one bank account stays unassigned. For hours, see `docs/PROJECT-HOURS.md`.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:
