@@ -9,6 +9,7 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
+import SupplierInvoicesDialog from '../components/SupplierInvoicesDialog.vue'
 import InvoicesView from './InvoicesView.vue'
 import { useUrlFilters } from '../composables/useUrlFilters.js'
 import { oneOf } from '../urlFilters.js'
@@ -22,6 +23,8 @@ const newDetailed = inject('lfNewDetailed', ref(false))
 const filterKind = ref(hint.value === 'payable' ? 'bill'
   : hint.value === 'receivable' ? 'invoice' : 'all')
 const filterAvailable = ref(false)
+const received = ref(false)
+const listRound = ref(0)
 provide('lfInvoiceFilter', filterKind)
 // This page owns the invoice list filters kept in the URL.
 provide('lfInvoiceUrlFilters', true)
@@ -36,6 +39,7 @@ watch(w.activeId, () => {
   filterKind.value = 'all'
   filterAvailable.value = false
   newDetailed.value = false
+  received.value = false
 })
 async function start() {
   newDetailed.value = false
@@ -48,12 +52,16 @@ async function start() {
     <LfPageHeader :title="t('librefinance', 'Invoices')" :eyebrow="t('librefinance', 'FINANCE')"
       :description="t('librefinance', 'To itemize products or services, record a sale or purchase here. Amounts receivable or payable automatically appear in Financial movements.')">
       <template #actions>
+        <NcButton v-if="w.space.value?.currency === 'BRL'" variant="secondary" data-testid="supplier-invoices-open" @click="received = true">
+          {{ t('librefinance', 'Invoices from suppliers') }}
+        </NcButton>
         <NcButton v-if="w.writable.value" variant="primary" @click="start">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ t('librefinance', 'New invoice') }}
         </NcButton>
       </template>
     </LfPageHeader>
-    <InvoicesView :embedded="true" />
+    <InvoicesView :key="listRound" :embedded="true" />
+    <SupplierInvoicesDialog v-if="received" @close="received = false" @billed="listRound++" />
   </div>
 </template>

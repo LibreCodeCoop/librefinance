@@ -482,6 +482,20 @@ escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sk
 
 Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
 
+## Notas de fornecedores
+
+Fazem parte de `librefinance_invoicing`; leitura com `invoice.read` e escrita com
+`invoice.manage`. Regras em [SUPPLIER-INVOICES.md](SUPPLIER-INVOICES.md).
+
+- `GET /spaces/{id}/supplier-invoices` e `GET .../{receivedId}`: notas recebidas, itens,
+  parcelas e as linhas que o rascunho teria.
+- `POST /spaces/{id}/supplier-invoices`: campo multipart `file` com o XML da nota ou do
+  cancelamento, até 2 MB. `result` diz `imported`, `existing` ou `cancelled`. Não cria
+  conta.
+- `GET .../{receivedId}/original`: o arquivo como foi enviado.
+- `POST .../{receivedId}/bill`: cria a conta em rascunho com `contactId`, `number` e
+  `dueOn`. Responde 409 se a nota foi cancelada ou já tem conta.
+
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
 Os filtros de conta, situação e data são aplicados antes da paginação por ID. A resposta mantém `transactions` (até 50 registros) e `nextAfterId`; use os mesmos filtros nas páginas seguintes. Movimentações pendentes são evidências, não lançamentos no razão. Esta consulta não calcula totais de extrato.
