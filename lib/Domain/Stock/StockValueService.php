@@ -62,7 +62,7 @@ final class StockValueService {
         $values += ['updated_by' => $this->access->uid(), 'updated_at' => $this->clock->timestamp()];
         $this->db->beginTransaction();
         try {
-            $this->db->insertIgnoreConflict('lfs_settings', ['space_id' => $spaceId, 'allow_negative' => false,
+            $this->db->insertIgnoreConflict('lfs_settings', ['space_id' => $spaceId, 'allow_negative' => 0,
                 'updated_by' => $this->access->uid(), 'updated_at' => $this->clock->timestamp()]);
             $this->lock($spaceId);
             if ($this->allowsNegative($spaceId) || $this->hasNegative($spaceId)) {
