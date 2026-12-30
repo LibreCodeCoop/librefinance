@@ -206,7 +206,7 @@ assert.equal(ledger.properties.rows.items.properties.currency.type, 'string')
   const keysOf = document => Object.entries(document.paths).flatMap(([path, item]) =>
     verbs.filter(verb => item[verb]).map(verb => verb.toUpperCase() + ' ' + path.replace(/^\/index\.php/, '')))
   const expectedKeys = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
-    .librefinance.filter(route => route.route !== 'librefinance.page.index')
+    .librefinance.filter(route => !['librefinance.page.index', 'librefinance.publicquote.show', 'librefinance.publicquote.answer'].includes(route.route))
     .map(route => route.request + ' ' + route.path).sort()
   // Returns the list of problems; empty means the copies are current.
   const staleProblems = directory => {

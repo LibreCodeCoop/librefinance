@@ -1789,6 +1789,76 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes",
+      "request": "GET",
+      "route": "librefinance.quote.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}",
+      "request": "GET",
+      "route": "librefinance.quote.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes",
+      "request": "POST",
+      "route": "librefinance.quote.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}",
+      "request": "PUT",
+      "route": "librefinance.quote.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/duplicate",
+      "request": "POST",
+      "route": "librefinance.quote.duplicate"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/send",
+      "request": "POST",
+      "route": "librefinance.quote.send"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/versions",
+      "request": "POST",
+      "route": "librefinance.quote.revise"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/cancel",
+      "request": "POST",
+      "route": "librefinance.quote.cancel"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/answer",
+      "request": "POST",
+      "route": "librefinance.quote.answer"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/links",
+      "request": "POST",
+      "route": "librefinance.quote.link"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/links/{linkId}",
+      "request": "DELETE",
+      "route": "librefinance.quote.revokeLink"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/invoice",
+      "request": "POST",
+      "route": "librefinance.quote.convert"
+    },
+    {
+      "path": "/apps/librefinance/quote/{token}",
+      "request": "GET",
+      "route": "librefinance.publicquote.show"
+    },
+    {
+      "path": "/apps/librefinance/quote/{token}",
+      "request": "POST",
+      "route": "librefinance.publicquote.answer"
     }
   ],
   "librefinance_nfse": [

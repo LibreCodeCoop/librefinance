@@ -327,6 +327,24 @@ conta no Nextcloud apaga os acessos de portal dela.
 - Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
   removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
 
+### Orçamentos (#623)
+
+Todas as rotas ficam em `/api/spaces/{spaceId}/quotes`. Ler exige `invoice.read`; o resto, `invoice.manage`.
+
+- `GET ?filter=&beforeId=`: `all`, `open`, `expiring` (enviados com até 7 dias de validade), `template` ou uma situação.
+- `POST` cria um rascunho ou modelo; `PUT /{id}` muda só o rascunho; `POST /{id}/duplicate` copia para um novo rascunho.
+- `POST /{id}/send` congela a versão. Não envia mensagem: o envio por e-mail e o PDF ainda não existem para orçamentos.
+- `POST /{id}/versions` começa a versão seguinte e fecha os links anteriores; `POST /{id}/cancel` cancela.
+- `POST /{id}/answer` registra a resposta dada fora do link; `POST` e `DELETE /{id}/links` criam e revogam links privados.
+- `POST /{id}/invoice` cria um rascunho de fatura do orçamento aceito. Repetir devolve a mesma fatura, com `created: false`.
+  O imposto é o da data de emissão, então `totalMinor` e `quoteTotalMinor` podem diferir.
+
+Os valores vêm do mesmo cálculo das faturas. Mudar algo exige `expectedRevision`; se mudou antes, 409 `quote_concurrent_change`.
+
+**Link privado.** `GET` e `POST /apps/librefinance/quote/{token}` são páginas HTML públicas, fora do OpenAPI. O link mostra uma
+versão de um orçamento e aceita uma resposta. O endereço aparece uma vez, ao ser criado. Um link desconhecido, vencido, revogado
+ou de versão antiga recebe a mesma página 404, e tentativas repetidas ficam mais lentas.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo
