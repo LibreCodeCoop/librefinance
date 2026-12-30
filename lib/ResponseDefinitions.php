@@ -717,6 +717,25 @@ namespace OCA\LibreFinance;
  *     calendarAlarms: bool,
  * }
  *
+ * @psalm-type LibreFinanceMessageContact = array{
+ *     channels: list<string>,
+ *     contact: ?array{channel: string, address: string, confirmed: bool, working: bool},
+ *     last: ?array{status: string, at: int},
+ * }
+ *
+ * @psalm-type LibreFinanceMessageSpace = array{
+ *     enabled: bool,
+ *     channels: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceMessageSettings = array{
+ *     installed: bool,
+ *     ready: list<string>,
+ *     channels: list<string>,
+ *     templateName: string,
+ *     templateLanguage: string,
+ * }
+ *
  * @psalm-type LibreFinanceDueReminders = array{
  *     reminders: list<LibreFinanceDueReminder>,
  * }

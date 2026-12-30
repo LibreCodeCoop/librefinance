@@ -1556,6 +1556,46 @@
       "route": "librefinance.saaspolicy.readenvironment"
     },
     {
+      "path": "/apps/librefinance/api/messages/contact",
+      "request": "GET",
+      "route": "librefinance.message.contact"
+    },
+    {
+      "path": "/apps/librefinance/api/messages/contact",
+      "request": "PUT",
+      "route": "librefinance.message.choose"
+    },
+    {
+      "path": "/apps/librefinance/api/messages/contact/confirm",
+      "request": "POST",
+      "route": "librefinance.message.confirm"
+    },
+    {
+      "path": "/apps/librefinance/api/messages/contact",
+      "request": "DELETE",
+      "route": "librefinance.message.forget"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/messages",
+      "request": "GET",
+      "route": "librefinance.message.space"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/messages",
+      "request": "PUT",
+      "route": "librefinance.message.enable"
+    },
+    {
+      "path": "/apps/librefinance/api/admin/messages",
+      "request": "GET",
+      "route": "librefinance.message.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/admin/messages",
+      "request": "PUT",
+      "route": "librefinance.message.savesettings"
+    },
+    {
       "path": "/apps/librefinance/api/saas/v1/environments/{environmentId}/policies/{policyKey}",
       "request": "PUT",
       "route": "librefinance.saaspolicy.writeenvironment"
