@@ -13,6 +13,7 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Reports\AgeingReportService;
 use OCA\LibreFinance\Domain\Reports\FinancialSummaryService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
+use OCA\LibreFinance\Domain\Reports\JournalBookService;
 use OCA\LibreFinance\Domain\Reports\CutoverReconciliationService;
 use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\Domain\Reports\LedgerControlService;
@@ -36,6 +37,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceProjectedCashFlow from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerPage from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerJournal from ResponseDefinitions
+ * @psalm-import-type LibreFinanceJournalBook from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerControls from ResponseDefinitions
  * @psalm-import-type LibreFinanceAuditInconsistencies from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
@@ -50,7 +52,7 @@ use OCP\IRequest;
  */
 final class ReportController extends Controller {
     public function __construct(string $appName, IRequest $request, private FinanceApi $finance,
-        private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
+        private GeneralLedgerService $generalLedger, private JournalBookService $journalBook, private AgeingReportService $ageing,
         private MigrationControlTotalsService $controlTotals,
         private LedgerControlService $ledgerControls, private MemberEquityReportService $memberEquity,
         private FinancialSummaryService $summaries, private CutoverReconciliationService $cutover,
@@ -292,6 +294,69 @@ final class ReportController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/general-ledger/journals/{journalId}')]
     public function generalLedgerJournal(int $spaceId, int $journalId): JSONResponse {
         return $this->respond(fn() => $this->generalLedger->journal($spaceId, $journalId));
+    }
+
+    /**
+     * Read one page of the journal book of a period
+     *
+     * Every posted entry in date order with all its debits and credits,
+     * including reversals and year-end closings. The number of an entry is its
+     * position in the period.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $from Inclusive start date (YYYY-MM-DD)
+     * @param string $through Inclusive end date (YYYY-MM-DD)
+     * @param string $snapshot Snapshot fingerprint of a previous page, empty for the first page
+     * @param string $afterDate Cursor date of a previous page, empty for the first page
+     * @param int $afterId Cursor journal identifier of a previous page, 0 for the first page
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceJournalBook, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Page of entries with exact decimal-string amounts and the totals of the period
+     * 401: Authentication required
+     * 403: Capability reports.read or ledger.read denied, or module disabled
+     * 404: Workspace or module not found
+     * 409: The ledger changed since the snapshot was taken
+     * 422: Invalid date, period or cursor
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/journal-book')]
+    public function journalBook(int $spaceId, string $from = '', string $through = '', string $snapshot = '',
+        string $afterDate = '', int $afterId = 0): JSONResponse {
+        return $this->respond(fn () => $this->journalBook->page($spaceId, $from, $through, $snapshot, $afterDate, $afterId));
+    }
+
+    /**
+     * Read one export page of the journal book of a period
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $from Inclusive start date (YYYY-MM-DD)
+     * @param string $through Inclusive end date (YYYY-MM-DD)
+     * @param string $snapshot Snapshot fingerprint of a previous page being exported (required)
+     * @param string $afterDate Cursor date of a previous page, empty for the first page
+     * @param int $afterId Cursor journal identifier of a previous page, 0 for the first page
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceJournalBook, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Page of entries with exact decimal-string amounts and the totals of the period
+     * 401: Authentication required
+     * 403: Capability reports.export or ledger.read denied, or module disabled
+     * 404: Workspace or module not found
+     * 409: The ledger changed since the snapshot was taken
+     * 422: Invalid date, period or cursor
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/journal-book/export')]
+    public function journalBookExport(int $spaceId, string $from, string $through, string $snapshot,
+        string $afterDate = '', int $afterId = 0): JSONResponse {
+        return $this->respond(function () use ($spaceId, $from, $through, $snapshot, $afterDate, $afterId): array {
+            if ($snapshot === '') {
+                throw new DomainException('invalid_cursor');
+            }
+            return $this->journalBook->page($spaceId, $from, $through, $snapshot, $afterDate, $afterId, true);
+        });
     }
 
     /**

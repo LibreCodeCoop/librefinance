@@ -9870,6 +9870,138 @@
                     }
                 }
             },
+            "JournalBook": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "from",
+                    "through",
+                    "snapshot",
+                    "journalCount",
+                    "debitMinor",
+                    "creditMinor",
+                    "journals",
+                    "nextCursor"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "through": {
+                        "type": "string"
+                    },
+                    "snapshot": {
+                        "type": "string"
+                    },
+                    "journalCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "debitMinor": {
+                        "type": "string"
+                    },
+                    "creditMinor": {
+                        "type": "string"
+                    },
+                    "journals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/JournalBookEntry"
+                        }
+                    },
+                    "nextCursor": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "afterDate",
+                            "afterId"
+                        ],
+                        "properties": {
+                            "afterDate": {
+                                "type": "string"
+                            },
+                            "afterId": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    }
+                }
+            },
+            "JournalBookEntry": {
+                "type": "object",
+                "required": [
+                    "number",
+                    "id",
+                    "date",
+                    "memo",
+                    "reversedJournalId",
+                    "postings"
+                ],
+                "properties": {
+                    "number": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "memo": {
+                        "type": "string"
+                    },
+                    "reversedJournalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "postings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/JournalBookPosting"
+                        }
+                    }
+                }
+            },
+            "JournalBookPosting": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "name",
+                    "debitMinor",
+                    "creditMinor"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "debitMinor": {
+                        "type": "string"
+                    },
+                    "creditMinor": {
+                        "type": "string"
+                    }
+                }
+            },
             "JournalCategoryUpdated": {
                 "type": "object",
                 "required": [
@@ -59831,6 +59963,365 @@
                                             "type": "string"
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/journal-book": {
+            "get": {
+                "operationId": "report-journal-book",
+                "summary": "Read one page of the journal book of a period",
+                "description": "Every posted entry in date order with all its debits and credits, including reversals and year-end closings. The number of an entry is its position in the period.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Snapshot fingerprint of a previous page, empty for the first page",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterDate",
+                        "in": "query",
+                        "description": "Cursor date of a previous page, empty for the first page",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor journal identifier of a previous page, 0 for the first page",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of entries with exact decimal-string amounts and the totals of the period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JournalBook"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or ledger.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The ledger changed since the snapshot was taken",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, period or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/journal-book/export": {
+            "get": {
+                "operationId": "report-journal-book-export",
+                "summary": "Read one export page of the journal book of a period",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Snapshot fingerprint of a previous page being exported (required)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "afterDate",
+                        "in": "query",
+                        "description": "Cursor date of a previous page, empty for the first page",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor journal identifier of a previous page, 0 for the first page",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of entries with exact decimal-string amounts and the totals of the period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JournalBook"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.export or ledger.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The ledger changed since the snapshot was taken",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, period or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
                                 }
                             }
                         }

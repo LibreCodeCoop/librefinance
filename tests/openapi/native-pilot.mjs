@@ -174,7 +174,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 71) // includes projected cash flow, the current bank balance of a connection, imported member capital positions (cota parte), statement closings of a bank account, opening balances of imported source accounts (cash basis), native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 73) // includes the journal book and its export (#517), projected cash flow, the current bank balance of a connection, imported member capital positions (cota parte), statement closings of a bank account, opening balances of imported source accounts (cash basis), native transfer, staged effects and neutral attachment plan and link (#443), currency inventory and staged capture currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -279,6 +279,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['accountId', true], ['from', true], ['through', true], ['snapshot', true], ['afterDate', false], ['afterId', false]], null],
     'librefinance.report.generalledgerjournal': ['200', ['403', '404', '422'], ['id', 'date', 'memo', 'reversedJournalId', 'postings'],
       [['spaceId', true], ['journalId', true]], null],
+    'librefinance.report.journalbook': ['200', ['401', '403', '404', '409', '422', '429'],
+      ['currency', 'currencyPrecision', 'from', 'through', 'snapshot', 'journalCount', 'debitMinor', 'creditMinor', 'journals', 'nextCursor'],
+      [['spaceId', true], ['from', false], ['through', false], ['snapshot', false], ['afterDate', false], ['afterId', false]], null],
+    'librefinance.report.journalbookexport': ['200', ['401', '403', '404', '409', '422', '429'],
+      ['currency', 'currencyPrecision', 'from', 'through', 'snapshot', 'journalCount', 'debitMinor', 'creditMinor', 'journals', 'nextCursor'],
+      [['spaceId', true], ['from', true], ['through', true], ['snapshot', true], ['afterDate', false], ['afterId', false]], null],
     'librefinance.report.ledgercontrols': ['200', ['403', '404', '409', '422', '429'],
       ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation'],
       [['spaceId', true], ['effectiveOn', true], ['cutoff', false], ['continuation', false]], null],
@@ -969,6 +975,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(precision.nullable, true,
     'statement preview reports unknown historical currency precision as null')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export',
+    'GET ' + base + 'journal-book', 'GET ' + base + 'journal-book/export',
     'GET ' + base + 'ageing-report', 'GET ' + base + 'ageing-report/detail',
     'GET ' + base + 'ageing-report/export']) {
     const busy = operations.get(name).responses['429']

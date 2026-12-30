@@ -961,6 +961,16 @@
       "route": "librefinance.calendar.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-book",
+      "request": "GET",
+      "route": "librefinance.report.journalbook"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-book/export",
+      "request": "GET",
+      "route": "librefinance.report.journalbookexport"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/general-ledger",
       "request": "GET",
       "route": "librefinance.report.generalledger"
