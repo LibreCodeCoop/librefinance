@@ -1878,7 +1878,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/order",
       "request": "POST",
-      "route": "librefinance.salesorder.fromQuote"
+      "route": "librefinance.salesorder.fromquote"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/sales-orders/{orderId}",
@@ -1893,7 +1893,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/sales-orders/{orderId}/deliveries/{eventId}/undo",
       "request": "POST",
-      "route": "librefinance.salesorder.undoDelivery"
+      "route": "librefinance.salesorder.undodelivery"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/sales-orders/{orderId}/invoices",
@@ -1903,7 +1903,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/sales-orders/{orderId}/invoices/{invoiceId}/excess",
       "request": "POST",
-      "route": "librefinance.salesorder.acceptExcess"
+      "route": "librefinance.salesorder.acceptexcess"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/sales-orders/{orderId}/finish",
