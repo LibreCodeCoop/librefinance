@@ -34,6 +34,8 @@ class CalendarFeedService {
     /** Past due dates still shown, so overdue items stay visible for a while. */
     public const PAST_DAYS = 180;
     public const MAX_EVENTS = 3000;
+    /** Hour of the day of an alarm on an all-day event. */
+    private const ALARM_HOUR = 9;
 
     public function __construct(
         private FinanceApi $finance,
@@ -43,6 +45,7 @@ class CalendarFeedService {
         private IConfig $config,
         private IFactory $l10nFactory,
         private IURLGenerator $urls,
+        private DueReminderSettings $reminders,
     ) {}
 
     /**
@@ -113,7 +116,7 @@ class CalendarFeedService {
     /**
      * The events of one workspace, newest window only, as stable records.
      *
-     * @return list<array{uid:string,name:string,date:string,summary:string,description:string,status:string,category:string,url:string}>
+     * @return list<array{uid:string,name:string,date:string,summary:string,description:string,status:string,category:string,url:string,alarms:list<string>}>
      */
     public function events(int $spaceId, ?IL10N $l = null): array {
         $this->finance->requireModuleCapability($spaceId, self::OBLIGATIONS, 'obligations.read');
@@ -145,6 +148,8 @@ class CalendarFeedService {
             $keepPast = max(0, self::MAX_EVENTS - count($upcoming));
             $rows = array_merge($keepPast > 0 ? array_slice($past, -$keepPast) : [], array_slice($upcoming, 0, self::MAX_EVENTS));
         }
+        $choice = $this->reminders->of($this->access->uid(), $spaceId);
+        $alarmKinds = $choice['calendarAlarms'] ? DueReminderSettings::kindList($choice['kinds']) : [];
         $events = [];
         foreach ($rows as $r) {
             $direction = $r['direction'] === 'payable' ? $l->t('To pay') : $l->t('To receive');
@@ -170,12 +175,28 @@ class CalendarFeedService {
                 'date' => (string)$r['date'], 'summary' => mb_substr($summary, 0, 250),
                 'description' => implode("\n", $lines), 'status' => $r['source'] === 'title' ? 'CONFIRMED' : 'TENTATIVE',
                 'category' => $direction, 'url' => $url,
+                // Drafts and entries not created yet never remind anyone.
+                'alarms' => $r['source'] === 'title' && in_array($r['direction'], $alarmKinds, true)
+                    ? self::alarmTriggers($choice['daysBefore']) : [],
             ];
         }
         return $events;
     }
 
-    /** @param array{uid:string,date:string,summary:string,description:string,status:string,category:string,url:string} $event */
+    /**
+     * Alarm times relative to the start of the day: some days before and on the day.
+     *
+     * @return non-empty-list<string> iCalendar durations
+     */
+    public static function alarmTriggers(int $daysBefore): array {
+        $triggers = ['PT' . self::ALARM_HOUR . 'H'];
+        if ($daysBefore > 0) {
+            array_unshift($triggers, sprintf('-P%dDT%dH', $daysBefore - 1, 24 - self::ALARM_HOUR));
+        }
+        return $triggers;
+    }
+
+    /** @param array{uid:string,date:string,summary:string,description:string,status:string,category:string,url:string,alarms:list<string>} $event */
     public static function ics(array $event): string {
         $vcalendar = new VCalendar(['PRODID' => '-//LibreCode//LibreFinance//EN']);
         $day = new \DateTimeImmutable($event['date'] . ' 00:00:00', new \DateTimeZone('UTC'));
@@ -191,6 +212,9 @@ class CalendarFeedService {
         ]);
         $vevent->add('DTSTART', $day->format('Ymd'), ['VALUE' => 'DATE']);
         $vevent->add('DTEND', $day->modify('+1 day')->format('Ymd'), ['VALUE' => 'DATE']);
+        foreach ($event['alarms'] as $trigger) {
+            $vevent->add('VALARM', ['ACTION' => 'DISPLAY', 'DESCRIPTION' => $event['summary'], 'TRIGGER' => $trigger]);
+        }
         $data = $vcalendar->serialize();
         $vcalendar->destroy();
         return $data;
@@ -204,7 +228,8 @@ class CalendarFeedService {
             static fn(int $id): bool => $id > 0))) : [];
     }
 
-    private static function money(int $minor, string $currency): string {
+    /** An amount in minor units as text, with its currency code. */
+    public static function money(int $minor, string $currency): string {
         $precision = 2;
         try {
             $meta = CurrencyMetadata::readMetadata($currency);

@@ -699,6 +699,28 @@ namespace OCA\LibreFinance;
  *     calendars: list<LibreFinanceCalendarTarget>,
  * }
  *
+ * @psalm-type LibreFinanceDueReminderChoice = array{
+ *     notifications: bool,
+ *     kinds: 'payable'|'receivable'|'both',
+ *     daysBefore: int,
+ *     showDetails: bool,
+ *     calendarAlarms: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceDueReminder = array{
+ *     spaceId: int,
+ *     name: string,
+ *     notifications: bool,
+ *     kinds: 'payable'|'receivable'|'both',
+ *     daysBefore: int,
+ *     showDetails: bool,
+ *     calendarAlarms: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceDueReminders = array{
+ *     reminders: list<LibreFinanceDueReminder>,
+ * }
+ *
  * @psalm-type LibreFinanceProjectedCashFlow = array{
  *     asOf: string,
  *     through: string,

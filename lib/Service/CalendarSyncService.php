@@ -157,6 +157,14 @@ class CalendarSyncService {
             'lastError' => $row['last_error'] === null ? null : (string)$row['last_error']];
     }
 
+    /** Copy again now, after the current person changed what the events hold. */
+    public function refresh(int $spaceId): void {
+        $row = $this->syncsOf($this->access->uid())[$spaceId] ?? null;
+        if ($row !== null && $this->available()) {
+            $this->syncRow($row);
+        }
+    }
+
     /** Stop copying: the copied events are removed; the calendar itself stays. */
     public function disable(string $uid, int $spaceId): void {
         $row = $this->syncsOf($uid)[$spaceId] ?? null;

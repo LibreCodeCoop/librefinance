@@ -4541,6 +4541,95 @@
                     }
                 }
             },
+            "DueReminder": {
+                "type": "object",
+                "required": [
+                    "spaceId",
+                    "name",
+                    "notifications",
+                    "kinds",
+                    "daysBefore",
+                    "showDetails",
+                    "calendarAlarms"
+                ],
+                "properties": {
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "notifications": {
+                        "type": "boolean"
+                    },
+                    "kinds": {
+                        "type": "string",
+                        "enum": [
+                            "payable",
+                            "receivable",
+                            "both"
+                        ]
+                    },
+                    "daysBefore": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "showDetails": {
+                        "type": "boolean"
+                    },
+                    "calendarAlarms": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "DueReminderChoice": {
+                "type": "object",
+                "required": [
+                    "notifications",
+                    "kinds",
+                    "daysBefore",
+                    "showDetails",
+                    "calendarAlarms"
+                ],
+                "properties": {
+                    "notifications": {
+                        "type": "boolean"
+                    },
+                    "kinds": {
+                        "type": "string",
+                        "enum": [
+                            "payable",
+                            "receivable",
+                            "both"
+                        ]
+                    },
+                    "daysBefore": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "showDetails": {
+                        "type": "boolean"
+                    },
+                    "calendarAlarms": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "DueReminders": {
+                "type": "object",
+                "required": [
+                    "reminders"
+                ],
+                "properties": {
+                    "reminders": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DueReminder"
+                        }
+                    }
+                }
+            },
             "Environment": {
                 "type": "object",
                 "required": [
@@ -33468,6 +33557,223 @@
                     },
                     "422": {
                         "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/due-reminders": {
+            "get": {
+                "operationId": "due_reminder-index",
+                "summary": "List the caller's due date reminders, per workspace",
+                "tags": [
+                    "due_reminder"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Workspaces the caller can open, with the caller's choice for each one",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DueReminders"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/due-reminders": {
+            "put": {
+                "operationId": "due_reminder-update",
+                "summary": "Choose the caller's due date reminders for one workspace",
+                "tags": [
+                    "due_reminder"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "notifications"
+                                ],
+                                "properties": {
+                                    "notifications": {
+                                        "type": "boolean",
+                                        "description": "Send Nextcloud notifications; turning them off removes the pending ones"
+                                    },
+                                    "kinds": {
+                                        "type": "string",
+                                        "default": "both",
+                                        "enum": [
+                                            "payable",
+                                            "receivable",
+                                            "both"
+                                        ],
+                                        "description": "Which titles to remind about"
+                                    },
+                                    "daysBefore": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 3,
+                                        "description": "Days before the due date of the first reminder, 0 to 30; 0 reminds only on the day"
+                                    },
+                                    "showDetails": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Show the workspace, names and open amounts in the notification, not only the number of items"
+                                    },
+                                    "calendarAlarms": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Add alarms to the due dates LibreFinance publishes in the caller's calendars"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Choice saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DueReminderChoice"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability obligations.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid kind or number of days",
                         "content": {
                             "application/json": {
                                 "schema": {
