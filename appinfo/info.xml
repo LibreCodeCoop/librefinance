@@ -10,15 +10,21 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <description>Independent modular finance app for individuals, groups and organizations, with workspace isolation, an accounting ledger and APIs. Development preview; not certified for financial production use.</description>
   <version>0.18.78</version>
   <licence>AGPL-3.0-or-later</licence>
-  <author mail="dev@librecodecoop.org.br">LibreCode Coop</author>
+  <author mail="dev@librecodecoop.org.br" homepage="https://librecode.coop">LibreCode Coop</author>
   <namespace>LibreFinance</namespace>
   <types>
     <dav/>
   </types>
+  <documentation>
+    <user>https://github.com/LibreCodeCoop/librefinance/blob/main/docs/FINANCIAL-WORKFLOW.md</user>
+    <admin>https://github.com/LibreCodeCoop/librefinance/blob/main/README.md</admin>
+    <developer>https://github.com/LibreCodeCoop/librefinance/blob/main/docs/API.md</developer>
+  </documentation>
   <category>office</category>
   <category>organization</category>
   <website>https://github.com/LibreCodeCoop/librefinance</website>
   <bugs>https://github.com/LibreCodeCoop/librefinance/issues</bugs>
+  <repository type="git">https://github.com/LibreCodeCoop/librefinance</repository>
   <dependencies><php min-version="8.3" max-version="8.5"/><nextcloud min-version="35" max-version="36"/></dependencies>
   <background-jobs>
     <job>OCA\LibreFinance\BackgroundJob\ChargeRefreshJob</job>
