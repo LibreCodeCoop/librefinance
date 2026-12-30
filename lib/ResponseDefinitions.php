@@ -4478,6 +4478,55 @@ namespace OCA\LibreFinance;
  *     paused: bool,
  * }
  *
+ * @psalm-type LibreFinanceStatementEntry = array{
+ *     type: 'document'|'payment'|'undated_payment',
+ *     date: string,
+ *     documentId: int,
+ *     number: string,
+ *     description: string,
+ *     dueOn: string,
+ *     amountMinor: int,
+ *     balanceMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceStatementOpenDocument = array{
+ *     documentId: int,
+ *     number: string,
+ *     description: string,
+ *     issuedOn: string,
+ *     dueOn: string,
+ *     amountMinor: int,
+ *     paidMinor: int,
+ *     openMinor: int,
+ *     overdue: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceStatementAccount = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     openingMinor: int,
+ *     billedMinor: int,
+ *     paidMinor: int,
+ *     closingMinor: int,
+ *     overdueMinor: int,
+ *     entries: list<LibreFinanceStatementEntry>,
+ *     open: list<LibreFinanceStatementOpenDocument>,
+ * }
+ *
+ * @psalm-type LibreFinanceContactStatement = array{
+ *     contactId: int,
+ *     contactName: string,
+ *     recipient: ?string,
+ *     direction: 'receivable'|'payable',
+ *     from: string,
+ *     through: string,
+ *     accounts: list<LibreFinanceStatementAccount>,
+ * }
+ *
+ * @psalm-type LibreFinanceMailList = array{
+ *     mails: list<LibreFinanceMail>,
+ * }
+ *
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }

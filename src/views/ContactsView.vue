@@ -29,6 +29,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
+import ContactStatementDialog from '../components/ContactStatementDialog.vue'
 import ContactMergeDialog from '../components/ContactMergeDialog.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
@@ -480,6 +481,13 @@ function openMerge() {
   merging.value = { ...(row || {}), id: Number(editId.value), name: form.value.name, tax_id: form.value.taxId || null,
     user_id: contactUserBaseline.value || null }
 }
+// The statement opens over the saved contact: unsaved changes of the form have nothing to do with it.
+const statementOf = ref(null)
+const statements = computed(() => w.modules.value.some(m => m.id === 'librefinance_obligations' && m.enabled))
+function openStatement() {
+  const row = [...contacts.value, ...searchResults.value].find(c => Number(c.id) === Number(editId.value))
+  statementOf.value = { id: Number(editId.value), name: row?.name ?? form.value.name, kind: row?.kind ?? form.value.kind }
+}
 async function merged() {
   const spaceId = Number(activeId.value)
   merging.value = null
@@ -623,6 +631,8 @@ async function merged() {
           {{ t('librefinance', 'Active record') }}
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">
+          <NcButton v-if="dialog === 'contacts' && editId && statements" variant="secondary" data-testid="statement-open"
+            :disabled="working" @click="openStatement">{{ t('librefinance', 'Statement of account…') }}</NcButton>
           <NcButton v-if="dialog === 'contacts' && editId && !viewing" variant="secondary" class="lf-merge-open"
             :disabled="working" @click="openMerge">{{ t('librefinance', 'Merge duplicates…') }}</NcButton>
           <NcButton variant="tertiary" @click="closeDialog(true)">{{ viewing ? t('librefinance', 'Close') : t('librefinance', 'Cancel') }}</NcButton>
@@ -634,6 +644,7 @@ async function merged() {
       <PayeeDestinationsPanel v-if="dialog === 'contacts' && editId" :key="activeId + ':' + editId"
         :contact-id="Number(editId)" :contact-name="form.name" :contact-tax-id="form.taxId" />
     </NcDialog>
+    <ContactStatementDialog v-if="statementOf" :key="activeId + ':' + statementOf.id" :contact="statementOf" @close="statementOf = null" />
     <ContactMergeDialog v-if="merging" :open="Boolean(merging)" :space-id="Number(activeId)" :contact="merging"
       :kind-label="kind => contactKinds.find(k => k.value === kind)?.label || kind"
       @close="merging = null" @merged="merged" />
