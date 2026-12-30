@@ -2012,7 +2012,7 @@ OC.L10N.register(
     "Compare with the previous year" : "Comparar com o ano anterior",
     "Assets do not match liabilities and equity. Run the audit of inconsistencies." : "O ativo não bate com o passivo e o patrimônio líquido. Execute a auditoria de inconsistências.",
     "No amounts in this period" : "Não há valores neste período",
-    "The year-end closing entry is left out, so a closed year still shows its result." : "O lançamento de encerramento fica de fora, então um exercício encerrado continua mostrando o seu resultado.",
+    "The year-end closing entry is left out, so a closed year still shows its result. The ledger of an account includes it and ends at zero." : "O lançamento de encerramento fica de fora, então um exercício encerrado continua mostrando o seu resultado. O razão de uma conta inclui esse lançamento e termina em zero.",
     "Show the entries of this account" : "Mostrar os lançamentos desta conta",
     "Back to {report}" : "Voltar para {report}",
     "Ledger balance by account and class" : "Saldo contábil por conta e natureza",

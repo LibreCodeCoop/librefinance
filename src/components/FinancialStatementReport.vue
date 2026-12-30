@@ -150,7 +150,7 @@ function download() {
           </template>
         </tbody>
       </table></div>
-      <p v-if="!balance" class="lf-muted">{{ t('librefinance', 'The year-end closing entry is left out, so a closed year still shows its result.') }}</p>
+      <p v-if="!balance" class="lf-muted">{{ t('librefinance', 'The year-end closing entry is left out, so a closed year still shows its result. The ledger of an account includes it and ends at zero.') }}</p>
     </template>
   </section>
 </template>
