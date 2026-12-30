@@ -130,3 +130,9 @@ onBeforeUnmount(() => { alive = false })
     </template>
   </section>
 </template>
+<style scoped>
+/* A dialog lives outside the app container, where the shared table styles do not reach. */
+table { width: 100%; border-collapse: collapse; }
+:is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--color-border); text-align: start; }
+.lf-numeric { text-align: end; font-variant-numeric: tabular-nums; }
+</style>
