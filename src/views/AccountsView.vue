@@ -101,6 +101,7 @@ const deleteReasons = {
   bank_logo: t('librefinance', 'A logo is linked; remove the image before deleting the account'),
   import_snapshots: t('librefinance', 'Imported source balances and identifiers exist'),
   import_mappings: t('librefinance', 'A link to imported source records exists'),
+  foreign_invoices: t('librefinance', 'Payments of invoices in another currency use this account'),
   accrual_settings: t('librefinance', 'The accrual basis settings use this account'),
 }
 async function confirmDelete(account) {
