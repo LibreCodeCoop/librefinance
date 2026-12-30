@@ -74,7 +74,7 @@ validation and publication of an existing release.
 
 ## Development and security
 
-[API documentation](docs/API.md) · [OpenAPI](docs/OPENAPI.md) · [Data model](docs/SCHEMA.md) · [Testing](docs/TESTING.md) · [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md).
+[API documentation](docs/API.md) · [OpenAPI](docs/OPENAPI.md) · [Data model](docs/SCHEMA.md) · [Testing](docs/TESTING.md) · [Accessibility](docs/ACCESSIBILITY.md) · [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md).
 
 The test environment uses disposable, **synthetic** Nextcloud accounts and financial records. Never run destructive smoke tests against a production installation. Do not add live bank tokens, certificates, identity documents, client data or internal server credentials to source, test fixtures or issue reports.
 
