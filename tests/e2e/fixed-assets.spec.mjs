@@ -52,5 +52,6 @@ test('an asset is registered, depreciated once and compared with the ledger', as
   expect(assets[0]).toMatchObject({ accumulatedMinor: 8333, bookMinor: 291667, depreciatedMonths: 1 })
   await row.getByRole('button', { name: 'Computador' }).click()
   await expect(page.getByTestId('asset-detail')).toContainText('1 de 36 meses')
+  await page.waitForTimeout(600) // the dialog fades in
   await page.screenshot({ path: test.info().outputPath('asset-detail.png') })
 })
