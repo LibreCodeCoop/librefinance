@@ -333,6 +333,8 @@ export function recurringInvoiceError(error) {
     return t('librefinance', 'The preview changed. Review the new dates and amounts before approving.')
   case 'recurrence_stopped':
     return t('librefinance', 'This recurrence is stopped and cannot change.')
+  case 'recurrence_managed_by_contract':
+    return t('librefinance', 'This recurrence belongs to a contract. Change it in Contracts.')
   case 'recurring_template_not_found':
     return t('librefinance', 'This recurrence no longer exists.')
   case 'recurrence_day_unavailable':
