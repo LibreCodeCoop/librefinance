@@ -17018,6 +17018,202 @@
                     }
                 }
             },
+            "SalesByField": {
+                "type": "object",
+                "required": [
+                    "fieldId",
+                    "fieldLabel",
+                    "from",
+                    "through",
+                    "groups"
+                ],
+                "properties": {
+                    "fieldId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fieldLabel": {
+                        "type": "string"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "through": {
+                        "type": "string"
+                    },
+                    "groups": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "value",
+                                "label",
+                                "currency",
+                                "invoiceCount",
+                                "invoicedMinor",
+                                "cancelledMinor",
+                                "receivedMinor",
+                                "openMinor",
+                                "overdueMinor"
+                            ],
+                            "properties": {
+                                "value": {
+                                    "nullable": true,
+                                    "oneOf": [
+                                        {
+                                            "type": "string"
+                                        },
+                                        {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        {
+                                            "type": "boolean"
+                                        }
+                                    ]
+                                },
+                                "label": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "currency": {
+                                    "type": "string"
+                                },
+                                "invoiceCount": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "invoicedMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "cancelledMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "receivedMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "openMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "overdueMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "SalesByFieldDetail": {
+                "type": "object",
+                "required": [
+                    "items",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "invoiceId",
+                                "number",
+                                "contactId",
+                                "contactName",
+                                "currency",
+                                "status",
+                                "issueOn",
+                                "dueOn",
+                                "value",
+                                "label",
+                                "invoicedMinor",
+                                "cancelledMinor",
+                                "receivedMinor",
+                                "openMinor",
+                                "overdueMinor"
+                            ],
+                            "properties": {
+                                "invoiceId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "number": {
+                                    "type": "string"
+                                },
+                                "contactId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                },
+                                "contactName": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "currency": {
+                                    "type": "string"
+                                },
+                                "status": {
+                                    "type": "string"
+                                },
+                                "issueOn": {
+                                    "type": "string"
+                                },
+                                "dueOn": {
+                                    "type": "string"
+                                },
+                                "value": {
+                                    "nullable": true,
+                                    "oneOf": [
+                                        {
+                                            "type": "string"
+                                        },
+                                        {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        {
+                                            "type": "boolean"
+                                        }
+                                    ]
+                                },
+                                "label": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "invoicedMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "cancelledMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "receivedMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "openMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "overdueMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "SavedReport": {
                 "type": "object",
                 "required": [
@@ -65510,6 +65706,476 @@
                     },
                     "422": {
                         "description": "Invalid name, kind, currency, colour, idempotency key or company data",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-by-field": {
+            "get": {
+                "operationId": "sales_by_field-index",
+                "summary": "Sum sales invoices by the value of one of their fields, such as the salesperson",
+                "tags": [
+                    "sales_by_field"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "fieldId",
+                        "in": "query",
+                        "description": "Active field of sales invoices, of type select, contact, text or boolean",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Totals per value and currency; the group without a value comes last",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesByField"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read, invoice.read or custom_fields.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or field not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, period, value or cursor, or too many invoices",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry in a few seconds",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-by-field/detail": {
+            "get": {
+                "operationId": "sales_by_field-detail",
+                "summary": "List the invoices behind the totals, 50 per page",
+                "tags": [
+                    "sales_by_field"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "fieldId",
+                        "in": "query",
+                        "description": "Active field of sales invoices, of type select, contact, text or boolean",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "value",
+                        "in": "query",
+                        "description": "JSON of one value, null for invoices without a value, empty for all",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only invoices with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of invoices with what each one adds",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesByFieldDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read, invoice.read or custom_fields.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or field not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, period, value or cursor, or too many invoices",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry in a few seconds",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-by-field/export": {
+            "get": {
+                "operationId": "sales_by_field-export",
+                "summary": "Read one export page of the invoices behind the totals, 250 per page",
+                "tags": [
+                    "sales_by_field"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "fieldId",
+                        "in": "query",
+                        "description": "Active field of sales invoices, of type select, contact, text or boolean",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "value",
+                        "in": "query",
+                        "description": "JSON of one value, null for invoices without a value, empty for all",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only invoices with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Export page of invoices",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesByFieldDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.export, invoice.read or custom_fields.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or field not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, period, value or cursor, or too many invoices",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry in a few seconds",
                         "content": {
                             "application/json": {
                                 "schema": {

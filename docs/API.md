@@ -553,6 +553,16 @@ um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
 `available: true`, enquanto os provedores automáticos habilitados continuam com
 `available: false`.
 
+### Vendas por campo da fatura
+
+Regras em [SALES-BY-FIELD.md](SALES-BY-FIELD.md).
+
+| Rota | Capacidade | Efeito |
+| --- | --- | --- |
+| `GET /spaces/{spaceId}/sales-by-field?fieldId&from&through` | `reports.read`, `invoice.read` e `custom_fields.read` | Totais por valor e moeda |
+| `GET …/sales-by-field/detail` | as mesmas | Faturas que formam os totais; `value` é o JSON do valor, `null` para faturas sem valor |
+| `GET …/sales-by-field/export` | também `reports.export` | Páginas de 250 faturas |
+
 ### Lotes de pagamento
 
 Pagamentos que saem da conta de uma conexão bancária cujo provedor implementa

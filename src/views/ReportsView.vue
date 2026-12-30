@@ -20,6 +20,7 @@ import LfSelect from '../components/LfSelect.vue'
 import LfContactSelect from '../components/LfContactSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import ProjectedCashFlowReport from '../components/ProjectedCashFlowReport.vue'
+import SalesByFieldReport from '../components/SalesByFieldReport.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { categoryFilterOptions } from '../listFilterOptions.js'
 import { auditAmountLabel, auditFindingLabel, auditRecordLabel } from '../auditFindings.js'
@@ -43,10 +44,11 @@ const reportKinds = [
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
   { value: 'member_equity', label: t('librefinance', 'Member capital and reserve'), help: t('librefinance', 'Capital and reserve by member and competence month from explicit attribution evidence'), icon: mdiTableLarge },
   { value: 'financial_summary', label: t('librefinance', 'Income, expense and tax summaries'), help: t('librefinance', 'Summaries by basis, currency and category with drill-down and export'), icon: mdiChartLine },
+  { value: 'sales_by_field', label: t('librefinance', 'Sales by salesperson or other field'), help: t('librefinance', 'Invoiced, received, overdue and cancelled sales by a field of the invoice'), icon: mdiChartLine },
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
 // Live, non-saveable views: they read their own endpoints with their own filters.
-const liveReportKinds = ['general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'audit']
+const liveReportKinds = ['general_ledger', 'projected_cash_flow', 'ageing', 'member_equity', 'financial_summary', 'sales_by_field', 'audit']
 const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
@@ -747,6 +749,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
         <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
         <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <ProjectedCashFlowReport v-else-if="currentKind === 'projected_cash_flow'" />
+        <SalesByFieldReport v-else-if="currentKind === 'sales_by_field'" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
           <NcNoteCard type="info">
             <p>{{ t('librefinance', 'This audit is read-only. It never changes, repairs or hides a financial record. A check that is unverified or unsupported is not a clean result.') }}</p>
