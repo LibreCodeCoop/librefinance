@@ -1011,12 +1011,16 @@ final class AuditInconsistenciesService {
         $q->select('a.id', 'a.invoice_id', 'a.journal_id', 'a.amount_minor')
             ->selectAlias('j.id', 'journal_row')->selectAlias('j.status', 'journal_status')
             ->selectAlias($q->createFunction('COUNT(p.id)'), 'bank_postings')
-            ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor = a.amount_minor THEN 1 ELSE 0 END)'), 'bank_pos_match')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor = COALESCE(f.received_minor, a.amount_minor)'
+                . ' AND COALESCE(f.settled_minor, a.amount_minor) = a.amount_minor THEN 1 ELSE 0 END)'), 'bank_pos_match')
             ->selectAlias($q->createFunction('SUM(CASE WHEN CAST(p.amount_minor AS DECIMAL(20,0)) + CAST(a.amount_minor AS DECIMAL(20,0)) = 0 THEN 1 ELSE 0 END)'), 'bank_neg_match')
             ->from('lfi_allocations', 'a')
             ->leftJoin('a', 'lf_journals', 'j', 'j.id = a.journal_id AND j.space_id = a.space_id')
             ->leftJoin('a', 'lf_postings', 'p',
                 'p.journal_id = a.journal_id AND p.account_id = a.bank_account_id AND p.space_id = a.space_id')
+            // A payment in a foreign currency settles one amount and brings another to the bank: its record has both.
+            ->leftJoin('a', 'lfi_foreign_payments', 'f',
+                'f.allocation_id = a.id AND f.journal_id = a.journal_id AND f.space_id = a.space_id')
             ->where($this->sp($q, 'a.space_id', $spaceId))
             ->groupBy('a.id', 'a.invoice_id', 'a.journal_id', 'a.amount_minor', 'j.id', 'j.status')->orderBy('a.id');
         $this->load('allocationJournals', $q, $facts, $un);

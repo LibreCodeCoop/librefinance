@@ -172,7 +172,7 @@ $t->check('an account in use is kept', $a, 'DELETE', $base . '/accounts/' . $gai
 $audit = $t->check('consistency report', $a, 'GET', $base . '/audit-inconsistencies', null, 200);
 $t->record('no finding', $audit['findings'] === [], 'findings', $audit['findings']);
 
-$dollars = '/spaces/' . $t->check('create a workspace in dollars', $a, 'POST', '/spaces', ['name' => 'Synthetic dollars ' . $tag, 'kind' => 'organization', 'currency' => 'USD'], 201)['id'];
-$t->check('it is not offered', $a, 'GET', $dollars . '/foreign-invoice-settings', null, 200, static fn(array $v): bool => $v['available'] === false);
-$t->check('nor accepted', $a, 'PUT', $dollars . '/foreign-invoice-settings', ['expectedVersion' => 0], 422, $error('foreign_invoice_unavailable'));
+$yen = '/spaces/' . $t->check('create a workspace in yen', $a, 'POST', '/spaces', ['name' => 'Synthetic yen ' . $tag, 'kind' => 'organization', 'currency' => 'JPY'], 201)['id'];
+$t->check('it is not offered', $a, 'GET', $yen . '/foreign-invoice-settings', null, 200, static fn(array $v): bool => $v['available'] === false);
+$t->check('nor accepted', $a, 'PUT', $yen . '/foreign-invoice-settings', ['expectedVersion' => 0], 422, $error('foreign_invoice_unavailable'));
 $t->finish();
