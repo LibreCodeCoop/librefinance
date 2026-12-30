@@ -32,6 +32,7 @@ final class ContactMergeService {
         'lfi_party_snapshots' => ['contact_id'],
         'lfi_rec_templates' => ['contact_id'],
         'lfob_obligations' => ['contact_id'],
+        'lfp_orders' => ['contact_id'],
         'lfob_rec_templates' => ['contact_id'],
     ];
     private const MAX_MERGED = 50;

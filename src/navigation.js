@@ -26,6 +26,7 @@ export const PAGE_NAMES = Object.freeze({
   cooperativeProduction: t('librefinance', 'Cooperative production'),
   contacts: t('librefinance', 'Customers and suppliers'),
   items: t('librefinance', 'Products and services'),
+  purchaseOrders: t('librefinance', 'Purchase orders'),
   categories: t('librefinance', 'Categories'),
   accounts: t('librefinance', 'Chart of accounts'),
   companies: t('librefinance', 'Organization details'),
@@ -55,6 +56,8 @@ export const MENU_STRUCTURE = Object.freeze([
         keywords: t('librefinance', 'movements payables receivables inflows outflows payments collections balance statement') },
       { id: 'documents', icon: 'billing', module: 'librefinance_invoicing',
         keywords: t('librefinance', 'invoices sales purchases customers suppliers products services items taxes') },
+      { id: 'purchaseOrders', icon: 'purchases', module: 'librefinance_invoicing',
+        keywords: t('librefinance', 'purchase orders suppliers approval receipt') },
       // Payment batches sent through a bank connection, with approval and a date.
       { id: 'payments', icon: 'payables', module: 'librefinance_banking',
         keywords: t('librefinance', 'payments batch Pix transfer TED pay suppliers members approval schedule') },

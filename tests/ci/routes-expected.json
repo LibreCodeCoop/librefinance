@@ -421,6 +421,56 @@
       "route": "librefinance.item.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders",
+      "request": "GET",
+      "route": "librefinance.purchaseorder.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders",
+      "request": "POST",
+      "route": "librefinance.purchaseorder.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-order-settings",
+      "request": "GET",
+      "route": "librefinance.purchaseorder.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-order-settings",
+      "request": "PUT",
+      "route": "librefinance.purchaseorder.savesettings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}",
+      "request": "GET",
+      "route": "librefinance.purchaseorder.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}",
+      "request": "PUT",
+      "route": "librefinance.purchaseorder.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}/decision",
+      "request": "POST",
+      "route": "librefinance.purchaseorder.decide"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}/receipts",
+      "request": "POST",
+      "route": "librefinance.purchaseorder.receive"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}/receipts/{receiptId}/undo",
+      "request": "POST",
+      "route": "librefinance.purchaseorder.undoreceipt"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}/bills",
+      "request": "POST",
+      "route": "librefinance.purchaseorder.bill"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/modules",
       "request": "GET",
       "route": "librefinance.module.index"

@@ -3078,6 +3078,91 @@ namespace OCA\LibreFinance;
  *     custom_fields: LibreFinanceCustomValues,
  * }
  *
+ * @psalm-type LibreFinancePurchaseOrder = array{
+ *     id: int,
+ *     number: int,
+ *     contactId: int,
+ *     contactName: string,
+ *     status: 'draft'|'pending'|'approved'|'closed'|'cancelled',
+ *     expectedOn: ?string,
+ *     note: ?string,
+ *     totalMinor: int,
+ *     currency: string,
+ *     version: int,
+ *     received: 'none'|'part'|'all',
+ *     billed: 'none'|'part'|'all',
+ *     requestedBy: ?string,
+ *     approvedBy: ?string,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderList = array{
+ *     orders: list<LibreFinancePurchaseOrder>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderSettings = array{
+ *     otherApprover: bool,
+ *     operatorLimitMinor: int,
+ *     managerLimitMinor: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderLine = array{
+ *     id: int,
+ *     itemId: ?int,
+ *     description: string,
+ *     quantity: int,
+ *     unitPriceMinor: int,
+ *     received: int,
+ *     billed: int,
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderReceipt = array{
+ *     id: int,
+ *     date: string,
+ *     note: ?string,
+ *     excess: bool,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     undoesId: ?int,
+ *     undone: bool,
+ *     lines: list<array{lineId: int, quantity: int}>,
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderBill = array{
+ *     id: int,
+ *     date: string,
+ *     note: ?string,
+ *     excess: bool,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     invoiceId: ?int,
+ *     number: ?string,
+ *     status: string,
+ *     orderedMinor: int,
+ *     billedMinor: int,
+ *     lines: list<array{lineId: int, quantity: int, unitPriceMinor: int}>,
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderEvent = array{
+ *     id: int,
+ *     action: string,
+ *     note: ?string,
+ *     version: int,
+ *     by: string,
+ *     at: int,
+ *     content: ?array{contactName: string, expectedOn: ?string, note: ?string, totalMinor: int, lines: list<array{itemId: ?int, description: string, quantity: int, unitPriceMinor: int}>},
+ * }
+ *
+ * @psalm-type LibreFinancePurchaseOrderDetail = array{
+ *     order: LibreFinancePurchaseOrder,
+ *     lines: list<LibreFinancePurchaseOrderLine>,
+ *     receipts: list<LibreFinancePurchaseOrderReceipt>,
+ *     bills: list<LibreFinancePurchaseOrderBill>,
+ *     history: list<LibreFinancePurchaseOrderEvent>,
+ * }
+ *
  * @psalm-type LibreFinanceItemList = array{
  *     items: list<LibreFinanceItem>,
  *     nextAfterId: ?int,
