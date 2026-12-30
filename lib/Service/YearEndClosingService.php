@@ -29,8 +29,11 @@ use OCP\IDBConnection;
  * postings) posts only the difference.
  *
  * The year cannot be closed while documents issued up to its last day wait to
- * be posted (accrual basis) or a journal of the year does not balance: the
- * preview lists them. Returning the year to draft reverses its closing.
+ * be posted (accrual basis), a journal of the year does not balance or the
+ * result of an earlier year is still open: the preview lists them. The closing
+ * takes the whole balance of the result accounts, so an earlier result would
+ * enter this year's result and its allocation. Returning the year to draft
+ * reverses its closing.
  */
 class YearEndClosingService {
     private const MEMO_PREFIX = 'Year-end closing ';
@@ -151,8 +154,7 @@ class YearEndClosingService {
         $lines = [];
         $unresolved = [];
         foreach ($accounts as $id => $account) {
-            $nature = AccountNature::effective((string)$account['class'], $account['nature'] === null ? null : (string)$account['nature']);
-            if ($nature !== AccountNature::RESULT || (string)$account['kind'] !== AccountHierarchy::KIND_LEAF) {
+            if (!self::isResultLeaf($account)) {
                 continue;
             }
             $current = $total[$id] ?? 0;
@@ -193,7 +195,7 @@ class YearEndClosingService {
         sort($closingIds, SORT_NUMERIC);
         $hash = hash('sha256', json_encode(['year-close.v1', $spaceId, $yearId, $endsOn, $currency, $remainderAccountId,
             $rules, $legs, $plan['netResultMinor'], $closingIds], JSON_THROW_ON_ERROR));
-        $blockers = $this->blockers($spaceId, (string)$year['starts_on'], $endsOn);
+        $blockers = $this->blockers($spaceId, (string)$year['starts_on'], $endsOn, $accounts);
         $preview = [
             'yearId' => $yearId,
             'yearLabel' => (string)$year['label'],
@@ -215,15 +217,25 @@ class YearEndClosingService {
     }
 
     /**
-     * What must be solved before the year is closed: documents waiting for
-     * their accrual and journals whose postings do not add up to zero.
+     * What must be solved before the year is closed: the result of earlier
+     * years, documents waiting for their accrual and journals whose postings
+     * do not add up to zero.
      *
+     * @param array<int, array<string,mixed>> $accounts
      * @return array{count:int,items:list<array{kind:string,id:int,reference:string,date:string,reason:string}>}
      */
-    private function blockers(int $spaceId, string $startsOn, string $endsOn): array {
+    private function blockers(int $spaceId, string $startsOn, string $endsOn, array $accounts): array {
+        $items = [];
+        $dayBefore = (new \DateTimeImmutable($startsOn))->modify('-1 day')->format('Y-m-d');
+        if ($this->hasOpenResult($spaceId, $dayBefore, $accounts)) {
+            $items[] = ['kind' => 'year', 'id' => 0, 'reference' => '', 'date' => $dayBefore, 'reason' => 'earlier_result_open'];
+        }
+        $earlier = count($items);
         $pending = $this->accruals->pendingThrough($spaceId, $endsOn, self::MAX_BLOCKERS);
-        $items = array_map(static fn (array $d): array => ['kind' => 'accrual', 'id' => $d['invoiceId'],
-            'reference' => $d['number'], 'date' => $d['issueOn'], 'reason' => $d['reason']], $pending['items']);
+        foreach ($pending['items'] as $d) {
+            $items[] = ['kind' => 'accrual', 'id' => $d['invoiceId'], 'reference' => $d['number'],
+                'date' => $d['issueOn'], 'reason' => $d['reason']];
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('j.id', 'j.memo', 'j.effective_on')->from('lf_journals', 'j')
             ->innerJoin('j', 'lf_postings', 'p', $q->expr()->eq('p.journal_id', 'j.id'))
@@ -238,7 +250,29 @@ class YearEndClosingService {
             $items[] = ['kind' => 'journal', 'id' => (int)$row['id'], 'reference' => (string)$row['memo'],
                 'date' => (string)$row['effective_on'], 'reason' => 'unbalanced'];
         }
-        return ['count' => $pending['count'] + count($unbalanced), 'items' => array_slice($items, 0, self::MAX_BLOCKERS)];
+        return ['count' => $earlier + $pending['count'] + count($unbalanced),
+            'items' => array_slice($items, 0, self::MAX_BLOCKERS)];
+    }
+
+    /**
+     * Whether a result account has a balance at the end of a day.
+     *
+     * @param array<int, array<string,mixed>> $accounts
+     */
+    private function hasOpenResult(int $spaceId, string $date, array $accounts): bool {
+        foreach ($this->sums($spaceId, $date, null) as $id => $amount) {
+            if ($amount !== 0 && isset($accounts[$id]) && self::isResultLeaf($accounts[$id])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @param array<string,mixed> $account */
+    private static function isResultLeaf(array $account): bool {
+        return (string)$account['kind'] === AccountHierarchy::KIND_LEAF
+            && AccountNature::effective((string)$account['class'],
+                $account['nature'] === null ? null : (string)$account['nature']) === AccountNature::RESULT;
     }
 
     /**

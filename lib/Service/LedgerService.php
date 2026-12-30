@@ -2622,8 +2622,6 @@ final class LedgerService {
         }
     }
 
-    /** @return array<string,mixed> */
-    /** @param list<string> $keptClaimModules */
     /** Effective date of a year-end closing journal; null for any other journal. */
     private function yearClosingDate(int $spaceId, int $journalId): ?string {
         $q = $this->db->getQueryBuilder();
@@ -2635,6 +2633,10 @@ final class LedgerService {
             ? (string)$row['effective_on'] : null;
     }
 
+    /**
+     * @param list<string> $keptClaimModules
+     * @return array<string,mixed>
+     */
     private function reverseOnce(int $spaceId, int $journalId, bool $sqlite, array $keptClaimModules): array {
         // Read-only replay probe before any lock: an already committed
         // reversal is returned without contending for the period lock. The

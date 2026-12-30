@@ -128,9 +128,18 @@ $t->check('confirm after reversal posts a new journal', $a, 'POST', $yearRoot . 
     $body + ['previewHash' => $again['previewHash'], 'confirmed' => true], 201,
     static fn (array $r): bool => $r['replayed'] === false && $r['journalId'] !== $second['journalId']);
 
+// --- The result of an earlier year must be closed first --------------------------------
+// The closing takes the whole balance of the result accounts, so an open 2020 would enter the 2030 result.
+$earlierOpen = static fn (array $r): bool => $r['canConfirm'] === false && $r['blockerCount'] === 1
+    && $r['blockers'] === [['kind' => 'year', 'id' => 0, 'reference' => '', 'date' => '2029-12-31', 'reason' => 'earlier_result_open']];
+
 // --- A past year: undoing the closing must give the result back to that year ----------
 $post('past-revenue', $acc['1000'], $acc['4000'], 80000, '2020-05-01');
 $post('past-expense', $acc['5000'], $acc['1000'], 30000, '2020-06-01');
+$blocked2030 = $t->check('an open earlier result is listed', $a, 'POST', $yearRoot . '/closing/preview', $body, 200, $earlierOpen);
+$t->check('and refuses the closing of 2030', $a, 'POST', $yearRoot . '/closing/confirm',
+    $body + ['previewHash' => $blocked2030['previewHash'], 'confirmed' => true], 422,
+    static fn (array $r): bool => $r['error'] === 'closing_blocked');
 $past = $t->check('create year 2020', $a, 'POST', $root . '/fiscal-years',
     ['key' => 'y2020', 'label' => '2020', 'startsOn' => '2020-01-01', 'endsOn' => '2020-12-31'], 201)['year'];
 $pastRoot = $root . '/fiscal-years/' . (int)$past['id'];
@@ -144,8 +153,12 @@ $open = static fn (array $r): bool => $r['netResultMinor'] === 50000 && $r['canC
 $pastPreview = $t->check('preview 2020', $a, 'POST', $pastRoot . '/closing/preview', $pastBody, 200, $open);
 $pastClosing = $t->check('close 2020', $a, 'POST', $pastRoot . '/closing/confirm',
     $pastBody + ['previewHash' => $pastPreview['previewHash'], 'confirmed' => true], 201);
+// 2030 was closed before 2020: closing 2020 leaves nothing open in either year.
+$t->check('2030 has nothing left once 2020 is closed', $a, 'POST', $yearRoot . '/closing/preview', $body, 200,
+    static fn (array $r): bool => $r['blockerCount'] === 0 && $r['lines'] === [] && $r['netResultMinor'] === 290000);
 $t->check('reverse the 2020 closing', $a, 'POST', $root . '/journals/' . (int)$pastClosing['journalId'] . '/reverse', null, 200);
 $again = $t->check('the 2020 result is open again', $a, 'POST', $pastRoot . '/closing/preview', $pastBody, 200, $open);
+$t->check('and 2030 waits for it again', $a, 'POST', $yearRoot . '/closing/preview', $body, 200, $earlierOpen);
 
 // --- Returning the year to draft reverses the closing in effect -----------------------
 $reclosed = $t->check('close 2020 again', $a, 'POST', $pastRoot . '/closing/confirm',
