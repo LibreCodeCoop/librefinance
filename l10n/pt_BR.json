@@ -3375,6 +3375,15 @@
     "All batches" : "Todos",
     "Cancelled batch" : "Cancelado",
     "People and groups with access to this workspace. Administrators of the server or of a group may also open workspaces they manage." : "Pessoas e grupos com acesso a esta gestão. Quem administra o servidor ou um grupo também pode abrir as gestões que administra.",
-    "When do I need another workspace?" : "Quando preciso de outra gestão?"
+    "When do I need another workspace?" : "Quando preciso de outra gestão?",
+    "Invoiced" : "Faturado",
+    "Sales by salesperson or other field" : "Vendas por vendedor ou outro campo",
+    "No field to group by yet" : "Ainda não há campo para agrupar",
+    "In Custom fields, add a list field to sales invoices, for example Salesperson, and choose a value on each invoice." : "Em Campos personalizados, crie um campo de lista nas faturas de venda, por exemplo Vendedor, e escolha um valor em cada fatura.",
+    "Group by" : "Agrupar por",
+    "Received amounts count on the day of each payment, also for invoices of earlier periods. The other amounts count on the issue date." : "O recebido conta no dia de cada pagamento, também de faturas de períodos anteriores. Os outros valores contam na data de emissão.",
+    "No sales in this period" : "Nenhuma venda neste período",
+    "Without a value" : "Sem valor",
+    "Invoiced, received, overdue and cancelled sales by a field of the invoice" : "Faturado, recebido, vencido e cancelado por um campo da fatura"
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }
