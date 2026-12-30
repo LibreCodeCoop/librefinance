@@ -3499,6 +3499,7 @@ OC.L10N.register(
     "Open order" : "Em aberto",
     "Invoice the order" : "Faturar",
     "Duplicate quote" : "Duplicar orçamento",
-    "Open quotes" : "Em aberto"
+    "Open quotes" : "Em aberto",
+    "Withdrawn" : "Cancelado"
 },
 "nplurals=2; plural=(n > 1);");

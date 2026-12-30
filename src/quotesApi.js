@@ -26,7 +26,7 @@ export const quoteStates = {
   accepted: t('librefinance', 'Accepted'),
   declined: t('librefinance', 'Declined'),
   expired: t('librefinance', 'Expired'),
-  cancelled: t('librefinance', 'Cancelled'),
+  cancelled: t('librefinance', 'Withdrawn'),
 }
 
 export function quoteError(error) {
