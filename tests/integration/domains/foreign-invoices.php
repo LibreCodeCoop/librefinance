@@ -119,7 +119,7 @@ $expect('the whole invoice', [$bank => 519000, $fee => 2500, $income => -525000,
 // Reversal of the first payment and another one at a third rate.
 $allocation = $paid['payments'][0]['allocationId'];
 $t->checkModule('a movement cannot be left behind', $a, $inv, 'POST', $base . '/invoices/' . $one['invoiceId'] . '/allocations/' . $allocation . '/unlink',
-    ['operationKey' => 'fx-unlink:' . $tag], 422, $error('payment_unlink_unavailable'));
+    ['operationKey' => 'fx-unlink:' . $tag], 409, $error('payment_unlink_unavailable'));
 $t->checkModule('reverse the first payment', $a, $inv, 'POST', $base . '/invoices/' . $one['invoiceId'] . '/allocations/' . $allocation . '/reverse',
     ['reason' => 'Synthetic mistake', 'operationKey' => 'fx-reverse:' . $tag], 200);
 $back = $show($one);
