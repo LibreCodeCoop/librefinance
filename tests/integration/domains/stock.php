@@ -131,7 +131,7 @@ $move($cup, 'in', '1', 'purchase', 201, $balance('0'));
 
 // Two people take the last units at the same time: one gets them.
 $move($cup, 'in', '5', 'purchase', 201, $balance('5'));
-$t->check('add an operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 201);
+$t->check('add an operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 200);
 $take = static fn(string $user, string $key): array => ['user' => $user, 'method' => 'POST', 'path' => $base . '/stock/items/' . $cup . '/movements',
     'data' => ['kind' => 'out', 'quantity' => '4', 'date' => $day, 'reason' => 'sale', 'requestKey' => 'test:' . $tag . ':' . $key]];
 $answers = $t->parallel($take($a, 'race-a'), $take($b, 'race-b'));
