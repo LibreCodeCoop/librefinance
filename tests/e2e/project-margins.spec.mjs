@@ -35,7 +35,7 @@ test('a sale is divided among projects and the margin report shows what is missi
   await expect(split.getByTestId('invoice-split-save')).toBeDisabled()
   await split.getByRole('button', { name: 'Adicionar valor' }).click()
   await choose(1, 'Beta', '600,01')
-  if (process.env.LF_E2E_SHOTS) await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/document-split.png' })
+  await page.screenshot({ path: test.info().outputPath('document-split.png') })
   await split.getByTestId('invoice-split-save').click()
   await expect.poll(async () => (await call('get', '/invoices/' + sale.id + '/split')).parts.length).toBe(2)
 
@@ -44,5 +44,5 @@ test('a sale is divided among projects and the margin report shows what is missi
   const row = page.getByTestId('project-margin-row').filter({ hasText: 'Beta' })
   await expect(row).toContainText('600,01')
   await expect(row).toContainText('Nenhum custo registrado')
-  if (process.env.LF_E2E_SHOTS) await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/project-margin.png' })
+  await page.screenshot({ path: test.info().outputPath('project-margin.png') })
 })
