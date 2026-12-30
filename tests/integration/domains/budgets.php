@@ -48,7 +48,7 @@ $entry($expense, $bank, 1234, '2026-02-11', $travel, $legs([$north => 1234]));
 $entry($bank, $income, 200000, '2026-02-12', $sales);
 $wrong = $entry($expense, $bank, 999, '2026-03-01', $travel);
 $entry($expense, $bank, 77, '2026-04-01', null);
-$t->check('reverse one entry', $a, 'POST', $base . '/journals/' . $wrong . '/reverse', [], 201);
+$t->check('reverse one entry', $a, 'POST', $base . '/journals/' . $wrong . '/reverse', [], 200);
 
 $new = static fn(array $data, int $status = 201, ?\Closure $test = null, string $who = 'lfmaintestA'): array => $t->check('new budget ' . json_encode($data),
     $who, 'POST', $base . '/budgets', $data + ['firstMonth' => '2026-01', 'label' => 'Synthetic plan'], $status, $test);
