@@ -54,8 +54,9 @@ final class RecordImportController extends ApiController {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/record-imports/preview')]
     public function preview(int $spaceId, string $kind = '', string $fileBase64 = '', ?array $mapping = null,
         string $decimal = '', string $dates = '', string $defaultKind = ''): JSONResponse {
-        return $this->respond(fn (): array => $this->records->preview($spaceId, $kind, $fileBase64,
-            compact('mapping', 'decimal', 'dates', 'defaultKind')));
+        // Outside the closure: an arrow function does not capture names given as text.
+        $options = compact('mapping', 'decimal', 'dates', 'defaultKind');
+        return $this->respond(fn (): array => $this->records->preview($spaceId, $kind, $fileBase64, $options));
     }
 
     /**
@@ -89,8 +90,9 @@ final class RecordImportController extends ApiController {
     public function apply(int $spaceId, string $kind = '', string $fileBase64 = '', string $sha256 = '',
         array $decisions = [], ?array $mapping = null, string $decimal = '', string $dates = '',
         string $defaultKind = ''): JSONResponse {
-        return $this->respond(fn (): array => $this->records->apply($spaceId, $kind, $fileBase64, $sha256,
-            compact('mapping', 'decimal', 'dates', 'defaultKind'), $decisions));
+        // Outside the closure: an arrow function does not capture names given as text.
+        $options = compact('mapping', 'decimal', 'dates', 'defaultKind');
+        return $this->respond(fn (): array => $this->records->apply($spaceId, $kind, $fileBase64, $sha256, $options, $decisions));
     }
 
     /**

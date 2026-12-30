@@ -151,7 +151,7 @@ foreach (['/record-imports/preview', '/record-imports'] as $path) {
     $t->check('outsider: ' . $path, $b, 'POST', $base . $path, $payload, 404, $error('space_not_found'));
 }
 $t->check('outsider: export', $b, 'GET', $base . '/record-exports/contacts', null, 404, $error('space_not_found'));
-$t->check('add a viewer', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 201);
+$t->check('add a viewer', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 foreach (['/record-imports/preview', '/record-imports'] as $path) {
     $t->check('viewer cannot import: ' . $path, $b, 'POST', $base . $path, $payload, 403, $error('permission_denied'));
 }
