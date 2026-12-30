@@ -42,6 +42,12 @@ test('sends a quote, the customer accepts it and it becomes a draft invoice', as
   await expect(customer.locator('.lf-quote__total')).toContainText('BRL 3.001,00')
   await customer.screenshot({ path: 'test-results/quote-public.png', fullPage: true })
   await customer.getByLabel('Seu nome').fill('Ana')
+  const accept = customer.getByRole('button', { name: 'Aceitar' })
+  await accept.scrollIntoViewIfNeeded()
+  await expect(accept).toBeInViewport({ ratio: 1 })
+  const [card, button] = [await customer.locator('.lf-quote').boundingBox(), await accept.boundingBox()]
+  expect(button.y + button.height).toBeLessThanOrEqual(card.y + card.height)
+  await customer.screenshot({ path: 'test-results/quote-public-answer.png' })
   await customer.getByRole('button', { name: 'Aceitar' }).click()
   await expect(customer.getByRole('status')).toContainText('Orçamento aceito')
   await context.close()

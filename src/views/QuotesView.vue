@@ -35,7 +35,7 @@ const chosen = ref(null)
 const { rules, taxNext, loadTaxes, parsePrice, parseDiscount, money, taxOptions, catalog, addItem, addLine, formLines, payload } = useSaleLines(form)
 let generation = 0
 let alive = true
-const filters = [{ value: 'all', label: t('librefinance', 'All quotes') }, { value: 'open', label: t('librefinance', 'Open') },
+const filters = [{ value: 'all', label: t('librefinance', 'All quotes') }, { value: 'open', label: t('librefinance', 'Open quotes') },
   { value: 'expiring', label: t('librefinance', 'About to expire') }, ...Object.entries(quoteStates).map(([value, label]) => ({ value, label })),
   { value: 'template', label: t('librefinance', 'Templates') }]
 async function load(more = false) {

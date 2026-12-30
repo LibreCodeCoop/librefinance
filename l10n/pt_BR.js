@@ -3497,6 +3497,8 @@ OC.L10N.register(
     "{item}: quantity, {left} left" : "{item}: quantidade, faltam {left}",
     "This invoice has more than what was taken from its order. Accept the difference in the order first." : "Esta fatura tem mais do que foi tirado do pedido. Aceite a diferença no pedido primeiro.",
     "Open order" : "Em aberto",
-    "Invoice the order" : "Faturar"
+    "Invoice the order" : "Faturar",
+    "Duplicate quote" : "Duplicar orçamento",
+    "Open quotes" : "Em aberto"
 },
 "nplurals=2; plural=(n > 1);");

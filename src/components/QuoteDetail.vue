@@ -152,7 +152,7 @@ const order = () => run(async () => {
         <NcButton v-if="can('cancel')" variant="tertiary" :disabled="working" @click="move('cancel')">{{ quote.isTemplate ? t('librefinance', 'Discard template') : t('librefinance', 'Cancel quote') }}</NcButton>
         <NcButton v-if="!quote.isTemplate" variant="tertiary" :disabled="working || busy" @click="emit('duplicate', true)">{{ t('librefinance', 'Save as template') }}</NcButton>
         <NcButton variant="secondary" :disabled="working || busy" data-testid="quote-duplicate" @click="emit('duplicate', false)">
-          {{ quote.isTemplate ? t('librefinance', 'Use this template') : t('librefinance', 'Duplicate') }}</NcButton>
+          {{ quote.isTemplate ? t('librefinance', 'Use this template') : t('librefinance', 'Duplicate quote') }}</NcButton>
         <NcButton v-if="can('revise')" variant="secondary" :disabled="working" @click="move('versions')">{{ t('librefinance', 'New version') }}</NcButton>
         <NcButton v-if="can('answer')" variant="secondary" :disabled="working" data-testid="quote-answer" @click="answering = !answering">{{ t('librefinance', 'Record answer') }}</NcButton>
         <NcButton v-if="can('edit')" variant="secondary" :disabled="working" @click="emit('edit')">{{ t('librefinance', 'Edit draft') }}</NcButton>
