@@ -176,6 +176,26 @@
       "route": "librefinance.account.create"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}",
+      "request": "GET",
+      "route": "librefinance.record.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}/conversations",
+      "request": "GET",
+      "route": "librefinance.record.conversations"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}/conversations",
+      "request": "POST",
+      "route": "librefinance.record.start"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/records/{record}/conversations/{id}",
+      "request": "DELETE",
+      "route": "librefinance.record.unlink"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/kind",
       "request": "PUT",
       "route": "librefinance.account.setkind"
