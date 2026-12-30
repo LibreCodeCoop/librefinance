@@ -1573,6 +1573,7 @@ final class LedgerService {
             // (lfb_connection_events) must keep a valid account, so physical
             // deletion is blocked while any connection row exists.
             'lfb_connections' => ['bank_account_id' => 'bank_connections'],
+            'lfa_assets' => ['asset_account_id' => 'fixed_assets', 'accumulated_account_id' => 'fixed_assets'],
             'lf_accrual_settings' => ['receivable_account_id' => 'accrual_settings',
                 'payable_account_id' => 'accrual_settings', 'sales_tax_account_id' => 'accrual_settings',
                 'withheld_asset_account_id' => 'accrual_settings', 'withheld_debt_account_id' => 'accrual_settings',

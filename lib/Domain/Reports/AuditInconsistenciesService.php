@@ -234,7 +234,8 @@ final class AuditInconsistenciesService {
             }
             if ($reason === null && $check === 'documents') {
                 // A claim of an owner module without a known target mapping cannot be evaluated.
-                $mapped = [self::INVOICING, self::OBLIGATIONS, self::BANKING];
+                // The asset register undoes its own entries and compares itself with the ledger.
+                $mapped = [self::INVOICING, self::OBLIGATIONS, self::BANKING, 'librefinance_assets'];
                 foreach ($facts['claims'] ?? [] as $claim) {
                     if (!in_array($claim['module_id'] ?? '', $mapped, true)) {
                         $reason = 'claim_owner_unsupported';

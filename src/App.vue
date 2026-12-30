@@ -41,6 +41,7 @@ import AccountsView from './views/AccountsView.vue'
 import ContactsView from './views/ContactsView.vue'
 import ItemsView from './views/ItemsView.vue'
 import CompaniesView from './views/CompaniesView.vue'
+import AssetsView from './views/AssetsView.vue'
 import CategoriesView from './views/CategoriesView.vue'
 import SettingsView from './views/SettingsView.vue'
 import AiView from './views/AiView.vue'
@@ -119,6 +120,7 @@ const screens = {
   reports: ReportsView,
   companies: CompaniesView,
   categories: CategoriesView,
+  assets: AssetsView,
   import: ImportView,
   ai: AiView,
   settings: SettingsView, // compatibility for historic links

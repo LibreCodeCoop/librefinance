@@ -52,6 +52,11 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Bens do ativo (`lfa_assets`, `lfa_movements`)
+
+- `lfa_assets`: um bem por linha, com custo, valor residual, vida útil em meses, contas, categoria e depreciação anterior ao cadastro. `operation_key` é única por workspace.
+- `lfa_movements`: histórico de cada bem (aquisição, meses de depreciação, transferências, baixa ou venda). `active_key` é única enquanto o movimento vale e fica nula quando é desfeito: o mesmo mês de um bem nunca é lançado duas vezes. Nada é apagado.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

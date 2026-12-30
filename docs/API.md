@@ -1963,6 +1963,19 @@ A sale debits the receivable (total) and the tax that the customer withheld, and
 
 Issuing, reclassifying and cancelling never fail because of the ledger: what cannot be posted waits with its reason. A payment of a recognized document always uses the receivable or payable account, whatever `counterAccountId` was sent, and documents with taxes can then be paid. A payment journal recorded before it was linked to the document is moved to that account by a second journal. A new category moves the recognized amount to its account. These journals are reversed only through the document. Reports on the cash basis take the revenue or expense of each payment from its share of the document. Documents issued before `startOn` stay on the cash basis.
 
+### Fixed assets
+
+The register keeps what the organization owns and posts straight-line depreciation in whole months. The month an asset enters service counts as a whole month. The months of an asset add up exactly to its cost minus the residual value. Nothing is posted by itself, and useful lives and residual values come from the user.
+
+- `GET /spaces/{spaceId}/assets`, `GET /spaces/{spaceId}/assets/{assetId}` (`ledger.read`): assets with `accumulatedMinor`, `bookMinor` and `nextMinor`; the second one with the history (`movements`), undone ones included.
+- `POST /spaces/{spaceId}/assets` (`ledger.post`): registers an asset, idempotent by `operationKey`. `fundingAccountId` posts the cost against that account on `postOn`; 0 means that the ledger already has it (for example, a bill whose category posts to the asset account). `openingMinor` and `openingMonths` bring an asset that was depreciated elsewhere.
+- `PUT /spaces/{spaceId}/assets/{assetId}` (`ledger.post`): changes the description or transfers the asset to another place or person; the earlier ones stay in the history. `DELETE` (`ledger.reverse`) removes one registered by mistake, before any depreciation, and reverses its entry.
+- `GET /spaces/{spaceId}/asset-depreciation?through=Y-m` (`ledger.read`): what is missing until that month, with `previewHash`. `POST` on the same path (`ledger.reverse`) posts exactly that, one entry per month, category and accumulated account, dated on the last day of the month, or nothing: 409 `asset_preview_changed` or `fiscal_period_closed`. `POST .../asset-depreciation/undo` reverses the newest month.
+- `POST /spaces/{spaceId}/assets/{assetId}/disposal` (`ledger.reverse`): `write_off` or `sale`. Every month before the date must be depreciated (409 `asset_depreciation_pending`), and the month of the date is not. Cost and accumulated depreciation leave the ledger and the difference to `proceedsMinor` is a gain or a loss in `categoryId`. `.../disposal/undo` reverses it. It issues no sales invoice.
+- `GET /spaces/{spaceId}/asset-reconciliation` (`ledger.read`): register and ledger balance of each account, with the difference.
+
+The entries of the register are undone here and not in the ledger, where they are refused as claimed by the owner `librefinance_assets`. Reversals are dated on the current day.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:
