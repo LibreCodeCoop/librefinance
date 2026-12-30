@@ -82,28 +82,6 @@ isoladas não podem ser executadas contra uma produção sem adaptar o
 script. O fluxo recomendado é `bash tests/ci/smoke.sh` em instalações
 descartáveis com os checkouts Nextcloud 35 e 36 fixados e extensões instaladas. A matriz integrada testa também os provedores Akaunting e Sicoob habilitados e desabilitados. O runtime fiscal instala SOAP; nenhuma dependência é ignorada. Nos testes históricos de NC35, apenas a declaração de versão do fixture antigo, originalmente exclusivo de NC36, é adaptada para criar os dados sintéticos.
 
-### Conjunto completo e conjunto reduzido
-
-O workflow `finance-integration.yml` escolhe as combinações com
-`tests/ci/plan-matrix.py`:
-
-| Conjunto | Quando | O que roda |
-| --- | --- | --- |
-| Completo | `main`, toda noite, execução manual e PRs que mudam migrações, a CI ou código específico de banco (SQL direto, bloqueios, verificação do banco em uso) | Todas as versões do Nextcloud e todos os bancos |
-| Reduzido | Os demais PRs com código | Todos os shards com PostgreSQL (Nextcloud 36), MariaDB (Nextcloud 35) e SQLite sem apps opcionais (Nextcloud 36); navegador no Nextcloud 36 |
-| Documentação | PRs que só mudam `docs/` ou arquivos `.md` | Só contratos e build |
-
-O conjunto reduzido não prova MySQL, SQLite com os apps opcionais nem o navegador
-no Nextcloud 35. O resumo da execução lista cada combinação que não rodou.
-
-Para rodar o conjunto completo em um PR, quem tem permissão de escrita executa
-`gh workflow run finance-integration.yml --ref <branch>`. O resultado aparece
-no mesmo commit do PR.
-
-Uma falha na `main` ou à noite abre a issue "Integration tests are failing on
-main", ou comenta nela; o próximo sucesso a fecha. A publicação na App Store
-exige uma execução completa aprovada do commit da tag.
-
 ### Shards da integração PHP
 
 `tests/ci/smoke.sh` continua executando toda a integração em ordem quando
@@ -133,8 +111,8 @@ Os logs registram `LF_INTEGRATION_SHARD_START/PASS` e
 `LF_INTEGRATION_SUITE_START/PASS` com o caminho e a contagem positiva de
 asserções observadas. O término de uma suíte exige exit status zero e um
 único marcador de conclusão; ausência, duplicidade ou falha impedem a
-aprovação. As validações `tests/ci/test-integration-shards.py` e
-`tests/ci/test-plan-matrix.py` conferem a matriz, a seleção e a cobertura das suítes. Os marcadores são evidência de
+aprovação. A validação `tests/ci/test-integration-shards.py` confere a
+matriz, a seleção e a cobertura das suítes. Os marcadores são evidência de
 execução, não certificação de comportamento financeiro ou de dados reais.
 
 ## Playwright: Chromium com navegação nativa real
