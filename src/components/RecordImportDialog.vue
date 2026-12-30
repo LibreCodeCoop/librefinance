@@ -59,7 +59,7 @@ const kinds = computed(() => (contacts.value
   : [['product', t('librefinance', 'Product')], ['service', t('librefinance', 'Service')]]).map(([value, label]) => ({ value, label })))
 const statusText = { duplicate: t('librefinance', 'Looks like an existing record'), imported: t('librefinance', 'Imported before'), invalid: t('librefinance', 'With errors') }
 const by = { taxId: t('librefinance', 'same tax ID'), email: t('librefinance', 'same email'), name: t('librefinance', 'same name'), sku: t('librefinance', 'same code') }
-const resultText = { created: t('librefinance', 'Created'), updated: t('librefinance', 'Updated'), skipped: t('librefinance', 'Skipped'), rejected: t('librefinance', 'Rejected') }
+const resultText = { created: t('librefinance', 'Row created'), updated: t('librefinance', 'Row updated'), skipped: t('librefinance', 'Row skipped'), rejected: t('librefinance', 'Row rejected') }
 const resultCounts = computed(() => Object.keys(resultText).map(key => ({ key, label: resultText[key],
   count: (results.value ?? []).filter(row => row.result === key).length })))
 
@@ -272,7 +272,9 @@ const matchLine = match => t('librefinance', '{name} ({reason})', { name: match.
   padding: 9px 12px; border: 1px solid var(--color-border); border-radius: var(--border-radius-large);
 }
 .lf-import-rows li > div:first-child { flex: 1 1 260px; min-width: 0; }
-.lf-import-action { flex: 0 1 240px; }
+.lf-import-action { flex: 0 1 300px; min-width: 0; max-width: 100%; }
+.lf-import-action :deep(.v-select), .lf-import-action :deep(select) { min-width: 0; width: 100%; }
+.lf-import-list th, .lf-import-list td, [data-testid='record-import-result'] th, [data-testid='record-import-result'] td { padding: 8px 12px 8px 0; text-align: start; }
 .lf-import-line { display: block; color: var(--color-text-maxcontrast); }
 .lf-import-error { color: var(--color-element-error, var(--color-error-text)); }
 </style>

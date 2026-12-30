@@ -16,7 +16,7 @@ test('contacts come from a CSV after a preview, and look-alikes wait for a choic
   await page.getByTestId('record-sheet-open').click()
   const dialog = page.getByTestId('record-import')
   const shot = async name => {
-    if (process.env.LF_IMPORT_CAPTURE === '1') await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
   }
   await expect(dialog.getByTestId('record-export')).toHaveAttribute('href', /record-exports\/contacts$/)
   await shot('record-import-start')
@@ -31,9 +31,9 @@ test('contacts come from a CSV after a preview, and look-alikes wait for a choic
   await expect(dialog.locator('[data-import-row="3"]')).toContainText('new@example.org')
   await shot('record-import-preview')
   await dialog.getByTestId('record-import-confirm').click()
-  await expect(dialog.getByTestId('record-import-result')).toContainText('Criado: 1')
-  await expect(dialog.getByTestId('record-import-result')).toContainText('Atualizado: 1')
-  await expect(dialog.getByTestId('record-import-result')).toContainText('Recusado: 1')
+  await expect(dialog.getByTestId('record-import-result')).toContainText('Linha criada: 1')
+  await expect(dialog.getByTestId('record-import-result')).toContainText('Linha atualizada: 1')
+  await expect(dialog.getByTestId('record-import-result')).toContainText('Linha recusada: 1')
   await shot('record-import-result')
   await dialog.getByRole('button', { name: 'Concluir' }).click()
   await expect(page.getByText('João Sintético')).toBeVisible()
