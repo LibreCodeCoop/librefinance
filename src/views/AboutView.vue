@@ -19,7 +19,7 @@ const about = ref(null)
 const problem = ref('')
 const notice = ref('')
 const details = computed(() => about.value ? technicalDetails(about.value, navigator.userAgent) : '')
-const paths = helpPaths()
+const paths = computed(() => helpPaths(about.value ?? {}))
 
 async function load() {
   problem.value = ''

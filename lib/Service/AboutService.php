@@ -32,12 +32,13 @@ class AboutService {
         private IAppConfig $appConfig,
         private IConfig $config,
         private ServerVersion $server,
+        private BackupReportService $backups,
     ) {}
 
     /**
      * Server details that help an attacker (PHP, database) are only for administrators.
      *
-     * @return array{version:string,nextcloudVersion:string,phpVersion:?string,database:?string,administrator:bool,extensions:list<array{id:string,name:string,version:string}>,support:?array{name:string,url:string,email:string,phone:string,notes:string}}
+     * @return array{version:string,nextcloudVersion:string,phpVersion:?string,database:?string,administrator:bool,extensions:list<array{id:string,name:string,version:string}>,support:?array{name:string,url:string,email:string,phone:string,notes:string},paidServices:bool}
      */
     public function about(): array {
         $user = $this->session->getUser() ?? throw new DomainException('authentication_required');
@@ -53,7 +54,8 @@ class AboutService {
             'nextcloudVersion' => $this->server->getVersionString(),
             'phpVersion' => $administrator ? PHP_VERSION : null,
             'database' => $administrator ? $this->config->getSystemValueString('dbtype', 'sqlite') : null,
-            'administrator' => $administrator, 'extensions' => $extensions, 'support' => $this->support()];
+            'administrator' => $administrator, 'extensions' => $extensions, 'support' => $this->support(),
+            'paidServices' => $this->backups->paidServices()];
     }
 
     /** @return array{name:string,url:string,email:string,phone:string,notes:string}|null */

@@ -29,7 +29,8 @@
                     "database",
                     "administrator",
                     "extensions",
-                    "support"
+                    "support",
+                    "paidServices"
                 ],
                 "properties": {
                     "version": {
@@ -78,6 +79,9 @@
                                 "$ref": "#/components/schemas/SupportContact"
                             }
                         ]
+                    },
+                    "paidServices": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -69234,6 +69238,10 @@
         {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
+        },
+        {
+            "name": "backup_report",
+            "description": "Only instance administrators reach this controller (no NoAdminRequired)."
         },
         {
             "name": "dimension",
