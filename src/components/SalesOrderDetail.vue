@@ -125,7 +125,7 @@ const summary = event => event.parts.map(part => part.quantity + ' × ' + (props
         <NcButton v-else variant="tertiary" @click="begin('finish', { status: 'closed' })">{{ t('librefinance', 'Close order') }}</NcButton>
         <NcButton v-if="!order.events.length" variant="secondary" @click="emit('edit')">{{ t('librefinance', 'Edit order') }}</NcButton>
         <NcButton v-if="order.toDeliver" variant="secondary" data-testid="order-deliver" @click="begin('deliveries')">{{ t('librefinance', 'Record delivery') }}</NcButton>
-        <NcButton variant="primary" data-testid="order-invoice" @click="begin('invoices')">{{ t('librefinance', 'Invoice') }}</NcButton>
+        <NcButton variant="primary" data-testid="order-invoice" @click="begin('invoices')">{{ t('librefinance', 'Invoice the order') }}</NcButton>
       </div>
     </div>
   </NcDialog>

@@ -20,7 +20,7 @@ export const moveOrder = (space, order, action, data = {}) => financeApi(app, sp
 export const acceptExcess = (space, id, invoiceId, reason) => financeApi(app, space, path(id) + '/invoices/' + Number(invoiceId) + '/excess', 'POST', { reason })
 
 export const orderStatuses = {
-  open: t('librefinance', 'Open'),
+  open: t('librefinance', 'Open order'),
   closed: t('librefinance', 'Closed'),
   cancelled: t('librefinance', 'Cancelled'),
 }
