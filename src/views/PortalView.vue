@@ -12,6 +12,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from '../components/LfSelect.vue'
+import PortalCommissions from '../components/PortalCommissions.vue'
 import PortalPaymentDetails from '../components/PortalPaymentDetails.vue'
 import { formatLedgerMoney } from '../money.js'
 import { businessToday, formatInstantDate, formatLedgerDate } from '../date.js'
@@ -256,6 +257,7 @@ watch(() => props.grants, () => {
         </template>
       </section>
     </div>
+    <PortalCommissions v-if="current" :grant="current" />
   </div>
 </template>
 
