@@ -3419,7 +3419,7 @@
     "No commission in this month." : "Nenhuma comissão neste mês.",
     "An open month also includes sales of earlier months that were not closed." : "Um mês aberto inclui também vendas de meses anteriores que não foram fechados.",
     "Paid to" : "Pago a",
-    "Closed" : "Fechado",
+    "Closed" : "Encerrado",
     "Close month" : "Fechar mês",
     "The amounts of {name} will be kept as they are now. Later cancellations appear in the next month." : "Os valores de {name} ficam guardados como estão agora. Cancelamentos posteriores aparecem no mês seguinte.",
     "A payable of {amount} will be created for {contact}." : "Será criada uma conta a pagar de {amount} para {contact}.",

@@ -52,6 +52,6 @@ test('commissions: rule, sales behind the amount and monthly closing', async ({ 
   await expect(view.getByTestId('commission-lines')).toContainText('2.000,00')
   await row.getByRole('button', { name: 'Fechar mês' }).click()
   await page.getByRole('dialog', { name: 'Fechar mês' }).getByRole('button', { name: 'Fechar mês' }).click()
-  await expect(row).toContainText('Fechado')
+  await expect(row).toContainText('Encerrado')
   await page.screenshot({ path: 'test-results/commission-closed.png', fullPage: true })
 })
