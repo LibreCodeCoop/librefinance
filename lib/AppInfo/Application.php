@@ -14,6 +14,7 @@ use OCA\LibreFinance\Search\FinanceSearchProvider;
 use OCA\LibreFinance\Listener\GroupDeletedListener;
 use OCA\LibreFinance\Listener\PortalUserDeletedListener;
 use OCA\LibreFinance\Notification\Notifier;
+use OCA\LibreFinance\Reference\RecordReferenceProvider;
 use OCP\User\Events\UserDeletedEvent;
 use OCP\Group\Events\GroupDeletedEvent;
 use OCP\AppFramework\Bootstrap\IBootContext;
@@ -31,6 +32,7 @@ final class Application extends App implements IBootstrap {
         $context->registerSearchProvider(FinanceSearchProvider::class);
         $context->registerEventListener(GroupDeletedEvent::class, GroupDeletedListener::class);
         $context->registerEventListener(UserDeletedEvent::class, PortalUserDeletedListener::class);
+        $context->registerReferenceProvider(RecordReferenceProvider::class);
         $context->registerNotifierService(Notifier::class);
     }
     public function boot(IBootContext $context): void {}

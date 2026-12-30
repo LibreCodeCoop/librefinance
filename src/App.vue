@@ -43,6 +43,8 @@ import ItemsView from './views/ItemsView.vue'
 import CompaniesView from './views/CompaniesView.vue'
 import CategoriesView from './views/CategoriesView.vue'
 import SettingsView from './views/SettingsView.vue'
+import RecordDialog from './components/RecordDialog.vue'
+import { recordFromSearch } from './recordLinks.js'
 import AiView from './views/AiView.vue'
 import ReportsView from './views/ReportsView.vue'
 import ObligationsView from './views/ObligationsView.vue'
@@ -298,6 +300,20 @@ provide('lfFocusedObligation', focusedObligation)
 const breadcrumbs = computed(() => breadcrumbTrail(availableNav.value, readyView.value, labels.value))
 
 const initialQuery = new URLSearchParams(window.location.search)
+// A link to one record: an invoice opens in its own details, a payable or receivable in a dialog.
+// Without access to the workspace, the dialog shows the answer of the server.
+const linkedRecord = ref(recordFromSearch(window.location.search))
+if (linkedRecord.value) {
+  const url = new URL(window.location.href)
+  url.searchParams.delete('record')
+  window.history.replaceState(null, '', url.pathname + url.search)
+}
+watch(spacesStatus, () => {
+  const link = linkedRecord.value
+  if (link?.type !== 'invoice' || !spaces.value.some(item => Number(item.id) === link.spaceId)) return
+  focusedInvoice.value = { spaceId: link.spaceId, id: link.id, kind: 'invoice' }
+  linkedRecord.value = null
+}, { flush: 'sync' })
 let pendingInitialView = canonicalView(initialQuery.get('view'), initialQuery.get('section'))
 const settingPanels = ['access', 'fields', 'paymentMethods', 'fileSettings', 'portalSettings', 'modules']
 function expandParent(view) {
@@ -609,6 +625,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
               ? { section: readyView } : {}" />
       </div>
     </NcAppContent>
+    <RecordDialog v-if="linkedRecord && spacesStatus === 'ready'" :space-id="linkedRecord.spaceId"
+      :record="linkedRecord.record" @close="linkedRecord = null" />
 
 
   </NcContent>
