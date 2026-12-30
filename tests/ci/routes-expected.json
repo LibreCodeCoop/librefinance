@@ -1804,6 +1804,46 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/sales-by-field/export",
       "request": "GET",
       "route": "librefinance.salesbyfield.export"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commissions",
+      "request": "GET",
+      "route": "librefinance.commission.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commissions/closings",
+      "request": "POST",
+      "route": "librefinance.commission.close"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commission-plan",
+      "request": "GET",
+      "route": "librefinance.commission.plan"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commission-plan",
+      "request": "PUT",
+      "route": "librefinance.commission.choosefield"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commission-plan/people",
+      "request": "PUT",
+      "route": "librefinance.commission.saveperson"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commission-plan/rules",
+      "request": "POST",
+      "route": "librefinance.commission.addrule"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/commission-plan/rules/{ruleId}/end",
+      "request": "POST",
+      "route": "librefinance.commission.endrule"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/commissions",
+      "request": "GET",
+      "route": "librefinance.commission.portal"
     }
   ],
   "librefinance_nfse": [

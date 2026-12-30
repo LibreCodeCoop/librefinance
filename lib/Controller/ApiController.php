@@ -33,6 +33,8 @@ abstract class ApiController extends Controller {
                 'invitation_conflict', 'invitation_expired', 'revision_conflict', 'provision_conflict', 'workspace_limit_exceeded', 'governance_group_conflict', 'category_code_conflict', 'company_workspace_occupied', 'company_tax_id_conflict', 'custom_field_key_conflict', 'module_field_locked', 'ai_preview_changed', 'fiscal_period_closed' => 409,
                 'ai_task_not_found' => 404,
                 'ledger_report_busy' => 429,
+                'commission_rule_not_found' => 404,
+                'commission_field_in_use', 'commission_month_closed', 'commission_rule_ended', 'commission_preview_changed' => 409,
                 'ai_provider_unavailable' => 503,
                 'policy_override_forbidden', 'module_disabled', 'governance_disabled' => 403,
                 'environment_suspended' => 423,

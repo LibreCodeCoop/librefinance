@@ -34,6 +34,9 @@ final class FinancialCapabilities {
         'invoice.issue' => ['manager', 'owner'],
         'obligations.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'obligations.manage' => ['operator', 'manager', 'owner'],
+        // Commissions of every salesperson. A salesperson sees the own ones in the portal.
+        'commissions.read' => ['auditor', 'manager', 'owner'],
+        'commissions.manage' => ['manager', 'owner'],
         'imports.read' => ['manager', 'owner'],
         'imports.apply' => ['manager', 'owner'],
         'reports.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],

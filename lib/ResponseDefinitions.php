@@ -4416,6 +4416,24 @@ namespace OCA\LibreFinance;
  *     items: list<array{invoiceId: int, number: string, contactId: ?int, contactName: ?string, currency: string, status: string, issueOn: string, dueOn: string, value: string|int|bool|null, label: ?string, invoicedMinor: int, cancelledMinor: int, receivedMinor: int, openMinor: int, overdueMinor: int}>,
  *     nextAfterId: ?int,
  * }
+ *
+ * @psalm-type LibreFinanceCommissionPlan = array{
+ *     fieldId: ?int,
+ *     fieldLabel: ?string,
+ *     fieldType: ?string,
+ *     options: list<string>,
+ *     lastClosedMonth: ?string,
+ *     rules: list<array{id: int, value: string|int|null, product: ?string, basis: string, rateBps: int, startsMonth: string, endsMonth: ?string}>,
+ *     people: list<array{value: string|int, contactId: ?int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceCommissionMonth = array{
+ *     month: string,
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     canClose: bool,
+ *     people: list<array{value: string|int, label: string, contactId: ?int, contactName: ?string, status: string, closingId: ?int, carryInMinor: int, linesMinor: int, payableMinor: int, carryOutMinor: int, obligationId: ?int, previewHash: string, lines: list<array{kind: string, source: string, sourceOn: string, invoiceId: int, invoiceNumber: string, lineNo: int, product: string, ruleId: int, basis: string, rateBps: int, baseMinor: int, commissionMinor: int}>}>,
+ * }
  */
 final class ResponseDefinitions {
 }
