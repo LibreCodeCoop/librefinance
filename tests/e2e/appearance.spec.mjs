@@ -88,6 +88,7 @@ test('a person chooses each option by keyboard and only LibreFinance changes', a
   await panel.getByRole('radio', { name: 'Claro' }).focus()
   await page.keyboard.press('ArrowRight')
   await expect(panel.getByRole('radio', { name: 'Escuro' })).toBeChecked()
+  await expect(page.locator('#librefinance-app')).toHaveAttribute('data-theme-dark', 'dark')
   expect(await luminance(page, '#lf-appearance-heading')).toBeLessThan(60)
   expect(await luminance(page, '#header')).toBeGreaterThan(200)
   await expect(panel.getByRole('link', { name: /aparência e acessibilidade/ })).toHaveAttribute('href', /settings\/user\/theming$/)
