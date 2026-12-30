@@ -81,12 +81,12 @@ const summary = event => event.parts.map(part => part.quantity + ' × ' + (props
         <template v-if="order.deliverBy"> · {{ t('librefinance', 'Deliver by {date}', { date: formatLedgerDate(order.deliverBy) }, raw) }}</template></p>
       <p v-if="order.note">{{ order.note }}</p>
       <p v-if="order.closeReason">{{ order.closeReason }}</p>
-      <div class="lf-table-scroll"><table class="lf-data-table" data-testid="order-lines">
-        <thead><tr><th>{{ t('librefinance', 'Description') }}</th><th class="lf-numeric">{{ t('librefinance', 'Ordered') }}</th>
-          <th class="lf-numeric">{{ t('librefinance', 'Delivered') }}</th><th class="lf-numeric">{{ t('librefinance', 'Invoiced') }}</th>
-          <th class="lf-numeric">{{ t('librefinance', 'Total') }}</th></tr></thead>
-        <tbody><tr v-for="line in order.lines" :key="line.id"><td>{{ line.description }}</td><td class="lf-numeric">{{ line.quantity }}</td>
-          <td class="lf-numeric">{{ line.delivered }}</td><td class="lf-numeric">{{ line.invoiced }}</td><td class="lf-numeric">{{ money(line.totalMinor) }}</td></tr></tbody>
+      <div class="lf-detail-table-scroll"><table class="lf-detail-table" data-testid="order-lines">
+        <thead><tr><th>{{ t('librefinance', 'Description') }}</th><th class="lf-detail-number">{{ t('librefinance', 'Ordered') }}</th>
+          <th class="lf-detail-number">{{ t('librefinance', 'Delivered') }}</th><th class="lf-detail-number">{{ t('librefinance', 'Invoiced') }}</th>
+          <th class="lf-detail-number">{{ t('librefinance', 'Total') }}</th></tr></thead>
+        <tbody><tr v-for="line in order.lines" :key="line.id"><td>{{ line.description }}</td><td class="lf-detail-number">{{ line.quantity }}</td>
+          <td class="lf-detail-number">{{ line.delivered }}</td><td class="lf-detail-number">{{ line.invoiced }}</td><td class="lf-detail-number">{{ money(line.totalMinor) }}</td></tr></tbody>
       </table></div>
 
       <template v-if="order.events.length">
