@@ -438,7 +438,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-order-settings",
       "request": "PUT",
-      "route": "librefinance.purchaseorder.saveSettings"
+      "route": "librefinance.purchaseorder.savesettings"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}",
@@ -463,7 +463,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}/receipts/{receiptId}/undo",
       "request": "POST",
-      "route": "librefinance.purchaseorder.undoReceipt"
+      "route": "librefinance.purchaseorder.undoreceipt"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/purchase-orders/{orderId}/bills",
