@@ -14,6 +14,7 @@ import LfSelect from './LfSelect.vue'
 import { budgetError, budgetLines, budgetPeriod, budgetState, budgetTexts } from '../budgets.js'
 import { categoryIndex, categoryPath, movementCategoryOptions } from '../categories.js'
 import { businessToday } from '../date.js'
+import { dimensionPages } from '../dimensionPages.js'
 import { projectedMonthLabel } from '../projectedCashFlow.js'
 import { financeApi, financeError } from '../services/api.js'
 
@@ -66,16 +67,6 @@ const copyOptions = [{ value: '', label: t('librefinance', 'Start empty') },
 const yearOptions = [thisYear - 1, thisYear, thisYear + 1].map(value => ({ value, label: String(value) }))
 
 const api = (path, method = 'GET', body) => financeApi('librefinance_reports', Number(activeId.value), path, method, body)
-/** Every page of a dimension list. */
-async function pages(path, key, current) {
-  const found = []
-  for (let after = 0; after !== null && current();) {
-    const page = await api(path + (after ? (path.includes('?') ? '&' : '?') + 'afterId=' + after : ''))
-    found.push(...(page[key] ?? []))
-    after = page.nextAfterId || null
-  }
-  return found
-}
 /** Runs one request at a time and ignores its answer after the workspace changed. */
 async function run(work) {
   const token = ++generation
@@ -103,7 +94,7 @@ async function readBudget(current) {
   if (!chosen) { comparison.value = null; return }
   if (chosen.dimensionId) {
     basis.value = 'accrual'
-    const found = await pages('/dimensions/' + chosen.dimensionId + '/values?includeArchived=1', 'values', current)
+    const found = await dimensionPages(api, '/dimensions/' + chosen.dimensionId + '/values?includeArchived=1', 'values', current)
     if (!current()) return
     values.value = found
   }
@@ -122,7 +113,7 @@ async function beginNew() {
   mode.value = 'new'
   form.value = { label: t('librefinance', 'Budget'), year: thisYear, dimensionId: 0, warnPercent: '80', copyFrom: '' }
   await run(async current => {
-    const found = await pages('/dimensions', 'definitions', current)
+    const found = await dimensionPages(api, '/dimensions', 'definitions', current)
     if (current()) dimensions.value = found.filter(d => d.status === 'active')
   })
 }

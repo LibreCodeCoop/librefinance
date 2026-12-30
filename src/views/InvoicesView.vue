@@ -36,6 +36,7 @@ import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
 import LfCategory from '../components/LfCategory.vue'
 import LfContactName from '../components/LfContactName.vue'
+import InvoiceSplit from '../components/InvoiceSplit.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
@@ -1514,6 +1515,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           <InvoicePartySnapshot :invoice-id="Number(chosen.id)" :status="String(chosen.status)"
             :key="'party-' + activeId + ':' + chosen.id + ':' + chosen.status" />
         </details>
+        <InvoiceSplit v-if="['issued','partially_paid','paid'].includes(chosen.status)" :key="'split-' + activeId + ':' + chosen.id"
+          :document="chosen" @changed="showInvoice(Number(chosen.id))" />
         <details class="lf-invoice-files" data-testid="invoice-files">
           <summary>{{ t('librefinance', 'Files') }}</summary>
           <EvidenceLinkPanel :key="activeId + ':' + chosen.id" :space-id="Number(activeId)"
