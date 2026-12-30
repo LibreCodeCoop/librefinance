@@ -2145,6 +2145,14 @@ namespace OCA\LibreFinance;
  *     reason: string,
  * }
  *
+ * @psalm-type LibreFinanceYearEndClosingBlocker = array{
+ *     kind: string,
+ *     id: int,
+ *     reference: string,
+ *     date: string,
+ *     reason: string,
+ * }
+ *
  * @psalm-type LibreFinanceYearEndClosingPreview = array{
  *     yearId: int,
  *     yearLabel: string,
@@ -2157,6 +2165,8 @@ namespace OCA\LibreFinance;
  *     remainingAccounts: int,
  *     finalStep: bool,
  *     unresolved: list<LibreFinanceYearEndClosingUnresolved>,
+ *     blockers: list<LibreFinanceYearEndClosingBlocker>,
+ *     blockerCount: int,
  *     canConfirm: bool,
  *     previewHash: string,
  * }
