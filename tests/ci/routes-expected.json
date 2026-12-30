@@ -1789,6 +1789,71 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-stores",
+      "request": "GET",
+      "route": "librefinance.salesstore.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-stores",
+      "request": "POST",
+      "route": "librefinance.salesstore.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-stores/{storeId}",
+      "request": "PUT",
+      "route": "librefinance.salesstore.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-stores/{storeId}/tokens",
+      "request": "POST",
+      "route": "librefinance.salesstore.createtoken"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-stores/{storeId}/tokens/{tokenId}",
+      "request": "DELETE",
+      "route": "librefinance.salesstore.revoketoken"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-closings",
+      "request": "GET",
+      "route": "librefinance.dailysales.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-closings/{closingId}",
+      "request": "GET",
+      "route": "librefinance.dailysales.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-closings",
+      "request": "POST",
+      "route": "librefinance.dailysales.receive"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-closings/{closingId}/post",
+      "request": "POST",
+      "route": "librefinance.dailysales.post"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-closings/{closingId}/discard",
+      "request": "POST",
+      "route": "librefinance.dailysales.discard"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-deposits",
+      "request": "GET",
+      "route": "librefinance.dailysales.deposits"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/sales-payouts",
+      "request": "POST",
+      "route": "librefinance.dailysales.payout"
+    },
+    {
+      "path": "/apps/librefinance/api/sales/closings",
+      "request": "POST",
+      "route": "librefinance.salesintake.submit"
     }
   ],
   "librefinance_nfse": [

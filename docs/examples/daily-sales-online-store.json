@@ -1,0 +1,17 @@
+{
+  "format": "librefinance.daily-sales.v1",
+  "store": "loja-online",
+  "closingId": "2026-11-20",
+  "revision": 1,
+  "businessDate": "2026-11-20",
+  "currency": "BRL",
+  "grossSalesMinor": 50000,
+  "discountsMinor": 2500,
+  "shippingMinor": 3000,
+  "payments": [
+    { "method": "Marketplace", "amountMinor": 50500, "feeMinor": 1500, "platformFeeMinor": 6000, "depositOn": "2026-12-04" }
+  ],
+  "products": [
+    { "code": "SKU-9", "name": "Caneca", "quantity": "10" }
+  ]
+}
