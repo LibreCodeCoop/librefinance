@@ -115,6 +115,7 @@ final class CreditService {
                 throw new DomainException('contact_required');
             }
             $this->requireBookCurrency($spaceId, $invoice['currency']);
+            $this->accruals->requireNotWaiting($spaceId, $invoiceId);
             $parts = CreditSplit::next(self::parts($invoice), $this->credited($spaceId, $invoiceId), $amountMinor);
             $number = $number !== '' ? $number : $this->nextNumber($spaceId, $invoice);
             $this->insert('lfi_credits', ['space_id' => $spaceId, 'kind' => $invoice['kind'],

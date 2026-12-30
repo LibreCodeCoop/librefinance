@@ -315,6 +315,25 @@ final class AccrualPostingService {
     }
 
     /**
+     * Refuse a credit on a document that still waits for its posting: recognized later, it would not know
+     * what the credit had already settled.
+     */
+    public function requireNotWaiting(int $spaceId, int $invoiceId): void {
+        $settings = $this->settingsRow($spaceId);
+        if ($settings === null || $this->controlAccount($spaceId, $invoiceId) !== null) {
+            return;
+        }
+        try {
+            $waiting = $this->plan($spaceId, $invoiceId, $settings) !== null;
+        } catch (DomainException $e) {
+            throw new DomainException('accrual_not_posted', previous: $e);
+        }
+        if ($waiting) {
+            throw new DomainException('accrual_not_posted');
+        }
+    }
+
+    /**
      * Undo the revenue or expense that a credit note takes back, in the caller's transaction: the exact
      * inverse of the document's own legs, for the credited part. What is credited stays in the receivable or
      * payable until it settles a document or is refunded.
@@ -327,14 +346,7 @@ final class AccrualPostingService {
     public function creditIssued(int $spaceId, int $invoiceId, int $creditId, array $credited, string $date, string $memo): ?array {
         $row = $this->row($spaceId, $invoiceId);
         if ($row === null || $row['journal_id'] === null) {
-            $settings = $this->settingsRow($spaceId);
-            try {
-                $waiting = $settings !== null && $this->plan($spaceId, $invoiceId, $settings) !== null;
-            } catch (DomainException $e) {
-                throw new DomainException('accrual_not_posted', previous: $e);
-            }
-            // Recognized later, the document would not know what was already credited.
-            return $waiting ? throw new DomainException('accrual_not_posted') : null;
+            return null;
         }
         $settings = $this->settingsRow($spaceId) ?? throw new DomainException('accrual_not_posted');
         $invoice = $this->invoice($spaceId, $invoiceId) ?? throw new DomainException('invoice_not_found');
