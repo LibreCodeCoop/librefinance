@@ -19,9 +19,10 @@ import { accrualAccountOptions } from '../accruals.js'
 import { movementCategoryOptions } from '../categories.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { loanError, loanEvent, loanStatus, monthlyRate, newestEvent, nextInstallment } from '../loans.js'
+import { parseContextMoney } from '../money.js'
 import { financeApi, financeError } from '../services/api.js'
 
-const { activeId, manager, writable, money, parseMoney, accounts, categoryRecords } = inject('lfWorkspace')
+const { activeId, manager, writable, money, space, accounts, categoryRecords } = inject('lfWorkspace')
 // The shell mounts this view again for another workspace.
 const spaceId = Number(activeId.value)
 const loans = ref([])
@@ -36,7 +37,7 @@ let alive = true
 
 const api = (path, method = 'GET', body) => financeApi('librefinance', spaceId, path, method, body)
 const amount = (minor, record = chosen.value ?? loans.value[0]) => money(minor, record)
-const parse = text => Number(parseMoney(String(text || '0')))
+const parse = text => Number(parseContextMoney(String(text || '0'), space.value, [], { allowZero: true }))
 async function run(work) {
   busy.value = true
   error.value = ''
