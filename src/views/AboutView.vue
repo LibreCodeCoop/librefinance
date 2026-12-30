@@ -45,7 +45,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="lf-view" data-testid="about">
+  <div class="lf-view" :class="{ 'lf-about-alone': !w.space.value }" data-testid="about">
     <LfPageHeader :title="t('librefinance', 'About and help')"
       :description="t('librefinance', 'Who develops LibreFinance, which version is running and where to get help.')" />
     <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
@@ -107,6 +107,8 @@ onMounted(load)
 </template>
 
 <style scoped>
+/* Without a workspace there is no bar on top: leave room for the navigation toggle. */
+.lf-about-alone { padding-block-start: var(--default-clickable-area); }
 .lf-about-notes { white-space: pre-line; }
 .lf-about-list { list-style: none; margin: 0; padding: 0; }
 .lf-about-list a, .lf-about-facts a { text-decoration: underline; overflow-wrap: anywhere; }
@@ -115,6 +117,6 @@ onMounted(load)
 .lf-about-paths article { display: flex; flex-direction: column; align-items: flex-start; gap: var(--default-grid-baseline); }
 .lf-about-paths p { flex: 1; }
 .lf-about-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--default-grid-baseline) calc(4 * var(--default-grid-baseline)); }
-.lf-about-facts dt { color: var(--color-text-maxcontrast); }
-.lf-about-facts dd { margin: 0; }
+.lf-about-facts dt { width: auto; padding: 0; text-align: start; color: var(--color-text-maxcontrast); }
+.lf-about-facts dd { width: auto; margin: 0; padding: 0; }
 </style>
