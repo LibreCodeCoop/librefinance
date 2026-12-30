@@ -3434,7 +3434,7 @@ OC.L10N.register(
     "Propose prices to customers and turn the accepted quotes into draft invoices. Quotes do not change balances." : "Proponha preços aos clientes e transforme os orçamentos aceitos em rascunhos de fatura. Orçamentos não mudam saldos.",
     "New template" : "Novo modelo",
     "New quote" : "Novo orçamento",
-    "Valid until" : "Válido até",
+    "Valid until" : "Válida até",
     "No quotes here" : "Nenhum orçamento aqui",
     "New quotes start as drafts that you can edit until you send them." : "Orçamentos novos começam como rascunhos, que você pode editar até enviar.",
     "No customer" : "Sem cliente",
