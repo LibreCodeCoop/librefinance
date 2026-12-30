@@ -3405,7 +3405,7 @@ OC.L10N.register(
     "The cooperative has no Pix key or bank account to pay you. Tell us where you want to be paid." : "A cooperativa não tem chave Pix nem conta bancária para pagar você. Informe onde você quer receber.",
     "When a member with portal access opens LibreFinance, a short wizard asks for the Pix key or bank account where the cooperative pays them, or asks them to confirm the registered one. Details they send still wait for your confirmation. Members who do not open LibreFinance get a Nextcloud notification." : "Quando um cooperado com acesso ao portal abre o LibreFinance, um assistente curto pede a chave Pix ou a conta bancária em que a cooperativa paga a pessoa, ou pede que confirme a cadastrada. Os dados enviados continuam aguardando a sua confirmação. Quem não abre o LibreFinance recebe uma notificação do Nextcloud.",
     "Your confirmation could not be saved. Try again later." : "Não foi possível salvar a sua confirmação. Tente novamente mais tarde.",
-    "_Again every month_::_Again every %n months_" : ["De novo todo mês","De novo a cada %n meses"],
+    "_Again every %n month_::_Again every %n months_" : ["De novo a cada %n mês","De novo a cada %n meses"],
     "These payment details changed meanwhile. Check them again." : "Estes dados de pagamento mudaram nesse meio-tempo. Confira de novo.",
     "Send or cancel the details you are filling in to finish." : "Envie ou cancele os dados que você está preenchendo para concluir."
 },

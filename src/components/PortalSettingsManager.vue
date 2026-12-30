@@ -72,7 +72,7 @@ const promptIntervalOptions = computed(() => [...new Set([...PROMPT_INTERVALS, N
   .sort((a, b) => a - b)
   .map(months => ({
     value: months,
-    label: months === 0 ? t('librefinance', 'Only once') : n('librefinance', 'Again every month', 'Again every %n months', months),
+    label: months === 0 ? t('librefinance', 'Only once') : n('librefinance', 'Again every %n month', 'Again every %n months', months),
   })))
 
 async function loadPrompt() {
