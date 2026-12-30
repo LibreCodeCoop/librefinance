@@ -3490,7 +3490,7 @@ OC.L10N.register(
     "Balance on the last day" : "Saldo no último dia",
     "Of which overdue" : "Do saldo, vencido",
     "Open on the last day" : "Em aberto no último dia",
-    "overdue" : "vencido",
+    "overdue" : "vencida",
     "Nothing is open." : "Nada em aberto.",
     "Sent before" : "Enviados antes",
     "Download CSV" : "Baixar CSV",
