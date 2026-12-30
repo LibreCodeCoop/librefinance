@@ -92,7 +92,7 @@ $pay($loan, '2026-03-10', 409, $error('loan_installment_not_next'), ['installmen
 $pay($loan, '2026-01-09', 409, $error('loan_payment_out_of_order'));
 $key = ['operationKey' => 'loan-pay-once:' . $tag];
 $paid = $pay($loan, '2026-02-10', 201, null, $key, $b);
-$t->record('a retry is the same payment', $pay($loan, '2026-02-10', 201, null, $key)['revision'] === $paid['revision'], 'revision', $paid['revision']);
+$t->record('a retry is the same payment', $pay($loan, '2026-02-10', 201, null, $key)['revision'] === $paid['revision'], 'revision', $paid);
 $expect('principal, interest and fees apart', [$bank => 99000 - 27403, $debt => -76097, $fees => 1500, $interest => 3000]);
 $matches('after a payment');
 $journal = $paid['events'][0]['journalId'];
