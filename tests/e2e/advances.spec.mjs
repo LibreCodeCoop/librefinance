@@ -47,6 +47,6 @@ test('an advance is recorded in the contact and settles a sale later', async ({ 
   await section.getByTestId('contact-credit-use').click()
   await expect(form.getByLabel('Valor')).toHaveValue(/30,00/)
   await form.getByTestId('invoice-credit-confirm').click()
-  await expect(page.getByTestId('invoice-outstanding')).toContainText('0,00')
+  await expect(page.getByTestId('invoice-outstanding')).toContainText(/(^|[^\d.,])0,00/)
   expect(await balances()).toMatchObject({ [held]: -7000, [revenue]: -3000 })
 })
