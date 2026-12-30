@@ -79,6 +79,22 @@ test('the result of a prepared year is reviewed, closed and reopened on the scre
   await expect(dialog.getByTestId('closing-preview')).toContainText('no result left to close')
   await dialog.locator('.lf-form-actions').getByRole('button', { name: 'Close', exact: true }).click()
 
+  // The next year waits while a result of this one is open.
+  const late = await call('POST', '/journals', { debitId: start['1000'].id, creditId: start['4000'].id, amountMinor: 100,
+    date: '2020-06-01', memo: 'Synthetic late revenue', externalKey: 'e2e-closing-late-revenue' })
+  let { year: next } = await call('POST', '/fiscal-years', { key: 'fy-2021', label: 'Synthetic FY 2021', startsOn: '2021-01-01', endsOn: '2021-12-31' })
+  ;({ year: next } = await call('POST', '/fiscal-years/' + next.id + '/periods',
+    { key: 'all-2021', label: 'Whole year', startsOn: '2021-01-01', endsOn: '2021-12-31', expectedRevision: next.revision }))
+  await call('POST', '/fiscal-years/' + next.id + '/prepare', { expectedRevision: next.revision })
+  await page.reload()
+  await page.locator('[data-fiscal-year="fy-2021"]').getByTestId('fiscal-year-close-result').click()
+  await choose(dialog.locator('#lf-closing-remainder'), 'Synthetic surplus')
+  await dialog.getByTestId('closing-review').click()
+  await expect(dialog.getByTestId('closing-blockers')).toContainText('Close those years first')
+  await expect(dialog.getByTestId('closing-confirm')).toHaveCount(0)
+  await dialog.locator('.lf-form-actions').getByRole('button', { name: 'Close', exact: true }).click()
+  await call('POST', '/journals/' + late.id + '/reverse')
+
   // Returning the year to draft asks first, and reverses the closing.
   await row.getByRole('button', { name: 'Return to draft', exact: true }).click()
   const reopen = page.getByRole('dialog', { name: 'Return year to draft' })

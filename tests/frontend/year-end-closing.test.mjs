@@ -27,6 +27,7 @@ test('rules are sent only when complete, without repetition and up to 100%', () 
 
 test('blocking items and failures are explained, unknown failures stay generic', () => {
   assert.match(closingBlockerReason({ kind: 'journal', reason: 'unbalanced' }), /do not match/)
+  assert.match(closingBlockerReason({ kind: 'year', reason: 'earlier_result_open' }), /earlier years/)
   assert.match(closingBlockerReason({ kind: 'accrual', reason: 'category_missing' }), /no category/)
   assert.doesNotMatch(closingBlockerReason({ kind: 'accrual', reason: 'accrual_tax_account_missing' }), /below/)
   assert.match(closingError('closing_blocked'), /pending items/)

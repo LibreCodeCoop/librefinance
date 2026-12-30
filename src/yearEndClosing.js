@@ -33,6 +33,7 @@ export function closingRules(rows, remainderAccountId) {
 
 /** What to solve before closing, in words the reader can act on. */
 export function closingBlockerReason({ kind, reason }) {
+  if (kind === 'year') return t('librefinance', 'Revenue and expenses of earlier years are still open. Close those years first.')
   if (kind === 'journal') return t('librefinance', 'The debits and credits of this entry do not match.')
   // The accrual window words these two about its own fields.
   return {

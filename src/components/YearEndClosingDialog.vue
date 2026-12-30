@@ -112,7 +112,7 @@ const confirm = () => run(async (space, path, current) => {
           <strong>{{ n('librefinance', '%n item must be solved before closing', '%n items must be solved before closing', preview.blockerCount) }}</strong>
           <ul>
             <li v-for="item in preview.blockers" :key="item.kind + item.id">
-              {{ item.reference }} · {{ formatLedgerDate(item.date) }} — {{ closingBlockerReason(item) }}
+              {{ [item.reference, formatLedgerDate(item.date)].filter(Boolean).join(' · ') }} — {{ closingBlockerReason(item) }}
             </li>
           </ul>
           <p v-if="preview.blockerCount > preview.blockers.length">{{ t('librefinance', 'Only the first items are listed.') }}</p>
