@@ -44,7 +44,7 @@ function blank() {
 const scopeOptions = computed(() => [
   { value: 0, label: t('librefinance', 'Whole workspace') },
   ...props.connections.filter(c => c.status !== 'revoked').map(c => ({ value: c.id,
-    label: t('librefinance', 'Only {account}', { account: (w.accountNameById?.(c.bankAccountId) || '#' + c.bankAccountId) + ' · ' + c.providerId }) })),
+    label: t('librefinance', 'Only {account}', { account: (w.accountNameById?.(c.bankAccountId) || '#' + c.bankAccountId) + ' · ' + c.providerName }) })),
 ])
 const requiredOptions = computed(() => [
   { value: 1, label: t('librefinance', 'One approver') },
