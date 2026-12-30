@@ -19,6 +19,7 @@ import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant,
 import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfSelect from '../components/LfSelect.vue'
+import AccountMappingsDialog from '../components/AccountMappingsDialog.vue'
 import AccrualDialog from '../components/AccrualDialog.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
@@ -389,6 +390,7 @@ watch(tplId, () => { tplPreview.value = null; tplConfirm.value = false; tplDone.
 // and parents from the possibly stale loaded chart are not preview data.
 const tplUnchangedItems = computed(() => (tplPreview.value?.unchanged ?? []).map(code => ({ code })))
 const accrualOpen = ref(false)
+const mappingsOpen = ref(false)
 const invoicing = computed(() => w.modules.value.some(module => module.id === 'librefinance_invoicing' && module.enabled))
 async function openTemplates() {
   tplOpen.value = true
@@ -1010,6 +1012,10 @@ const columnClass = { class: 'lf-col-secondary', active: 'lf-col-secondary', cod
           <template #icon><NcIconSvgWrapper :path="mdiFileTreeOutline" :size="20" /></template>
           {{ t('librefinance', 'Account templates') }}
         </NcButton>
+        <NcButton v-if="!props.bankOnly" variant="secondary" data-testid="account-mappings-open"
+          @click="mappingsOpen = true">
+          {{ t('librefinance', 'Report codes') }}
+        </NcButton>
         <NcButton v-if="manager && !props.bankOnly" variant="secondary" data-testid="opening-balances-open"
           @click="openOpeningBalances">
           {{ t('librefinance', 'Opening balances') }}
@@ -1025,6 +1031,7 @@ const columnClass = { class: 'lf-col-secondary', active: 'lf-col-secondary', cod
       </template>
     </LfPageHeader>
     <AccrualDialog :open="accrualOpen" :manager="manager" @close="accrualOpen = false" @changed="refreshCurrent({ preserveView: true })" />
+    <AccountMappingsDialog :open="mappingsOpen" :manager="manager" @close="mappingsOpen = false" @changed="refreshCurrent({ preserveView: true })" />
     <details v-if="props.bankOnly" class="lf-finance-explanation">
       <summary>{{ t('librefinance', 'About connecting your bank') }}</summary>
       <p>{{ t('librefinance', 'For now, you can record movements and import statements manually. Automatic connections to your bank are not available yet. Do not enter passwords here.') }}</p>
