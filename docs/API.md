@@ -553,6 +553,23 @@ um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
 `available: true`, enquanto os provedores automáticos habilitados continuam com
 `available: false`.
 
+### Reembolsos e adiantamentos
+
+Rotas em `/api/spaces/{spaceId}/expense-claims`, com o módulo de contas a pagar e receber. Regras em [EXPENSES.md](EXPENSES.md).
+
+| Rota | Capacidade | Efeito |
+| --- | --- | --- |
+| `GET .../expense-claims?scope=&status=&beforeId=` | própria ou `expenses.read` | Pedidos, mais recentes primeiro; `scope=all` exige `expenses.read` e omite rascunhos de outras pessoas |
+| `GET .../expense-claims/{claimId}` | própria ou `expenses.read` | Pedido com itens, possíveis repetições e a conta criada; pedido que a pessoa não pode ver retorna 404 |
+| `POST .../expense-claims`, `PUT .../{claimId}` | `expenses.submit` | Cria e altera o próprio rascunho (`items[].fileId` é o comprovante) |
+| `POST .../{claimId}/submit`, `/withdraw`, `/cancel` | `expenses.submit` | Envia, retira ou descarta o próprio pedido |
+| `POST .../{claimId}/approve` | `expenses.review` | Aprova (`payableMinor`, `dueOn`, `contactId`) e cria a conta a pagar; 403 `expense_own_claim` no próprio pedido |
+| `POST .../{claimId}/decline` | `expenses.review` | Recusa com motivo (`note`) |
+| `POST .../{claimId}/close` | `expenses.review` | Encerra um adiantamento pago; `returnMinor` vira conta a receber |
+| `GET .../{claimId}/items/{itemId}/receipt` | própria ou `expenses.read` | Baixa o comprovante; 409 `receipt_changed` se o arquivo mudou |
+
+Toda escrita em um pedido existente leva `expectedVersion`.
+
 ### Lotes de pagamento
 
 Pagamentos que saem da conta de uma conexão bancária cujo provedor implementa
