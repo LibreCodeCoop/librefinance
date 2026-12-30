@@ -58,9 +58,12 @@ final class PaymentTermsService {
         if ((int)$q->executeQuery()->fetchOne() >= self::MAX_TERMS) {
             throw new DomainException('payment_term_limit');
         }
-        $this->write(fn() => $this->writer->insert('lfi_terms', ['space_id' => $spaceId, 'version' => 1, 'created_at' => $this->clock->timestamp()]
-            + $this->values($name, $definition, true)));
-        $id = (int)$this->db->lastInsertId('*PREFIX*lfi_terms');
+        $id = $this->write(function () use ($spaceId, $name, $definition): int {
+            $this->writer->insert('lfi_terms', ['space_id' => $spaceId, 'version' => 1, 'created_at' => $this->clock->timestamp()]
+                + $this->values($name, $definition, true));
+            // MySQL and MariaDB forget the number after the commit.
+            return (int)$this->db->lastInsertId('*PREFIX*lfi_terms');
+        });
         $this->audit($spaceId, 'payment_term.created', $id);
         return self::term($this->row('lfi_terms', $spaceId, $id) ?? throw new DomainException('payment_term_not_found'));
     }
