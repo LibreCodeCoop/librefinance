@@ -108,7 +108,7 @@ watch(() => [props.open, Number(w.activeId.value)], ([open]) => {
   busy.value = loading.value = false
   if (open) load()
 }, { immediate: true })
-watch(conditions, () => { tested.value = null })
+watch(() => form.value && conditions.value, () => { tested.value = null })
 
 function edit(rule = null) {
   notice.value = error.value = ''

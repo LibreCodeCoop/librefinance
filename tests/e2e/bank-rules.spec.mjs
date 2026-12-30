@@ -24,7 +24,7 @@ test('a classification rule is tested on past movements and only suggests', asyn
     + 'fee-' + tag + ',2026-12-21,-9.90,TARIFA MENSAL SYNTHETIC\n'
     + 'sale-' + tag + ',2026-12-21,50.00,Synthetic sale\n' })
   const shot = async name => {
-    if (process.env.LF_RULES_CAPTURE === '1') await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
   }
 
   await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=banking')
