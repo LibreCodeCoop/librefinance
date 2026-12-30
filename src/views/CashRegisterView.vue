@@ -15,9 +15,10 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
 import { approvalLabel, cashError, countDifference, needsExplanation } from '../cashRegister.js'
 import { formatLedgerDate } from '../date.js'
+import { parseContextMoney } from '../money.js'
 import { financeApi, financeError } from '../services/api.js'
 
-const { activeId, manager, writable, money, parseMoney, accounts } = inject('lfWorkspace')
+const { activeId, manager, writable, money, space, accounts } = inject('lfWorkspace')
 // The shell mounts this view again for another workspace.
 const spaceId = Number(activeId.value)
 const PAGE = 20
@@ -42,8 +43,8 @@ const leaves = classes => (accounts.value || []).filter(a => a.active && a.kind 
 const otherAccounts = computed(() => leaves(['asset', 'liability', 'equity']))
 const differenceAccounts = computed(() => leaves(['expense', 'revenue', 'asset', 'liability']))
 const closed = computed(() => sessions.value.filter(session => session.status === 'closed'))
-const typed = computed(() => dialog.value === 'open' ? countDifference(form.value.amount, register.value?.bookMinor ?? 0, parseMoney)
-  : dialog.value === 'close' ? countDifference(form.value.amount, current.value.expectedMinor, parseMoney) : null)
+const typed = computed(() => dialog.value === 'open' ? countDifference(form.value.amount, register.value?.bookMinor ?? 0, parse)
+  : dialog.value === 'close' ? countDifference(form.value.amount, current.value.expectedMinor, parse) : null)
 
 async function run(work) {
   busy.value = true
@@ -82,7 +83,8 @@ function begin(kind) {
     otherAccountId: 0, postedOn: chosen.value?.closedOn ?? '', operationKey: 'cash:' + crypto.randomUUID() }
   dialog.value = kind
 }
-const minor = () => Number(parseMoney(String(form.value.amount || '0')))
+const parse = text => Number(parseContextMoney(String(text || '0'), space.value, [], { allowZero: true }))
+const minor = () => parse(form.value.amount)
 const send = (path, body) => run(async () => {
   const session = await api('/cash-sessions' + path, 'POST', body)
   if (!alive) return
