@@ -185,8 +185,8 @@ $v = $report();
 $t->record('the stock equals its account after a count', $v['differenceMinor'] === 0 && array_column($v['products'], 'quantity', 'sku')['PEN'] === '50', json_encode($v['products']));
 
 // Something else posted to the account is shown, never hidden.
-$t->check('a manual journal on the stock account', $a, 'POST', $base . '/journals', ['debitAccountId' => $accounts['inventoryAccountId'],
-    'creditAccountId' => $accounts['openingAccountId'], 'amountMinor' => 700, 'date' => '2026-12-04', 'memo' => 'Manual', 'externalKey' => 'manual-stock-' . $tag], 201);
+$t->check('a manual journal on the stock account', $a, 'POST', $base . '/journals', ['debitId' => $accounts['inventoryAccountId'],
+    'creditId' => $accounts['openingAccountId'], 'amountMinor' => 700, 'date' => '2026-12-04', 'memo' => 'Manual', 'externalKey' => 'manual-stock-' . $tag], 201);
 $report('lfmaintestA', 200, static fn(array $r): bool => $r['differenceMinor'] === 700);
 
 // Access.
