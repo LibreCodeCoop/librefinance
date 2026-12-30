@@ -50,7 +50,7 @@ final class PurchaseOrderService {
         }
         $values = ['other_approver' => $otherApprover, 'operator_limit' => $operatorLimitMinor, 'manager_limit' => $managerLimitMinor,
             'updated_by' => $this->access->uid(), 'updated_at' => $this->clock->timestamp()];
-        if ($this->db->insertIgnoreConflict('lfp_settings', ['space_id' => $spaceId, ...$values]) === 0) {
+        if ($this->db->insertIgnoreConflict('lfp_settings', ['space_id' => $spaceId, ...$values, 'other_approver' => (int)$otherApprover]) === 0) {
             $this->write->update('lfp_settings', $values, ['space_id' => $spaceId]);
         }
         $this->audit($spaceId, 'purchase.settings', 'space', $spaceId);
@@ -94,7 +94,7 @@ final class PurchaseOrderService {
         $this->db->beginTransaction();
         try {
             // The settings row queues the orders created at the same time, so each takes its own number.
-            $this->db->insertIgnoreConflict('lfp_settings', ['space_id' => $spaceId, 'other_approver' => false, 'operator_limit' => 0,
+            $this->db->insertIgnoreConflict('lfp_settings', ['space_id' => $spaceId, 'other_approver' => 0, 'operator_limit' => 0,
                 'manager_limit' => null, 'updated_by' => $uid, 'updated_at' => $this->clock->timestamp()]);
             $this->lock('lfp_settings', $spaceId, $spaceId, 'space_id');
             $q = $this->db->getQueryBuilder();
