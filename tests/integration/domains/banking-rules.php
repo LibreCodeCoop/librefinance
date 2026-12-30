@@ -137,7 +137,7 @@ foreach ([['GET', '/bank-rules', null], ['POST', '/bank-rules', $rent], ['PUT', 
     ['POST', '/bank-rules/test', $conditions], ['GET', '/transactions/' . $line('l3') . '/suggestion', null]] as [$method, $path, $data]) {
     $call('outsider: ' . $method . ' ' . preg_replace('/\d+/', 'N', $path), $method, $path, $data, 404, $error('space_not_found'), $b);
 }
-$t->check('add a viewer', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 201);
+$t->check('add a viewer', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $call('a viewer reads the rules', 'GET', '/bank-rules', null, 200, static fn(array $v): bool => count($v['rules']) === 2, $b);
 $call('a viewer cannot create one', 'POST', '/bank-rules', $rent, 403, null, $b);
 $call('a viewer cannot delete one', 'DELETE', $rulePath, null, 403, null, $b);

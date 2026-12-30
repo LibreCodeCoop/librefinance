@@ -89,9 +89,9 @@ final class BankRuleController extends ApiController {
     public function create(int $spaceId, string $name = '', string $text = '', string $direction = 'any',
         ?int $bankAccountId = null, ?int $amountMin = null, ?int $amountMax = null, ?int $categoryId = null,
         ?int $contactId = null, int $position = 0, bool $active = true): JSONResponse {
-        return $this->answer(fn () => $this->rules->create($spaceId, compact('name', 'text', 'direction',
-            'bankAccountId', 'amountMin', 'amountMax', 'categoryId', 'contactId', 'position', 'active')),
-            Http::STATUS_CREATED);
+        // Outside the closure: an arrow function does not capture names given as text.
+        $input = compact('name', 'text', 'direction', 'bankAccountId', 'amountMin', 'amountMax', 'categoryId', 'contactId', 'position', 'active');
+        return $this->answer(fn () => $this->rules->create($spaceId, $input), Http::STATUS_CREATED);
     }
 
     /**
@@ -123,8 +123,9 @@ final class BankRuleController extends ApiController {
     public function update(int $spaceId, int $ruleId, string $name = '', string $text = '', string $direction = 'any',
         ?int $bankAccountId = null, ?int $amountMin = null, ?int $amountMax = null, ?int $categoryId = null,
         ?int $contactId = null, int $position = 0, bool $active = true): JSONResponse {
-        return $this->answer(fn () => $this->rules->update($spaceId, $ruleId, compact('name', 'text', 'direction',
-            'bankAccountId', 'amountMin', 'amountMax', 'categoryId', 'contactId', 'position', 'active')));
+        // Outside the closure: an arrow function does not capture names given as text.
+        $input = compact('name', 'text', 'direction', 'bankAccountId', 'amountMin', 'amountMax', 'categoryId', 'contactId', 'position', 'active');
+        return $this->answer(fn () => $this->rules->update($spaceId, $ruleId, $input));
     }
 
     /**
@@ -168,8 +169,9 @@ final class BankRuleController extends ApiController {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/bank-rules/test')]
     public function test(int $spaceId, string $text = '', string $direction = 'any', ?int $bankAccountId = null,
         ?int $amountMin = null, ?int $amountMax = null): JSONResponse {
-        return $this->answer(fn () => $this->rules->test($spaceId,
-            compact('text', 'direction', 'bankAccountId', 'amountMin', 'amountMax')));
+        // Outside the closure: an arrow function does not capture names given as text.
+        $input = compact('text', 'direction', 'bankAccountId', 'amountMin', 'amountMax');
+        return $this->answer(fn () => $this->rules->test($spaceId, $input));
     }
 
     /**
