@@ -29,7 +29,7 @@ $capital = $category('capital', 'income', (int)$t->check('create equity', $a, 'P
     ['code' => '3100', 'name' => 'Synthetic capital', 'class' => 'equity'], 201)['id']);
 $dimension = (int)$t->check('create dimension', $a, 'POST', $base . '/dimensions', ['code' => 'site', 'label' => 'Synthetic site'], 201)['id'];
 $value = static fn(string $code): int => (int)$t->check('create value ' . $code, $a, 'POST', $base . '/dimensions/' . $dimension . '/values',
-    ['code' => $code, 'label' => 'Synthetic ' . $code, 'validFrom' => '2025-01-01'], 201)['id'];
+    ['code' => $code, 'label' => 'Synthetic ' . $code, 'effectiveFrom' => '2025-01-01'], 201)['id'];
 [$north, $south] = [$value('north'), $value('south')];
 $entry = static function (int $debit, int $credit, int $amount, string $on, ?int $categoryId, array $allocations = []) use ($t, $a, $base, $tag): int {
     static $n = 0;
