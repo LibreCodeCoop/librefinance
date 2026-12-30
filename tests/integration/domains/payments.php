@@ -1276,7 +1276,7 @@ $t->check('the portal lists exactly the contact\'s issued documents', $b, 'GET',
         return $ids === $expectedDocs && in_array($invoiceId, $ids, true)
             && array_intersect([$draftId, $removedId, $archivedId], $ids) === []
             && array_diff(array_keys($r['documents'][0]), ['id', 'kind', 'number', 'status', 'currency', 'issueOn',
-                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor', 'currencyPrecision']) === [];
+                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor', 'currencyPrecision', 'pdfVersion']) === [];
     });
 $t->check('another contact stays hidden from the account', $b, 'GET',
     '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));
