@@ -25,6 +25,8 @@ class BankingService {
     /** Evidence subject type binding preserved statement bytes to their source. */
     public const SOURCE_SUBJECT = 'bank_statement_source';
     private const MAX_CHAIN = 50;
+    /** Formats sent as the file's exact bytes and imported only after a preview. */
+    private const FILE_FORMATS = ['camt053', 'mt940'];
     private const SOURCE_TOKEN = '/\A[A-Za-z0-9][A-Za-z0-9_.:]{0,63}\z/D';
 
     public function __construct(
@@ -35,6 +37,7 @@ class BankingService {
         private StatementIdentifierEquivalence $identifiers,
         private AccountReferenceGuard $accountGuard,
         private EvidenceService $evidence,
+        private StatementOriginalStore $originals,
     ) {}
 
     /** @return array<string,mixed> */
@@ -243,7 +246,7 @@ class BankingService {
         $enabled = $this->policies->workspace($spaceId, 'imports.enabled');
         $formats = $this->policies->workspace($spaceId, 'banking.allowedImportFormats');
         if ($enabled['effectiveValue'] !== true
-            || (in_array($format, ['csv', 'ofx'], true)
+            || (in_array($format, ['csv', 'ofx', ...self::FILE_FORMATS], true)
                 && !in_array($format, $formats['effectiveValue'], true))) {
             throw new DomainException('module_disabled');
         }
@@ -255,10 +258,11 @@ class BankingService {
     }
 
     /** @return array<string,mixed> */
-    private static function parseStatement(string $csv, string $format, string $ofx, string $currency): array {
+    private static function parseStatement(string $csv, string $format, string $ofx, string $currency,
+        string $file = ''): array {
         // The account currency's stored precision is authoritative; an
         // unsupported currency is rejected rather than assumed to be base-100.
-        $precision = $format === 'csv' || $format === 'ofx'
+        $precision = in_array($format, ['csv', 'ofx', ...self::FILE_FORMATS], true)
             ? CurrencyMetadata::precision($currency) : 2;
         if ($format === 'csv') {
             if (strlen($csv) < 1 || strlen($csv) > 262144 || !mb_check_encoding($csv, 'UTF-8')
@@ -274,6 +278,12 @@ class BankingService {
             if ($statement['currency'] !== null && $statement['currency'] !== $currency) {
                 throw new DomainException('bank_import_currency_mismatch');
             }
+        } elseif (in_array($format, self::FILE_FORMATS, true)) {
+            if ($csv !== '' || $ofx !== '' || $file === '') {
+                throw new DomainException('invalid_statement_file');
+            }
+            $statement = $format === 'camt053' ? CamtStatementParser::parse($file, $currency, $precision)
+                : Mt940StatementParser::parse($file, $currency, $precision);
         } else {
             throw new DomainException('unsupported_bank_import_format');
         }
@@ -329,11 +339,110 @@ class BankingService {
         return $existing;
     }
 
+    /**
+     * The bytes of a CAMT.053 or MT940 file and the format its content has. Runs after the import capability
+     * was checked; the format policy is applied to the detected format, never to 'auto'.
+     *
+     * @return array{0:string,1:string} format and bytes
+     */
+    private static function statementFile(string $format, string $base64): array {
+        if ($format !== 'auto' && !in_array($format, self::FILE_FORMATS, true)) {
+            if ($base64 !== '') {
+                throw new DomainException('invalid_statement_file');
+            }
+            return [$format, ''];
+        }
+        if (strlen($base64) > intdiv(CamtStatementParser::MAX_BYTES * 4, 3) + 4) {
+            throw new DomainException('statement_too_large');
+        }
+        $bytes = base64_decode($base64, true);
+        if ($bytes === false || $bytes === '') {
+            throw new DomainException('invalid_statement_file');
+        }
+        $detected = StatementPages::detect($bytes);
+        if ($detected === null || ($format !== 'auto' && $detected !== $format)) {
+            throw new DomainException('unsupported_bank_import_format');
+        }
+        return [$detected, $bytes];
+    }
+
+    /** Whether the file is of this bank account: false refuses it, null means there is nothing to compare. */
+    private function statementAccount(int $spaceId, int $bankAccountId, string $declared): ?bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('iban', 'branch_number', 'account_number')->from('lf_accounts')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative() ?: [];
+        return StatementPages::sameAccount($declared, $row['iban'] ?? null, $row['branch_number'] ?? null,
+            $row['account_number'] ?? null);
+    }
+
+    /** Where an identifier comes from: the formats that derive their own, or the bank's (and CSV's) spelling. */
+    private static function identifierFamily(string $id): string {
+        return preg_match('/^(camt|mt940)-[0-9a-f]{64}$/D', $id, $m) === 1 ? $m[1] : 'given';
+    }
+
+    /**
+     * The same movement read from two formats has two identifiers. Pair each still unknown row with one stored
+     * row of another format, on the same day (or value date) and amount. Pairs are one to one, so two equal
+     * payments of a day stay two. Rows of the same kind of identifier are never paired here.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param array<string,array<string,mixed>> $existing by identifier
+     * @return array<int,array<string,mixed>> row index => stored row
+     */
+    private function sameMovements(int $spaceId, int $bankAccountId, array $rows, array $existing, bool $locked): array {
+        $unknown = array_filter($rows, static fn(array $row): bool => !isset($existing[$row['id']]));
+        if ($unknown === []) {
+            return [];
+        }
+        $dates = array_filter([...array_column($unknown, 'date'), ...array_column($unknown, 'value_date')]);
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'external_id', 'amount_minor', 'booking_date', 'description')->from('lfb_transactions')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gte('booking_date', $q->createNamedParameter(min($dates))))
+            ->andWhere($q->expr()->lte('booking_date', $q->createNamedParameter(max($dates))))
+            ->orderBy('id');
+        if ($locked && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        $taken = array_flip(array_column($existing, 'id'));
+        $free = [];
+        $result = $q->executeQuery();
+        while (($row = $result->fetchAssociative()) !== false) {
+            if (!isset($taken[(int)$row['id']])) {
+                $free[$row['booking_date'] . '|' . (int)$row['amount_minor']][] = [
+                    'id' => (int)$row['id'], 'family' => self::identifierFamily((string)$row['external_id']),
+                    'amount_minor' => (int)$row['amount_minor'], 'booking_date' => (string)$row['booking_date'],
+                    'description' => (string)$row['description']];
+            }
+        }
+        $result->closeCursor();
+        $pairs = [];
+        foreach (['date', 'value_date'] as $field) {
+            foreach ($unknown as $index => $row) {
+                if (isset($pairs[$index]) || !isset($row[$field])) {
+                    continue;
+                }
+                foreach ($free[$row[$field] . '|' . $row['amount_minor']] ?? [] as $key => $candidate) {
+                    if ($candidate['family'] !== self::identifierFamily((string)$row['id'])) {
+                        $pairs[$index] = $candidate;
+                        unset($free[$row[$field] . '|' . $row['amount_minor']][$key]);
+                        break;
+                    }
+                }
+            }
+        }
+        return $pairs;
+    }
+
     /** @return array<string,mixed> */
     private function inspectStatement(int $spaceId, int $bankAccountId, string $format,
         array $context, array $statement, string $fileHash, bool $locked = false): array {
         $rows = $statement['rows'];
         $existing = $this->existingStatementRows($spaceId, $bankAccountId, $rows, $locked);
+        $pairs = $this->sameMovements($spaceId, $bankAccountId, $rows, $existing, $locked);
         $groups = $this->identifiers->representatives(array_column($rows, 'id'));
         $newByGroup = [];
         $counts = ['new' => 0, 'replayed' => 0, 'conflicting' => 0];
@@ -341,7 +450,7 @@ class BankingService {
         $state = [];
         foreach ($rows as $index => $row) {
             $group = $groups[$index];
-            $current = $existing[$row['id']] ?? $newByGroup[$group] ?? null;
+            $current = $existing[$row['id']] ?? $pairs[$index] ?? $newByGroup[$group] ?? null;
             if ($current === null) {
                 // A later equivalent ID must replay or conflict with this
                 // prospective insert, including across lookup batch boundaries.
@@ -350,8 +459,8 @@ class BankingService {
                     'booking_date' => $row['date'], 'description' => $row['description'],
                 ];
             }
-            $classification = $current === null ? 'new' : (
-                $current['amount_minor'] === $row['amount_minor']
+            $classification = $current === null ? 'new' : (isset($pairs[$index])
+                || $current['amount_minor'] === $row['amount_minor']
                 && $current['booking_date'] === $row['date']
                 && $current['description'] === $row['description'] ? 'replayed' : 'conflicting');
             ++$counts[$classification];
@@ -366,6 +475,12 @@ class BankingService {
             $state[] = $current;
         }
         $ready = $counts['conflicting'] === 0;
+        $declared = [];
+        if (isset($statement['openingMinor'])) {
+            $declared['statement'] = ['openingMinor' => $statement['openingMinor'],
+                'closingMinor' => $statement['closingMinor'], 'from' => $statement['from'],
+                'through' => $statement['through'], 'accountChecked' => $context['accountChecked'] ?? false];
+        }
         return [
             'contractVersion' => 1,
             'bankAccountId' => $bankAccountId,
@@ -383,18 +498,27 @@ class BankingService {
                 'fileHash' => $fileHash, 'existing' => $state,
             ], JSON_THROW_ON_ERROR)) : null,
             'postingCreated' => false,
-        ];
+        ] + $declared;
     }
 
     /** Strict all-or-nothing parser; invalid files never produce partial rows. */
     public function previewImport(int $spaceId, int $bankAccountId, string $csv,
-        string $format = 'csv', string $ofx = ''): array {
+        string $format = 'csv', string $ofx = '', string $statementBase64 = ''): array {
         $context = $this->importContext($spaceId, $bankAccountId, $format);
+        $file = '';
         try {
-            $statement = self::parseStatement($csv, $format, $ofx, $context['currency']);
+            [$detected, $file] = self::statementFile($format, $statementBase64);
+            if ($detected !== $format) {
+                $format = $detected;
+                $context = $this->importContext($spaceId, $bankAccountId, $format);
+            }
+            [$statement, $context] = $this->readStatement($spaceId, $bankAccountId, $csv, $format, $ofx, $file, $context);
         } catch (DomainException $e) {
             // A failed strict parser has no reliable complete row count.
             $reason = $e->getMessage();
+            if (in_array($reason, ['module_disabled', 'permission_denied', 'space_not_found', 'bank_account_not_found'], true)) {
+                throw $e; // The detected format is not allowed, or access was lost: not a problem of the file.
+            }
             return [
                 'contractVersion' => 1, 'bankAccountId' => $bankAccountId,
                 'format' => $format, 'currency' => $context['currency'],
@@ -402,6 +526,7 @@ class BankingService {
                 'counts' => null, 'rows' => [], 'ready' => false, 'previewHash' => null,
                 'fileError' => ['classification' => in_array($reason, [
                     'unsupported_bank_import_format', 'bank_import_currency_mismatch', 'invalid_ofx_currency',
+                    'bank_import_account_mismatch',
                     'unsupported_currency',
                 ], true) ? 'unsupported' : 'malformed', 'code' => $reason,
                     'row' => $e instanceof StatementParseException ? $e->row : null],
@@ -409,22 +534,64 @@ class BankingService {
             ];
         }
         return $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement,
-            hash('sha256', $format === 'ofx' ? $ofx : $csv));
+            hash('sha256', self::submitted($format, $csv, $ofx, $file)));
+    }
+
+    private static function submitted(string $format, string $csv, string $ofx, string $file): string {
+        return in_array($format, self::FILE_FORMATS, true) ? $file : ($format === 'ofx' ? $ofx : $csv);
+    }
+
+    /**
+     * Parse the statement and check that it is of this account.
+     *
+     * @param array<string,mixed> $context
+     * @return array{0:array<string,mixed>,1:array<string,mixed>} statement and context
+     */
+    private function readStatement(int $spaceId, int $bankAccountId, string $csv, string $format, string $ofx,
+        string $file, array $context): array {
+        $statement = self::parseStatement($csv, $format, $ofx, $context['currency'], $file);
+        return [$statement, $this->accountContext($spaceId, $bankAccountId, $statement, $context)];
+    }
+
+    /**
+     * Refuse a statement of another account. The answer joins the context, so the preview fingerprint covers it.
+     *
+     * @param array<string,mixed> $statement
+     * @param array<string,mixed> $context
+     * @return array<string,mixed>
+     */
+    private function accountContext(int $spaceId, int $bankAccountId, array $statement, array $context): array {
+        if (isset($statement['account'])) {
+            $same = $this->statementAccount($spaceId, $bankAccountId, $statement['account']);
+            if ($same === false) {
+                throw new DomainException('bank_import_account_mismatch');
+            }
+            $context['accountChecked'] = $same === true;
+        }
+        return $context;
     }
 
     /** @return array<string,mixed> */
     public function import(int $spaceId, int $bankAccountId, string $csv,
         string $format = 'csv', string $ofx = '', ?string $previewHash = null,
-        ?int $sourceFileId = null, ?string $supersedesSourceId = null): array {
+        ?int $sourceFileId = null, ?string $supersedesSourceId = null, string $statementBase64 = ''): array {
         // Preserve the legacy immediate API while requiring a supplied
         // fingerprint to match the current authoritative preview.
         $initialContext = $this->importContext($spaceId, $bankAccountId, $format);
+        [$detected, $file] = self::statementFile($format, $statementBase64);
+        if ($detected !== $format) {
+            $format = $detected;
+            $initialContext = $this->importContext($spaceId, $bankAccountId, $format);
+        }
+        if ($file !== '' && $previewHash === null) {
+            throw new DomainException('bank_import_preview_required');
+        }
         if ($previewHash !== null && !preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
             throw new DomainException('bank_import_preview_changed');
         }
         // Preservation is opt-in; without a Files ID nothing is claimed.
         if ($sourceFileId !== null && ($sourceFileId < 1 || $previewHash === null
-            || !in_array($format, ['csv', 'ofx'], true))) {
+            || !in_array($format, ['csv', 'ofx', ...self::FILE_FORMATS], true))) {
             throw new DomainException($previewHash === null && $sourceFileId !== null && $sourceFileId >= 1
                 ? 'bank_import_preview_required' : 'invalid_source_file');
         }
@@ -434,9 +601,17 @@ class BankingService {
         }
         // Pure file validation needs no write reservation. Recheck authority
         // and currency under the reservation before inspecting or writing rows.
-        $statement = self::parseStatement($csv, $format, $ofx, $initialContext['currency']);
+        [$statement] = $this->readStatement($spaceId, $bankAccountId, $csv, $format, $ofx, $file, $initialContext);
+        $sha256 = hash('sha256', self::submitted($format, $csv, $ofx, $file));
         $created = 0;
         $skipped = 0;
+        // The original of these formats is always kept: a file the person already has in Files, or a copy written
+        // there now. Written before the reservation, so no storage is touched while it is held.
+        $stored = null;
+        if ($file !== '' && $sourceFileId === null && !$this->alreadyKept($spaceId, $bankAccountId, $format, $sha256)) {
+            $stored = $this->originals->write($bankAccountId, $format, $statement['through'], $sha256, $file);
+            $sourceFileId = $stored->getId();
+        }
         $this->db->beginTransaction();
         try {
             // importContext already authorized this exact space and account
@@ -451,8 +626,9 @@ class BankingService {
             if ($reservedCurrency !== $currency || $initialContext['currency'] !== $currency) {
                 throw new DomainException('bank_import_preview_changed');
             }
-            $review = $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement,
-                hash('sha256', $format === 'ofx' ? $ofx : $csv), true);
+            // The saved bank details may have changed since: compare again under the reservation.
+            $context = $this->accountContext($spaceId, $bankAccountId, $statement, $context);
+            $review = $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement, $sha256, true);
             if ($previewHash !== null && (!$review['ready']
                 || !hash_equals($review['previewHash'], $previewHash))) {
                 throw new DomainException('bank_import_preview_changed');
@@ -465,7 +641,7 @@ class BankingService {
                 // Same reservation and transaction as the rows: any failure,
                 // permission loss or hash mismatch rolls everything back.
                 $source = $this->preserveSource($spaceId, $bankAccountId, $format,
-                    hash('sha256', $format === 'ofx' ? $ofx : $csv), count($statement['rows']),
+                    $sha256, count($statement['rows']),
                     $sourceFileId, $supersedesSourceId);
             }
             foreach ($statement['rows'] as $index => $row) {
@@ -497,6 +673,9 @@ class BankingService {
             return $result;
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            if ($stored !== null) {
+                $this->originals->discard($stored);
+            }
             if ($e instanceof \OCP\DB\Exception
                 && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 throw new DomainException('bank_import_conflict', previous: $e);
@@ -614,6 +793,22 @@ class BankingService {
             'rows' => count($rows),
             'sourceStatus' => $unpreserved || $sources === [] ? 'source_unpreserved' : 'preserved',
         ];
+    }
+
+    /** An earlier import already keeps this exact file for the account. */
+    private function alreadyKept(int $spaceId, int $bankAccountId, string $format, string $sha256): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfb_statement_sources')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('format', $q->createNamedParameter($format)))
+            ->andWhere($q->expr()->eq('sha256', $q->createNamedParameter($sha256)));
+        foreach ($q->executeQuery()->fetchAllAssociative() as $source) {
+            if ($this->evidenceVerified($spaceId, $source)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Read-only consistency of a source row with its evidence link (no write). */

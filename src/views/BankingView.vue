@@ -26,6 +26,7 @@ import { useLoadedSort } from '../composables/useLoadedSort.js'
 import LfSelect from '../components/LfSelect.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
+import { acceptedFiles, ALL_FORMATS, fileProblem, formatName, statementChoices } from '../statementFormats.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import StatementRecordPanel from '../components/StatementRecordPanel.vue'
 import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
@@ -255,7 +256,7 @@ const bankChoices=computed(()=>[{value:0,label:t('librefinance', 'All accounts')
   ...banks.value.map(a=>({value:a.id,label:a.name,account:a}))])
 const importChoices=computed(()=>banks.value.map(a=>({value:a.id,label:a.name,account:a})))
 const formatChoices=computed(()=>allowedFormats.value.map(value=>({
-  value, label:value === 'ofx' ? t('librefinance', 'OFX (Open Financial Exchange)') : t('librefinance', 'CSV (comma-separated values)'),
+  value, label:value === 'auto' ? formatName(value) : value === 'ofx' ? t('librefinance', 'OFX (Open Financial Exchange)') : t('librefinance', 'CSV (comma-separated values)'),
 })))
 const statuses=[
   {value:'all',label:t('librefinance', 'All statuses')},
@@ -367,7 +368,7 @@ async function loadFormatPolicy() {
     return
   }
   if (currentSpace.saasManaged !== true) {
-    allowedFormats.value = ['csv', 'ofx']
+    allowedFormats.value = statementChoices(ALL_FORMATS)
     formatPolicyLoading.value = false
     return
   }
@@ -377,8 +378,7 @@ async function loadFormatPolicy() {
     const response = await axios.get(url)
     if (token !== formatPolicySequence || Number(activeId.value) !== id) return
     const values = response.data.effectiveValue
-    allowedFormats.value = Array.isArray(values)
-      ? ['csv', 'ofx'].filter(format => values.includes(format)) : []
+    allowedFormats.value = statementChoices(values)
     if (!allowedFormats.value.includes(importFormat.value)) {
       importFormat.value = allowedFormats.value[0] || 'csv'
     }
@@ -562,14 +562,10 @@ function pickFile(files) {
     return
   }
   const file = files[0]
-  if (!file.name.toLowerCase().endsWith('.' + importFormat.value)) {
+  const problem = fileProblem(importFormat.value, file)
+  if (problem) {
     statementFile.value = null
-    importError.value = t('librefinance', 'Select a {format} file.', { format: importFormat.value.toUpperCase() }, { escape: false, sanitize: false })
-    return
-  }
-  if (!file.size || file.size > 262144) {
-    statementFile.value = null
-    importError.value = t('librefinance', 'The file must not be empty or exceed 256 KiB.')
+    importError.value = problem
     return
   }
   statementFile.value = file
@@ -1528,8 +1524,8 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
         <LfSelect id="lf-import-format" v-model="importFormat" :label="t('librefinance', 'Statement format')"
           :options="formatChoices" :disabled="busy || importing || formatPolicyLoading" />
         <NcFilePicker :key="importFormat" :disabled="busy || importing || !allowedFormats.includes(importFormat)"
-          :label="t('librefinance', 'Select {format} file', { format: importFormat.toUpperCase() }, { escape: false, sanitize: false })" variant="secondary"
-          :accept="importFormat === 'ofx' ? ['.ofx','application/x-ofx'] : ['.csv','text/csv']"
+          :label="t('librefinance', 'Select {format} file', { format: formatName(importFormat) }, { escape: false, sanitize: false })" variant="secondary"
+          :accept="acceptedFiles(importFormat)"
           @pick="pickFile" />
         <p class="lf-muted">{{statementFile?.name || t('librefinance', 'No file selected')}}</p>
         <template v-if="!importPreview">
@@ -1543,6 +1539,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
               {{ t('librefinance', 'Download CSV example') }}
             </NcButton>
           </details>
+          <p v-else-if="importFormat === 'auto'" class="lf-muted">{{ t('librefinance', 'CAMT.053 and MT940: end-of-day statements of one account. The format is recognized by the content, and the balances must match the entries. The original file is kept in your Files, in LibreFinance/Statements. Limit: 2 MiB and 500 movements.') }}</p>
           <p v-else class="lf-muted">{{ t('librefinance', 'Use an OFX bank statement with FITID identifiers, movement dates and amounts. Limit: 256 KiB.') }}</p>
         </template>
         <StatementImportPreview v-if="importPreview" :preview="importPreview" />

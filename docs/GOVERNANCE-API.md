@@ -526,7 +526,8 @@ papel financeiro válido e o aplicativo instalado.
 
 A definição `banking.allowedImportFormats` usa o tipo `allowed_set`,
 com níveis **Instância → Ambiente SaaS → Gestão financeira** e padrão
-compatível `["csv","ofx"]`. A restrição é uma **interseção**: cada nível
+`["csv","ofx","camt053","mt940"]`. Uma lista já configurada continua valendo
+como está: os formatos novos só passam onde não havia restrição. A restrição é uma **interseção**: cada nível
 pode retirar formatos, mas nunca incluir um formato que seu ancestral tenha
 proibido. O conjunto vazio significa **nenhum extrato permitido**.
 Essa policy não confere autorização para importar, criar conta bancária,

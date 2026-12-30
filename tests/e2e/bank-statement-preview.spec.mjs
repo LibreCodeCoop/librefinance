@@ -413,3 +413,40 @@ test('account statement preview invalidates on a destination account change', as
   expect(entries.status()).toBe(200)
   expect((await entries.json()).transactions).toEqual([])
 })
+
+test('a CAMT.053 or MT940 file is recognized, shows its balances and is kept', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  const mt940 = ':20:S\r\n:25:0001/123456\r\n:60F:C261130BRL100,00\r\n:61:261201C25,50NTRFNONREF//M1\r\n'
+    + ':86:Synthetic MT940 receipt\r\n:62F:C261201BRL125,50\r\n-\r\n'
+  await goToView(page, 'Movimentações')
+  await page.locator('#lf-import-menu').click()
+  await page.getByRole('menu', { name: 'Importar extrato' })
+    .getByRole('menuitem', { name: 'Arquivo CAMT.053 ou MT940' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Importar extrato CAMT.053 ou MT940' })
+  await expect(dialog).toContainText('LibreFinance/Statements')
+  const select = text => dialog.locator('input[type=file]').setInputFiles({
+    name: 'statement.sta', mimeType: 'text/plain', buffer: Buffer.from(text),
+  })
+  const preview = dialog.getByRole('button', { name: 'Pré-visualizar extrato', exact: true })
+  const panel = dialog.getByRole('region', { name: 'Prévia da importação do extrato' })
+  const confirm = dialog.getByRole('button', { name: 'Confirmar importação', exact: true })
+
+  await select(mt940.replace('125,50', '125,51'))
+  await preview.click()
+  await expect(panel).toContainText('não bate com o saldo final')
+  await expect(confirm).toHaveCount(0)
+
+  await select(mt940)
+  await preview.click()
+  await expect(panel).toContainText('Novo: 1;')
+  await expect(panel).toContainText('Synthetic MT940 receipt')
+  await expect(panel.getByTestId('lf-statement-balances')).toContainText('125,50')
+  await expect(panel).toContainText('A conta do arquivo não foi conferida')
+  if (process.env.LF_STATEMENT_PREVIEW_CAPTURE === '1') {
+    await dialog.screenshot({ path: 'test-results/statement-file-preview.png' })
+  }
+  await confirm.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Movimentações importadas: 1; já existentes: 0.', { exact: false }).first()).toBeVisible()
+})

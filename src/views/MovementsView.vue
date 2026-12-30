@@ -29,6 +29,7 @@ import StatementReviewDialog from '../components/StatementReviewDialog.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
+import { acceptedFiles, ALL_FORMATS, fileProblem, formatName, statementChoices } from '../statementFormats.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LinkInvoiceDialog from '../components/LinkInvoiceDialog.vue'
@@ -303,7 +304,7 @@ async function loadAllowedBankFormats() {
     return
   }
   if (w.space.value.saasManaged !== true) {
-    allowedBankFormats.value = ['csv', 'ofx']
+    allowedBankFormats.value = statementChoices(ALL_FORMATS)
     bankFormatsLoading.value = false
     return
   }
@@ -313,8 +314,7 @@ async function loadAllowedBankFormats() {
     const response = await axios.get(path)
     if (token !== bankFormatSequence || Number(w.activeId.value) !== spaceId) return
     const actual = response.data.effectiveValue
-    allowedBankFormats.value = Array.isArray(actual)
-      ? ['csv', 'ofx'].filter(format => actual.includes(format)) : []
+    allowedBankFormats.value = statementChoices(actual)
   } catch {
     if (token === bankFormatSequence) allowedBankFormats.value = []
   } finally {
@@ -346,14 +346,10 @@ function chooseImportFile(files) {
     return
   }
   const file=files[0]
-  if (!file.name.toLowerCase().endsWith('.'+importFormat.value)) {
-    importFile.value=null
-    importError.value=t('librefinance', 'Select a {format} file.', { format: importFormat.value.toUpperCase() }, { escape: false, sanitize: false })
-    return
-  }
-  if(file.size>262144 || file.size===0) {
-    importFile.value=null
-    importError.value=t('librefinance', 'The file must not be empty or exceed 256 KiB.')
+  const problem = fileProblem(importFormat.value, file)
+  if (problem) {
+    importFile.value = null
+    importError.value = problem
     return
   }
   importFile.value=file
@@ -1083,6 +1079,10 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
             <template #icon><NcIconSvgWrapper :path="mdiFileCodeOutline" :size="20" /></template>
             {{ t('librefinance', 'OFX file') }}
           </NcActionButton>
+          <NcActionButton v-if="allowedBankFormats.includes('auto')" close-after-click @click="openImport('auto')">
+            <template #icon><NcIconSvgWrapper :path="mdiBankOutline" :size="20" /></template>
+            {{ t('librefinance', 'CAMT.053 or MT940 file') }}
+          </NcActionButton>
         </NcActions>
         <NcButton v-if="w.writable.value && banks.length>1" variant="secondary" @click="startTransfer">
           {{ t('librefinance', 'Transfer between accounts') }}
@@ -1234,10 +1234,10 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
     </section>
 
     <NcDialog :open="importOpen" size="normal"
-      content-classes="lf-finance-dialog-content" :name="t('librefinance', 'Import {format} statement', { format: importFormat.toUpperCase() }, { escape: false, sanitize: false })"
+      content-classes="lf-finance-dialog-content" :name="t('librefinance', 'Import {format} statement', { format: formatName(importFormat) }, { escape: false, sanitize: false })"
       @update:open="!$event && closeImport()">
       <form class="lf-dialog-form" @submit.prevent="reviewStatementImport">
-        <p v-if="!importPreview">{{ t('librefinance', 'Import the {format} bank statement. Movements will appear here as Pending review, without duplicating payments.', { format: importFormat.toUpperCase() }, { escape: false, sanitize: false }) }}</p>
+        <p v-if="!importPreview">{{ t('librefinance', 'Import the {format} bank statement. Movements will appear here as Pending review, without duplicating payments.', { format: formatName(importFormat) }, { escape: false, sanitize: false }) }}</p>
         <NcNoteCard v-if="importError" type="error" role="alert">{{importError}}</NcNoteCard>
         <LfSelect v-if="banks.length>1" id="lf-import-bank"
           v-model="importAccount" :label="t('librefinance', 'Statement account')"
@@ -1246,8 +1246,8 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
           {{ t('librefinance', 'Account: {account}', { account: banks[0].name }, { escape: false, sanitize: false }) }}
         </p>
         <NcFilePicker :key="importFormat" :disabled="importing"
-          :label="t('librefinance', 'Select {format} file', { format: importFormat.toUpperCase() }, { escape: false, sanitize: false })" variant="secondary"
-          :accept="importFormat==='csv'?['.csv','text/csv']:['.ofx','application/x-ofx']"
+          :label="t('librefinance', 'Select {format} file', { format: formatName(importFormat) }, { escape: false, sanitize: false })" variant="secondary"
+          :accept="acceptedFiles(importFormat)"
           @pick="chooseImportFile" />
         <p class="lf-muted" role="status">{{importFile?.name||t('librefinance', 'No file selected')}}</p>
         <template v-if="!importPreview">
@@ -1257,8 +1257,9 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
               {{ t('librefinance', 'Download CSV example') }}
             </NcButton>
           </template>
-          <p v-else class="lf-muted">{{ t('librefinance', 'OFX: bank statement with FITID identifiers, date and amount. OFX 1.x and 2.x are accepted, one statement per file.') }}</p>
-          <p class="lf-muted">{{ t('librefinance', 'The file is read only for import; it is not stored in Files. Limit: 256 KiB and 500 movements.') }}</p>
+          <p v-else-if="importFormat==='ofx'" class="lf-muted">{{ t('librefinance', 'OFX: bank statement with FITID identifiers, date and amount. OFX 1.x and 2.x are accepted, one statement per file.') }}</p>
+          <p v-if="importFormat==='auto'" class="lf-muted">{{ t('librefinance', 'CAMT.053 and MT940: end-of-day statements of one account. The format is recognized by the content, and the balances must match the entries. The original file is kept in your Files, in LibreFinance/Statements. Limit: 2 MiB and 500 movements.') }}</p>
+          <p v-else class="lf-muted">{{ t('librefinance', 'The file is read only for import; it is not stored in Files. Limit: 256 KiB and 500 movements.') }}</p>
         </template>
         <StatementImportPreview v-if="importPreview" :preview="importPreview" />
         <div class="lf-form-actions">

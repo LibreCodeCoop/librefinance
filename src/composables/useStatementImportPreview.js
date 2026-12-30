@@ -4,13 +4,19 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { financeApi, financeError } from '../services/api.js'
+import { DETECTED_FORMATS, sizeProblem } from '../statementFormats.js'
 
-/** Preserve the established local CSV/OFX decoding contract. */
+/** CSV/OFX become text here; bank files (CAMT.053, MT940) are sent as their exact bytes in Base64. */
 async function readStatement(file, format) {
-  if (!file.size || file.size > 262144) {
-    throw new Error(t('librefinance', 'The file must not be empty or exceed 256 KiB.'))
-  }
+  const problem = sizeProblem(format, file)
+  if (problem) throw new Error(problem)
   const bytes = new Uint8Array(await file.arrayBuffer())
+  if (format === 'auto') {
+    // The server reads the declared encoding and keeps these exact bytes: never decode them here.
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768))
+    return btoa(binary)
+  }
   let charset = 'utf-8'
   if (format === 'ofx') {
     const header = new TextDecoder('windows-1252').decode(bytes.slice(0, 512))
@@ -81,17 +87,19 @@ export function useStatementImportPreview({ spaceId, account, file, format, allo
     try {
       const content = await readStatement(selectedFile, selectedFormat)
       if (!current(token, target)) return
-      const payload = selectedFormat === 'ofx'
+      const payload = selectedFormat === 'auto' ? { bankAccountId, format: 'auto', statementBase64: content }
+        : selectedFormat === 'ofx'
         ? { bankAccountId, format: 'ofx', ofx: content }
         : { bankAccountId, format: 'csv', csv: content }
       const data = await financeApi('librefinance_banking', target, '/imports/preview', 'POST', payload)
       if (!current(token, target)) return
       if (data.contractVersion !== 1 || data.postingCreated !== false
-        || data.bankAccountId !== bankAccountId || data.format !== selectedFormat
+        || data.bankAccountId !== bankAccountId
+        || !(selectedFormat === 'auto' ? ['auto', ...DETECTED_FORMATS] : [selectedFormat]).includes(data.format)
         || !Array.isArray(data.rows) || (data.ready && !/^[0-9a-f]{64}$/.test(data.previewHash ?? ''))) {
         throw new Error(t('librefinance', 'Unsupported statement preview version.'))
       }
-      prepared = data.ready ? { payload, previewHash: data.previewHash } : null
+      prepared = data.ready ? { payload: { ...payload, format: data.format }, previewHash: data.previewHash } : null
       preview.value = data
     } catch (cause) {
       if (current(token, target)) error.value = message(cause)

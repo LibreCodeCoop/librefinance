@@ -517,6 +517,7 @@ namespace OCA\LibreFinance;
  *     ready: bool,
  *     previewHash: ?string,
  *     postingCreated: bool,
+ *     statement?: array{openingMinor: int, closingMinor: int, from: ?string, through: ?string, accountChecked: bool},
  * }
  *
  * @psalm-type LibreFinanceBankImportResult = array{

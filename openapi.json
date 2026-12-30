@@ -2130,6 +2130,37 @@
                     },
                     "postingCreated": {
                         "type": "boolean"
+                    },
+                    "statement": {
+                        "type": "object",
+                        "required": [
+                            "openingMinor",
+                            "closingMinor",
+                            "from",
+                            "through",
+                            "accountChecked"
+                        ],
+                        "properties": {
+                            "openingMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "closingMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "from": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "through": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "accountChecked": {
+                                "type": "boolean"
+                            }
+                        }
                     }
                 }
             },
@@ -24827,7 +24858,7 @@
         "/index.php/apps/librefinance/api/spaces/{spaceId}/imports/preview": {
             "post": {
                 "operationId": "banking-preview-import",
-                "summary": "Preview a CSV or OFX bank statement import (nothing is stored or posted)",
+                "summary": "Preview a CSV, OFX, CAMT.053 or MT940 bank statement import (nothing is stored or posted)",
                 "tags": [
                     "banking"
                 ],
@@ -24862,12 +24893,17 @@
                                     "format": {
                                         "type": "string",
                                         "default": "csv",
-                                        "description": "Statement format: csv or ofx"
+                                        "description": "Statement format: csv, ofx, camt053, mt940, or auto to detect camt053 or mt940 from the content"
                                     },
                                     "ofx": {
                                         "type": "string",
                                         "default": "",
                                         "description": "OFX statement text (format ofx)"
+                                    },
+                                    "statementBase64": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Exact bytes of the file in Base64 (formats camt053, mt940 and auto; at most 2 MiB decoded)"
                                     }
                                 }
                             }
@@ -24968,7 +25004,7 @@
         "/index.php/apps/librefinance/api/spaces/{spaceId}/imports": {
             "post": {
                 "operationId": "banking-import",
-                "summary": "Import a CSV or OFX bank statement as pending transactions",
+                "summary": "Import a CSV, OFX, CAMT.053 or MT940 bank statement as pending transactions",
                 "tags": [
                     "banking"
                 ],
@@ -25003,7 +25039,7 @@
                                     "format": {
                                         "type": "string",
                                         "default": "csv",
-                                        "description": "Statement format: csv or ofx"
+                                        "description": "Statement format: csv, ofx, camt053, mt940, or auto to detect camt053 or mt940 from the content"
                                     },
                                     "ofx": {
                                         "type": "string",
@@ -25028,6 +25064,11 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Optional earlier source this import corrects (requires sourceFileId)"
+                                    },
+                                    "statementBase64": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Exact bytes of the file in Base64 (formats camt053, mt940 and auto; requires previewHash). Without sourceFileId the original is saved in the caller's own Files"
                                     }
                                 }
                             }
