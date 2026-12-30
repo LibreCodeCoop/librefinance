@@ -69,7 +69,7 @@ function openNew() {
   error.value = ''
   plan.value = null
   form.value = { name: '', contactId: 0, method: 'fixed', principal: '', rate: '', count: '12', fee: '', upfront: '', releasedOn: businessToday(),
-    firstDueOn: businessToday(), loanAccountId: 0, categoryId: 0, feeAccountId: 0, bankAccountId: 0, operationKey: 'loan:' + crypto.randomUUID() }
+    firstDueOn: businessToday(30), loanAccountId: 0, categoryId: 0, feeAccountId: 0, bankAccountId: 0, operationKey: 'loan:' + crypto.randomUUID() }
   dialog.value = 'new'
 }
 function terms() {
@@ -195,7 +195,10 @@ onBeforeUnmount(() => { alive = false })
         <NcTextField v-if="form.bankAccountId" v-model="form.upfront" :label="t('librefinance', 'Fees kept by the lender from this money')" inputmode="decimal" />
         <template v-if="plan">
           <p data-testid="loan-plan">{{ t('librefinance', 'Total to pay: {total}, of which {interest} is interest and {fees} is fees.', { total: amount(plan.totalMinor), interest: amount(plan.interestMinor), fees: amount(plan.feeMinor) }, { escape: false, sanitize: false }) }}</p>
-          <div class="lf-table-scroll lf-loan-plan"><table class="lf-data-table"><tbody><tr v-for="row in plan.installments" :key="row.number">
+          <div class="lf-table-scroll lf-loan-plan"><table class="lf-data-table">
+            <thead><tr><th>{{ t('librefinance', 'Installment') }}</th><th>{{ t('librefinance', 'Due date') }}</th><th class="lf-numeric">{{ t('librefinance', 'Principal') }}</th>
+              <th class="lf-numeric">{{ t('librefinance', 'Interest') }}</th><th class="lf-numeric">{{ t('librefinance', 'Total') }}</th></tr></thead>
+            <tbody><tr v-for="row in plan.installments" :key="row.number">
             <td>{{ row.number }}</td><td>{{ formatLedgerDate(row.dueOn) }}</td><td class="lf-numeric">{{ amount(row.principalMinor) }}</td>
             <td class="lf-numeric">{{ amount(row.interestMinor) }}</td><td class="lf-numeric"><strong>{{ amount(row.totalMinor) }}</strong></td>
           </tr></tbody></table></div>
@@ -233,5 +236,9 @@ onBeforeUnmount(() => { alive = false })
 </template>
 
 <style scoped>
+/* A dialog lives outside the app container, where the shared table styles do not reach. */
+.lf-dialog-form table { width: 100%; border-collapse: collapse; }
+.lf-dialog-form :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--color-border); text-align: start; }
+.lf-dialog-form .lf-numeric { text-align: end; font-variant-numeric: tabular-nums; }
 .lf-loan-plan { max-height: 320px; overflow-y: auto; }
 </style>

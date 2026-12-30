@@ -35,6 +35,8 @@ test('a loan is previewed, recorded and its first installment paid', async ({ pa
   await pick('bank', bank)
   await form.getByTestId('loan-save').click()
   await expect(form.getByTestId('loan-plan')).toContainText('1.076,11')
+  await page.waitForTimeout(600) // the dialog fades in
+  await form.getByTestId('loan-plan').scrollIntoViewIfNeeded()
   await page.screenshot({ path: test.info().outputPath('loan-form.png') })
   await form.getByTestId('loan-save').click()
   const row = page.getByTestId('loan-row').filter({ hasText: 'Capital de giro' })
@@ -46,6 +48,7 @@ test('a loan is previewed, recorded and its first installment paid', async ({ pa
   await expect(page.getByTestId('loan-pay-form')).toContainText('239,03 de principal')
   await page.getByTestId('loan-pay-confirm').click()
   await expect(detail).toContainText('760,97')
+  await page.waitForTimeout(600) // the dialog fades in
   await page.screenshot({ path: test.info().outputPath('loan-detail.png') })
   await expect(page.getByTestId('loan-differences')).toHaveCount(0)
   const { loans } = await call('get', '/loans')
