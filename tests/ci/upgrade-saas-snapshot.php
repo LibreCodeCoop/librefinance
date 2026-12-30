@@ -38,6 +38,7 @@ $expectedCounts = [
 $additiveNullable = [
     'lf_contacts' => ['logo_version', 'user_id'],
     'lfb_transactions' => ['counterparty'],
+    'lf_items' => ['logo_version'],
 ];
 // Transitional columns added and dropped again after the intermediate (Version008100, Version008400):
 // the target has none of them.
