@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { messageFailure } from '../messageChannels.js'
 import { t } from '@nextcloud/l10n'
 
 import axios from '@nextcloud/axios'
@@ -931,6 +932,10 @@ export function financeError(error) {
   const pixMessage = pixFailureMessage(code)
   if (pixMessage && [404, 422, 429, 503].includes(status)) {
     return pixMessage
+  }
+  const contactMessage = status === 422 && messageFailure(code)
+  if (contactMessage) {
+    return contactMessage
   }
   const chargeMessage = chargeFailureMessage(code)
   if (chargeMessage && [409, 422, 429, 503].includes(status)) {
