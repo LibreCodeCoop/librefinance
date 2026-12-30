@@ -18,7 +18,7 @@ test('creates an order, delivers a part of it and invoices another', async ({ pa
   const form = page.getByTestId('order-form')
   await form.locator('#lf-order-contact').click()
   await page.getByRole('option').filter({ hasText: 'Cliente do pedido' }).first().click()
-  await form.getByLabel('Linha 1 descrição').fill('Cadeira')
+  await form.getByLabel('Descrição da linha 1').fill('Cadeira')
   await form.getByLabel('Quantidade').fill('3')
   await form.getByLabel('Preço unitário').fill('100,00')
   await form.getByRole('button', { name: 'Salvar pedido' }).click()
