@@ -452,6 +452,13 @@ assert_integration_complete() {
   printf 'LF_INTEGRATION_SUITE_PASS %s %s\n' "$suite" "$assertions"
 }
 
+lf_run_declared_suites() {
+  local declared
+  for declared in $(lf_declared_suites "$1"); do
+    assert_integration_complete "/var/www/html/custom_apps/librefinance/$declared"
+  done
+}
+
 # Shards run on independent disposable installations. The default all mode
 # retains the local/preflight full integration run and its original ordering.
 lf_integration_core() {
@@ -459,15 +466,17 @@ lf_integration_core() {
   for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile contact-merge contact-usage categories companies custom-fields module-fields list-preferences evidence-links field-studio-v3 ux-enhancements company-logo bank-identity payment-methods payee-destinations currency-rate-history fiscal-periods account-mappings account-templates fiscal-documents year-end-closing financial-statements module-toggle-race; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
   done
+  lf_run_declared_suites core
   echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."
 }
 
 lf_integration_finance() {
   # banking.php already requires banking-provider-staging.php before its final
   # completion marker; calling the latter directly reruns the entire suite.
-  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing external-draft-invoice payments payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
+  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing payments payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
+  lf_run_declared_suites finance
   echo "PASS: Native banking, obligations, invoicing and payments integration suites."
 }
 
@@ -482,6 +491,7 @@ lf_integration_reports_import() {
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/cash-basis-posting.php"
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
+  lf_run_declared_suites reports-import
   echo "PASS: Native reporting and core-import integration suites."
 }
 

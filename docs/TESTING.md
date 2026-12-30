@@ -95,6 +95,17 @@ cobertura em quatro grupos independentes, por versão do Nextcloud e banco:
 | `reports-import` | Relatórios, importação, reconciliação, identidade de extratos e orçamento do ledger |
 | `governance` | Políticas e ciclo SaaS, Behat, integrações opcionais e regressões de política |
 
+Uma suíte nova em `tests/integration/` ou `tests/integration/domains/` declara o próprio grupo com uma linha no
+arquivo, logo após `declare(strict_types=1);`, sem mudar `smoke.sh`:
+
+```php
+// LF-CI-Shard: finance
+```
+
+Vale para `core`, `finance` e `reports-import`; as suítes de `governance` dependem da ordem e continuam em `smoke.sh`.
+As declaradas rodam depois da lista fixa, em ordem alfabética. `tests/ci/test-integration-shards.py` recusa uma suíte
+sem grupo, com grupo desconhecido ou em dois lugares.
+
 Por exemplo, `LF_INTEGRATION_SHARD=reports-import bash tests/ci/smoke.sh`
 executa apenas esse grupo em um laboratório descartável. O script rejeita
 seletores desconhecidos e combinações com execução de navegador antes de

@@ -37,6 +37,14 @@ lf_run_integration_shards() {
   done
 }
 
+# A suite outside the fixed lists of smoke.sh names its shard on a line of its
+# own file: `// LF-CI-Shard: finance`. Pull requests that add suites then do not
+# all change the same line. test-integration-shards.py requires every suite to
+# be in exactly one place.
+lf_declared_suites() {
+  grep -lxF "// LF-CI-Shard: $1" tests/integration/*.php tests/integration/domains/*.php | LC_ALL=C sort || true
+}
+
 # An exited shell may have left a running or stopped Compose container with
 # this writable bind mount. A different shard must never reset its config.
 lf_require_unused_config() {
