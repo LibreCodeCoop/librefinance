@@ -3953,6 +3953,555 @@
                     }
                 }
             },
+            "Contract": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/ContractDetails"
+                    },
+                    {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "status",
+                            "version",
+                            "contactName",
+                            "currency",
+                            "noticeOn",
+                            "needsAttention",
+                            "expired",
+                            "suspendedOn",
+                            "terms",
+                            "totals"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "version": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "contactName": {
+                                "type": "string"
+                            },
+                            "currency": {
+                                "type": "string"
+                            },
+                            "noticeOn": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "needsAttention": {
+                                "type": "boolean"
+                            },
+                            "expired": {
+                                "type": "boolean"
+                            },
+                            "suspendedOn": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "terms": {
+                                "nullable": true,
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/ContractTerms"
+                                    }
+                                ]
+                            },
+                            "totals": {
+                                "$ref": "#/components/schemas/ContractTotals"
+                            }
+                        }
+                    }
+                ]
+            },
+            "ContractAmendmentPreview": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "effectiveOn",
+                    "endsOn",
+                    "lines",
+                    "dueDays",
+                    "changes",
+                    "alreadyCreated"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "effectiveOn": {
+                        "type": "string"
+                    },
+                    "endsOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoiceLineInput"
+                        }
+                    },
+                    "dueDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "index",
+                                "issueOn",
+                                "dueOn",
+                                "change",
+                                "previousTotalMinor",
+                                "totalMinor"
+                            ],
+                            "properties": {
+                                "index": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "issueOn": {
+                                    "type": "string"
+                                },
+                                "dueOn": {
+                                    "type": "string"
+                                },
+                                "change": {
+                                    "type": "string"
+                                },
+                                "previousTotalMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "totalMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "alreadyCreated": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "index",
+                                "issueOn",
+                                "totalMinor",
+                                "invoiceId"
+                            ],
+                            "properties": {
+                                "index": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "issueOn": {
+                                    "type": "string"
+                                },
+                                "totalMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "invoiceId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "ContractBillingPreview": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "complete",
+                    "occurrences",
+                    "totalMinor"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    },
+                    "occurrences": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "index",
+                                "issueOn",
+                                "dueOn",
+                                "totalMinor"
+                            ],
+                            "properties": {
+                                "index": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "issueOn": {
+                                    "type": "string"
+                                },
+                                "dueOn": {
+                                    "type": "string"
+                                },
+                                "totalMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "ContractDetail": {
+                "type": "object",
+                "required": [
+                    "contract",
+                    "periods",
+                    "versions"
+                ],
+                "properties": {
+                    "contract": {
+                        "$ref": "#/components/schemas/Contract"
+                    },
+                    "periods": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ContractPeriod"
+                        }
+                    },
+                    "versions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ContractVersion"
+                        }
+                    }
+                }
+            },
+            "ContractDetails": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "number",
+                    "contactId",
+                    "title",
+                    "notes",
+                    "responsible",
+                    "startsOn",
+                    "endsOn",
+                    "renewal",
+                    "noticeDays"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "number": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "notes": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "responsible": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "startsOn": {
+                        "type": "string"
+                    },
+                    "endsOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "renewal": {
+                        "type": "string"
+                    },
+                    "noticeDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "ContractList": {
+                "type": "object",
+                "required": [
+                    "contracts",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "contracts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Contract"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "ContractPeriod": {
+                "type": "object",
+                "required": [
+                    "index",
+                    "issueOn",
+                    "dueOn",
+                    "status",
+                    "agreedMinor",
+                    "blockedReason",
+                    "document"
+                ],
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "issueOn": {
+                        "type": "string"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "agreedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "blockedReason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "document": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "id",
+                            "number",
+                            "status",
+                            "totalMinor",
+                            "paidMinor"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "number": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "totalMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "paidMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    }
+                }
+            },
+            "ContractTerms": {
+                "type": "object",
+                "required": [
+                    "country",
+                    "region",
+                    "lines",
+                    "firstIssueOn",
+                    "frequency",
+                    "interval",
+                    "endOfMonth",
+                    "dueDays",
+                    "leadDays",
+                    "autoIssue"
+                ],
+                "properties": {
+                    "country": {
+                        "type": "string"
+                    },
+                    "region": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoiceLineInput"
+                        }
+                    },
+                    "firstIssueOn": {
+                        "type": "string"
+                    },
+                    "frequency": {
+                        "type": "string"
+                    },
+                    "interval": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "endOfMonth": {
+                        "type": "string"
+                    },
+                    "dueDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "leadDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "autoIssue": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ContractTotals": {
+                "type": "object",
+                "required": [
+                    "templateId",
+                    "periodMinor",
+                    "agreedMinor",
+                    "agreedThrough",
+                    "invoicedMinor",
+                    "paidMinor",
+                    "openMinor",
+                    "draftMinor",
+                    "nextIssueOn"
+                ],
+                "properties": {
+                    "templateId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "periodMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "agreedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "agreedThrough": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "invoicedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "paidMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "openMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "draftMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextIssueOn": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "ContractVersion": {
+                "type": "object",
+                "required": [
+                    "version",
+                    "action",
+                    "effectiveOn",
+                    "reason",
+                    "indexName",
+                    "percent",
+                    "author",
+                    "createdAt",
+                    "status",
+                    "details",
+                    "terms"
+                ],
+                "properties": {
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "action": {
+                        "type": "string"
+                    },
+                    "effectiveOn": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "indexName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "percent": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "author": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "details": {
+                        "$ref": "#/components/schemas/ContractDetails"
+                    },
+                    "terms": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ContractTerms"
+                            }
+                        ]
+                    }
+                }
+            },
             "CreatableCurrency": {
                 "type": "object",
                 "required": [
@@ -16616,6 +17165,7 @@
                     "approvedBy",
                     "approvedAt",
                     "version",
+                    "contractId",
                     "occurrences"
                 ],
                 "properties": {
@@ -16694,6 +17244,11 @@
                     "version": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "contractId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "occurrences": {
                         "type": "array",
@@ -30442,6 +30997,1796 @@
                     },
                     "422": {
                         "description": "Stored image is invalid",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts": {
+            "get": {
+                "operationId": "contract-index",
+                "summary": "List customer and supplier contracts with their totals, 50 per page",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Only this status: draft, active, suspended or ended; empty for all",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "description": "Only customer or supplier contracts; empty for all",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "expiring",
+                        "in": "query",
+                        "description": "Only contracts in force whose notice day has arrived",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only contracts with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of contracts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid filter or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "contract-create",
+                "summary": "Register a contract as a draft",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "kind",
+                                    "number",
+                                    "contactId",
+                                    "title",
+                                    "startsOn"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "customer (bills sales invoices) or supplier (bills purchases)"
+                                    },
+                                    "number": {
+                                        "type": "string",
+                                        "description": "Contract number, unique per kind in the workspace, 1 to 60 characters"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Active contact of the workspace"
+                                    },
+                                    "title": {
+                                        "type": "string",
+                                        "description": "What the contract is about, 1 to 200 characters"
+                                    },
+                                    "startsOn": {
+                                        "type": "string",
+                                        "description": "First day of the contract (YYYY-MM-DD)"
+                                    },
+                                    "endsOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Last day of the contract; null when it has no end"
+                                    },
+                                    "notes": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Free notes, up to 10000 characters"
+                                    },
+                                    "responsible": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Person responsible, up to 120 characters"
+                                    },
+                                    "renewal": {
+                                        "type": "string",
+                                        "default": "none",
+                                        "description": "Renewal written in the contract: none, manual or automatic; nothing is renewed by the app"
+                                    },
+                                    "noticeDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Days of notice before the end, 0 to 730"
+                                    },
+                                    "terms": {
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Billing terms; null for a contract without recurring billing",
+                                        "allOf": [
+                                            {
+                                                "$ref": "#/components/schemas/ContractTerms"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Draft registered",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "contract_number_conflict when the number is already used",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid details, period or billing terms",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}": {
+            "get": {
+                "operationId": "contract-show",
+                "summary": "Read a contract with its periods, documents and every version",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contract, periods and versions, newest version first",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or contract not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "contract-update",
+                "summary": "Edit a contract; once active, the party, dates and billing terms only change by amendment",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion",
+                                    "kind",
+                                    "number",
+                                    "contactId",
+                                    "title",
+                                    "startsOn"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the contract the change was made on"
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "customer (bills sales invoices) or supplier (bills purchases)"
+                                    },
+                                    "number": {
+                                        "type": "string",
+                                        "description": "Contract number, unique per kind in the workspace, 1 to 60 characters"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Active contact of the workspace"
+                                    },
+                                    "title": {
+                                        "type": "string",
+                                        "description": "What the contract is about, 1 to 200 characters"
+                                    },
+                                    "startsOn": {
+                                        "type": "string",
+                                        "description": "First day of the contract (YYYY-MM-DD)"
+                                    },
+                                    "endsOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Last day of the contract; null when it has no end"
+                                    },
+                                    "notes": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Free notes, up to 10000 characters"
+                                    },
+                                    "responsible": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Person responsible, up to 120 characters"
+                                    },
+                                    "renewal": {
+                                        "type": "string",
+                                        "default": "none",
+                                        "description": "Renewal written in the contract: none, manual or automatic; nothing is renewed by the app"
+                                    },
+                                    "noticeDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Days of notice before the end, 0 to 730"
+                                    },
+                                    "terms": {
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Billing terms; null for a contract without recurring billing",
+                                        "allOf": [
+                                            {
+                                                "$ref": "#/components/schemas/ContractTerms"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contract edited, with a new version",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contract or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "concurrent_change, contract_number_conflict or contract_terms_locked",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid details, period or billing terms",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/billing-preview": {
+            "get": {
+                "operationId": "contract-billing-preview",
+                "summary": "Preview the dates and amounts a draft contract will bill (writes nothing)",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Dates and exact amounts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractBillingPreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contract, contact or tax rule not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "contract_status_conflict when the contract is not a draft",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid schedule, lines or totals",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/activate": {
+            "post": {
+                "operationId": "contract-activate",
+                "summary": "Activate a draft contract with the reviewed billing, or with a recurring template that already exists",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the contract the change was made on"
+                                    },
+                                    "approvedIssueOn": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Issue dates the approver reviewed",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "approvedTotalsMinor": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Exact totals the approver reviewed, per date",
+                                        "items": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "templateId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Active recurring template of the same party to take over instead of creating one"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contract active",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contract, template, contact or tax rule not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "preview_changed, concurrent_change or contract_status_conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "The template belongs to another party or contract, or does not fit the period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/amendments/preview": {
+            "post": {
+                "operationId": "contract-amendment-preview",
+                "summary": "Preview what an amendment changes in the periods still open (writes nothing)",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "effectiveOn"
+                                ],
+                                "properties": {
+                                    "effectiveOn": {
+                                        "type": "string",
+                                        "description": "First day of the new terms (YYYY-MM-DD); earlier periods keep the old ones"
+                                    },
+                                    "lines": {
+                                        "type": "array",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New items; null keeps them (not together with percent)",
+                                        "items": {
+                                            "$ref": "#/components/schemas/InvoiceLineInput"
+                                        }
+                                    },
+                                    "percent": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Price adjustment in percent with up to four decimal places, for example 4.62 or -10"
+                                    },
+                                    "dueDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New payment term in days; null keeps it"
+                                    },
+                                    "changeEnd": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Whether endsOn replaces the end of the contract"
+                                    },
+                                    "endsOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New last day of the contract; null when it has no end"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Changed periods and the ones that already have a document",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractAmendmentPreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contract or tax rule not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "contract_status_conflict when the contract is not active",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, percentage, lines or period, or nothing to change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/amendments": {
+            "post": {
+                "operationId": "contract-amend",
+                "summary": "Record an amendment that matches the reviewed preview; issued documents never change",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion",
+                                    "reason",
+                                    "effectiveOn",
+                                    "approvedIssueOn",
+                                    "approvedTotalsMinor"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the contract the change was made on"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Why the contract changed, 1 to 500 characters"
+                                    },
+                                    "effectiveOn": {
+                                        "type": "string",
+                                        "description": "First day of the new terms (YYYY-MM-DD); earlier periods keep the old ones"
+                                    },
+                                    "approvedIssueOn": {
+                                        "type": "array",
+                                        "description": "Issue dates of the reviewed changes",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "approvedTotalsMinor": {
+                                        "type": "array",
+                                        "description": "Totals of the reviewed changes, per date",
+                                        "items": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "lines": {
+                                        "type": "array",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New items; null keeps them (not together with percent)",
+                                        "items": {
+                                            "$ref": "#/components/schemas/InvoiceLineInput"
+                                        }
+                                    },
+                                    "percent": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Price adjustment in percent with up to four decimal places, for example 4.62 or -10"
+                                    },
+                                    "dueDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New payment term in days; null keeps it"
+                                    },
+                                    "changeEnd": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Whether endsOn replaces the end of the contract"
+                                    },
+                                    "endsOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New last day of the contract; null when it has no end"
+                                    },
+                                    "indexName": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Name of the price index the percentage came from, up to 60 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Amendment recorded as a new version",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contract or tax rule not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "preview_changed, concurrent_change or contract_status_conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, percentage, lines or period, no reason, or nothing to change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/suspend": {
+            "post": {
+                "operationId": "contract-suspend",
+                "summary": "Suspend an active contract; no new document is created while suspended",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the contract the change was made on"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Why, up to 500 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contract suspended",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or contract not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "concurrent_change or contract_status_conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "No reason, or a reason too long",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/resume": {
+            "post": {
+                "operationId": "contract-resume",
+                "summary": "Resume a suspended contract; the periods of the suspension are not billed",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the contract the change was made on"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Why, up to 500 characters (optional)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contract active again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or contract not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "concurrent_change or contract_status_conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "No reason, or a reason too long",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contracts/{contractId}/end": {
+            "post": {
+                "operationId": "contract-end",
+                "summary": "End a contract; open periods are cancelled and existing documents are kept",
+                "tags": [
+                    "contract"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version of the contract the change was made on"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Why, up to 500 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contractId",
+                        "in": "path",
+                        "description": "Contract identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contract ended",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContractDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or contract not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "concurrent_change or contract_status_conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "No reason, or a reason too long",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -44703,7 +47048,7 @@
                         }
                     },
                     "409": {
-                        "description": "recurrence_stopped when the template is stopped",
+                        "description": "recurrence_stopped when the template is stopped, recurrence_managed_by_contract when a contract controls it",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -44819,7 +47164,7 @@
                         }
                     },
                     "409": {
-                        "description": "recurrence_stopped when the template is stopped",
+                        "description": "recurrence_stopped when the template is stopped, recurrence_managed_by_contract when a contract controls it",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -44935,7 +47280,7 @@
                         }
                     },
                     "409": {
-                        "description": "recurrence_stopped when the template cannot change state",
+                        "description": "recurrence_stopped when the template cannot change state, recurrence_managed_by_contract when a contract controls it",
                         "content": {
                             "application/json": {
                                 "schema": {

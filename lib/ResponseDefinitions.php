@@ -3695,12 +3695,117 @@ namespace OCA\LibreFinance;
  *     approvedBy: string,
  *     approvedAt: int,
  *     version: int,
+ *     contractId: ?int,
  *     occurrences: list<LibreFinanceRecurringInvoiceOccurrence>,
  * }
  *
  * @psalm-type LibreFinanceRecurringInvoiceTemplateList = array{
  *     templates: list<LibreFinanceRecurringInvoiceTemplate>,
  *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceContractTerms = array{
+ *     country: string,
+ *     region: ?string,
+ *     lines: list<LibreFinanceInvoiceLineInput>,
+ *     firstIssueOn: string,
+ *     frequency: string,
+ *     interval: int,
+ *     endOfMonth: string,
+ *     dueDays: int,
+ *     leadDays: int,
+ *     autoIssue: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceContractDetails = array{
+ *     kind: string,
+ *     number: string,
+ *     contactId: int,
+ *     title: string,
+ *     notes: ?string,
+ *     responsible: ?string,
+ *     startsOn: string,
+ *     endsOn: ?string,
+ *     renewal: string,
+ *     noticeDays: int,
+ * }
+ *
+ * @psalm-type LibreFinanceContractTotals = array{
+ *     templateId: ?int,
+ *     periodMinor: ?int,
+ *     agreedMinor: int,
+ *     agreedThrough: ?string,
+ *     invoicedMinor: int,
+ *     paidMinor: int,
+ *     openMinor: int,
+ *     draftMinor: int,
+ *     nextIssueOn: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceContract = LibreFinanceContractDetails&array{
+ *     id: int,
+ *     status: string,
+ *     version: int,
+ *     contactName: string,
+ *     currency: string,
+ *     noticeOn: ?string,
+ *     needsAttention: bool,
+ *     expired: bool,
+ *     suspendedOn: ?string,
+ *     terms: ?LibreFinanceContractTerms,
+ *     totals: LibreFinanceContractTotals,
+ * }
+ *
+ * @psalm-type LibreFinanceContractList = array{
+ *     contracts: list<LibreFinanceContract>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceContractPeriod = array{
+ *     index: int,
+ *     issueOn: string,
+ *     dueOn: string,
+ *     status: string,
+ *     agreedMinor: int,
+ *     blockedReason: ?string,
+ *     document: ?array{id: int, number: string, status: string, totalMinor: int, paidMinor: int},
+ * }
+ *
+ * @psalm-type LibreFinanceContractVersion = array{
+ *     version: int,
+ *     action: string,
+ *     effectiveOn: string,
+ *     reason: ?string,
+ *     indexName: ?string,
+ *     percent: ?string,
+ *     author: string,
+ *     createdAt: int,
+ *     status: string,
+ *     details: LibreFinanceContractDetails,
+ *     terms: ?LibreFinanceContractTerms,
+ * }
+ *
+ * @psalm-type LibreFinanceContractDetail = array{
+ *     contract: LibreFinanceContract,
+ *     periods: list<LibreFinanceContractPeriod>,
+ *     versions: list<LibreFinanceContractVersion>,
+ * }
+ *
+ * @psalm-type LibreFinanceContractBillingPreview = array{
+ *     currency: string,
+ *     complete: bool,
+ *     occurrences: list<array{index: int, issueOn: string, dueOn: string, totalMinor: int}>,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceContractAmendmentPreview = array{
+ *     currency: string,
+ *     effectiveOn: string,
+ *     endsOn: ?string,
+ *     lines: list<LibreFinanceInvoiceLineInput>,
+ *     dueDays: int,
+ *     changes: list<array{index: int, issueOn: string, dueOn: string, change: string, previousTotalMinor: int, totalMinor: int}>,
+ *     alreadyCreated: list<array{index: int, issueOn: string, totalMinor: int, invoiceId: ?int}>,
  * }
  *
  * @psalm-type LibreFinanceNullableInvoiceTimestamp = int|null
