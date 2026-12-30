@@ -400,6 +400,7 @@ final class CategoryService {
         $checks = [['lf_journals', 'category_id', 'journals'], ['lfi_invoices', 'category_id', 'documents']];
         if ($forDelete) {
             $checks[] = ['lf_categories', 'parent_id', 'children'];
+            $checks[] = ['lf_budget_lines', 'category_id', 'budgets'];
         }
         $found = [];
         foreach ($checks as [$table, $column, $label]) {

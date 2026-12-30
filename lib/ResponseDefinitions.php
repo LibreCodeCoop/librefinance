@@ -2203,6 +2203,87 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceBudget = array{
+ *     id: int,
+ *     firstMonth: string,
+ *     dimensionId: ?int,
+ *     version: int,
+ *     status: string,
+ *     label: string,
+ *     currency: string,
+ *     warnPercent: int,
+ *     revision: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     approvedBy: ?string,
+ *     approvedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetList = array{
+ *     budgets: list<LibreFinanceBudget>,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetLine = array{
+ *     categoryId: int,
+ *     valueId: ?int,
+ *     month: string,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetDetail = array{
+ *     id: int,
+ *     firstMonth: string,
+ *     dimensionId: ?int,
+ *     version: int,
+ *     status: string,
+ *     label: string,
+ *     currency: string,
+ *     warnPercent: int,
+ *     revision: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     approvedBy: ?string,
+ *     approvedAt: ?int,
+ *     months: list<string>,
+ *     lines: list<LibreFinanceBudgetLine>,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetTotal = array{
+ *     budgetMinor: ?int,
+ *     actualMinor: int,
+ *     comparableMinor: int,
+ *     differenceMinor: ?int,
+ *     usedPercent: ?int,
+ *     state: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetMonth = array{
+ *     month: string,
+ *     budgetMinor: ?int,
+ *     actualMinor: int,
+ *     comparableMinor: int,
+ *     differenceMinor: ?int,
+ *     usedPercent: ?int,
+ *     state: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetRow = array{
+ *     direction: string,
+ *     categoryId: int,
+ *     valueId: ?int,
+ *     months: list<LibreFinanceBudgetMonth>,
+ *     total: LibreFinanceBudgetTotal,
+ * }
+ *
+ * @psalm-type LibreFinanceBudgetComparison = array{
+ *     budget: LibreFinanceBudget,
+ *     basis: string,
+ *     months: list<string>,
+ *     otherCurrencies: list<string>,
+ *     rows: list<LibreFinanceBudgetRow>,
+ *     totals: array{income: LibreFinanceBudgetTotal, expense: LibreFinanceBudgetTotal},
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,
