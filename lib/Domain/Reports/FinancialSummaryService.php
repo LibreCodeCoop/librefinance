@@ -106,6 +106,47 @@ final class FinancialSummaryService {
         });
     }
 
+    /**
+     * Revenue and expense of the ledger by category, month and value of one dimension, on the accrual basis.
+     *
+     * The rows are the postings of summary(), each divided by its allocations to that dimension, and what was
+     * never allocated comes with a null value. A posting is allocated in full or not at all, so for each
+     * category and month the values and the unallocated rest add up exactly to summary().
+     *
+     * @return list<array{currency:string,month:string,categoryId:int,valueId:?int,incomeMinor:string,expenseMinor:string}>
+     */
+    public function byDimension(int $spaceId, int $definitionId, string $from, string $through): array {
+        $scope = $this->scope($spaceId, 'income_expense', $from, $through, 'accrual', 'ledger', 0, '', 0, false);
+        $this->requireRow('lf_dim_defs', $spaceId, $definitionId, 'dimension_definition_not_found');
+        return $this->budget->run($spaceId, function () use ($scope, $definitionId): array {
+            // One statement reads one state of the ledger, whatever is posted meanwhile.
+            $q = $this->db->getQueryBuilder();
+            $month = $q->createFunction('SUBSTR(j.effective_on, 1, 7)');
+            $category = $q->createFunction('COALESCE(' . self::JOURNAL_CATEGORY . ', 0)');
+            $value = $q->createFunction('COALESCE(pa.value_id, 0)');
+            $q->select('p.currency', 'a.class')->selectAlias($month, 'month')->selectAlias($category, 'category_id')
+                ->selectAlias($value, 'value_id')
+                ->selectAlias($q->createFunction('SUM(COALESCE(pa.amount_minor, p.amount_minor))'), 'total');
+            $this->ledgerBase($q, $scope);
+            $q->leftJoin('p', 'lf_posting_allocations', 'pa', 'pa.posting_id = p.id AND pa.space_id = p.space_id AND pa.definition_id = '
+                    . $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT))
+                ->groupBy('p.currency', 'a.class')->addGroupBy($month)->addGroupBy($category)->addGroupBy($value)
+                ->setMaxResults(self::MAX_GROUPS + 1);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            if (count($rows) > self::MAX_GROUPS) {
+                throw new DomainException('summary_scope_too_large');
+            }
+            $this->authorize($scope);
+            return array_map(static function (array $row): array {
+                $total = self::integer($row['total']);
+                $income = $row['class'] === 'revenue';
+                return ['currency' => (string)$row['currency'], 'month' => (string)$row['month'],
+                    'categoryId' => (int)$row['category_id'], 'valueId' => (int)$row['value_id'] === 0 ? null : (int)$row['value_id'],
+                    'incomeMinor' => (string)($income ? self::negate($total) : 0), 'expenseMinor' => (string)($income ? 0 : $total)];
+            }, $rows);
+        });
+    }
+
     /** @return array<string,mixed> */
     private function scope(int $spaceId, string $report, string $from, string $through, string $basis,
         string $source, int $categoryId, string $currency, int $partyId, bool $export): array {
