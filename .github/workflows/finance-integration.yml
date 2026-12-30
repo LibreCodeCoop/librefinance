@@ -67,9 +67,9 @@ jobs:
           git diff --exit-code -- openapi.json openapi-administration.json openapi-full.json
       - name: Inspect application build metadata
         id: build_metadata
-        uses: LibreCodeCoop/release-tool/actions/build-inspect@51355769089a6796c23d6c966108afbdaf858c32 # v0.12.0
+        uses: LibreCodeCoop/release-tool/actions/build-inspect@63ceba979644c97b7781f3e7b4496c68d0ebddb3 # v0.12.1
       - name: Validate release artifact
-        uses: LibreCodeCoop/release-tool/actions/artifact-validate@51355769089a6796c23d6c966108afbdaf858c32 # v0.12.0
+        uses: LibreCodeCoop/release-tool/actions/artifact-validate@63ceba979644c97b7781f3e7b4496c68d0ebddb3 # v0.12.1
         with:
           artifact: build/artifacts/librefinance.tar.gz
           app-name: librefinance
