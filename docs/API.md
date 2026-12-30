@@ -2174,6 +2174,19 @@ Rotas:
 
 `calendarAlarms` é uma escolha separada: acrescenta alarmes às 9h (`daysBefore` dias antes e no dia) aos eventos de títulos em aberto da seção anterior. Na cópia para uma agenda da pessoa, o próprio Nextcloud avisa; na agenda somente leitura, só os clientes que respeitam alarmes. O alarme mostra o título do evento, com nome e valor. Com as duas opções ligadas a pessoa recebe os dois avisos, e a tela diz isso.
 
+### Lembretes em aplicativos de mensagem
+
+Com o app opcional [Two-Factor Gateway](https://github.com/nextcloud/twofactor_gateway), a pessoa pode receber os mesmos lembretes por Signal, Telegram, SMS, XMPP ou WhatsApp. Sem o app, desativado ou sem canal configurado, nada muda. O LibreFinance usa só o serviço `GatewayDirectIntegrationService`, que aquele app mantém estável para outros apps (versão 5.1.6, lida em 29/12/2026), e não guarda credenciais de provedor.
+
+- **Quatro escolhas, todas desligadas:** o administrador permite canais (`GET`/`PUT /admin/messages`), o gestor permite mensagens no espaço (`GET`/`PUT /spaces/{spaceId}/messages`, `modules.configure`), a pessoa confirma um endereço e a pessoa liga os lembretes do espaço.
+- **Endereço:** `PUT /messages/contact` com `channel` e `address` envia um código de seis dígitos; `POST /messages/contact/confirm` o confirma em até 10 minutos e 5 tentativas; `DELETE /messages/contact` apaga o endereço. Antes da confirmação nenhum outro texto é enviado. O endereço usado nos códigos de login não é lido. O endereço fica cifrado no banco e a API só devolve uma máscara. Grupos são recusados.
+- **Texto:** só um aviso de que há itens que pedem atenção e um link que verifica o acesso. Nunca valores ou nomes, mesmo com `showDetails`.
+- **Envio:** `SendMessagesJob` roda a cada 5 minutos e envia no máximo 20 mensagens por ciclo, e uma por pessoa, espaço e dia. Logo antes de cada envio são lidos de novo o endereço, o canal, a permissão do espaço, o acesso da pessoa e se ainda há item em aberto. A linha do envio é gravada antes da mensagem: uma falha não é repetida, porque o serviço pode ter enviado antes do erro.
+- **Estado:** `sent` quer dizer que o serviço aceitou a mensagem. Não quer dizer entregue nem lida.
+- **Códigos de login:** usam o mesmo gateway, mas em outra requisição. O limite por ciclo reduz o consumo; a cota e o custo são do provedor, e a tela do administrador avisa.
+- **WhatsApp:** `whatsappbusiness` exige um modelo aprovado, cuja única variável é o link. `gowhatsapp` automatiza uma conta comum e o número pode ser bloqueado; a tela do administrador avisa.
+- **Logs:** só o canal e a classe do erro, nunca o endereço ou o texto.
+
 ## Contratos não implementados
 Permissões granulares adicionais, estoque, contabilidade de múltiplas moedas, notas fiscais efetivamente emitidas, sincronização bancária online, migração integral do Akaunting, fechamento fiscal e demonstrações contábeis formais continuam fora desta versão. A importação pertence ao core; a NFS-e brasileira permanece um aplicativo opcional independente. A interface IA usa `OCP\\TaskProcessing` com prévia de dados e consentimento; o transporte MCP oferece quatro ferramentas de leitura, sem ferramentas de pagamento/contabilização. Ver [OpenAPI](OPENAPI.md), [MCP/IA](MCP-AI.md) e [testes](TESTING.md).
 
