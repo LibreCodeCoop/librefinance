@@ -27,6 +27,7 @@ export function accrualReason(code) {
     fiscal_period_closed: t('librefinance', 'The accounting period of its date is closed.'),
     historical_payment: t('librefinance', 'Part of it was paid in the previous system. Post it by hand.'),
     accrual_payment_unclear: t('librefinance', 'Its payment has more than one classification. Post it by hand.'),
+    invoice_has_credit_notes: t('librefinance', 'It has credit notes. Post it by hand.'),
     permission_denied: t('librefinance', 'Who issued or changed it may not post to the ledger.'),
   }
   return known[code] || t('librefinance', 'It could not be posted. Try again.')
