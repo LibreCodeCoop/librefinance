@@ -338,7 +338,15 @@ final class AccrualPostingService {
         }
         $settings = $this->settingsRow($spaceId) ?? throw new DomainException('accrual_not_posted');
         $invoice = $this->invoice($spaceId, $invoiceId) ?? throw new DomainException('invoice_not_found');
-        $legs = array_map(static fn(array $leg): array => AccrualPlan::leg($leg['accountId'], -$leg['functionalMinor']),
+        $opening = $this->isOpening($invoice, $settings);
+        $openingId = self::id($settings['opening_account_id']);
+        if ($opening && $openingId === null) {
+            throw new DomainException('accrual_not_posted');
+        }
+        // An older document entered with its total only: its revenue, expense and taxes are not in these books.
+        $signed = $invoice['kind'] === 'invoice' ? $credited['total_minor'] : -$credited['total_minor'];
+        $legs = $opening ? [AccrualPlan::leg((int)$openingId, $signed), AccrualPlan::leg($row['control_account_id'], -$signed)]
+            : array_map(static fn(array $leg): array => AccrualPlan::leg($leg['accountId'], -$leg['functionalMinor']),
             AccrualPlan::legs($credited + ['kind' => $invoice['kind']], $row['result_account_id'], [
                 // The account the document was posted to, even if the settings name another one now.
                 'receivable' => $row['control_account_id'], 'payable' => $row['control_account_id'],
@@ -347,7 +355,7 @@ final class AccrualPostingService {
                 'withheldDebt' => self::id($settings['withheld_debt_account_id'])]));
         $result = AccrualPlan::result($credited + ['kind' => $invoice['kind']]);
         $journal = $this->ledger->postJournal($spaceId, $date, $memo, 'credit:' . $creditId . ':issue', $legs,
-            $result === 0 ? null : $row['category_id']);
+            $opening || $result === 0 ? null : $row['category_id']);
         if (($journal['replayed'] ?? false) === true) {
             throw new DomainException('idempotency_conflict');
         }

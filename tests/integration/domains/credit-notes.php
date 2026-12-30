@@ -284,15 +284,23 @@ $clean('no finding on the cash basis');
 $receivable = (int)$t->check('create receivable', $a, 'POST', $base . '/accounts', ['code' => '1200', 'name' => 'Synthetic receivable', 'class' => 'asset'], 201)['id'];
 $payable = (int)$t->check('create payable', $a, 'POST', $base . '/accounts', ['code' => '2100', 'name' => 'Synthetic payable', 'class' => 'liability'], 201)['id'];
 $late = $document('late', $customer, $sales, [[5000]]);
+$opening = (int)$t->check('create opening', $a, 'POST', $base . '/accounts', ['code' => '3900', 'name' => 'Synthetic opening', 'class' => 'equity'], 201)['id'];
+$rule = (int)$t->check('create rule', $a, 'POST', $base . '/tax-rules', ['code' => 'OP' . $tag, 'label' => 'Synthetic', 'inclusive' => false,
+    'kind' => 'vat', 'rateBps' => 1000, 'validFrom' => '2026-01-01', 'sourceRef' => 'Synthetic rule', 'country' => 'BR'], 201)['id'];
+$old = $document('old', $customer, $sales, [[7000, $rule]], 'invoice', '2026-11-10');
 $t->check('recognize at the issue from now on', $a, 'PUT', $base . '/accruals/settings', ['startOn' => '2026-12-01',
-    'receivableAccountId' => $receivable, 'payableAccountId' => $payable, 'expectedVersion' => 0], 200);
+    'receivableAccountId' => $receivable, 'payableAccountId' => $payable, 'openingAccountId' => $opening,
+    'expectedVersion' => 0], 200);
 $note($base, $late, 1000, $key('late'), 409, $error('accrual_not_posted'));
 $posted = $t->check('post what waits', $a, 'POST', $base . '/accruals/post', [], 200);
 $t->record('credited documents wait with the reason', array_column($posted['failed'], 'reason', 'invoiceId')
-    === [$open => 'invoice_has_credit_notes', $next => 'invoice_has_credit_notes'] && $posted['posted'] === 1, 'posted', $posted);
+    === [$open => 'invoice_has_credit_notes', $next => 'invoice_has_credit_notes'] && $posted['posted'] === 2, 'posted', $posted);
 $apply($base, $credit['id'], $late, 2000, $key('bases'), 404, $error('payment_account_not_found'));
 $mixed = $apply($base, $credit['id'], $late, 2000, $key('bases'), 201, null, $income);
 $expect('a credit of a cash basis sale clears the receivable', [$income => -6000 - 5000 + 2000, $receivable => 3000, $bank => 6000]);
 $undo($base, $credit['id'], end($mixed['uses'])['id']);
 $expect('and is given back', [$income => -11000, $receivable => 5000, $bank => 6000]);
+// An older document entered the opening balance with its total: its credit note takes it out of there.
+$note($base, $old, 3300, $key('old'));
+$expect('only the opening balance changes', [$income => -11000, $receivable => 5000 + 7700 - 3300, $opening => -7700 + 3300, $bank => 6000]);
 $t->finish();
