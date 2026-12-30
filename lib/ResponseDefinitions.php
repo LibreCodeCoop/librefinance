@@ -4403,6 +4403,36 @@ namespace OCA\LibreFinance;
  *     downloadable: bool,
  *     files: list<LibreFinancePortalFile>,
  * }
+ *
+ * @psalm-type LibreFinanceReceiptLayout = array{
+ *     paperMm: 58|80,
+ *     showLogo: bool,
+ *     customerDocument: 'hidden'|'short',
+ *     footer: ?string,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentReceipt = array{
+ *     journalId: int,
+ *     number: ?string,
+ *     direction: 'received'|'paid',
+ *     amountMinor: int,
+ *     currency: string,
+ *     paidOn: string,
+ *     description: string,
+ *     paymentMethod: ?string,
+ *     documentNumber: ?string,
+ *     partyName: ?string,
+ *     partyDocument: ?string,
+ *     reversed: bool,
+ *     issuer: array{name: string, taxId: ?string, logoCompanyId: ?int},
+ *     layout: LibreFinanceReceiptLayout,
+ *     prints: int,
+ * }
+ *
+ * @psalm-type LibreFinanceReceiptPrint = array{
+ *     printNo: int,
+ *     copy: bool,
+ * }
  */
 final class ResponseDefinitions {
 }
