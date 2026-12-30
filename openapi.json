@@ -1876,6 +1876,7 @@
                     "spaceId",
                     "bankAccountId",
                     "providerId",
+                    "providerName",
                     "appId",
                     "currency",
                     "credentialReference",
@@ -1903,6 +1904,9 @@
                         "format": "int64"
                     },
                     "providerId": {
+                        "type": "string"
+                    },
+                    "providerName": {
                         "type": "string"
                     },
                     "appId": {
