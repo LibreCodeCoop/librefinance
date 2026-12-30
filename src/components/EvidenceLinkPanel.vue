@@ -582,8 +582,7 @@ async function revoke(index) {
           <th scope="col">{{ t('librefinance', 'Actions') }}</th>
         </tr></thead>
         <tbody>
-          <template v-for="(item, index) in linked" :key="item.evidenceId">
-          <tr data-testid="evidence-linked-row">
+          <tr v-for="(item, index) in linked" :key="item.evidenceId" data-testid="evidence-linked-row">
             <td>{{ item.fileId ?? '—' }}</td>
             <td>
               <template v-if="item.sha256"><code>{{ item.versionId }}</code><br><code>{{ item.sha256 }}</code></template>
@@ -599,14 +598,15 @@ async function revoke(index) {
                 @click="revoke(index)">{{ t('librefinance', 'Revoke link') }}</NcButton>
             </td>
           </tr>
-          <tr v-if="showSignature(item)">
-            <td colspan="5"><EvidenceSignature :space-id="spaceId" :file="item" :request="signatureOf(item)"
-              :available="signatures.available" :can-request="canLink" @changed="loadSignatures" /></td>
-          </tr>
-          </template>
         </tbody>
       </table>
     </div>
+    <!-- Outside the table: on a phone, its width would push the form off the screen. -->
+    <section v-for="item in linked.filter(showSignature)" :key="item.evidenceId">
+      <p><strong>{{ t('librefinance', 'File ID') }}: {{ item.fileId }}</strong></p>
+      <EvidenceSignature :space-id="spaceId" :file="item" :request="signatureOf(item)"
+        :available="signatures.available" :can-request="canLink" @changed="loadSignatures" />
+    </section>
     <div class="lf-form-actions">
       <NcButton v-if="listFailed" variant="tertiary" type="button" data-testid="evidence-list-retry"
         @click="loadLinked()">
