@@ -52,10 +52,9 @@ $issue = static function (array $invoice, bool $classify = true) use ($t, $a, $i
     }
     $t->checkModule('issue', $a, $inv, 'POST', $base . '/invoices/' . $invoice['invoiceId'] . '/issue', [], 200);
 };
-$serial = 0;
 $pay = static fn(array $invoice, int $foreign, int $received, int $kept, int $status = 201, ?\Closure $test = null, array $data = [], string $who = 'lfmaintestA'): array => $t->checkModule('pay ' . $foreign, $who, $inv,
     'POST', $base . '/foreign-invoices/' . $invoice['invoiceId'] . '/payments', $data + ['foreignMinor' => $foreign, 'receivedMinor' => $received, 'feeMinor' => $kept,
-        'bankAccountId' => $bank, 'paidOn' => '2026-03-20', 'operationKey' => 'fx-pay:' . $tag . ':' . ++$serial], $status, $test);
+        'bankAccountId' => $bank, 'paidOn' => '2026-03-20', 'operationKey' => 'fx-pay:' . bin2hex(random_bytes(8))], $status, $test);
 $show = static fn(array $invoice, string $who = 'lfmaintestA', int $status = 200): array => $t->checkModule('read', $who, $inv, 'GET', $base . '/foreign-invoices/' . $invoice['invoiceId'], null, $status);
 $detail = static fn(array $invoice): array => $t->checkModule('read the document', $a, $inv, 'GET', $base . '/invoices/' . $invoice['invoiceId'], null, 200);
 
