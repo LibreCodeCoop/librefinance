@@ -4403,6 +4403,19 @@ namespace OCA\LibreFinance;
  *     downloadable: bool,
  *     files: list<LibreFinancePortalFile>,
  * }
+ *
+ * @psalm-type LibreFinanceSalesByField = array{
+ *     fieldId: int,
+ *     fieldLabel: string,
+ *     from: string,
+ *     through: string,
+ *     groups: list<array{value: string|int|bool|null, label: ?string, currency: string, invoiceCount: int, invoicedMinor: int, cancelledMinor: int, receivedMinor: int, openMinor: int, overdueMinor: int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesByFieldDetail = array{
+ *     items: list<array{invoiceId: int, number: string, contactId: ?int, contactName: ?string, currency: string, status: string, issueOn: string, dueOn: string, value: string|int|bool|null, label: ?string, invoicedMinor: int, cancelledMinor: int, receivedMinor: int, openMinor: int, overdueMinor: int}>,
+ *     nextAfterId: ?int,
+ * }
  */
 final class ResponseDefinitions {
 }
