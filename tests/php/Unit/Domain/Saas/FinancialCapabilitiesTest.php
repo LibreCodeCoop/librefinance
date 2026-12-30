@@ -17,11 +17,12 @@ final class FinancialCapabilitiesTest extends TestCase {
         'workspace.read', 'ledger.read', 'accounts.read', 'bank.read', 'invoice.read',
         'obligations.read', 'reports.read', 'contacts.read', 'companies.read', 'items.read',
         'categories.read', 'payment_methods.read', 'custom_fields.read', 'dashboard.configure', 'currency.rates.read',
+        'stock.read',
     ];
     private const OPERATOR = [
         'ledger.post', 'bank.reconcile', 'invoice.manage', 'obligations.manage',
         'bank.import_statement', 'bank.use', 'companies.resolve', 'categories.use',
-        'payment_methods.use', 'custom_fields.submit', 'evidence.link', 'payments.prepare',
+        'payment_methods.use', 'custom_fields.submit', 'evidence.link', 'payments.prepare', 'stock.record',
     ];
     private const EVIDENCE_READER = ['evidence.read'];
     // Full payment destinations (personal data): never the plain viewer.
@@ -32,7 +33,7 @@ final class FinancialCapabilitiesTest extends TestCase {
         'companies.manage', 'invoices.tax.manage', 'obligations.cancel', 'reports.manage',
         'reports.analyze', 'items.manage', 'categories.manage', 'payment_methods.manage',
         'custom_fields.manage', 'modules.configure', 'roles.read', 'currency.rates.manage',
-        'evidence.revoke', 'payees.manage', 'payments.approve',
+        'evidence.revoke', 'payees.manage', 'payments.approve', 'stock.manage',
     ];
 
     private const MATRIX = [

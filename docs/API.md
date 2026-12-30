@@ -482,6 +482,34 @@ escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sk
 
 Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
 
+O item aceita `barcode` (opcional, único na gestão, até 64 caracteres sem
+espaço; os zeros à esquerda contam). Na edição, omitir mantém e `null` limpa. Um
+código já usado responde 409 `barcode_conflict`, e `?search=` também encontra o
+item pelo código de barras exato.
+
+## Controle de estoque
+
+Módulo opcional `librefinance_stock`, desligado até um gestor ativar (403
+`module_disabled`). Decisões e regras em [STOCK.md](STOCK.md). As quantidades são
+texto decimal exato (`"1.5"`) e nenhuma operação cria lançamento contábil.
+
+- `GET /spaces/{id}/stock` (`stock.read`): produtos controlados com `balance`,
+  `minimum` e `belowMinimum`, 50 por página (`afterId`); `search` por nome, código
+  ou código de barras; `belowMinimum=1` só os abaixo do mínimo.
+- `PUT /spaces/{id}/stock/items/{itemId}` (`stock.manage`): `tracked`, `decimals`
+  (0 a 3) e `minimum`. Serviço responde 422 `stock_product_only`.
+- `GET /spaces/{id}/stock/items/{itemId}/movements` (`stock.read`): histórico, do
+  mais novo ao mais antigo (`beforeId`).
+- `POST /spaces/{id}/stock/items/{itemId}/movements`: `kind` (`in` e `out` com
+  `stock.record`; `adjustment`, com sinal, e `opening` com `stock.manage`),
+  `quantity`, `date`, `reason`, `note` e `requestKey`. Repetir a chave devolve a
+  mesma movimentação com `replayed: true`; outra movimentação com a mesma chave
+  responde 409 `idempotency_conflict`. Saldo insuficiente responde 409
+  `stock_would_be_negative`.
+- `POST /spaces/{id}/stock/movements/{movementId}/correct`: movimentação oposta,
+  ligada à errada. Cada uma é corrigida uma vez. Não há edição nem exclusão.
+- `PUT /spaces/{id}/stock/settings` (`stock.manage`): `allowNegative`.
+
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
 Os filtros de conta, situação e data são aplicados antes da paginação por ID. A resposta mantém `transactions` (até 50 registros) e `nextAfterId`; use os mesmos filtros nas páginas seguintes. Movimentações pendentes são evidências, não lançamentos no razão. Esta consulta não calcula totais de extrato.

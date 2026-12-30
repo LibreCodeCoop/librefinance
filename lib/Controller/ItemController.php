@@ -37,7 +37,7 @@ final class ItemController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $afterId Cursor: only items with a greater identifier
-     * @param string $search Optional name substring, up to 120 characters
+     * @param string $search Optional name substring or exact barcode, up to 120 characters
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceItemList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of items; prices are integers in minor units
@@ -77,13 +77,15 @@ final class ItemController extends ApiController {
      * @psalm-param int|null $salePriceMinor
      * @param mixed $purchasePriceMinor Optional purchase price in minor units (integer, null clears, 0 means free)
      * @psalm-param int|null $purchasePriceMinor
+     * @param mixed $barcode Optional barcode, unique in the workspace (string, null clears; leading zeros are kept)
+     * @psalm-param string|null $barcode
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceItem, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Item created
      * 401: Authentication required
      * 403: Capability items.manage denied
      * 404: Workspace not found
-     * 409: SKU already used in the workspace
+     * 409: SKU or barcode already used in the workspace
      * 422: Invalid SKU, name, kind, price, pricing or custom-field value
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -92,7 +94,7 @@ final class ItemController extends ApiController {
     public function create(int $spaceId, string $sku, string $name, string $kind,
         int $unitPriceMinor, ?string $description = null, array $customFields = [],
         mixed $unitCode = null, mixed $unitLabel = null, mixed $salePriceMinor = null,
-        mixed $purchasePriceMinor = null): JSONResponse {
+        mixed $purchasePriceMinor = null, mixed $barcode = null): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->createItem(
             $spaceId, $sku, $name, $kind, $unitPriceMinor, $description, $customFields,
             $this->suppliedPricing(),
@@ -121,13 +123,15 @@ final class ItemController extends ApiController {
      * @psalm-param int|null $salePriceMinor
      * @param mixed $purchasePriceMinor Optional purchase price in minor units (integer, null clears, 0 means free)
      * @psalm-param int|null $purchasePriceMinor
+     * @param mixed $barcode Optional barcode, unique in the workspace (string, null clears; leading zeros are kept)
+     * @psalm-param string|null $barcode
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceItem, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Item updated
      * 401: Authentication required
      * 403: Capability items.manage denied
      * 404: Workspace or item not found
-     * 409: SKU already used in the workspace
+     * 409: SKU or barcode already used in the workspace, or a product that tracks stock would become a service
      * 422: Invalid SKU, name, kind, price, pricing or custom-field value
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -136,7 +140,7 @@ final class ItemController extends ApiController {
     public function update(int $spaceId, int $itemId, string $sku, string $name, string $kind,
         int $unitPriceMinor, ?string $description = null, bool $active = true, array $customFields = [],
         mixed $unitCode = self::OMITTED_PRICING, mixed $unitLabel = self::OMITTED_PRICING, mixed $salePriceMinor = self::OMITTED_PRICING,
-        mixed $purchasePriceMinor = self::OMITTED_PRICING): JSONResponse {
+        mixed $purchasePriceMinor = self::OMITTED_PRICING, mixed $barcode = self::OMITTED_PRICING): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->updateItem(
             $spaceId, $itemId, $sku, $name, $kind, $unitPriceMinor, $description, $active, $customFields,
             $this->suppliedPricing(),
@@ -155,7 +159,8 @@ final class ItemController extends ApiController {
         $params = $this->request->getParams();
         $out = [];
         foreach (['unit_code' => 'unitCode', 'unit_label' => 'unitLabel',
-            'sale_price_minor' => 'salePriceMinor', 'purchase_price_minor' => 'purchasePriceMinor'] as $column => $param) {
+            'sale_price_minor' => 'salePriceMinor', 'purchase_price_minor' => 'purchasePriceMinor',
+            'barcode' => 'barcode'] as $column => $param) {
             if (array_key_exists($param, $params)) {
                 $out[$column] = $params[$param];
             }

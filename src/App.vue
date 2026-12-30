@@ -19,7 +19,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import {
   mdiViewDashboardOutline, mdiBankOutline, mdiSwapHorizontal,
-  mdiReceiptTextOutline, mdiCashClock, mdiChartLine, mdiAccountMultipleOutline,
+  mdiReceiptTextOutline, mdiCashClock, mdiChartLine, mdiPackageVariantClosed, mdiAccountMultipleOutline,
   mdiFileUploadOutline, mdiCogOutline, mdiShapeOutline, mdiRobotOutline,
   mdiDomain, mdiFileDocumentOutline, mdiBookOpenPageVariantOutline,
   mdiRefresh, mdiMagnify, mdiArrowDownLeft, mdiArrowUpRight,
@@ -40,6 +40,7 @@ import TransactionsView from './views/TransactionsView.vue'
 import AccountsView from './views/AccountsView.vue'
 import ContactsView from './views/ContactsView.vue'
 import ItemsView from './views/ItemsView.vue'
+import StockView from './views/StockView.vue'
 import CompaniesView from './views/CompaniesView.vue'
 import CategoriesView from './views/CategoriesView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -116,6 +117,7 @@ const screens = {
   exchangeRates: ExchangeRatesView,
   contacts: ContactsView,
   items: ItemsView,
+  stock: StockView,
   reports: ReportsView,
   companies: CompaniesView,
   categories: CategoriesView,
@@ -140,6 +142,7 @@ const icons = {
   payables: mdiArrowUpRight,
   obligations: mdiCashClock,
   reports: mdiChartLine,
+  stock: mdiPackageVariantClosed,
   production: mdiAccountGroupOutline,
   billing: mdiReceiptTextOutline,
   purchases: mdiCartOutline,

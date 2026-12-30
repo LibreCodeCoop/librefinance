@@ -421,6 +421,36 @@
       "route": "librefinance.item.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock",
+      "request": "GET",
+      "route": "librefinance.stock.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/settings",
+      "request": "PUT",
+      "route": "librefinance.stock.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/items/{itemId}",
+      "request": "PUT",
+      "route": "librefinance.stock.track"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/items/{itemId}/movements",
+      "request": "GET",
+      "route": "librefinance.stock.movements"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/items/{itemId}/movements",
+      "request": "POST",
+      "route": "librefinance.stock.record"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/movements/{movementId}/correct",
+      "request": "POST",
+      "route": "librefinance.stock.correct"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/modules",
       "request": "GET",
       "route": "librefinance.module.index"
