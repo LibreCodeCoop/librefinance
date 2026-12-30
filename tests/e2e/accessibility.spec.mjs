@@ -68,7 +68,10 @@ test('no screen has a serious or critical violation, and each one fits a width o
     try {
       await expect.poll(width, { timeout: 3_000 }).toBeLessThanOrEqual(320)
     } catch {
-      problems.push(`${view}: content is ${await width()} pixels wide`)
+      const wide = await page.evaluate(() => [...document.querySelectorAll('.app-content *')]
+        .filter(element => element.getBoundingClientRect().right > innerWidth + 0.5).slice(0, 5)
+        .map(element => `${element.tagName.toLowerCase()}.${element.getAttribute('class')} ends at ${Math.round(element.getBoundingClientRect().right)}`))
+      problems.push(`${view}: content is ${await width()} pixels wide; ${wide.join(', ')}`)
     }
   }
   await page.setViewportSize({ width: 1280, height: 860 })
