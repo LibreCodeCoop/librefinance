@@ -141,6 +141,7 @@ namespace OCA\LibreFinance;
  *     spaceId: int,
  *     bankAccountId: int,
  *     providerId: string,
+ *     providerName: string,
  *     appId: string,
  *     currency: string,
  *     credentialReference: string,

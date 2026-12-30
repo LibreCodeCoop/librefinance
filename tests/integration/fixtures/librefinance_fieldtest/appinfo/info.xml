@@ -6,8 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
   <id>librefinance_fieldtest</id>
-  <name>LibreFinance module fields test fixture</name>
-  <summary>Synthetic module that only registers module fields, for the integration tests.</summary>
+  <name>LibreFinance module contracts test fixture</name>
+  <summary>Synthetic module that registers module fields and fiscal document sources, for the integration tests.</summary>
   <description>Never installed outside the disposable integration lab.</description>
   <version>0.0.1</version>
   <licence>agpl</licence>
