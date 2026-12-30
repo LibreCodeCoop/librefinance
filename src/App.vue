@@ -7,7 +7,6 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcContent from '@nextcloud/vue/components/NcContent'
 import NcAppNavigation from '@nextcloud/vue/components/NcAppNavigation'
-import NcAppNavigationList from '@nextcloud/vue/components/NcAppNavigationList'
 import NcAppNavigationItem from '@nextcloud/vue/components/NcAppNavigationItem'
 import NcAppContent from '@nextcloud/vue/components/NcAppContent'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -461,7 +460,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
           <span>{{ space.currency }}</span><span aria-hidden="true">·</span>
           <span>{{ spaceRole }}</span>
         </p>
-        <div v-if="space" class="lf-menu-search" role="search">
+        <div v-if="space" class="lf-menu-search" role="search" :aria-label="t('librefinance', 'Search the menu')">
           <NcIconSvgWrapper :path="mdiMagnify" :size="19" aria-hidden="true" />
           <label for="lf-menu-search" class="lf-visually-hidden">{{ t('librefinance', 'Find a LibreFinance feature') }}</label>
           <input id="lf-menu-search" v-model="searchQuery" type="search"
@@ -472,7 +471,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
         </div>
       </div>
       <template #list>
-        <NcAppNavigationList v-if="space" class="lf-nav-list">
+        <template v-if="space">
           <template v-if="isSearching">
             <li class="lf-nav-section"><span>{{ t('librefinance', 'SEARCH RESULTS') }}</span></li>
             <NcAppNavigationItem v-for="entry in searchResults" :key="entry.id"
@@ -533,7 +532,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
               </template>
             </template>
           </template>
-        </NcAppNavigationList>
+        </template>
       </template>
 
     </NcAppNavigation>

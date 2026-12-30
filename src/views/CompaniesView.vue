@@ -297,9 +297,9 @@ async function save() {
           <div class="lf-field">
             <span class="lf-field-label">{{ t('librefinance', 'Identification color') }}</span>
             <NcColorPicker v-model="companyProfile.brandColor">
-              <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose organization color')">
+              <NcButton variant="secondary">
                 <span class="lf-category-color-swatch" :style="{backgroundColor: companyProfile.brandColor}" aria-hidden="true" />
-                {{ t('librefinance', 'Choose color') }}
+                {{ t('librefinance', 'Choose organization color') }}
               </NcButton>
             </NcColorPicker>
           </div>

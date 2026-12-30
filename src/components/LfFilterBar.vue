@@ -179,7 +179,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentPointe
 
 <template>
   <div ref="root" class="lf-filter-bar" @keydown.esc="open = false">
-    <div class="lf-filter-bar__field" role="search">
+    <div class="lf-filter-bar__field" role="search" :aria-label="searchLabel">
       <LfSearchField :id="id + '-search'" :model-value="search" :label="searchLabel"
         :placeholder="placeholder" :searching="searching"
         @typing="onTyping" @search="value => emit('update:search', value)"

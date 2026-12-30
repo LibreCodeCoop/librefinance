@@ -681,9 +681,9 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
         <p class="lf-muted">{{ t('librefinance', 'Choose an asset, liability or equity account when the category is not revenue or expense, such as member capital or advances. It then stays out of the income statement.') }}</p>
         <div class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Category color') }}</span>
           <NcColorPicker v-model="categoryColor">
-            <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose category color')">
+            <NcButton variant="secondary">
               <span class="lf-category-color-swatch" :style="{ backgroundColor: categoryColor }" aria-hidden="true" />
-              {{ t('librefinance', 'Select color') }}
+              {{ t('librefinance', 'Choose category color') }}
             </NcButton>
           </NcColorPicker>
         </div>
@@ -707,9 +707,9 @@ const columnClass = { kind: 'lf-col-secondary', account: 'lf-col-secondary' }
         <p class="lf-muted">{{ t('librefinance', 'Choose an asset, liability or equity account when the category is not revenue or expense, such as member capital or advances. It then stays out of the income statement.') }}</p>
         <div class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Category color') }}</span>
           <NcColorPicker v-model="editForm.color">
-            <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose new category color')">
+            <NcButton variant="secondary">
               <span class="lf-category-color-swatch" :style="{ backgroundColor: editForm.color }" aria-hidden="true" />
-              {{ t('librefinance', 'Select color') }}
+              {{ t('librefinance', 'Choose new category color') }}
             </NcButton>
           </NcColorPicker>
         </div>
