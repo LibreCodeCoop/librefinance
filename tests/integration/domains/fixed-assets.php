@@ -46,7 +46,7 @@ $matches = static function (string $label) use ($t, $a, $base): void {
 $new = static function (string $name, array $data, int $status = 201, ?\Closure $test = null, string $who = 'lfmaintestA') use ($t, $base, $cost, $accumulated, $wear, $bank, $tag): array {
     return $t->check('register ' . $name, $who, 'POST', $base . '/assets', $data + ['name' => 'Synthetic ' . $name, 'costMinor' => 100000, 'lifeMonths' => 7,
         'acquiredOn' => '2026-01-10', 'inServiceOn' => '2026-01-10', 'assetAccountId' => $cost, 'accumulatedAccountId' => $accumulated,
-        'categoryId' => $wear, 'fundingAccountId' => $bank, 'operationKey' => 'asset-test:' . $tag . ':' . $name], $status, $test);
+        'categoryId' => $wear, 'fundingAccountId' => $bank, 'operationKey' => 'asset-test:' . $tag . ':' . str_replace(' ', '-', $name)], $status, $test);
 };
 $preview = static fn(string $through, int $status = 200, ?\Closure $test = null, string $who = 'lfmaintestA'): array => $t->check('preview ' . $through, $who, 'GET',
     $base . '/asset-depreciation?through=' . $through, null, $status, $test);
