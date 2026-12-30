@@ -13,6 +13,7 @@ import LfSelect from './LfSelect.vue'
 import { defaultCounterpart, documentCounterparts } from '../categories.js'
 import { accrualAccountOptions } from '../accruals.js'
 import { creditError, creditNeedsAccount, creditTargets } from '../credits.js'
+import { documentOpen } from '../movementLinks.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { financeApi, financeError } from '../services/api.js'
 
@@ -66,7 +67,7 @@ const bankOptions = computed(() => w.accounts.value.filter(account => account.is
 // A liability with the customer or an asset with the supplier: never revenue or expense.
 const holdingOptions = computed(() => accrualAccountOptions(w.accounts.value, purchase.value ? 'asset' : 'liability'))
 const targetOptions = computed(() => targets.value.map(invoice => ({ value: Number(invoice.id),
-  label: invoice.number + ' · ' + props.money(invoice.remaining_minor, invoice) })))
+  label: invoice.number + ' · ' + props.money(documentOpen(invoice), invoice) })))
 const needsAccount = computed(() => mode.value === 'refund' ? creditNeedsAccount(credit.value, null)
   : mode.value === 'advance' ? target.value !== null && target.value.accrual?.journalId == null
     : mode.value === 'apply' && target.value !== null && creditNeedsAccount(credit.value, target.value))
