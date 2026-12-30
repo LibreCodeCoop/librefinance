@@ -553,6 +553,22 @@ um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
 `available: true`, enquanto os provedores automáticos habilitados continuam com
 `available: false`.
 
+### Vendas do dia
+
+Formato e regras em [DAILY-SALES.md](DAILY-SALES.md).
+
+| Rota | Capacidade | Efeito |
+| --- | --- | --- |
+| `GET /spaces/{spaceId}/sales-stores` | `ledger.read` | Lojas, contas escolhidas e credenciais, sem o segredo |
+| `POST …/sales-stores`, `PUT …/sales-stores/{storeId}` | `accounts.manage` | Cadastra ou altera a loja e as contas de cada nome |
+| `POST …/sales-stores/{storeId}/tokens`, `DELETE …/tokens/{tokenId}` | `accounts.manage` | Cria (segredo mostrado uma vez) ou revoga a credencial |
+| `GET …/sales-closings`, `GET …/sales-closings/{closingId}` | `ledger.read` | Fechamentos; o detalhe traz o lançamento previsto, nomes sem conta e avisos |
+| `POST …/sales-closings` | `ledger.post` | Recebe um arquivo CSV ou JSON; não lança |
+| `POST …/sales-closings/{closingId}/post`, `…/discard` | `ledger.post` | Lança o que foi conferido (`previewHash`) ou descarta |
+| `GET …/sales-deposits` | `ledger.read` | Depósitos ainda não recebidos |
+| `POST …/sales-payouts` | `ledger.post` e `bank.reconcile` | Baixa depósitos com um lançamento pendente do extrato e concilia |
+| `POST /sales/closings` | credencial da loja, sem usuário | Recebe um fechamento daquela loja; não lê nada |
+
 ### Lotes de pagamento
 
 Pagamentos que saem da conta de uma conexão bancária cujo provedor implementa
