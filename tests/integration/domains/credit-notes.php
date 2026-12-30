@@ -276,7 +276,12 @@ $next = $document('next', $customer, $sales, [[4000]]);
 $apply($base, $credit['id'], $next, 4000, $key('cash'));
 $state('settled without money', $next, 'paid', 4000, 0);
 $expect('the ledger already had it', [$income => -4000, $bank => 4000]);
+$later = $document('later', $customer, $sales, [[3000]], 'invoice', '2026-12-20');
+$apply($base, $credit['id'], $later, 100, $key('later'), 409, $error('credit_exceeds_available'));
 $undo($base, $credit['id'], $back['uses'][0]['id']);
+$apply($base, $credit['id'], $later, 100, $key('later'), 422, $error('credit_before_document'));
+$t->checkModule('leave that sale out', $a, $inv, 'POST', $base . '/invoices/' . $later . '/cancel',
+    ['expectedVersion' => $show($later)['invoice']['version'], 'reason' => 'Synthetic'], 200);
 $expect('the refund was undone exactly', [$income => -6000, $bank => 6000]);
 $clean('no finding on the cash basis');
 

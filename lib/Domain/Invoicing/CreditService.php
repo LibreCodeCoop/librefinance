@@ -158,6 +158,9 @@ final class CreditService {
             if ($target['currency'] !== $credit['currency']) {
                 throw new DomainException('payment_currency_mismatch');
             }
+            if ($usedOn < $target['issue_on']) {
+                throw new DomainException('credit_before_document');
+            }
             $control = $this->accruals->controlAccount($spaceId, $invoiceId);
             $from = $credit['holding_account_id'];
             if ($from === null && $control !== null) {
