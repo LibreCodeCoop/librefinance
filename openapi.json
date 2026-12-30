@@ -3969,6 +3969,117 @@
                     }
                 }
             },
+            "CreditApproval": {
+                "type": "object",
+                "required": [
+                    "exposureMinor",
+                    "limitMinor",
+                    "reason",
+                    "approvedBy",
+                    "approvedAt"
+                ],
+                "properties": {
+                    "exposureMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "limitMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "approvedBy": {
+                        "type": "string"
+                    },
+                    "approvedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "CreditLimit": {
+                "type": "object",
+                "required": [
+                    "limitMinor",
+                    "mode"
+                ],
+                "properties": {
+                    "limitMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "warn",
+                            "approval"
+                        ]
+                    }
+                }
+            },
+            "CreditStatus": {
+                "type": "object",
+                "required": [
+                    "contactId",
+                    "currency",
+                    "openMinor",
+                    "overdueMinor",
+                    "draftMinor",
+                    "exposureMinor",
+                    "visible",
+                    "limit",
+                    "exceeded",
+                    "approvals"
+                ],
+                "properties": {
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "openMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "overdueMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "draftMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "exposureMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "visible": {
+                        "type": "boolean"
+                    },
+                    "limit": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/CreditLimit"
+                            }
+                        ]
+                    },
+                    "exceeded": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "approvals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CreditApproval"
+                        }
+                    }
+                }
+            },
             "CustomField": {
                 "type": "object",
                 "required": [
@@ -30442,6 +30553,429 @@
                     },
                     "422": {
                         "description": "Stored image is invalid",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/credit": {
+            "get": {
+                "operationId": "credit_limit-show",
+                "summary": "What a customer owes, and the credit limit",
+                "description": "limit, exceeded and approvals are filled only for who has contacts.manage; visible says so.",
+                "tags": [
+                    "credit_limit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Customer",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "query",
+                        "description": "Draft sale of the customer to add; 0 for none",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The amounts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CreditStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, contact or invoice not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "credit_limit-save",
+                "summary": "Set or remove the credit limit of a customer",
+                "tags": [
+                    "credit_limit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "limitMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Limit in minor units; null removes it"
+                                    },
+                                    "mode": {
+                                        "type": "string",
+                                        "default": "approval",
+                                        "description": "warn only shows it; approval refuses to issue without an approval"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Customer",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CreditStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability contacts.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/credit/approvals": {
+            "post": {
+                "operationId": "credit_limit-approve",
+                "summary": "Approve a draft sale above the limit",
+                "description": "It covers only the exposure given; if the customer owes more when the sale is issued, it has to be approved again.",
+                "tags": [
+                    "credit_limit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "invoiceId",
+                                    "exposureMinor",
+                                    "reason"
+                                ],
+                                "properties": {
+                                    "invoiceId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Draft sale"
+                                    },
+                                    "exposureMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "exposureMinor the approver saw"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Reason, at most 500 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "path",
+                        "description": "Customer",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Recorded with the user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CreditStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability contacts.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, contact or invoice not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Not a draft, not above the limit, or the amounts changed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing reason",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -69080,6 +69614,10 @@
         {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
+        },
+        {
+            "name": "credit_limit",
+            "description": "Credit limit of the customers of a workspace."
         },
         {
             "name": "dimension",

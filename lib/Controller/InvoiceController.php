@@ -616,7 +616,7 @@ final class InvoiceController extends Controller {
                 'journal_posting_not_found','origin_identity_not_found',
                 'recurring_template_not_found','category_not_found'=>404,
                 'permission_denied','module_disabled'=>403,
-                'invoice_not_draft','invoice_concurrent_change','invoice_overpayment',
+                'invoice_not_draft','invoice_concurrent_change','invoice_overpayment','credit_limit_exceeded',
                 'invoice_not_issued','invoice_number_conflict','journal_already_allocated',
                 'journal_reversed','allocation_reversed',
                 'account_reference_busy',

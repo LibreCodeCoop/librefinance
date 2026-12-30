@@ -915,6 +915,9 @@ export function financeError(error) {
   if (code === 'grant_revision_required') {
     return t('librefinance', 'Load the current permissions before changing access.')
   }
+  if (code === 'credit_limit_exceeded') {
+    return t('librefinance', 'This sale is above the credit limit of the customer and needs an approval.')
+  }
   if (code === 'invalid_timezone') {
     return t('librefinance', 'Unknown time zone. Choose one from the list.')
   }

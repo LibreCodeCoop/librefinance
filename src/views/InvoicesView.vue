@@ -33,6 +33,7 @@ import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
+import CustomerCredit from '../components/CustomerCredit.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
 import LfCategory from '../components/LfCategory.vue'
 import LfContactName from '../components/LfContactName.vue'
@@ -1255,6 +1256,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           :more-taxes="Boolean(taxNext)" :price-placeholder="amountPlaceholder"
           v-bind="linePayloadOptions" :format-amount="minor=>money(minor)" :line-fields="lineFields[creationKind]||[]"
           @add="addLine" @load-taxes="more('tax')" />
+        <CustomerCredit v-if="!isPurchase&&form.contactId" :contact-id="Number(form.contactId)" />
         <InvoiceDuplicateCandidates v-if="newInvoice" :key="activeId + ':' + creationKind"
           :kind="creationKind" :contact-id="Number(form.contactId)" :reference="form.number"
           :issue-on="form.issueOn" :date-valid="duplicateDateValid" />
@@ -1476,6 +1478,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           </ul>
         </section>
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
+        <CustomerCredit v-if="chosen.status==='draft'&&chosen.kind==='invoice'&&chosen.contact_id" :key="'credit:'+chosen.id+':'+chosen.version"
+          :contact-id="Number(chosen.contact_id)" :invoice-id="Number(chosen.id)" />
         <div v-if="chosen.status==='draft'&&(manager||writable)" class="lf-invoice-detail-actions">
           <template v-if="writable">
             <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">

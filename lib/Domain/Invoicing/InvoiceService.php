@@ -60,6 +60,7 @@ final class InvoiceService {
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
         private AccrualPostingService $accruals,
+        private CreditLimitService $credit,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -1747,6 +1748,8 @@ final class InvoiceService {
             if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
                 throw new DomainException('invoice_concurrent_change');
             }
+            // A historical import records what already happened; the limit is for new sales.
+            if($captureParty){$this->credit->assertWithinLimit($spaceId,$inv);}
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // Historical imports never invent a verified issue-time identity.

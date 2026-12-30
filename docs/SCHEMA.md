@@ -52,6 +52,13 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Limite de crédito (`lfi_credit_limits`, `lfi_credit_approvals`)
+
+`Version008560Date20261230600000` é aditiva. Sem linha em `lfi_credit_limits`, nada é conferido.
+
+- `lfi_credit_limits`: o limite de um cliente e o que fazer acima dele (`warn` ou `approval`). `checks` muda a cada emissão só para que duas vendas ao mesmo cliente esperem uma pela outra. Se uma mesclagem de contatos deixar dois limites, vale o menor.
+- `lfi_credit_approvals`: cada exceção, com a venda, quanto o cliente passaria a dever, o limite do momento, o motivo e quem aprovou. As linhas não mudam.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16
