@@ -49,7 +49,7 @@ $as = static function (string $uid, callable $work) use ($session, $users): mixe
     $session->setUser($users->get($uid));
     try { return $work(); } catch (\DomainException $e) { return $e->getMessage(); } finally { $session->setUser(null); }
 };
-$tag = bin2hex(random_bytes(5));
+$tag = strtoupper(bin2hex(random_bytes(5)));
 $space = (int)$t->check('create an isolated workspace', $a, 'POST', '/spaces', ['name' => 'Records ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
 $other = (int)$t->check('create another workspace', $a, 'POST', '/spaces', ['name' => 'Other ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
 $base = "/spaces/{$space}";
@@ -99,7 +99,8 @@ $talk->allowed = true;
 // Previews of links, through the reference manager of Nextcloud.
 $references = $server->get(IReferenceManager::class);
 $preview = static fn(string $uid, string $url): ?IReference => $as($uid, fn() => $references->resolveReference($url));
-$url = $data['url'];
+// As this process knows the address of the server.
+$url = $as($a, fn() => $server->get(\OCA\LibreFinance\Service\RecordService::class)->read($space, $record))['url'];
 $seen = $preview($a, $url);
 $t->record('a member sees the preview', $seen?->getAccessible() === true && str_contains($seen->getTitle(), 'RL-' . $tag), (string)$seen?->getTitle());
 $t->record('the preview has no amount or name', !str_contains(json_encode($seen), 'Secret') && !str_contains(json_encode($seen), '7654') && !str_contains(json_encode($seen), '7.654'), (string)$seen?->getDescription());
