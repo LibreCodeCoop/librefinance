@@ -386,8 +386,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 57 ]; then
-  echo "FAIL: Expected 57 core tables including the calendar copies and the accrual tables; found $count" >&2
+if [ "$count" -ne 58 ]; then
+  echo "FAIL: Expected 58 core tables including the calendar copies, the accrual tables and the record import; found $count" >&2
   exit 1
 fi
 
