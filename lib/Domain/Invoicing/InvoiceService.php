@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Invoicing;
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
+use OCA\LibreFinance\Domain\Orders\OrderInvoiceGuard;
 use OCA\LibreFinance\Service\AccrualPostingService;
 use OCA\LibreFinance\Service\CategoryTree;
 use OCA\LibreFinance\Service\CustomFieldService;
@@ -60,6 +61,7 @@ final class InvoiceService {
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
         private AccrualPostingService $accruals,
+        private OrderInvoiceGuard $orders,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -1758,6 +1760,7 @@ final class InvoiceService {
             if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
                 throw new DomainException('invoice_concurrent_change');
             }
+            $this->orders->assertWithinOrder($spaceId,$invoiceId);
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // Historical imports never invent a verified issue-time identity.

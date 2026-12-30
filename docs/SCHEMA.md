@@ -61,6 +61,17 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lfi_quote_links`: links privados. Guarda só o SHA-256 do código, a versão, o último dia e quando foi revogado.
 - `lfi_quote_answers`: uma resposta por versão, com data, origem (`link` ou `user`), quem registrou, nome informado e observação.
 
+## Pedidos de venda (`lfi_orders`, `lfi_order_lines`, `lfi_order_events`, `lfi_order_parts`)
+
+`Version008545Date20261230450000` é aditiva e acrescenta `order_id` a `lfi_quotes`: um orçamento vira pedido ou fatura, nunca os dois.
+
+- `lfi_orders`: número único por espaço, situação (`open`, `closed`, `cancelled`) e `revision`. Toda entrega ou fatura compara a revisão, então duas pessoas não usam a mesma quantidade.
+- `lfi_order_lines`: descrição, quantidade pedida e o conteúdo da linha, no formato das linhas de fatura.
+- `lfi_order_events`: uma entrega ou uma fatura feita do pedido, com chave de idempotência única por pedido e, se passou do pedido, o motivo e quem aceitou.
+- `lfi_order_parts`: a quantidade de cada linha em cada evento e a parte do desconto usada.
+
+O que falta não é gravado: é a soma dos eventos que ainda valem. Entrega desfeita e fatura removida ou cancelada devolvem as quantidades. Pedidos não criam lançamentos, títulos nem movimentos de estoque.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

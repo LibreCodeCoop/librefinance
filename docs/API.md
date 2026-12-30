@@ -345,6 +345,20 @@ Os valores vêm do mesmo cálculo das faturas. Mudar algo exige `expectedRevisio
 versão de um orçamento e aceita uma resposta. O endereço aparece uma vez, ao ser criado. Um link desconhecido, vencido, revogado
 ou de versão antiga recebe a mesma página 404, e tentativas repetidas ficam mais lentas.
 
+### Pedidos de venda (#634)
+
+As rotas ficam em `/api/spaces/{spaceId}/sales-orders`. Ler exige `invoice.read`; o resto, `invoice.manage`.
+
+- `GET ?filter=&beforeId=`: `pending` (padrão: falta entregar ou faturar), `all`, `open`, `closed` ou `cancelled`.
+- `POST` cria; `PUT /{id}` muda um pedido sem entrega nem fatura; `POST /quotes/{id}/order` cria o pedido de um orçamento aceito, e repetir devolve o mesmo pedido.
+- `POST /{id}/deliveries` registra uma entrega, sem mover estoque; `POST /{id}/deliveries/{evento}/undo` desfaz.
+- `POST /{id}/invoices` cria um rascunho de fatura com parte das quantidades. Repetir a mesma `requestKey` devolve a mesma fatura.
+- `POST /{id}/finish` encerra (`closed`) ou cancela (`cancelled`, só sem entrega nem fatura), com motivo.
+
+Faturar mais do que falta responde 409 `order_quantity_exceeded`, a menos que quem pode emitir faturas (`invoice.issue`) mande `excessReason`.
+A conferência se repete na emissão: um rascunho editado para ter mais unidades do que as tiradas do pedido só é emitido depois de
+`POST /{id}/invoices/{fatura}/excess` com o motivo.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo

@@ -51,6 +51,7 @@ import CashflowView from './views/CashflowView.vue'
 import MovementsView from './views/MovementsView.vue'
 import DocumentsView from './views/DocumentsView.vue'
 import QuotesView from './views/QuotesView.vue'
+import SalesOrdersView from './views/SalesOrdersView.vue'
 import SpacesView from './views/SpacesView.vue'
 import TaxRulesView from './views/TaxRulesView.vue'
 import ExchangeRatesView from './views/ExchangeRatesView.vue'
@@ -105,6 +106,7 @@ const screens = {
   bankAccounts: AccountsView,
   documents: DocumentsView,
   quotes: QuotesView,
+  orders: SalesOrdersView,
   payments: PaymentsView,
   spaces: SpacesView,
   receivables: CashflowView,

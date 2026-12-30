@@ -12,6 +12,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import LfDateField from './LfDateField.vue'
 import { businessToday, formatInstant, formatLedgerDate } from '../date.js'
 import { formatContextMoney } from '../money.js'
+import { orderFromQuote } from '../salesOrdersApi.js'
 import { convertQuote, createQuoteLink, moveQuote, quoteError, quoteStates, readQuote, revokeQuoteLink } from '../quotesApi.js'
 
 const props = defineProps({
@@ -78,6 +79,11 @@ const convert = () => run(async () => {
       { quote: money(made.quoteTotalMinor), invoice: money(made.totalMinor) }, { escape: false, sanitize: false })
   return readQuote(id(), props.quote.id)
 })
+const order = () => run(async () => {
+  const made = await orderFromQuote(id(), props.quote.id)
+  notice.value = t('librefinance', 'Order {number} created.', { number: made.number }, { escape: false, sanitize: false })
+  return readQuote(id(), props.quote.id)
+})
 </script>
 
 <template>
@@ -92,6 +98,7 @@ const convert = () => run(async () => {
         <template v-if="quote.contactName"> · {{ quote.contactName }}</template>
         <template v-if="!quote.isTemplate"> · {{ t('librefinance', 'Valid until {date}', { date: formatLedgerDate(quote.validUntil) }, { escape: false, sanitize: false }) }}</template></p>
       <NcNoteCard v-if="quote.invoiceId" type="info">{{ t('librefinance', 'This quote already became an invoice.') }}</NcNoteCard>
+      <NcNoteCard v-else-if="quote.orderId && !notice" type="info">{{ t('librefinance', 'This quote already became an order.') }}</NcNoteCard>
       <div class="lf-table-scroll"><table class="lf-data-table">
         <thead><tr><th>{{ t('librefinance', 'Description') }}</th><th class="lf-numeric">{{ t('librefinance', 'Quantity') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Unit price') }}</th><th class="lf-numeric">{{ t('librefinance', 'Total') }}</th></tr></thead>
@@ -150,6 +157,7 @@ const convert = () => run(async () => {
         <NcButton v-if="can('answer')" variant="secondary" :disabled="working" data-testid="quote-answer" @click="answering = !answering">{{ t('librefinance', 'Record answer') }}</NcButton>
         <NcButton v-if="can('edit')" variant="secondary" :disabled="working" @click="emit('edit')">{{ t('librefinance', 'Edit draft') }}</NcButton>
         <NcButton v-if="can('send') && !quote.isTemplate" variant="primary" :disabled="working" data-testid="quote-send" @click="move('send')">{{ t('librefinance', 'Mark as sent') }}</NcButton>
+        <NcButton v-if="can('convert')" variant="secondary" :disabled="working" data-testid="quote-order" @click="order">{{ t('librefinance', 'Turn into order') }}</NcButton>
         <NcButton v-if="can('convert') && !invoice" variant="primary" :disabled="working" data-testid="quote-convert" @click="beginInvoice">{{ t('librefinance', 'Turn into invoice') }}</NcButton>
       </div>
     </div>

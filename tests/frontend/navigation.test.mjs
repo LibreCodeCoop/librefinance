@@ -27,7 +27,7 @@ test('visible finance destinations: movements, optional invoices and optional pa
   assert.deepEqual(items.map(item=>item.id),['dashboard','financeMenu','reports','management'])
   const finance=items.find(item=>item.id==='financeMenu')
   assert.deepEqual(finance.children.filter(child=>!child.hidden).map(child=>child.id),
-    ['finance','documents','quotes','payments','banking'])
+    ['finance','documents','quotes','orders','payments','banking'])
   assert.equal(defaultGroupOpen('financeMenu'),true)
   assert.equal(PAGE_NAMES.finance,'Movimentações')
   assert.equal(PAGE_NAMES.documents,'Faturas')

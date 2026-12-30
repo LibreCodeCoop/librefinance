@@ -18,6 +18,7 @@ export const PAGE_NAMES = Object.freeze({
   finance: t('librefinance', 'Financial movements'),
   documents: t('librefinance', 'Invoices'),
   quotes: t('librefinance', 'Quotes'),
+  orders: t('librefinance', 'Orders'),
   payments: t('librefinance', 'Payments'),
   spaces: t('librefinance', 'Financial workspaces'),
   payables: t('librefinance', 'Financial movements'),
@@ -58,6 +59,8 @@ export const MENU_STRUCTURE = Object.freeze([
         keywords: t('librefinance', 'invoices sales purchases customers suppliers products services items taxes') },
       { id: 'quotes', icon: 'fiscal', module: 'librefinance_invoicing',
         keywords: t('librefinance', 'quotes proposals estimates customers accept decline') },
+      { id: 'orders', icon: 'fiscal', module: 'librefinance_invoicing',
+        keywords: t('librefinance', 'sales orders customers deliveries pending') },
       // Payment batches sent through a bank connection, with approval and a date.
       { id: 'payments', icon: 'payables', module: 'librefinance_banking',
         keywords: t('librefinance', 'payments batch Pix transfer TED pay suppliers members approval schedule') },
