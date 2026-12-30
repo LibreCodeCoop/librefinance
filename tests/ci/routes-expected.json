@@ -1843,7 +1843,7 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/links/{linkId}",
       "request": "DELETE",
-      "route": "librefinance.quote.revokeLink"
+      "route": "librefinance.quote.revokelink"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/quotes/{quoteId}/invoice",
