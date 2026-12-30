@@ -9,15 +9,53 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 5 * * *'
+  # Full set on demand: gh workflow run finance-integration.yml --ref <branch>
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: librefinance-integration-${{ github.workflow }}-${{ github.ref }}
+  group: librefinance-integration-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Pull requests run fewer combinations unless they need the full set; the
+  # rules and the list of what was left out come from tests/ci/plan-matrix.py.
+  plan:
+    name: Choose integration set
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      set: ${{ steps.plan.outputs.set }}
+      integrated: ${{ steps.plan.outputs.integrated }}
+      core-only: ${{ steps.plan.outputs.core-only }}
+      upgrade-import: ${{ steps.plan.outputs.upgrade-import }}
+      browser: ${{ steps.plan.outputs.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/ci
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/files.jsonl"
+          if [ "$EVENT" = pull_request ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files?per_page=100" \
+              --jq '.[] | {filename, previous_filename, changes, patch}' > "$RUNNER_TEMP/files.jsonl"
+          fi
+          python3 tests/ci/plan-matrix.py "$EVENT" "$RUNNER_TEMP/files.jsonl"
+
   contracts:
     name: Core API and frontend contracts
     runs-on: ubuntu-latest
@@ -40,6 +78,8 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 tests/ci/test-report-timing.py
       - name: Verify integration shard dispatch and matrix coverage
         run: PYTHONDONTWRITEBYTECODE=1 python3 tests/ci/test-integration-shards.py
+      - name: Verify the rules that choose the integration set
+        run: PYTHONDONTWRITEBYTECODE=1 python3 tests/ci/test-plan-matrix.py
       - name: Verify synthetic restricted-funding acceptance fixtures (not runtime)
         run: python3 tests/acceptance/restricted-funding/verify-fixtures.py
       - name: Install locked Nextcloud OpenAPI extractor
@@ -77,14 +117,14 @@ jobs:
 
   integrated:
     name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Installed Nextcloud + NFS-e draft app / ${{ matrix.shard }} / ${{ matrix.database }}
+    needs: plan
+    if: needs.plan.outputs.set != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, finance, reports-import, governance]
-        nextcloud: [35, 36]
-        database: [pgsql, sqlite, mariadb, mysql]
+        include: ${{ fromJSON(needs.plan.outputs.integrated) }}
     steps:
       - name: Checkout LibreFinance core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,13 +212,14 @@ jobs:
 
   core-only:
     name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}LibreFinance without optional apps / ${{ matrix.shard }} / sqlite
+    needs: plan
+    if: needs.plan.outputs.set != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, finance, reports-import, governance]
-        nextcloud: [35, 36]
+        include: ${{ fromJSON(needs.plan.outputs.core-only) }}
     steps:
       - name: Checkout LibreFinance core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,13 +245,14 @@ jobs:
 
   upgrade-import:
     name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Preserve historic Import app data / ${{ matrix.database }}
+    needs: plan
+    if: needs.plan.outputs.set != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        nextcloud: [35, 36]
-        database: [pgsql, sqlite, mariadb, mysql]
+        include: ${{ fromJSON(needs.plan.outputs.upgrade-import) }}
     steps:
       - name: Checkout LibreFinance core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -277,13 +319,14 @@ jobs:
   # Do not increase workers inside one shared financial workspace/session.
   browser:
     name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Chromium browser / ${{ matrix.shard }}
+    needs: plan
+    if: needs.plan.outputs.set != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        nextcloud: [35, 36]
-        shard: ['1/3', '2/3', '3/3']
+        include: ${{ fromJSON(needs.plan.outputs.browser) }}
     steps:
       - name: Checkout LibreFinance core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,12 +427,14 @@ jobs:
 
   ci-required:
     name: LibreFinance integrated CI
-    needs: [contracts, integrated, browser, core-only, upgrade-import]
+    needs: [plan, contracts, integrated, browser, core-only, upgrade-import]
     if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: none
     env:
+      PLAN_RESULT: ${{ needs.plan.result }}
+      PLAN_SET: ${{ needs.plan.outputs.set }}
       CORE_RESULT: ${{ needs.contracts.result }}
       COMBINED_RESULT: ${{ needs.integrated.result }}
       BROWSER_RESULT: ${{ needs.browser.result }}
@@ -398,8 +443,49 @@ jobs:
     steps:
       - name: Do not accept failed, cancelled, missing or skipped required jobs
         run: |
+          test "$PLAN_RESULT" = success
           test "$CORE_RESULT" = success
-          test "$COMBINED_RESULT" = success
-          test "$BROWSER_RESULT" = success
-          test "$CORE_ONLY_RESULT" = success
-          test "$UPGRADE_RESULT" = success
+          # Only a documentation change may skip the installed tests.
+          expected=success
+          case "$PLAN_SET" in
+            full|reduced) ;;
+            docs) expected=skipped ;;
+            *) exit 1 ;;
+          esac
+          test "$COMBINED_RESULT" = "$expected"
+          test "$BROWSER_RESULT" = "$expected"
+          test "$CORE_ONLY_RESULT" = "$expected"
+          test "$UPGRADE_RESULT" = "$expected"
+          echo "Integration set: **$PLAN_SET**. The \"Choose integration set\" job lists what did not run." >> "$GITHUB_STEP_SUMMARY"
+
+  # One open issue while main is broken: whoever watches the repository is told.
+  report-main:
+    name: Report the state of main
+    needs: [plan, contracts, integrated, browser, core-only, upgrade-import]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      TITLE: Integration tests are failing on main
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          set -euo pipefail
+          issue="$(gh issue list --state open --app github-actions --limit 100 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | first | .number // empty')"
+          if [ "$FAILED" = true ]; then
+            body="The $GITHUB_EVENT_NAME run of ${GITHUB_SHA:0:7} failed: $RUN"
+            if [ -n "$issue" ]; then
+              gh issue comment "$issue" --body "$body"
+            else
+              gh issue create --title "$TITLE" --body "$body"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "The full set passed on ${GITHUB_SHA:0:7}: $RUN"
+          fi
