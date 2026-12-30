@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { otherPeople, recordFromSearch, recordStatus } from '../../src/recordLinks.js'
 
 test('only a complete record link is read', () => {
-  assert.deepEqual(recordFromSearch('?view=invoices&spaceId=5&record=invoice-12'), { spaceId: 5, record: 'invoice-12', type: 'invoice', id: 12 })
+  assert.deepEqual(recordFromSearch('?view=documents&spaceId=5&record=invoice-12'), { spaceId: 5, record: 'invoice-12', type: 'invoice', id: 12 })
   for (const search of ['', '?record=invoice-12', '?spaceId=5', '?spaceId=5&record=journal-1', '?spaceId=5x&record=invoice-1', '?spaceId=5&record=invoice-01']) {
     assert.equal(recordFromSearch(search), null)
   }

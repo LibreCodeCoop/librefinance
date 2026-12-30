@@ -32,7 +32,7 @@ final class RecordLinkTest extends TestCase {
 
     /** @return iterable<array{string}> */
     public static function others(): iterable {
-        yield ['https://cloud.example.org/apps/librefinance/?view=invoices&spaceId=5'];
+        yield ['https://cloud.example.org/apps/librefinance/?view=documents&spaceId=5'];
         yield ['https://other.example.org/apps/librefinance/?spaceId=5&record=invoice-12'];
         yield ['https://cloud.example.org/apps/librefinance/evil?spaceId=5&record=invoice-12'];
         yield ['https://cloud.example.org/apps/librefinance/?spaceId=5&record=journal-12'];
