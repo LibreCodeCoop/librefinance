@@ -22,7 +22,7 @@ export const acceptExcess = (space, id, invoiceId, reason) => financeApi(app, sp
 export const orderStatuses = {
   open: t('librefinance', 'Open order'),
   closed: t('librefinance', 'Closed'),
-  cancelled: t('librefinance', 'Cancelled'),
+  cancelled: t('librefinance', 'Withdrawn'),
 }
 
 export function orderError(error) {
