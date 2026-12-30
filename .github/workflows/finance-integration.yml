@@ -172,6 +172,8 @@ jobs:
           php-version: '8.5'
           extensions: soap, bcmath
           coverage: none
+      - name: Install the app's PHP runtime dependencies
+        run: composer install --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
       - name: Install Behat API test dependencies
         run: composer install --working-dir=tests/behat --no-interaction --prefer-dist --no-progress
       - name: Install pinned fiscal runtime dependencies
@@ -233,6 +235,8 @@ jobs:
           path: .ci-nextcloud-server
           submodules: recursive
           persist-credentials: false
+      - name: Install the app's PHP runtime dependencies
+        run: composer install --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
       - name: Install and test selected core-only shard
         env:
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
@@ -353,6 +357,8 @@ jobs:
           php-version: '8.5'
           extensions: soap
           coverage: none
+      - name: Install the app's PHP runtime dependencies
+        run: composer install --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
       - name: Install pinned fiscal runtime dependencies
         run: composer install --working-dir=.ci-modules/librefinance_nfse --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
       - name: Build isolated PHP runtime with SOAP
