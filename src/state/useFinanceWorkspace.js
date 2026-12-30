@@ -355,7 +355,8 @@ watch(requestSelection, () => {
   // Changing the active workspace invalidates financial screens. Keep the
   // workspace-management screen open when archiving/restoring the selected
   // workspace, otherwise a late activeId reset hides the restore action.
-  const managingSpaces = activeTab.value === 'spaces'
+  // The help page does not depend on a workspace either.
+  const keptTab = ['spaces', 'about'].includes(activeTab.value) ? activeTab.value : 'dashboard'
   // Invalidate old UI ownership immediately when this selection is reset.
   ++actionSequence
   busy.value = false
@@ -387,7 +388,7 @@ watch(requestSelection, () => {
   canManageMembers.value = false
   groupGrants.value = []
   selectedModuleId.value = ''
-  activeTab.value = managingSpaces ? 'spaces' : 'dashboard'
+  activeTab.value = keptTab
   companyEditId.value = 0
   error.value = ''
   message.value = ''

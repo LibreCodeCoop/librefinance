@@ -15,6 +15,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import LfSelect from '../components/LfSelect.vue'
+import SupportContactCard from './SupportContactCard.vue'
 import SaasPolicyEditor from '../components/SaasPolicyEditor.vue'
 
 const managed = ref(false)
@@ -248,6 +249,8 @@ onBeforeUnmount(() => {
       {{ t('librefinance', 'Provisioning managed by the instance administrator') }}
     </NcCheckboxRadioSwitch>
     <p>{{ t('librefinance', 'When enabled, ordinary users cannot create legacy financial contexts. Legacy context associations and delegations are preserved. In new SaaS environments, administering a group or the instance does not in itself grant access to financial data.') }}</p>
+
+    <SupportContactCard />
 
     <div class="lf-admin-card">
       <h3>{{ t('librefinance', 'Instance SaaS policies') }}</h3>
