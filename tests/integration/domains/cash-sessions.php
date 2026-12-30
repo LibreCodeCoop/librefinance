@@ -111,7 +111,7 @@ $again = $t->check('undo the approval', $a, 'POST', $base . '/cash-sessions/' . 
 $t->check('only once', $a, 'POST', $base . '/cash-sessions/' . $one['id'] . '/approval/undo', $undo, 409, $error('cash_difference_not_posted'));
 $t->record('it waits again', $again['approval'] === 'pending' && $balance() === 9050 && $show($two)['expectedMinor'] === 9000 && $book()['bookMinor'] === 9000, 'session', $again);
 $approve($one, -50);
-$t->record('and is posted again', $balance() === 9000, 'balance', $balance());
+$t->record('and is posted again', $balance() === 9000, 'balance', [$balance()]);
 
 // Money that appears between sessions is a difference of the next opening.
 $two = $close($two, 9000, 9000);
@@ -127,7 +127,7 @@ $t->record('three sessions, the newest first', count($three) === 3 && $three[0][
 $close($three[0], 9010, 9010, '', 422, $error('cash_explanation_required'));
 $three = $close($three[0], 9010, 9010, 'Synthetic coin found');
 $approve($three, 10, 201, null, ['accountId' => $sales]);
-$t->record('the ledger holds the count again', $balance() === 9010 && $book()['bookMinor'] === 9010, 'balance', $balance());
+$t->record('the ledger holds the count again', $balance() === 9010 && $book()['bookMinor'] === 9010, 'balance', [$balance()]);
 
 // A closed period.
 $four = $open(9010);
@@ -141,7 +141,7 @@ $t->check('close it', $a, 'POST', $base . '/fiscal-periods/' . $year['periods'][
 $approve($four, -10, 409, $error('fiscal_period_closed'));
 $five = $open(9000);
 $move($five, 'out', 1, 409, $error('fiscal_period_closed'));
-$t->record('nothing was posted', $balance() === 9010, 'balance', $balance());
+$t->record('nothing was posted', $balance() === 9010, 'balance', [$balance()]);
 $t->check('an account in use is kept', $a, 'DELETE', $base . '/accounts/' . $losses, null, 409);
 $audit = $t->check('consistency report', $a, 'GET', $base . '/audit-inconsistencies', null, 200);
 $t->record('no finding', $audit['findings'] === [], 'findings', $audit['findings']);
