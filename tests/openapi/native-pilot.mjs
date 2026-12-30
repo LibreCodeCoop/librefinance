@@ -30,7 +30,9 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
 
 // Invoice charges by Pix or boleto are checked in their own group below.
 const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
-const invoicingPath = path => !chargePath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Customer PDF of sales invoices and the defaults printed on it (#606).
+const customerPdfPath = path => /\/(invoices\/\{invoiceId\}\/pdf(s|-preview)(\/.*)?|document-settings|document-language)$/.test(path)
+const invoicingPath = path => !chargePath(path) && !customerPdfPath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
@@ -2156,6 +2158,27 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.deepEqual(body.properties.method.enum ?? ['pix', 'boleto'], ['pix', 'boleto'])
   console.log('Strict native OpenAPI group: 4 invoice charge operations verified')
+}
+
+// Customer PDF of sales invoices: binary downloads, closed error statuses.
+{
+  const native = native30.standard
+  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => route.route.startsWith('librefinance.invoicepdf.'))
+  const operations = new Map(Object.entries(native.paths).filter(([path]) => customerPdfPath(path))
+    .flatMap(([path, item]) => ['get', 'post', 'put', 'patch', 'delete'].filter(method => item[method])
+      .map(method => [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.equal(routes.length, 8)
+  assert.deepEqual([...operations.keys()].sort(), routes.map(route => route.request + ' ' + route.path).sort())
+  for (const [key, operation] of operations) {
+    for (const status of ['401', '403', '404', '422']) assert(operation.responses[status], key + ': ' + status)
+  }
+  for (const name of ['pdf-preview', 'pdfs/{version}']) {
+    const download = operations.get('GET /apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/' + name).responses['200']
+    assert(download.content['application/pdf'], name + ' answers a PDF')
+    assert(download.headers['Cache-Control'] && download.headers['X-Content-Type-Options'], name + ' declares its headers')
+  }
+  console.log('Strict native OpenAPI group: 8 customer PDF operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).

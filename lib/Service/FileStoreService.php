@@ -176,6 +176,24 @@ final class FileStoreService {
     }
 
     /**
+     * Copy a generated PDF version of a sales invoice to the workspace's folder and link it to the invoice. The
+     * caller has read the invoice and its bytes with the invoicing capability.
+     *
+     * @return array{path:string,evidence:array<string,mixed>}
+     */
+    public function storeSalesInvoice(int $spaceId, int $invoiceId, string $version, string $content): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $document = $this->document($spaceId, $invoiceId);
+        if ($document === null || $document['kind'] !== 'invoice') {
+            throw new DomainException('file_subject_not_found');
+        }
+        return $this->writeAndLink($spaceId, $this->access->uid(), 'sales_invoice', 'document', 'invoice:' . $invoiceId,
+            ['date' => (string)$document['issue_on'], 'number' => $version, 'document_number' => (string)$document['number'],
+                'contact' => $document['contact'] ?? null, 'contact_tax_id' => $document['contact_tax_id'] ?? null,
+                'category' => $document['category'] ?? null, 'kind' => 'fatura'], 'pdf', $content);
+    }
+
+    /**
      * @param array<string,?string> $values
      * @param ?callable(int):array<string,mixed> $link Links the written file; a member link by default.
      * @return array{path:string,evidence:array<string,mixed>}

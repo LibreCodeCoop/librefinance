@@ -52,6 +52,18 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## PDF das faturas de venda (`lfi_pdf_settings`, `lfi_issuer_snapshots`, `lfi_invoice_pdfs`)
+
+`Version008510Date20261230100000` é aditiva.
+
+- `lf_contacts.document_language` (anulável): idioma dos documentos do cliente; nulo usa o do espaço.
+- `lfi_pdf_settings`: uma linha por espaço, com os padrões impressos (JSON).
+- `lfi_issuer_snapshots`: o emitente de cada fatura, único por `(space_id, invoice_id)`. `captured_with` diz se foi
+  gravado na emissão (`issue`) ou no primeiro PDF de uma fatura mais antiga (`first_pdf`). Nunca muda.
+- `lfi_invoice_pdfs`: versões, únicas por `(space_id, invoice_id, version)`, com idioma, situação e valor pago na hora,
+  hash do conteúdo e do arquivo. Os bytes ficam em `appdata`, na pasta `invoice-pdfs-<espaço>`, sob o hash; os logotipos
+  usados ficam em `document-logos-<espaço>`. Apagar essa pasta torna o download 409, e uma nova versão pode ser feita.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

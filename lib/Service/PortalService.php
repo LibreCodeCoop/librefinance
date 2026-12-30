@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Service;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Documents\InvoicePdfService;
 use OCA\LibreFinance\Domain\Evidence\EvidenceReference;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IRootFolder;
@@ -50,6 +51,7 @@ final class PortalService {
         private IAppConfig $appConfig,
         private IRootFolder $root,
         private FileStoreService $files,
+        private InvoicePdfService $pdfs,
     ) {}
 
     /** @return array{grants:list<array{id:int,uid:string,displayName:string,accountEnabled:bool,contactId:int,contactName:string,contactKind:string,contactActive:bool,createdBy:string,createdAt:int}>} */
@@ -122,7 +124,7 @@ final class PortalService {
      * out. Without a grant of the caller for that contact the answer is the same as for a contact that does
      * not exist.
      *
-     * @return array{documents:list<array{id:int,kind:string,number:string,status:string,currency:string,issueOn:string,dueOn:string,totalMinor:int,paidMinor:int,remainingMinor:int,currencyPrecision:?int}>}
+     * @return array{documents:list<array{id:int,kind:string,number:string,status:string,currency:string,issueOn:string,dueOn:string,totalMinor:int,paidMinor:int,remainingMinor:int,currencyPrecision:?int,pdfVersion:?int}>}
      */
     public function documents(int $spaceId, int $contactId): array {
         $this->requireGrant($spaceId, $contactId);
@@ -135,16 +137,38 @@ final class PortalService {
                 IQueryBuilder::PARAM_STR_ARRAY)))
             ->orderBy('issue_on', 'DESC')->addOrderBy('id', 'DESC');
         $out = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $versions = $this->pdfs->portalVersions($spaceId, array_column(array_filter($rows,
+            static fn(array $r): bool => $r['kind'] === 'invoice'), 'status', 'id'));
+        foreach ($rows as $r) {
             $total = (int)$r['total_minor'];
             $paid = (int)$r['paid_minor'];
             $out[] = ['id' => (int)$r['id'], 'kind' => (string)$r['kind'], 'number' => (string)$r['number'],
                 'status' => (string)$r['status'], 'currency' => (string)$r['currency'],
                 'issueOn' => (string)$r['issue_on'], 'dueOn' => (string)$r['due_on'], 'totalMinor' => $total,
                 'paidMinor' => $paid, 'remainingMinor' => $r['status'] === 'cancelled' ? 0 : max(0, $total - $paid),
-                'currencyPrecision' => self::precision((string)$r['currency'])];
+                'currencyPrecision' => self::precision((string)$r['currency']),
+                'pdfVersion' => $versions[(int)$r['id']] ?? null];
         }
         return ['documents' => $out];
+    }
+
+    /**
+     * The latest PDF the finance team made of a sales invoice of the granted contact.
+     *
+     * @return array{content:string,name:string}
+     */
+    public function pdf(int $spaceId, int $contactId, int $documentId): array {
+        $this->requireDocument($spaceId, $contactId, $documentId);
+        $q = $this->db->getQueryBuilder();
+        $q->select('number', 'status', 'kind')->from('lfi_invoices')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($documentId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false || $row['kind'] !== 'invoice') {
+            throw new DomainException('invoice_pdf_not_found');
+        }
+        return $this->pdfs->portalDownload($spaceId, $documentId, (string)$row['number'], (string)$row['status']);
     }
 
     /**

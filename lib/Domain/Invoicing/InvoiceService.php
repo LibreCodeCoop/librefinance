@@ -8,6 +8,7 @@ namespace OCA\LibreFinance\Domain\Invoicing;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Domain\Documents\IssuerSnapshotService;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
 use OCA\LibreFinance\Service\AccrualPostingService;
 use OCA\LibreFinance\Service\CategoryTree;
@@ -60,6 +61,7 @@ final class InvoiceService {
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
         private AccrualPostingService $accruals,
+        private IssuerSnapshotService $issuers,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -1751,6 +1753,10 @@ final class InvoiceService {
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // Historical imports never invent a verified issue-time identity.
             if($captureParty){$this->capturePartySnapshot($spaceId,$invoiceId,$inv);}
+            // The issuer printed on the customer's PDF, as it is today.
+            if($captureParty&&(string)$inv['kind']==='invoice'){
+                $this->issuers->capture($spaceId,$invoiceId,IssuerSnapshotService::WITH_ISSUE,$this->uid());
+            }
             // The commercial document and its payable/receivable become
             // visible together, or neither becomes visible after a rollback.
             $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv,$historicalOutstandingMinor);
