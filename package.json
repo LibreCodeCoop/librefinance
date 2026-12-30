@@ -29,6 +29,7 @@
     "@apidevtools/swagger-parser": "^13.1.0",
     "@playwright/test": "^1.65.1",
     "@vitejs/plugin-vue": "^6.0.0",
+    "axe-core": "^4.14.1",
     "vite": "^7.0.0"
   },
   "engines": {

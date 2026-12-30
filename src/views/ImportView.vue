@@ -1369,7 +1369,8 @@ function neutralStateLabel(state) {
           t('librefinance', 'Batch of records, up to 128 KiB. Review conflicts before confirming.')}}
       </p>
       <input ref="input" class="lf-visually-hidden"
-        type="file" accept=".json,application/json" :disabled="busy" @change="pickFile" />
+        type="file" tabindex="-1" :aria-label="t('librefinance', 'Select JSON file')"
+        accept=".json,application/json" :disabled="busy" @change="pickFile" />
       <div class="lf-import-actions">
         <NcButton variant="secondary" :disabled="busy" @click="input?.click()">
           <template #icon><NcIconSvgWrapper :path="mdiFileUploadOutline" :size="20" /></template>

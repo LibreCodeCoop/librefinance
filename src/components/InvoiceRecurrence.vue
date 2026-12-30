@@ -97,7 +97,7 @@ watch(() => props.spaceId, () => load())
 <template>
   <section class="lf-surface" aria-labelledby="lf-rec-heading" data-testid="invoice-recurrence">
     <div class="lf-section-heading">
-      <h3 id="lf-rec-heading">{{ t('librefinance', 'Recurring invoices and bills') }}</h3>
+      <h2 id="lf-rec-heading">{{ t('librefinance', 'Recurring invoices and bills') }}</h2>
       <NcButton v-if="canWrite" variant="secondary" @click="creating = true">
         {{ t('librefinance', 'New recurrence') }}
       </NcButton>

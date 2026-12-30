@@ -10,7 +10,7 @@ defineProps({
 })
 </script>
 <template>
-  <header class="lf-page-header" role="region" :aria-label="title">
+  <section class="lf-page-header" :aria-label="title">
     <div>
       <p v-if="eyebrow" class="lf-eyebrow">{{ eyebrow }}</p>
       <h1>{{ title }}</h1>
@@ -19,5 +19,5 @@ defineProps({
     <div v-if="$slots.actions" class="lf-header-actions">
       <slot name="actions" />
     </div>
-  </header>
+  </section>
 </template>

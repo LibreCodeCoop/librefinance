@@ -306,7 +306,7 @@ async function create() {
       <SaasPolicyEditor scope="user"
         :space-id="Number(w.activeId.value)" hide-unsupported />
     </section>
-    <div v-if="w.spaces.value.length || archived.length" class="lf-native-workspace-filter" role="search">
+    <div v-if="w.spaces.value.length || archived.length" class="lf-native-workspace-filter" role="search" :aria-label="t('librefinance', 'Filter financial workspaces')">
       <NcTextField v-model="search" :label="t('librefinance', 'Filter financial workspaces')"
         type="search" :placeholder="t('librefinance', 'Area name or type')" />
     </div>
@@ -405,9 +405,9 @@ async function create() {
           {{ t('librefinance', 'The currency applies to every account and entry of this new workspace and cannot be changed later.') }}</p>
         <div v-if="newKind!=='organization'" class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Workspace identification color') }}</span>
           <NcColorPicker v-model="newColor">
-            <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose financial workspace color')">
+            <NcButton variant="secondary">
               <span class="lf-category-color-swatch" :style="{backgroundColor:newColor}" aria-hidden="true" />
-              {{ t('librefinance', 'Select color') }}
+              {{ t('librefinance', 'Choose financial workspace color') }}
             </NcButton>
           </NcColorPicker>
         </div>
@@ -428,9 +428,9 @@ async function create() {
         <NcTextField v-model="name" :label="t('librefinance', 'Workspace name')" required maxlength="150" />
         <div v-if="editing?.kind!=='organization'" class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Workspace identification color') }}</span>
           <NcColorPicker v-model="editColor">
-            <NcButton variant="secondary" :aria-label="t('librefinance', 'Change financial workspace color')">
+            <NcButton variant="secondary">
               <span class="lf-category-color-swatch" :style="{backgroundColor:editColor}" aria-hidden="true" />
-              {{ t('librefinance', 'Select color') }}
+              {{ t('librefinance', 'Change financial workspace color') }}
             </NcButton>
           </NcColorPicker>
         </div>

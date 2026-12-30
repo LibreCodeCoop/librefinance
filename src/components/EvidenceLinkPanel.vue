@@ -538,7 +538,8 @@ async function revoke(index) {
           :disabled="busy" @click="pickUpload">
           {{ uploadKind === 'receipt' ? t('librefinance', 'Upload receipt') : t('librefinance', 'Upload document') }}
         </NcButton>
-        <input ref="uploadInput" type="file" class="hidden-visually" data-testid="evidence-upload-input"
+        <input ref="uploadInput" type="file" class="hidden-visually" data-testid="evidence-upload-input" tabindex="-1"
+          :aria-label="uploadKind === 'receipt' ? t('librefinance', 'Upload receipt') : t('librefinance', 'Upload document')"
           @change="upload">
       </template>
       <NcButton v-if="selectedIds.length && !preview && phase === 'idle'" variant="tertiary"
