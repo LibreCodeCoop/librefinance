@@ -12,7 +12,7 @@ test('a sale above the credit limit needs an approval', async ({ page }) => {
   const contact = await (await page.request.post(api + '/contacts', { headers, data: { name: 'Cliente a prazo', kind: 'customer' } })).json()
 
   await page.reload()
-  await goToView(page, 'Contatos')
+  await goToView(page, 'Clientes e fornecedores')
   await page.getByText('Cliente a prazo').first().click()
   const credit = page.getByTestId('customer-credit')
   await credit.getByLabel('Limite de crédito (vazio para nenhum)').fill('100,00')
