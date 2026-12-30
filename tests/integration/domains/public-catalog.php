@@ -28,7 +28,7 @@ $call = static fn(string $name, string $method, string $path, ?array $data = nul
 $space = static fn(string $label): string => '/spaces/' . (int)$call('create space ' . $label, 'POST', '/spaces', ['name' => 'INTERNALSPACE ' . $label . ' ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
 $base = $space('one');
 $other = $space('two');
-$item = static fn(string $where, string $name, array $more = []): int => (int)$call('create ' . $name, 'POST', $where . '/items', $more + ['sku' => 'SECRETSKU-' . $name . '-' . $tag, 'name' => $name,
+$item = static fn(string $where, string $name, array $more = []): int => (int)$call('create ' . $name, 'POST', $where . '/items', $more + ['sku' => 'SECRETSKU-' . preg_replace('/\W/', '', $name) . '-' . $tag, 'name' => $name,
     'kind' => 'product', 'description' => 'About ' . $name, 'unitPriceMinor' => 771177, 'salePriceMinor' => 123450, 'purchasePriceMinor' => 881188, 'unitLabel' => 'box'], 201)['id'];
 $field = $call('a custom field', 'POST', $base . '/custom-fields/item', ['key' => 'supplier_secret', 'label' => 'Supplier secret', 'type' => 'text', 'required' => false, 'visible' => true], 201);
 $paper = $item($base, 'Paper<b>', ['customFields' => [(string)$field['id'] => 'SECRETFIELD']]);

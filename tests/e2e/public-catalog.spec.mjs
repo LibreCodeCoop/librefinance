@@ -51,7 +51,7 @@ test('a manager publishes items on a page that visitors read without an account'
   await expect(main).not.toContainText('Synthetic secret')
   await expect.poll(() => main.locator('li img').evaluate(image => image.naturalWidth)).toBeGreaterThan(0)
   await visitor.screenshot({ path: 'test-results/public-catalog-page.png', fullPage: true })
-  await main.getByLabel('Mostrar').selectOption('service')
+  await main.getByLabel('Exibir').selectOption('service')
   await main.getByRole('button', { name: 'Buscar' }).click()
   await expect(main.getByRole('heading', { level: 2 })).toHaveText(['Synthetic repair'])
   await visitor.setViewportSize({ width: 360, height: 740 })
