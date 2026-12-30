@@ -30,7 +30,7 @@ jobs:
           node-version: '22'
           cache: npm
       - name: Install PHP for native OpenAPI generation
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -127,7 +127,7 @@ jobs:
           path: .ci-modules/librefinance_coop_production
           persist-credentials: false
       - name: Set up PHP 8.5 for pinned Nextcloud
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
           extensions: soap, bcmath
@@ -305,7 +305,7 @@ jobs:
           path: .ci-modules/librefinance_nfse
           persist-credentials: false
       - name: Set up PHP 8.5 for fiscal runtime dependencies
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
           extensions: soap
