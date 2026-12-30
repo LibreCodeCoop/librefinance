@@ -1538,6 +1538,10 @@
             "description": "Accounting period definitions and closure. Defining or preparing a year never blocks a posting; closing a period denies new postings dated inside it until an explicit reopen. Every route requires capability workspace.configure."
         },
         {
+            "name": "foreign_invoice",
+            "description": "Sales invoices in USD or EUR of a workspace that keeps its books in BRL."
+        },
+        {
             "name": "governance",
             "description": "Explicit JSON administration surface. The service checks instance admin for the administration operations; Nextcloud delegated group admins cannot call these. The scoped workspace governance lookup instead requires the viewer role of that workspace."
         },

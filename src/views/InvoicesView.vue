@@ -29,6 +29,8 @@ import { accrualReason } from '../accruals.js'
 import { documentStatusClass, documentStatusLabel } from '../documentStatus.js'
 import LinkMovementsDialog from '../components/LinkMovementsDialog.vue'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
+import ForeignInvoiceForm from '../components/ForeignInvoiceForm.vue'
+import ForeignInvoicePanel from '../components/ForeignInvoicePanel.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
@@ -261,7 +263,7 @@ async function onChargeChanged() {
 }
 // Only a confirmed document without taxes or withholdings can be settled in one step.
 const settleable=invoice=>['invoice','bill'].includes(invoice.kind)
-  &&['issued','partially_paid'].includes(invoice.status)
+  &&['issued','partially_paid'].includes(invoice.status)&&!invoice.foreign
   &&!Number(invoice.tax_minor)&&!Number(invoice.withheld_minor)
 let payRequest=0
 async function payFromRow(invoice) {
@@ -310,6 +312,23 @@ async function onPaymentReversed(result) {
   await load()
   if(id)await showInvoice(id, true)
 }
+// Invoices in USD or EUR have a form and payments of their own; the document here stays in reais.
+const foreignForm=ref(null)
+const foreignMoney=foreign=>money(foreign.totalMinor,{currency:foreign.currency,currencyPrecision:2,currencyMetadataVersion:1})
+function editForeign(terms) {
+  foreignForm.value={invoice:chosen.value,terms}
+  closeDetails(false)
+}
+async function onForeignSaved(saved) {
+  foreignForm.value=null
+  await load()
+  await showInvoice(saved.invoiceId, true)
+}
+async function onForeignPaid() {
+  const id=chosen.value?.id
+  await load()
+  if(id)await showInvoice(id, true)
+}
 async function onCashPaid(result) {
   const target=cashTarget.value
   cashTarget.value=null
@@ -331,7 +350,7 @@ const chosenReversals=ref([])
 // Movements that already happened, to be linked to this document.
 const linkTarget=ref(null)
 const taxed=record=>Boolean(Number(record.tax_minor)||Number(record.withheld_minor))
-const canLink=record=>writable.value&&['invoice','bill'].includes(record.kind)
+const canLink=record=>writable.value&&!record.foreign&&['invoice','bill'].includes(record.kind)
   &&(['issued','partially_paid'].includes(record.status)||(record.status==='draft'&&Boolean(manager.value)))
 const form=ref({
   number:'',kind:creationKind.value,contactId:0,country:'',region:'',
@@ -1131,7 +1150,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         <template #cell-status="{ row: invoice }"><span :class="['lf-state', documentStatusClass(invoice)]">{{documentStatusLabel(invoice)}}</span></template>
         <template #cell-issue_on="{ row: invoice }"><time :datetime="invoice.issue_on">{{ formatLedgerDate(invoice.issue_on) }}</time></template>
         <template #cell-due_on="{ row: invoice }"><time :datetime="invoice.due_on">{{ formatLedgerDate(invoice.due_on) }}</time></template>
-        <template #cell-total_minor="{ row: invoice }">{{money(invoice.total_minor, invoice)}}<span class="lf-narrow-only"><span :class="['lf-state', documentStatusClass(invoice)]">{{documentStatusLabel(invoice)}}</span></span></template>
+        <template #cell-total_minor="{ row: invoice }">{{money(invoice.total_minor, invoice)}}<small v-if="invoice.foreign" class="lf-muted" data-testid="invoice-foreign-total"> ({{foreignMoney(invoice.foreign)}})</small><span class="lf-narrow-only"><span :class="['lf-state', documentStatusClass(invoice)]">{{documentStatusLabel(invoice)}}</span></span></template>
         <template #cell-paid_minor="{ row: invoice }">{{money(invoice.paid_minor, invoice)}}</template>
         <template #cell-category="{ row: invoice }"><LfCategory :category-id="invoice.category_id" /></template>
         <template #actions="{ row: invoice }">
@@ -1141,7 +1160,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             <template #icon><NcIconSvgWrapper :path="mdiInformationOutline" :size="20" /></template>
             {{ t('librefinance', 'View details') }}
           </NcActionButton>
-          <NcActionButton v-if="writable&&invoice.status==='draft'" close-after-click data-testid="invoice-edit-open"
+          <NcActionButton v-if="writable&&invoice.status==='draft'&&!invoice.foreign" close-after-click data-testid="invoice-edit-open"
             @click="editFromRow(invoice)">
             <template #icon><NcIconSvgWrapper :path="mdiPencil" :size="20" /></template>
             {{ t('librefinance', 'Edit') }}
@@ -1155,7 +1174,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             <template #icon><NcIconSvgWrapper :path="mdiLinkVariant" :size="20" /></template>
             {{ t('librefinance', 'Link movements') }}
           </NcActionButton>
-          <NcActionButton v-if="writable&&['invoice','bill'].includes(invoice.kind)" close-after-click
+          <NcActionButton v-if="writable&&['invoice','bill'].includes(invoice.kind)&&!invoice.foreign" close-after-click
             data-testid="invoice-duplicate" @click="duplicateInvoice(invoice)">
             <template #icon><NcIconSvgWrapper :path="mdiContentCopy" :size="20" /></template>
             {{ t('librefinance', 'Duplicate document') }}
@@ -1222,6 +1241,10 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             <button type="button" @click="selectCreationKind('bill')">
               <span><strong>{{ t('librefinance', 'Purchase') }}</strong>
                 <small>{{ t('librefinance', 'I will pay a supplier') }}</small></span>
+            </button>
+            <button v-if="w.space.value?.currency==='BRL'" type="button" data-testid="foreign-new" @click="newInvoice=false;foreignForm={invoice:null,terms:null}">
+              <span><strong>{{ t('librefinance', 'Sale in USD or EUR') }}</strong>
+                <small>{{ t('librefinance', 'Invoice a customer abroad; the books stay in reais.') }}</small></span>
             </button>
           </div>
         </fieldset>
@@ -1337,6 +1360,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
       </form>
     </NcDialog>
 
+    <ForeignInvoiceForm v-if="foreignForm" :invoice="foreignForm.invoice" :terms="foreignForm.terms" @close="foreignForm=null" @saved="onForeignSaved" />
     <InvoiceChargeDialog :open="Boolean(chargeTarget)" :record="chargeTarget"
       @update:open="chargeTarget=$event?chargeTarget:null" @changed="onChargeChanged" />
     <CashPaymentDialog :open="Boolean(cashTarget)" source="invoice"
@@ -1457,9 +1481,10 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         <LfCustomFieldValues :key="activeId+':'+chosen.kind+':'+chosen.id" :entity-kind="chosen.kind"
           :values="chosen.custom_fields" :entity-id="chosen.id" :editable="categoryEditable"
           @saved="onDetailFieldsSaved" />
+        <ForeignInvoicePanel v-if="chosen.foreign" :key="'foreign-'+chosen.id" :record="chosen" @changed="onForeignPaid" @edit="editForeign" />
         <InvoicePaymentReversals :record="chosen" :allocations="chosenAllocations" :reversals="chosenReversals"
           :can-reverse="Boolean(manager)&&['partially_paid','paid'].includes(chosen.status)"
-          :can-unlink="writable&&(manager||!chosenAccrual?.journalId)&&['partially_paid','paid'].includes(chosen.status)"
+          :can-unlink="writable&&!chosen.foreign&&(manager||!chosenAccrual?.journalId)&&['partially_paid','paid'].includes(chosen.status)"
           :money="money" @reversed="onPaymentReversed" @unlinked="onUnlinked" />
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
@@ -1481,7 +1506,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">
               {{ t('librefinance', 'Remove draft') }}
             </NcButton>
-            <NcButton v-if="chosenEditable" variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
+            <NcButton v-if="chosenEditable&&!chosen.foreign" variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
               {{ t('librefinance', 'Edit draft') }}
             </NcButton>
           </template>
@@ -1490,7 +1515,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           <NcButton v-if="manager" variant="primary"
             :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
         </div>
-        <template v-if="writable&&chosenObligationId&&['issued','partially_paid'].includes(chosen.status)">
+        <template v-if="writable&&chosenObligationId&&!chosen.foreign&&['issued','partially_paid'].includes(chosen.status)">
           <NcNoteCard v-if="Number(chosen.tax_minor)||Number(chosen.withheld_minor)"
             type="warning">
             {{ t('librefinance', 'This document contains taxes or withholdings. It is not safe to post the gross total as income or expense. Record the correct tax entries in Accounting journals and use Link movements.') }}
