@@ -23,6 +23,7 @@ import SaasEnvironmentsPanel from '../components/SaasEnvironmentsPanel.vue'
 import SaasPolicyEditor from '../components/SaasPolicyEditor.vue'
 import SaasInvitationsPanel from '../components/SaasInvitationsPanel.vue'
 import CalendarFeedsPanel from '../components/CalendarFeedsPanel.vue'
+import DashboardTasksPanel from '../components/DashboardTasksPanel.vue'
 import { financeError } from '../services/api.js'
 import { DEFAULT_RECENT_YEARS } from '../contactChoices.js'
 import { ledgerLocale } from '../money.js'
@@ -381,6 +382,7 @@ async function create() {
       </ul>
     </section>
     <CalendarFeedsPanel v-if="w.spaces.value.length" />
+    <DashboardTasksPanel v-if="w.spaces.value.length" />
     <p class="lf-muted lf-area-retention-note">{{ t('librefinance', 'Permanent deletion of workspaces is unavailable in this version. Archiving is reversible and preserves records and audit history; safe deletion must also protect data and references in linked modules.') }}</p>
 
     <NcDialog :open="creating" :name="t('librefinance', 'Create financial workspace')"
