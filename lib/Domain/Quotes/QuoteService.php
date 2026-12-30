@@ -18,7 +18,9 @@ use OCA\LibreFinance\Service\WriteService;
 use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use OCP\IUserManager;
 use OCP\Security\ISecureRandom;
+use OCP\Share\IManager;
 
 /**
  * Quotes: a proposal that never touches the ledger, a balance or the stock.
@@ -41,6 +43,8 @@ final class QuoteService {
         private WriteService $writer,
         private BusinessClock $clock,
         private ISecureRandom $random,
+        private IManager $shares,
+        private IUserManager $users,
     ) {}
 
     /** Newest first. $filter: open, expiring (sent, valid for at most 7 more days), template, all or one state. @return array<string,mixed> */
@@ -76,7 +80,7 @@ final class QuoteService {
         }
         $rows = $q->executeQuery()->fetchAllAssociative();
         $more = count($rows) > self::PAGE;
-        $rows = array_map(fn(array $r): array => self::head($r, $today), array_slice($rows, 0, self::PAGE));
+        $rows = array_map(fn(array $r): array => self::head($r, $today), $this->withoutRemovedInvoices($spaceId, array_slice($rows, 0, self::PAGE)));
         return ['quotes' => $rows, 'nextBeforeId' => $more ? $rows[self::PAGE - 1]['id'] : null];
     }
 
@@ -180,9 +184,13 @@ final class QuoteService {
         if ($values['head']['total_minor'] !== $content['totalMinor']) {
             throw new DomainException('quote_total_changed');
         }
-        $this->write(function () use ($spaceId, $quoteId, $expectedRevision, $quote): void {
+        // The customer keeps reading the names it was sent with, whatever is renamed later.
+        $version = json_decode((string)$this->versions($spaceId, $quoteId)[(int)$quote['version']]['content'], true, 32, JSON_THROW_ON_ERROR);
+        $version['parties'] = ['issuer' => $this->name('lf_spaces', $spaceId, $spaceId), 'customer' => $this->name('lf_contacts', $spaceId, (int)$quote['contact_id'])];
+        $frozen = json_encode($version, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $this->write(function () use ($spaceId, $quoteId, $expectedRevision, $quote, $frozen): void {
             $this->move($spaceId, $quoteId, $expectedRevision, 'draft', ['status' => 'sent']);
-            $this->writer->update('lfi_quote_versions', ['sent_at' => $this->clock->timestamp(), 'sent_by' => $this->access->uid()],
+            $this->writer->update('lfi_quote_versions', ['content' => $frozen, 'sent_at' => $this->clock->timestamp(), 'sent_by' => $this->access->uid()],
                 ['space_id' => $spaceId, 'quote_id' => $quoteId, 'version' => (int)$quote['version']]);
             $this->audit($spaceId, 'quote.sent', $quoteId);
         });
@@ -227,7 +235,14 @@ final class QuoteService {
     /** A private link to the sent version. The address is shown once; only its hash is kept. @return array{id:int,token:string,expiresOn:string} */
     public function link(int $spaceId, int $quoteId, ?string $expiresOn): array {
         $quote = $this->begin($spaceId, $quoteId, 'link');
+        if (!$this->linksAllowed($this->access->uid())) {
+            throw new DomainException('quote_links_disabled');
+        }
         $expires = min((string)$quote['valid_until'], $expiresOn === null ? '9999-12-31' : QuoteRules::date($expiresOn));
+        if ($this->shares->shareApiLinkDefaultExpireDateEnforced()) {
+            $expires = min($expires, (new \DateTimeImmutable($this->clock->today($spaceId)))
+                ->modify('+' . max(0, $this->shares->shareApiLinkDefaultExpireDays()) . ' days')->format('Y-m-d'));
+        }
         if ($expires < $this->clock->today($spaceId)) {
             throw new DomainException('quote_link_expired');
         }
@@ -245,20 +260,23 @@ final class QuoteService {
     /** @return array<string,mixed> */
     public function revokeLink(int $spaceId, int $quoteId, int $linkId): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
-        $this->quote($spaceId, $quoteId);
-        $known = array_column($this->rows('lfi_quote_links', $spaceId, $quoteId), null, 'id');
-        if (!isset($known[$linkId])) {
-            throw new DomainException('quote_link_not_found');
-        }
-        if ($known[$linkId]['revoked_at'] === null) {
-            $this->closeLinks($spaceId, $quoteId, $linkId);
-            $this->audit($spaceId, 'quote.link_revoked', $quoteId);
-        }
+        $this->write(function () use ($spaceId, $quoteId, $linkId): void {
+            // The lock an answer takes too: after this returns, no answer through the link can still arrive.
+            $this->quote($spaceId, $quoteId, true);
+            $known = array_column($this->rows('lfi_quote_links', $spaceId, $quoteId), null, 'id');
+            if (!isset($known[$linkId])) {
+                throw new DomainException('quote_link_not_found');
+            }
+            if ($known[$linkId]['revoked_at'] === null) {
+                $this->closeLinks($spaceId, $quoteId, $linkId);
+                $this->audit($spaceId, 'quote.link_revoked', $quoteId);
+            }
+        });
         return $this->show($spaceId, $quoteId);
     }
 
     /**
-     * Turn an accepted quote into one draft invoice. Asking again returns the same invoice.
+     * Turn an accepted quote into one draft invoice. Asking again returns the same invoice, unless that draft was removed.
      *
      * @return array{invoiceId:int,created:bool,totalMinor:int,quoteTotalMinor:int}
      */
@@ -292,13 +310,12 @@ final class QuoteService {
         if ($found === null) {
             return null;
         }
-        [$link, $quote, $space, $answer] = $found;
-        $spaceId = (int)$link['space_id'];
-        $content = self::content($this->versions($spaceId, (int)$quote['id'])[(int)$link['version']]);
-        $q = $this->select('lf_contacts', $spaceId, 'c', ['c.name']);
-        $q->andWhere($q->expr()->eq('c.id', $q->createNamedParameter((int)$quote['contact_id'], IQueryBuilder::PARAM_INT)));
-        return ['issuer' => (string)$space['name'], 'number' => (string)$quote['number'], 'version' => (int)$link['version'],
-            'contactName' => (string)$q->executeQuery()->fetchOne(), 'currency' => (string)$quote['currency'],
+        [$link, $quote, $answer] = $found;
+        $version = $this->versions((int)$link['space_id'], (int)$quote['id'])[(int)$link['version']];
+        $content = self::content($version);
+        $parties = json_decode((string)$version['content'], true, 32, JSON_THROW_ON_ERROR)['parties'];
+        return ['issuer' => (string)$parties['issuer'], 'number' => (string)$quote['number'], 'version' => (int)$link['version'],
+            'contactName' => (string)$parties['customer'], 'currency' => (string)$quote['currency'],
             'precision' => CurrencyMetadata::precision((string)$quote['currency']), 'issueOn' => $content['issueOn'], 'validUntil' => $content['validUntil'],
             'terms' => $content['terms'], 'details' => $content['details'], 'subtotalMinor' => $content['subtotalMinor'], 'taxMinor' => $content['taxMinor'],
             'withheldMinor' => $content['withheldMinor'], 'totalMinor' => $content['totalMinor'],
@@ -308,8 +325,11 @@ final class QuoteService {
     /** @return bool false for a link that no longer accepts answers */
     public function publicAnswer(string $token, string $answer, ?string $person, ?string $note): bool {
         $found = $this->byToken($token);
-        if ($found === null || $found[3] !== null) {
+        if ($found === null || $found[2] !== null) {
             return false;
+        }
+        if (QuoteRules::text($person, 160) === null) {
+            throw new DomainException('quote_person_required');
         }
         [$link, $quote] = $found;
         $this->record((int)$link['space_id'], $quote, (int)$quote['revision'], $answer, $person, $note,
@@ -317,7 +337,7 @@ final class QuoteService {
         return true;
     }
 
-    /** @return ?array{array<string,mixed>,array<string,mixed>,array<string,mixed>,?array<string,mixed>} link, quote, space, answer */
+    /** @return ?array{array<string,mixed>,array<string,mixed>,?array<string,mixed>} link, quote, answer */
     private function byToken(string $token): ?array {
         if (preg_match('/^[A-Za-z0-9]{48}$/D', $token) !== 1) {
             return null;
@@ -330,10 +350,10 @@ final class QuoteService {
         }
         $spaceId = (int)$link['space_id'];
         $q = $this->db->getQueryBuilder();
-        $q->select('name', 'archived')->from('lf_spaces')->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $q->select('archived')->from('lf_spaces')->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         $space = $q->executeQuery()->fetchAssociative();
         if ($space === false || (bool)$space['archived'] || !$this->modules->isEnabledInSpace($spaceId, self::MODULE)
-            || (string)$link['expires_on'] < $this->clock->today($spaceId)) {
+            || !$this->access->allowsUnattended($spaceId) || !$this->linksAllowed(null) || (string)$link['expires_on'] < $this->clock->today($spaceId)) {
             return null;
         }
         $quote = $this->quote($spaceId, (int)$link['quote_id']);
@@ -341,7 +361,7 @@ final class QuoteService {
             return null;
         }
         $answers = array_column($this->rows('lfi_quote_answers', $spaceId, (int)$quote['id']), null, 'version');
-        return [$link, $quote, $space, $answers[$link['version']] ?? null];
+        return [$link, $quote, $answers[$link['version']] ?? null];
     }
 
     /** @param array<string,mixed> $quote @param array<string,scalar|null> $origin */
@@ -353,10 +373,29 @@ final class QuoteService {
         $note = QuoteRules::text($note, 500, true);
         $this->write(function () use ($spaceId, $quote, $expectedRevision, $answer, $person, $note, $origin): void {
             $this->move($spaceId, (int)$quote['id'], $expectedRevision, 'sent', ['status' => $answer]);
+            // The quote is locked from here on. A link revoked since it was read does not answer.
+            if ($origin['link_id'] !== null && array_column($this->rows('lfi_quote_links', $spaceId, (int)$quote['id']), 'revoked_at', 'id')[$origin['link_id']] !== null) {
+                throw new DomainException('quote_concurrent_change');
+            }
             $this->writer->insert('lfi_quote_answers', ['space_id' => $spaceId, 'quote_id' => (int)$quote['id'], 'version' => (int)$quote['version'],
                 'answer' => $answer, 'person' => $person, 'note' => $note, 'answered_at' => $this->clock->timestamp()] + $origin);
             $this->audit($spaceId, 'quote.' . $answer, (int)$quote['id'], $origin['actor_uid'] ?? 'quote-link');
         });
+    }
+
+    /** The rules of the instance for public links. A quote link has no password, so it is not available where links must have one. */
+    private function linksAllowed(?string $uid): bool {
+        $user = $uid === null ? null : $this->users->get($uid);
+        return $this->shares->shareApiEnabled() && $this->shares->shareApiAllowLinks($user) && !$this->shares->shareApiLinkEnforcePassword(false);
+    }
+
+    private function name(string $table, int $spaceId, int $id): string {
+        $q = $this->db->getQueryBuilder();
+        $q->select('name')->from($table)->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+        if ($table !== 'lf_spaces') {
+            $q->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        }
+        return (string)$q->executeQuery()->fetchOne();
     }
 
     /** Access first, then the state of the quote. @return array<string,mixed> */
@@ -450,14 +489,28 @@ final class QuoteService {
         return ($template ? 'MOD-' : 'ORC-') . str_pad((string)((int)$q->executeQuery()->fetchOne() + 1 + $attempt), 4, '0', STR_PAD_LEFT);
     }
 
-    /** @return array<string,mixed> */
+    /** The invoice of a quote counts only while it exists: a removed draft lets the quote be converted or cancelled again. @return array<string,mixed> */
     private function quote(int $spaceId, int $quoteId, bool $lock = false): array {
         $q = $this->select('lfi_quotes', $spaceId, 'q', ['q.*']);
         $q->andWhere($q->expr()->eq('q.id', $q->createNamedParameter($quoteId, IQueryBuilder::PARAM_INT)));
         if ($lock && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $q->forUpdate();
         }
-        return $q->executeQuery()->fetchAssociative() ?: throw new DomainException('quote_not_found');
+        $quote = $q->executeQuery()->fetchAssociative() ?: throw new DomainException('quote_not_found');
+        return $this->withoutRemovedInvoices($spaceId, [$quote])[0];
+    }
+
+    /** @param list<array<string,mixed>> $quotes @return list<array<string,mixed>> */
+    private function withoutRemovedInvoices(int $spaceId, array $quotes): array {
+        $ids = array_values(array_filter(array_map('intval', array_column($quotes, 'invoice_id'))));
+        if ($ids === []) {
+            return $quotes;
+        }
+        $q = $this->select('lfi_invoices', $spaceId, 'i', ['i.id']);
+        $q->andWhere($q->expr()->in('i.id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($q->expr()->eq('i.status', $q->createNamedParameter('removed')));
+        $removed = array_map('intval', $q->executeQuery()->fetchFirstColumn());
+        return array_map(static fn(array $quote): array => in_array((int)$quote['invoice_id'], $removed, true) ? ['invoice_id' => null] + $quote : $quote, $quotes);
     }
 
     /** @return array<int,array<string,mixed>> by version */
@@ -492,8 +545,9 @@ final class QuoteService {
 
     /** @param array<string,mixed> $version @return array<string,mixed> */
     private static function content(array $version): array {
-        return ['issueOn' => (string)$version['issue_on'], 'validUntil' => (string)$version['valid_until']]
-            + json_decode((string)$version['content'], true, 32, JSON_THROW_ON_ERROR);
+        $content = json_decode((string)$version['content'], true, 32, JSON_THROW_ON_ERROR);
+        unset($content['parties']);
+        return ['issueOn' => (string)$version['issue_on'], 'validUntil' => (string)$version['valid_until']] + $content;
     }
 
     private function audit(int $spaceId, string $action, int $quoteId, ?string $actor = null): void {

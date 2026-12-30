@@ -58,6 +58,14 @@ $t->check('a draft has no link', $a, 'POST', $q . '/links', [], 409, $code('quot
 $t->check('a draft is not converted', $a, 'POST', $q . '/invoice', ['number' => 'X-' . $tag, 'issueOn' => '2026-12-02', 'dueOn' => '2026-12-02'], 409, $code('quote_state_conflict'));
 $t->check('send it', $a, 'POST', $q . '/send', ['expectedRevision' => 2], 200, static fn(array $r): bool => $r['state'] === 'sent' && $r['versions'][0]['sentAt'] > 0);
 $t->check('a sent quote does not change', $a, 'PUT', $q, ['expectedRevision' => 3, 'quote' => $input], 409, $code('quote_state_conflict'));
+$config = \OC::$server->get(\OCP\IAppConfig::class);
+$forbidLinks = static function (bool $forbid) use ($config): void {
+    $forbid ? $config->setValueString('core', 'shareapi_allow_links', 'no') : $config->deleteKey('core', 'shareapi_allow_links');
+    sleep(4); // The web server may keep the configuration for 3 seconds.
+};
+$forbidLinks(true);
+$t->check('no link where the instance forbids them', $a, 'POST', $q . '/links', [], 409, $code('quote_links_disabled'));
+$forbidLinks(false);
 $link = $t->check('a private link', $a, 'POST', $q . '/links', [], 201, static fn(array $r): bool => $r['expiresOn'] === '2099-01-31');
 $tokenOf = static fn(array $made): string => substr((string)$made['url'], -48);
 $token = $tokenOf($link);
@@ -68,6 +76,49 @@ $public = $service->publicView($token);
 $t->record('the link shows this quote', $public['number'] === 'ORC-0001' && $public['totalMinor'] === $quote['totalMinor'] && $public['answer'] === null, '');
 $t->record('and no identifier, history or other quote', array_intersect(array_keys($public), ['id', 'spaceId', 'contactId', 'versions', 'links', 'invoiceId', 'lines']) === [],
     implode(',', array_keys($public)));
+$t->check('rename the customer', $a, 'PUT', $base . '/contacts/' . $contact, ['name' => 'Outro nome', 'kind' => 'customer'], 200);
+$t->record('the names stay as they were sent', $service->publicView($token)['contactName'] === 'Cliente <b>' && $service->publicView($token)['issuer'] === 'Quotes ' . $tag, '');
+$nameless = '';
+try {
+    $service->publicAnswer($token, 'accepted', '  ', null);
+} catch (DomainException $e) {
+    $nameless = $e->getMessage();
+}
+$t->record('an answer needs a name', $nameless === 'quote_person_required' && $service->publicView($token)['answer'] === null, $nameless);
+$forbidLinks(true);
+$t->record('the link stops when the instance forbids links', $service->publicView($token) === null, '');
+$forbidLinks(false);
+$appConfig = \OC::$server->get(\OCP\IConfig::class);
+$governance = $appConfig->getAppValue('librefinance', 'managed_spaces', 'no');
+$appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
+$t->record('and when the workspace is not open to people', $service->publicView($token) === null, '');
+// A hosted environment: its link works while it is active and stops when it is suspended.
+$db = \OC::$server->get(\OCP\IDBConnection::class);
+$groups = \OC::$server->get(\OCP\IGroupManager::class);
+$gid = 'lfquote' . strtolower($tag);
+$group = $groups->createGroup($gid);
+$now = time();
+$put = static function (string $table, array $values) use ($db): int {
+    $q = $db->getQueryBuilder();
+    $q->insert($table)->values(array_map(static fn(int|string $v) => $q->createNamedParameter($v), $values))->executeStatement();
+    return (int)$db->lastInsertId('*PREFIX*' . $table);
+};
+$environment = $put('lf_environments', ['public_id' => bin2hex(random_bytes(16)), 'name' => 'Quotes ' . $tag, 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]);
+$put('lf_environment_groups', ['environment_id' => $environment, 'group_gid' => $gid, 'state' => 'active', 'created_at' => $now, 'updated_at' => $now]);
+$put('lf_environment_spaces', ['environment_id' => $environment, 'space_id' => $id, 'review_state' => 'confirmed', 'created_at' => $now]);
+try {
+    $t->record('the link works in an active environment', $service->publicView($token) !== null, '');
+    $q2 = $db->getQueryBuilder();
+    $q2->update('lf_environments')->set('status', $q2->createNamedParameter('suspended'))->where($q2->expr()->eq('id', $q2->createNamedParameter($environment)))->executeStatement();
+    $t->record('and stops in a suspended one', $service->publicView($token) === null && $service->publicAnswer($token, 'accepted', 'x', null) === false, '');
+} finally {
+    foreach (['lf_environment_spaces' => 'environment_id', 'lf_environment_groups' => 'environment_id', 'lf_environments' => 'id'] as $table => $column) {
+        $q2 = $db->getQueryBuilder();
+        $q2->delete($table)->where($q2->expr()->eq($column, $q2->createNamedParameter($environment)))->executeStatement();
+    }
+    $group?->delete();
+    $appConfig->setAppValue('librefinance', 'managed_spaces', $governance);
+}
 $t->record('a guessed link shows nothing', $service->publicView(str_repeat('a', 48)) === null && $service->publicView('x') === null, '');
 
 // The page over HTTP, without any account.
@@ -132,6 +183,11 @@ $t->check('twice gives the same invoice', $a, 'POST', $q . '/invoice', ['number'
 $t->checkModule('it is a draft for a person to review', $a, $app, 'GET', $base . '/invoices/' . $made['invoiceId'], null, 200, static fn(array $r): bool => $r['invoice']['status'] === 'draft'
     && $r['invoice']['total_minor'] === $quote['totalMinor']);
 $t->check('a converted quote is not cancelled', $a, 'POST', $q . '/cancel', ['expectedRevision' => $t->check('revision', $a, 'GET', $q, null, 200)['revision']], 409, $code('quote_converted'));
+
+$t->checkModule('remove that draft', $a, $app, 'DELETE', $base . '/invoices/' . $made['invoiceId'] . '?expectedVersion=0', null, 200);
+$t->check('the quote is free again', $a, 'GET', $q, null, 200, static fn(array $r): bool => $r['invoiceId'] === null && in_array('convert', $r['actions'], true));
+$t->check('and becomes another invoice', $a, 'POST', $q . '/invoice', ['number' => 'CONV3-' . $tag] + $convert, 200, static fn(array $r): bool => $r['created']
+    && $r['invoiceId'] !== $made['invoiceId']);
 
 // --- expiry, answers by a user and lists ---
 $old = $t->check('an old quote', $a, 'POST', $base . '/quotes', ['quote' => ['validUntil' => '2026-12-01'] + $input], 201);

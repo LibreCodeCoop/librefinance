@@ -38,6 +38,7 @@ export function quoteError(error) {
     quote_total_changed: t('librefinance', 'The tax rules changed the total. Edit and save the draft again before sending.'),
     quote_converted: t('librefinance', 'This quote already became an invoice.'),
     quote_link_limit: t('librefinance', 'This quote reached the limit of private links.'),
+    quote_links_disabled: t('librefinance', 'The administrator does not allow public links without a password. Record the answer of the customer here instead.'),
     invalid_quote_number: t('librefinance', 'The number uses letters, digits, spaces and . / : _ - only.'),
     invalid_quote_validity: t('librefinance', 'The validity must not end before the date of the quote.'),
     contact_required: t('librefinance', 'Choose a customer.'),

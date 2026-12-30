@@ -336,7 +336,8 @@ Todas as rotas ficam em `/api/spaces/{spaceId}/quotes`. Ler exige `invoice.read`
 - `POST /{id}/send` congela a versão. Não envia mensagem: o envio por e-mail e o PDF ainda não existem para orçamentos.
 - `POST /{id}/versions` começa a versão seguinte e fecha os links anteriores; `POST /{id}/cancel` cancela.
 - `POST /{id}/answer` registra a resposta dada fora do link; `POST` e `DELETE /{id}/links` criam e revogam links privados.
-- `POST /{id}/invoice` cria um rascunho de fatura do orçamento aceito. Repetir devolve a mesma fatura, com `created: false`.
+- `POST /{id}/invoice` cria um rascunho de fatura do orçamento aceito. Repetir devolve a mesma fatura, com `created: false`;
+  se o rascunho foi removido, cria outro.
   O imposto é o da data de emissão, então `totalMinor` e `quoteTotalMinor` podem diferir.
 
 Os valores vêm do mesmo cálculo das faturas. Mudar algo exige `expectedRevision`; se mudou antes, 409 `quote_concurrent_change`.
@@ -344,6 +345,8 @@ Os valores vêm do mesmo cálculo das faturas. Mudar algo exige `expectedRevisio
 **Link privado.** `GET` e `POST /apps/librefinance/quote/{token}` são páginas HTML públicas, fora do OpenAPI. O link mostra uma
 versão de um orçamento e aceita uma resposta. O endereço aparece uma vez, ao ser criado. Um link desconhecido, vencido, revogado
 ou de versão antiga recebe a mesma página 404, e tentativas repetidas ficam mais lentas.
+O nome de quem responde é obrigatório. Os nomes mostrados são os do envio. O link também para quando o ambiente é suspenso ou
+quando a instância não permite links públicos sem senha (409 `quote_links_disabled` ao criar); o prazo máximo da instância vale aqui.
 
 ### Arquivos enviados pelo portal
 
