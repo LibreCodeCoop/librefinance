@@ -19247,11 +19247,15 @@
                 "type": "object",
                 "required": [
                     "allowNegative",
+                    "valued",
                     "products",
                     "nextAfterId"
                 ],
                 "properties": {
                     "allowNegative": {
+                        "type": "boolean"
+                    },
+                    "valued": {
                         "type": "boolean"
                     },
                     "products": {
