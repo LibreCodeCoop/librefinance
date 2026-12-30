@@ -3393,7 +3393,7 @@
     "Review the prices: each item needs a quantity and a value, once per quantity." : "Confira os preços: cada item precisa de quantidade e valor, uma vez por quantidade.",
     "Enter a percentage from 0 to 100." : "Digite um percentual de 0 a 100.",
     "Limits saved." : "Limites salvos.",
-    "from {date}" : "desde {date}",
+    "from {date}" : "a partir de {date}",
     "always" : "sempre",
     "Price lists" : "Listas de preços",
     "Customers" : "Clientes",
