@@ -16,6 +16,7 @@ import { categoryIndex, categoryPath, movementCategoryOptions } from '../categor
 import { businessToday } from '../date.js'
 import { dimensionPages } from '../dimensionPages.js'
 import { projectedMonthLabel } from '../projectedCashFlow.js'
+import { parseContextMoney } from '../money.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const w = inject('lfWorkspace')
@@ -136,7 +137,7 @@ function fill() {
 const repeat = () => { form.value.texts = form.value.texts.map(() => form.value.texts[0]) }
 const save = () => run(async current => {
   const lines = budgetLines(detail.value.months, form.value.texts, Number(form.value.categoryId), Number(form.value.valueId),
-    text => w.parseMoney(text, detail.value))
+    text => Number(parseContextMoney(text, w.space.value, [detail.value], { allowZero: true })))
   await api('/budgets/' + detail.value.id, 'PUT', { expectedRevision: detail.value.revision, label: detail.value.label,
     warnPercent: detail.value.warnPercent, lines })
   if (!current()) return
