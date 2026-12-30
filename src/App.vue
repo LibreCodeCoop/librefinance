@@ -40,6 +40,7 @@ import TransactionsView from './views/TransactionsView.vue'
 import AccountsView from './views/AccountsView.vue'
 import ContactsView from './views/ContactsView.vue'
 import ItemsView from './views/ItemsView.vue'
+import PurchaseOrdersView from './views/PurchaseOrdersView.vue'
 import CompaniesView from './views/CompaniesView.vue'
 import CategoriesView from './views/CategoriesView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -116,6 +117,7 @@ const screens = {
   exchangeRates: ExchangeRatesView,
   contacts: ContactsView,
   items: ItemsView,
+  purchaseOrders: PurchaseOrdersView,
   reports: ReportsView,
   companies: CompaniesView,
   categories: CategoriesView,

@@ -482,6 +482,24 @@ escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sk
 
 Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
 
+## Pedidos de compra
+
+Fazem parte de `librefinance_invoicing`; leitura com `invoice.read` e escrita com
+`invoice.manage`. Regras em [PURCHASE-ORDERS.md](PURCHASE-ORDERS.md). Pedidos e
+recebimentos não criam lançamento nem conta a pagar.
+
+- `GET` e `POST /spaces/{id}/purchase-orders`; `GET` e `PUT .../{orderId}`. O `PUT`
+  exige `expectedVersion` e devolve o pedido ao estado `draft`.
+- `POST .../{orderId}/decision`: `action` (`request`, `approve`, `reject`, `close`,
+  `reopen`, `cancel`), `expectedVersion` e `note`. Sem poder aprovar, responde 403
+  `purchase_approval_limit` ou `purchase_other_approver`.
+- `POST .../{orderId}/receipts` e `POST .../receipts/{receiptId}/undo`.
+- `POST .../{orderId}/bills`: cria a conta em rascunho. `requestKey` repetida devolve
+  a mesma conta. Passar do pedido responde 409 `purchase_exceeds_order`, salvo com
+  `allowExcess: true`, `note` e papel de gestor.
+- `GET` e `PUT /spaces/{id}/purchase-order-settings`: `otherApprover`,
+  `operatorLimitMinor` e `managerLimitMinor`; só o proprietário altera.
+
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
 Os filtros de conta, situação e data são aplicados antes da paginação por ID. A resposta mantém `transactions` (até 50 registros) e `nextAfterId`; use os mesmos filtros nas páginas seguintes. Movimentações pendentes são evidências, não lançamentos no razão. Esta consulta não calcula totais de extrato.
