@@ -2156,6 +2156,16 @@ Cada pessoa escolhe, por espaço, como os vencimentos aparecem nas suas agendas,
 - `GET /calendar-feeds` lista os espaços da pessoa com `mode` (`off`, `calendar` ou `copy`), o endereço CalDAV (`davUrl`) e, no modo cópia, `calendarId`, `lastSyncAt` e `lastError`; `calendars` traz as agendas próprias da pessoa que aceitam eventos e `copyAvailable` diz se a cópia está disponível.
 - `PUT /spaces/{spaceId}/calendar-feed` com `mode`: `calendar` publica uma agenda própria do espaço, somente leitura, na casa de agendas da pessoa (integração de agendas do app dav, como faz o Deck; URI `app-generated--librefinance--space-{id}`); `copy` copia os eventos para a agenda `calendarId` da pessoa, ou para uma agenda nova criada para o espaço com `calendarId=0`; `off` desliga. Os modos são exclusivos, então um evento nunca aparece duas vezes. Na cópia, só objetos `librefinance-{espaço}-*.ics` são criados, alterados ou removidos; os outros eventos da agenda nunca são tocados. O job `SyncCalendarsJob` (15 minutos) refaz a cópia a partir dos lançamentos, então edições feitas no cliente não permanecem; se o acesso ao espaço for perdido, os eventos copiados são removidos e `lastError` registra o motivo. Desligar remove os eventos copiados e mantém a agenda.
 
+## Relatórios agendados
+
+`GET /spaces/{spaceId}/report-schedules` lista os agendamentos com a última entrega a cada pessoa, `POST` cria (`reportId`, `frequency`: `weekly` ou `monthly`, `channel`: `files` ou `email`, `recipients`) e `DELETE .../{scheduleId}` remove. Exigem `reports.manage`.
+
+- **Período:** a última semana completa (segunda a domingo) ou o último mês completo, no fuso da gestão, em vez das datas gravadas no relatório. O período e o fuso aparecem no arquivo e no e-mail. Uma execução atrasada entrega só o último período completo.
+- **Arquivo:** um CSV em `LibreFinance/Reports`, nos arquivos de quem agendou. Nunca nos de outra pessoa.
+- **E-mail:** só um link, sem valores, para os membros escolhidos.
+- **Acesso:** conferido a cada entrega. Quem perdeu o acesso não recebe (`skipped`). Se quem agendou deixar de administrar relatórios, ou o relatório for arquivado, o agendamento para (`stoppedReason`).
+- **Sem repetição:** a linha da entrega é gravada antes do envio. Um arquivo que falhou é tentado até três vezes, sempre com o mesmo nome. Um e-mail nunca é tentado de novo, porque o servidor pode tê-lo aceitado antes da falha. `sending` antigo quer dizer que a entrega foi interrompida.
+
 ## Contratos não implementados
 Permissões granulares adicionais, estoque, contabilidade de múltiplas moedas, notas fiscais efetivamente emitidas, sincronização bancária online, migração integral do Akaunting, fechamento fiscal e demonstrações contábeis formais continuam fora desta versão. A importação pertence ao core; a NFS-e brasileira permanece um aplicativo opcional independente. A interface IA usa `OCP\\TaskProcessing` com prévia de dados e consentimento; o transporte MCP oferece quatro ferramentas de leitura, sem ferramentas de pagamento/contabilização. Ver [OpenAPI](OPENAPI.md), [MCP/IA](MCP-AI.md) e [testes](TESTING.md).
 
