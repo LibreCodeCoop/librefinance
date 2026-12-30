@@ -151,7 +151,7 @@ final class ReconciliationController extends Controller {
                 'journal_already_claimed', 'journal_not_available', 'fiscal_period_closed',
                 'account_reference_busy', 'idempotency_conflict', 'invoice_overpayment', 'amount_exceeds_balance',
                 'obligation_closed', 'concurrent_change', 'invoice_concurrent_change',
-                'invoice_obligation_unlinked', 'invoice_payment_via_allocation', 'invoice_not_issued',
+                'invoice_obligation_unlinked', 'invoice_payment_via_allocation', 'loan_payment_via_loan', 'invoice_not_issued',
                 'invoice_tax_allocation_required' => 409,
                 'authentication_required' => 401,
                 default => 422,

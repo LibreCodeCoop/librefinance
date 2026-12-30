@@ -22,6 +22,8 @@ use OCP\IUserSession;
 final class ObligationService {
     private const MODULE = 'librefinance_obligations';
     private const MAX_MINOR = 9000000000000;
+    /** Installments of a loan: paid and cancelled only by the loan, which separates principal, interest and fees. */
+    public const LOAN_REFERENCE = 'LF-LOAN-';
 
     public function __construct(
         private FinanceApi $finance,
@@ -198,6 +200,7 @@ final class ObligationService {
     public function recurrencePreview(int $spaceId, int $id, int $count, int $stepMonths, string $endOfMonth,
         ?RecurrenceRule $rule = null): array {
         $row = $this->show($spaceId, $id)['obligation'];
+        self::requireLoan($row, false);
 
         if ($row['status'] !== 'open' || (int)$row['paid_minor'] !== 0 || $row['linkedInvoiceId'] !== null) {
             throw new DomainException('invalid_recurrence_template');
@@ -315,7 +318,7 @@ final class ObligationService {
 
     /** @return array<string,mixed> */
     public function create(int $spaceId, string $kind, string $description, string $reference,
-        int $amountMinor, string $issuedOn, string $dueOn, ?int $contactId = null): array {
+        int $amountMinor, string $issuedOn, string $dueOn, ?int $contactId = null, bool $forLoan = false): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
         if (!in_array($kind, ['payable', 'receivable'], true)) {
             throw new DomainException('invalid_kind');
@@ -338,6 +341,9 @@ final class ObligationService {
         }
         if (str_starts_with($reference, 'LF-INVOICE-')) {
             throw new DomainException('invoice_reference_reserved');
+        }
+        if (str_starts_with($reference, self::LOAN_REFERENCE) !== $forLoan) {
+            throw new DomainException('loan_reference_reserved');
         }
         if (!preg_match('/^[A-Z0-9_.:\/-]{4,80}$/', $reference)) {
             throw new DomainException('invalid_reference');
@@ -378,7 +384,7 @@ final class ObligationService {
 
     /** @return array<string,mixed> */
     public function settle(int $spaceId, int $id, int $amountMinor, string $paidOn,
-        string $operationKey, ?string $note): array {
+        string $operationKey, ?string $note, bool $forLoan = false): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
         if ($amountMinor < 1 || $amountMinor > self::MAX_MINOR) {
             throw new DomainException('invalid_amount');
@@ -411,6 +417,7 @@ final class ObligationService {
             if ($this->invoiceIdForObligation($spaceId, $id) !== null) {
                 throw new DomainException('invoice_payment_via_allocation');
             }
+            self::requireLoan($obligation, $forLoan);
             if (!in_array($obligation['status'], ['open', 'partial'], true)) {
                 throw new DomainException('obligation_closed');
             }
@@ -472,7 +479,7 @@ final class ObligationService {
      * @return array<string,mixed>
      */
     public function settleWithJournal(int $spaceId, int $id, int $amountMinor,
-        string $paidOn, string $operationKey, int $journalId, int $bankId): array {
+        string $paidOn, string $operationKey, int $journalId, int $bankId, bool $forLoan = false): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
         if ($journalId < 1 || $bankId < 1) {
             throw new DomainException('invalid_payment');
@@ -495,7 +502,7 @@ final class ObligationService {
             $this->finance->journalContainsBankPosting($spaceId, self::MODULE,
                 $bankId, $journalId, $signed);
             $result = $this->settle($spaceId, $id, $amountMinor, $paidOn,
-                $operationKey, 'Bank journal linked to standalone obligation');
+                $operationKey, 'Bank journal linked to standalone obligation', $forLoan);
             if (($result['replayed'] ?? false) === true) {
                 $q = $this->db->getQueryBuilder();
                 $q->select('journal_id')->from('lfob_settlements')
@@ -532,7 +539,7 @@ final class ObligationService {
     }
 
     /** @return array<string,mixed> */
-    public function cancel(int $spaceId, int $id): array {
+    public function cancel(int $spaceId, int $id, bool $forLoan = false): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.cancel');
         $this->db->beginTransaction();
         try {
@@ -543,6 +550,7 @@ final class ObligationService {
             if ($this->invoiceIdForObligation($spaceId, $id) !== null) {
                 throw new DomainException('invoice_payment_via_allocation');
             }
+            self::requireLoan($obligation, $forLoan);
             if ($obligation['status'] !== 'open' || (int)$obligation['paid_minor'] !== 0) {
                 throw new DomainException('obligation_closed');
             }
@@ -783,6 +791,45 @@ final class ObligationService {
             'created_at' => time(),
         ]);
         $this->audit($spaceId, $obligationId, 'obligation.invoice_allocation');
+    }
+
+    /** @param array<string,mixed> $obligation */
+    private static function requireLoan(array $obligation, bool $forLoan): void {
+        if (str_starts_with((string)$obligation['reference'], self::LOAN_REFERENCE) !== $forLoan) {
+            throw new DomainException('loan_payment_via_loan');
+        }
+    }
+
+    /**
+     * Open again the installment of a loan whose payment journal the loan has just reversed, inside its
+     * transaction. The loan keeps the history of the payment.
+     */
+    public function reopenForLoan(int $spaceId, int $id, int $journalId): void {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
+        $obligation = $this->find($spaceId, $id) ?? throw new DomainException('obligation_not_found');
+        self::requireLoan($obligation, true);
+        if ($obligation['status'] !== 'settled') {
+            throw new DomainException('concurrent_change');
+        }
+        $d = $this->db->getQueryBuilder();
+        $removed = $d->delete('lfob_settlements')
+            ->where($d->expr()->eq('space_id', $d->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('obligation_id', $d->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('journal_id', $d->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        $u = $this->db->getQueryBuilder();
+        $changed = $u->update('lfob_obligations')
+            ->set('paid_minor', $u->createNamedParameter(0, IQueryBuilder::PARAM_INT))
+            ->set('status', $u->createNamedParameter('open'))
+            ->set('version', $u->createNamedParameter((int)$obligation['version'] + 1, IQueryBuilder::PARAM_INT))
+            ->where($u->expr()->eq('id', $u->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('space_id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('version', $u->createNamedParameter((int)$obligation['version'], IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        if ($removed !== 1 || $changed !== 1) {
+            throw new DomainException('concurrent_change');
+        }
+        $this->audit($spaceId, $id, 'obligation.loan_payment_reversed');
     }
 
     /**

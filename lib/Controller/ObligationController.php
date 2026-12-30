@@ -422,7 +422,7 @@ final class ObligationController extends Controller {
                 'recurrence_not_found' => 404,
                 'permission_denied', 'module_disabled' => 403,
                 'reference_conflict', 'idempotency_conflict', 'concurrent_change', 'obligation_closed', 'amount_exceeds_balance',
-                'invoice_payment_via_allocation', 'fiscal_period_closed', 'preview_changed',
+                'invoice_payment_via_allocation', 'loan_payment_via_loan', 'fiscal_period_closed', 'preview_changed',
                 'recurrence_already_enabled', 'recurrence_stopped' => 409,
                 'authentication_required' => 401,
                 default => 422,

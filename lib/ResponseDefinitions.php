@@ -2203,6 +2203,106 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceLoan = array{
+ *     id: int,
+ *     name: string,
+ *     contactId: ?int,
+ *     currency: string,
+ *     method: string,
+ *     principalMinor: int,
+ *     monthlyRate: string,
+ *     feeMinor: int,
+ *     releasedOn: string,
+ *     loanAccountId: int,
+ *     feeAccountId: ?int,
+ *     categoryId: int,
+ *     outstandingMinor: int,
+ *     status: string,
+ *     revision: int,
+ *     nextDueOn: ?string,
+ *     openInstallments: int,
+ *     futureInterestMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanList = array{
+ *     loans: list<LibreFinanceLoan>,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanPlannedInstallment = array{
+ *     number: int,
+ *     dueOn: string,
+ *     principalMinor: int,
+ *     interestMinor: int,
+ *     feeMinor: int,
+ *     totalMinor: int,
+ *     balanceMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanSchedule = array{
+ *     installments: list<LibreFinanceLoanPlannedInstallment>,
+ *     interestMinor: int,
+ *     feeMinor: int,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanInstallment = array{
+ *     id: int,
+ *     number: int,
+ *     dueOn: string,
+ *     principalMinor: int,
+ *     interestMinor: int,
+ *     feeMinor: int,
+ *     totalMinor: int,
+ *     balanceMinor: int,
+ *     status: string,
+ *     obligationId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanEvent = array{
+ *     id: int,
+ *     kind: string,
+ *     effectiveOn: string,
+ *     principalMinor: int,
+ *     interestMinor: int,
+ *     feeMinor: int,
+ *     journalId: ?int,
+ *     undoneOn: ?string,
+ *     reversalJournalId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanDetail = array{
+ *     id: int,
+ *     name: string,
+ *     contactId: ?int,
+ *     currency: string,
+ *     method: string,
+ *     principalMinor: int,
+ *     monthlyRate: string,
+ *     feeMinor: int,
+ *     releasedOn: string,
+ *     loanAccountId: int,
+ *     feeAccountId: ?int,
+ *     categoryId: int,
+ *     outstandingMinor: int,
+ *     status: string,
+ *     revision: int,
+ *     installments: list<LibreFinanceLoanInstallment>,
+ *     events: list<LibreFinanceLoanEvent>,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanReconciliationAccount = array{
+ *     accountId: int,
+ *     name: string,
+ *     loansMinor: int,
+ *     ledgerMinor: int,
+ *     differenceMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceLoanReconciliation = array{
+ *     currency: string,
+ *     accounts: list<LibreFinanceLoanReconciliationAccount>,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,

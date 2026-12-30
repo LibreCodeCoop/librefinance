@@ -1963,6 +1963,20 @@ A sale debits the receivable (total) and the tax that the customer withheld, and
 
 Issuing, reclassifying and cancelling never fail because of the ledger: what cannot be posted waits with its reason. A payment of a recognized document always uses the receivable or payable account, whatever `counterAccountId` was sent, and documents with taxes can then be paid. A payment journal recorded before it was linked to the document is moved to that account by a second journal. A new category moves the recognized amount to its account. These journals are reversed only through the document. Reports on the cash basis take the revenue or expense of each payment from its share of the document. Documents issued before `startOn` stay on the cash basis.
 
+### Loans
+
+Loans taken in the currency of the workspace, in monthly installments: `fixed` (equal installments) or `constant` (equal parts of the principal). The interest of a month is the balance times the monthly rate, rounded to the minor unit; the last installment closes the balance. Lenders may count days or round in another way, so compare the preview with the contract.
+
+- `GET /spaces/{spaceId}/loan-schedule` (`ledger.read`): the installments before anything is recorded.
+- `GET /spaces/{spaceId}/loans`, `GET /spaces/{spaceId}/loans/{loanId}` (`ledger.read`): the second one with installments and history.
+- `POST /spaces/{spaceId}/loans` (`ledger.post`): records the loan, idempotent by `operationKey`, and creates one payable for each installment. `bankAccountId` posts the money received, less `upfrontFeeMinor`; 0 means that the balance is already in the ledger, for a loan that is being paid.
+- `POST /spaces/{spaceId}/loans/{loanId}/payments` (`ledger.post`): pays the next installment in full. One entry debits principal, interest and fees and credits the bank account.
+- `POST /spaces/{spaceId}/loans/{loanId}/early-payments` (`ledger.reverse`): pays principal and replaces the open installments, by fewer (`reduce=term`) or smaller ones (`installment`), on the same dates. Paid ones never change. `interestMinor` is what the lender charged for the days since the last installment; it is not calculated.
+- `POST /spaces/{spaceId}/loans/{loanId}/events/{eventId}/undo` (`ledger.reverse`): reverses the newest payment and restores the installments, or removes a loan without payments.
+- `GET /spaces/{spaceId}/loan-reconciliation` (`ledger.read`): outstanding principal and ledger balance by account.
+
+The payables of a loan have a reference that starts with `LF-LOAN-` and are paid and cancelled only by the loan (409 `loan_payment_via_loan`). The entries are claimed by the owner `librefinance_loans`. Interest is an expense on the day it is paid, not accrued before.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:

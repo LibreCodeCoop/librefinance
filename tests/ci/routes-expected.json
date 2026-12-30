@@ -266,6 +266,46 @@
       "route": "librefinance.accrual.post"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loans",
+      "request": "GET",
+      "route": "librefinance.loan.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loan-schedule",
+      "request": "GET",
+      "route": "librefinance.loan.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loans",
+      "request": "POST",
+      "route": "librefinance.loan.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}",
+      "request": "GET",
+      "route": "librefinance.loan.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}/payments",
+      "request": "POST",
+      "route": "librefinance.loan.pay"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}/early-payments",
+      "request": "POST",
+      "route": "librefinance.loan.payearly"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}/events/{eventId}/undo",
+      "request": "POST",
+      "route": "librefinance.loan.undo"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/loan-reconciliation",
+      "request": "GET",
+      "route": "librefinance.loan.reconciliation"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview",
       "request": "POST",
       "route": "librefinance.yearendclosing.preview"
