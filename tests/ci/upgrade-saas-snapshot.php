@@ -36,7 +36,7 @@ $expectedCounts = [
 // historical rows must keep NULL, nothing is inferred or backfilled. Only a snapshot taken
 // on an intermediate-phase run may lack them.
 $additiveNullable = [
-    'lf_contacts' => ['logo_version', 'user_id'],
+    'lf_contacts' => ['logo_version', 'user_id', 'document_language'],
     'lfb_transactions' => ['counterparty'],
 ];
 // Transitional columns added and dropped again after the intermediate (Version008100, Version008400):
