@@ -16,7 +16,8 @@ use OCP\Notification\UnknownNotificationException;
 
 /**
  * Renders LibreFinance notifications (native Nextcloud notifications): a
- * recurring title or document that could not be generated or issued.
+ * recurring title or document that could not be generated or issued, and portal members asked to complete
+ * or confirm their payment details.
  */
 final class Notifier implements INotifier {
     public function __construct(
@@ -37,6 +38,20 @@ final class Notifier implements INotifier {
             throw new UnknownNotificationException();
         }
         $l = $this->l10nFactory->get(Application::APP_ID, $languageCode);
+        $icon = $this->urls->getAbsoluteURL($this->urls->imagePath(Application::APP_ID, 'app-dark.svg'));
+        $link = $this->urls->linkToRouteAbsolute('librefinance.page.index');
+        // Portal members asked for their payment details (PayeePromptService).
+        if (in_array($notification->getSubject(), ['payee_prompt_missing', 'payee_prompt_confirm'], true)) {
+            $missing = $notification->getSubject() === 'payee_prompt_missing';
+            $notification->setParsedSubject($missing ? $l->t('Complete your payment details')
+                : $l->t('Confirm your payment details'));
+            $notification->setParsedMessage($missing
+                ? $l->t('Tell us the Pix key or bank account where you want to be paid. Open LibreFinance to send them.')
+                : $l->t('Check that the Pix key or bank account where you are paid is still correct. Open LibreFinance to confirm it.'));
+            $notification->setIcon($icon);
+            $notification->setLink($link);
+            return $notification;
+        }
         $p = $notification->getSubjectParameters();
         $what = (string)($p['description'] ?? '');
         $date = (string)($p['date'] ?? '');
@@ -55,8 +70,8 @@ final class Notifier implements INotifier {
                 throw new UnknownNotificationException();
         }
         $notification->setParsedMessage($l->t('Reason: %s. Fix it and resume the recurrence to try again.', [$reason]));
-        $notification->setIcon($this->urls->getAbsoluteURL($this->urls->imagePath(Application::APP_ID, 'app-dark.svg')));
-        $notification->setLink($this->urls->linkToRouteAbsolute('librefinance.page.index'));
+        $notification->setIcon($icon);
+        $notification->setLink($link);
         return $notification;
     }
 }

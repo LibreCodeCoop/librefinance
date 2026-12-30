@@ -386,8 +386,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 57 ]; then
-  echo "FAIL: Expected 57 core tables including the calendar copies and the accrual tables; found $count" >&2
+if [ "$count" -ne 58 ]; then
+  echo "FAIL: Expected 58 core tables including the calendar copies, the accrual tables and the payment details prompt settings; found $count" >&2
   exit 1
 fi
 
@@ -465,7 +465,7 @@ lf_integration_core() {
 lf_integration_finance() {
   # banking.php already requires banking-provider-staging.php before its final
   # completion marker; calling the latter directly reruns the entire suite.
-  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing payments payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
+  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing payments payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations portal-payment-prompt; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   echo "PASS: Native banking, obligations, invoicing and payments integration suites."

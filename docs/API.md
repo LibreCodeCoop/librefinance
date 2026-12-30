@@ -443,6 +443,16 @@ responde 404 `portal_grant_not_found`, a mesma resposta de um contato que não e
 | `POST …/payment-destinations` | Envia uma chave Pix ou conta (mesmos campos do cadastro do financeiro, `preferred=true` = usar quando confirmado). A conta deve ser do próprio contato: `holderTaxId` igual ao CPF/CNPJ do contato; uma chave CPF/CNPJ também (422 `payee_holder_tax_id_mismatch`). Até 5 aguardando confirmação por contato (409 `portal_destination_limit`) e 20 envios por hora por conta (429). 201 com o destino mascarado |
 | `POST …/payment-destinations/{destinationId}/preferred` | Pede para receber por ele: confirmado vira preferencial na hora; aguardando confirmação fica marcado e vira preferencial ao ser confirmado |
 | `DELETE …/payment-destinations/{destinationId}` | Arquiva um destino enviado pelo portal; os do financeiro respondem 409 `portal_destination_read_only` |
+| `POST …/payment-destinations/{destinationId}/confirm` | O cooperado confirma que o destino (confirmado, ativo) ainda está correto: grava `userConfirmedAt` (e `userConfirmedBy`, visto pelo financeiro) e audita `payee_destination.user_confirmed`. 409 `payee_destination_unconfirmed` para dados aguardando o financeiro e `payee_destination_archived` |
+
+Pedido de dados de pagamento ([PORTAL-PAYMENT-DETAILS.md](PORTAL-PAYMENT-DETAILS.md#pedir-os-dados-aos-cooperados-assistente)):
+
+| Rota | Capacidade | Efeito |
+|---|---|---|
+| `GET /spaces/{spaceId}/payment-details-prompt` | `payees.read` | `{mode, intervalMonths, canManage}`; sem configuração, `off` e 0 |
+| `PUT /spaces/{spaceId}/payment-details-prompt` | `payees.manage` | `mode` (`off`, `missing`, `missing_and_confirm`) e `intervalMonths` (0 a 60; 0 = confirmar uma vez basta). 422 `invalid_payee_prompt`. Auditado como `space.payee_prompt_changed` quando muda |
+| `GET /portal/payment-details/prompt` | conta autenticada | `{show, reason, postponedUntil, prompts: [{spaceId, spaceName, contactId, contactName, reason, destinationId}]}`, `reason` `missing`, `confirm` ou `none`. Só contas com acesso de portal e sem acesso a espaço recebem pedidos, só dos seus contatos |
+| `POST /portal/payment-details/postpone` | conta autenticada | "Agora não": `{postponedUntil}`, início do dia seguinte no fuso da conta; 30 por hora (429) |
 
 Auditoria (`lf_audit`, entidade `payee_destination`): `payee_destination.portal_created`,
 `.preference_requested`, `.preferred` e `.portal_archived` no nome da conta do portal; `.confirmed` e

@@ -186,7 +186,9 @@ final class PayeeDestinations {
             'preferenceRequested' => ($row['preference_requested_at'] ?? null) !== null,
             'status' => self::status($row),
             'sentByMember' => ($row['source'] ?? null) === self::SOURCE_PORTAL,
+            'userConfirmedAt' => ($row['user_confirmed_at'] ?? null) === null ? null : (int)$row['user_confirmed_at'],
             'createdAt' => (int)$row['created_at'],
+            'updatedAt' => (int)($row['updated_at'] ?? $row['created_at']),
         ];
     }
 
@@ -239,6 +241,8 @@ final class PayeeDestinations {
             'rejectedBy' => ($row['rejected_by'] ?? null) === null ? null : (string)$row['rejected_by'],
             'rejectionReason' => ($row['rejection_reason'] ?? null) === null ? null : (string)$row['rejection_reason'],
             'preferenceRequested' => ($row['preference_requested_at'] ?? null) !== null,
+            'userConfirmedAt' => ($row['user_confirmed_at'] ?? null) === null ? null : (int)$row['user_confirmed_at'],
+            'userConfirmedBy' => ($row['user_confirmed_by'] ?? null) === null ? null : (string)$row['user_confirmed_by'],
             'createdBy' => (string)$row['created_by'],
             'createdAt' => (int)$row['created_at'],
             'updatedAt' => (int)$row['updated_at'],

@@ -2648,6 +2648,8 @@ namespace OCA\LibreFinance;
  *     rejectedBy: ?string,
  *     rejectionReason: ?string,
  *     preferenceRequested: bool,
+ *     userConfirmedAt: ?int,
+ *     userConfirmedBy: ?string,
  *     createdBy: string,
  *     createdAt: int,
  *     updatedAt: int,
@@ -2686,12 +2688,46 @@ namespace OCA\LibreFinance;
  *     preferenceRequested: bool,
  *     status: string,
  *     sentByMember: bool,
+ *     userConfirmedAt: ?int,
  *     createdAt: int,
+ *     updatedAt: int,
  * }
  *
  * @psalm-type LibreFinancePortalPayeeDestinationList = array{
  *     destinations: list<LibreFinancePortalPayeeDestination>,
  *     maxPending: int,
+ * }
+ *
+ * Asking portal members for their payment details: the workspace setting (mode off, missing or
+ * missing_and_confirm; intervalMonths 0 = a confirmation once is enough).
+ * @psalm-type LibreFinancePayeePromptSettings = array{
+ *     mode: string,
+ *     intervalMonths: int,
+ *     canManage: bool,
+ * }
+ *
+ * One granted contact whose payment details the member is asked for: reason missing (none usable) or
+ * confirm (destinationId is the one payments use).
+ * @psalm-type LibreFinancePayeePromptItem = array{
+ *     spaceId: int,
+ *     spaceName: string,
+ *     contactId: int,
+ *     contactName: string,
+ *     reason: string,
+ *     destinationId: ?int,
+ * }
+ *
+ * Whether the portal shows the payment details wizard: reason is the first prompt's (missing or confirm), or
+ * none; postponedUntil is set while the member chose "not now".
+ * @psalm-type LibreFinancePayeePrompt = array{
+ *     show: bool,
+ *     reason: string,
+ *     postponedUntil: ?int,
+ *     prompts: list<LibreFinancePayeePromptItem>,
+ * }
+ *
+ * @psalm-type LibreFinancePayeePromptPostponed = array{
+ *     postponedUntil: int,
  * }
  *
  * Workspace and environment authority, catalogue and related endpoints (#187).

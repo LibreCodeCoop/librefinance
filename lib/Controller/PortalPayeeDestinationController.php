@@ -35,6 +35,7 @@ final class PortalPayeeDestinationController extends ApiController {
         'payee_destination_duplicate' => Http::STATUS_CONFLICT,
         'portal_destination_limit' => Http::STATUS_CONFLICT,
         'portal_destination_read_only' => Http::STATUS_CONFLICT,
+        'payee_destination_unconfirmed' => Http::STATUS_CONFLICT,
     ];
 
     public function __construct(string $appName, IRequest $request,
@@ -124,6 +125,30 @@ final class PortalPayeeDestinationController extends ApiController {
     #[FrontpageRoute(verb: 'POST', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/preferred')]
     public function prefer(int $spaceId, int $contactId, int $destinationId): JSONResponse {
         return $this->answer(fn () => $this->destinations->portalPrefer($spaceId, $contactId, $destinationId));
+    }
+
+    /**
+     * Confirm that payment details of a contact the caller was granted are still correct
+     *
+     * Recorded with the date and the account, and audited. Details waiting for the finance team cannot be confirmed: they need nothing more from the member.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Granted contact
+     * @param int $destinationId Destination identifier
+     * @param int $updatedAt updatedAt of the details as the member reviewed them (from the list); changed details are not confirmed
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePortalPayeeDestination, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
+     *
+     * 200: Confirmed by the member
+     * 401: Authentication required
+     * 404: No grant of the caller for this contact, or no such destination of the contact
+     * 409: Destination archived, waiting for the finance team (payee_destination_unconfirmed), or changed since it was reviewed (concurrent_change)
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[UserRateLimit(limit: 60, period: 3600)]
+    #[FrontpageRoute(verb: 'POST', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/payment-destinations/{destinationId}/confirm')]
+    public function confirm(int $spaceId, int $contactId, int $destinationId, int $updatedAt): JSONResponse {
+        return $this->answer(fn () => $this->destinations->portalConfirm($spaceId, $contactId, $destinationId, $updatedAt));
     }
 
     /**

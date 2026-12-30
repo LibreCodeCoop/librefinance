@@ -30,7 +30,9 @@ use OCP\IDBConnection;
  * that contact's active destinations masked, adds one (source `portal`), asks to prefer one and archives the
  * ones sent through the portal. A portal destination pays nothing until someone with payees.manage confirms
  * it; it is never preferred before that (a requested preference waits for the confirmation), so the
- * preferred destination of a contact is always usable. Nothing here moves money.
+ * preferred destination of a contact is always usable. The member may also say a destination is still
+ * correct (user_confirmed_at, see PayeePromptService); a change of the data by the finance team clears it.
+ * Nothing here moves money.
  */
 class PayeeDestinationService {
     private const TABLE = 'lf_payee_destinations';
@@ -131,8 +133,10 @@ class PayeeDestinationService {
                 // is confirmed by whoever corrected it.
                 $confirmation = PayeeDestinations::status($row) === PayeeDestinations::STATUS_CONFIRMED ? []
                     : ['confirmed_at' => time(), 'confirmed_by' => $this->access->uid()];
+                // New data was never confirmed by the member either: a prompt asks them again.
                 $this->writer->update(self::TABLE, $columns + $confirmation
-                    + array_fill_keys(self::VERIFICATION_COLUMNS, null) + ['updated_at' => time()],
+                    + array_fill_keys(self::VERIFICATION_COLUMNS, null)
+                    + ['user_confirmed_at' => null, 'user_confirmed_by' => null, 'updated_at' => time()],
                     ['space_id' => $spaceId, 'contact_id' => $contactId, 'id' => $destinationId]);
                 $this->audit($spaceId, $destinationId, 'payee_destination.updated');
             }
@@ -386,6 +390,8 @@ class PayeeDestinationService {
                 'space_id' => $spaceId, 'contact_id' => $contactId, 'is_preferred' => false,
                 'source' => PayeeDestinations::SOURCE_PORTAL, 'created_by' => $this->access->uid(),
                 'created_at' => $now, 'updated_at' => $now,
+                // The member typed these details: they need no confirmation of the member's own.
+                'user_confirmed_at' => $now, 'user_confirmed_by' => $this->access->uid(),
             ]);
             $id = (int)$this->db->lastInsertId('*PREFIX*' . self::TABLE);
             $this->audit($spaceId, $id, 'payee_destination.portal_created');
@@ -450,6 +456,76 @@ class PayeeDestinationService {
             throw $e;
         }
         return PayeeDestinations::presentForPortal($this->row($spaceId, $contactId, $destinationId));
+    }
+
+    /**
+     * PORTAL: the member says an active destination of the granted contact is still correct ("Está correto").
+     * Only confirmed destinations (the finance team's, or the member's once confirmed) can be confirmed: details
+     * waiting for the finance team need nothing more from the member. $updatedAt is the version the member
+     * reviewed (updatedAt of the portal list): a destination changed since then is not confirmed
+     * (concurrent_change), so a confirmation always names the details the member saw. Recorded per destination
+     * and audited; confirming again renews the date.
+     * @return array<string,mixed>
+     */
+    public function portalConfirm(int $spaceId, int $contactId, int $destinationId, int $updatedAt): array {
+        $this->portal->requireGrant($spaceId, $contactId);
+        $this->db->beginTransaction();
+        try {
+            $row = $this->activeRow($spaceId, $contactId, $destinationId);
+            if (!PayeeDestinations::isUsable($row)) {
+                throw new DomainException('payee_destination_unconfirmed');
+            }
+            // The member's confirmation leaves updated_at alone: it is not a change of the details.
+            $q = $this->db->getQueryBuilder();
+            $q->update(self::TABLE)
+                ->set('user_confirmed_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->set('user_confirmed_by', $q->createNamedParameter($this->access->uid()))
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($destinationId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('updated_at', $q->createNamedParameter($updatedAt, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('archived_at'));
+            if ((int)$row['updated_at'] !== $updatedAt) {
+                throw new DomainException('concurrent_change');
+            }
+            if ($q->executeStatement() !== 1) {
+                // MariaDB/MySQL count an update that writes the same values (a repeat within the same second) as
+                // no change: only a row that is still the reviewed version and holds this confirmation is fine.
+                $now = $this->row($spaceId, $contactId, $destinationId);
+                if ((int)$now['updated_at'] !== $updatedAt || $now['archived_at'] !== null
+                    || $now['user_confirmed_by'] !== $this->access->uid()) {
+                    throw new DomainException('concurrent_change');
+                }
+            }
+            $this->audit($spaceId, $destinationId, 'payee_destination.user_confirmed');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return PayeeDestinations::presentForPortal($this->row($spaceId, $contactId, $destinationId));
+    }
+
+    /**
+     * INTERNAL, no authorization: active destinations of the given contacts of a workspace, keyed by contact id
+     * (contacts without any are absent).
+     * @param list<int> $contactIds
+     * @return array<int,list<array<string,mixed>>>
+     */
+    public function activeRowsByContact(int $spaceId, array $contactIds): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $contactIds))), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('*')->from(self::TABLE)
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('contact_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($q->expr()->isNull('archived_at'))
+                ->orderBy('id', 'ASC');
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[(int)$row['contact_id']][] = $row;
+            }
+        }
+        return $out;
     }
 
     /** Mark the one destination of the contact whose preference waits for its confirmation; in a transaction. */
