@@ -20,6 +20,67 @@
             }
         },
         "schemas": {
+            "About": {
+                "type": "object",
+                "required": [
+                    "version",
+                    "nextcloudVersion",
+                    "phpVersion",
+                    "database",
+                    "administrator",
+                    "extensions",
+                    "support"
+                ],
+                "properties": {
+                    "version": {
+                        "type": "string"
+                    },
+                    "nextcloudVersion": {
+                        "type": "string"
+                    },
+                    "phpVersion": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "database": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "administrator": {
+                        "type": "boolean"
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "name",
+                                "version"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "version": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "support": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportContact"
+                            }
+                        ]
+                    }
+                }
+            },
             "Account": {
                 "type": "object",
                 "required": [
@@ -19505,6 +19566,33 @@
                     }
                 }
             },
+            "SupportContact": {
+                "type": "object",
+                "required": [
+                    "name",
+                    "url",
+                    "email",
+                    "phone",
+                    "notes"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "phone": {
+                        "type": "string"
+                    },
+                    "notes": {
+                        "type": "string"
+                    }
+                }
+            },
             "TaxComponent": {
                 "type": "object",
                 "required": [
@@ -20018,6 +20106,72 @@
         }
     },
     "paths": {
+        "/index.php/apps/librefinance/api/about": {
+            "get": {
+                "operationId": "about-index",
+                "summary": "Read the installed versions and the organization's support contact",
+                "tags": [
+                    "about"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Versions, extensions the caller can use and support contact; PHP and database only for administrators",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/About"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/spaces/{spaceId}/accounts": {
             "get": {
                 "operationId": "account-index",
@@ -69205,6 +69359,158 @@
                     },
                     "422": {
                         "description": "Stale preview, nothing to close, unresolved accounts or confirmation missing",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/about/support": {
+            "put": {
+                "operationId": "about-save-support",
+                "summary": "Set the organization's own support contact, shown first on the help page (instance administrator only)",
+                "description": "This endpoint requires admin access",
+                "tags": [
+                    "about"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Who answers, up to 120 characters; empty with every other field empty removes the contact"
+                                    },
+                                    "url": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Support page (http or https)"
+                                    },
+                                    "email": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Support e-mail"
+                                    },
+                                    "phone": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Support telephone"
+                                    },
+                                    "notes": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Opening hours or instructions, up to 500 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contact saved or removed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "support"
+                                    ],
+                                    "properties": {
+                                        "support": {
+                                            "nullable": true,
+                                            "allOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/SupportContact"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Instance administrator required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid contact",
                         "content": {
                             "application/json": {
                                 "schema": {

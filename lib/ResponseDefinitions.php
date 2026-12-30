@@ -12,6 +12,24 @@ namespace OCA\LibreFinance;
  * Each type is owned by the controller group that first adapts it; other
  * groups import it with @psalm-import-type instead of redefining it.
  *
+ * @psalm-type LibreFinanceSupportContact = array{
+ *     name: string,
+ *     url: string,
+ *     email: string,
+ *     phone: string,
+ *     notes: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAbout = array{
+ *     version: string,
+ *     nextcloudVersion: string,
+ *     phpVersion: ?string,
+ *     database: ?string,
+ *     administrator: bool,
+ *     extensions: list<array{id: string, name: string, version: string}>,
+ *     support: ?LibreFinanceSupportContact,
+ * }
+ *
  * @psalm-type LibreFinanceError = array{error: string}
  *
  * @psalm-type LibreFinanceFrameworkMessage = array{message: string}
