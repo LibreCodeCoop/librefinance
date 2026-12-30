@@ -19,7 +19,7 @@ test('sends a quote, the customer accepts it and it becomes a draft invoice', as
   const form = page.getByTestId('quote-form')
   await form.locator('#lf-quote-contact').click()
   await page.getByRole('option').filter({ hasText: 'Cliente do orçamento' }).first().click()
-  await form.getByLabel('Linha 1 descrição').fill('Consultoria')
+  await form.getByLabel('Descrição da linha 1').fill('Consultoria')
   await form.getByLabel('Quantidade').fill('2')
   await form.getByLabel('Preço unitário').fill('1500,50')
   await form.getByLabel('Condições mostradas ao cliente (opcional)').fill('Entrega em 10 dias.')
