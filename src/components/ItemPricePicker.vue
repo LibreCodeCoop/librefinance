@@ -43,7 +43,7 @@ watch([itemId, quantity, () => props.contactId, () => props.on, activeId], async
 const reason = computed(() => {
   const rule = price.value?.rule
   if (!rule) return t('librefinance', 'Price of the catalogue.')
-  const value = rule.mode === 'percent' ? t('librefinance', '{percent}% off', { percent: bpsToPercent(rule.value) }, raw)
+  const value = rule.mode === 'percent' ? t('librefinance', '{share} off', { share: bpsToPercent(rule.value) + '%' }, raw)
     : rule.mode === 'fixed' ? t('librefinance', '{amount} off', { amount: money(rule.value) }, raw) : t('librefinance', 'fixed price')
   return t('librefinance', 'Set by the list {name}: {value}, from quantity {min}. Catalogue: {catalog}.',
     { name: rule.listName, value, min: rule.minQuantity, catalog: money(price.value.catalogPriceMinor) }, raw)

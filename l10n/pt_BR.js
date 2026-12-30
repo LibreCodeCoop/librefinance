@@ -3380,7 +3380,7 @@ OC.L10N.register(
     "When do I need another workspace?" : "Quando preciso de outra gestão?",
     "The discount is above the limit of your role. Raise the price, or ask someone with a higher limit." : "O desconto passa do limite do seu papel. Aumente o preço ou peça a alguém com limite maior.",
     "Price of the catalogue." : "Preço do catálogo.",
-    "{percent}% off" : "{percent}% a menos",
+    "{share} off" : "{share} a menos",
     "{amount} off" : "{amount} a menos",
     "fixed price" : "preço fixo",
     "Set by the list {name}: {value}, from quantity {min}. Catalogue: {catalog}." : "Definido pela lista {name}: {value}, a partir da quantidade {min}. Catálogo: {catalog}.",
