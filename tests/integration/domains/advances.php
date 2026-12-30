@@ -137,8 +137,12 @@ foreach (['cash', 'accrual'] as $basis) {
     $one = $document('one', $customer, $sales, [[3000]]);
     $two = $document('two', $customer, $sales, [[4500]]);
     $foreign = $document('foreign', $stranger, $sales, [[500]]);
-    $t->checkModule('the movement cannot pay a document again', $a, $inv, 'POST', $base . '/invoices/' . $one . '/allocations',
-        ['bankAccountId' => $bank, 'journalId' => $first['journalId'], 'amountMinor' => 3000], 409);
+    // A document of the same amount, so only the claim of the movement can refuse it.
+    $same = $document('same', $customer, $sales, [[10000]]);
+    $t->checkModule('the movement cannot pay a document again', $a, $inv, 'POST', $base . '/invoices/' . $same . '/allocations',
+        ['bankAccountId' => $bank, 'journalId' => $first['journalId'], 'amountMinor' => 10000], 409, $error('journal_already_claimed'));
+    $t->checkModule('cancel that document', $a, $inv, 'POST', $base . '/invoices/' . $same . '/cancel', ['reason' => 'Synthetic',
+        'expectedVersion' => $t->checkModule('read that document', $a, $inv, 'GET', $base . '/invoices/' . $same, null, 200)['invoice']['version']], 200);
     $apply($base, $first['id'], $foreign, 500, $key('contact'), 422, $error('credit_document_mismatch'), $counter);
     $apply($base, $first['id'], $one, 3001, $key('open'), 409, $error('credit_exceeds_open_amount'), $counter);
     if (!$accrual) {
