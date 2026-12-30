@@ -12,7 +12,7 @@ test('a card is created, found again after a lost answer, hidden and unlinked', 
   test.setTimeout(180_000)
   const { user, password } = labIdentity()
   const headers = { Authorization: 'Basic ' + Buffer.from(user + ':' + password).toString('base64'), 'OCS-APIREQUEST': 'true' }
-  const tag = Date.now().toString(36)
+  const tag = Date.now().toString(36).toUpperCase()
   const send = async (method, path, data, status) => {
     const response = await request.fetch(APP + 'api/spaces' + path, { method, headers, data })
     expect(response.status()).toBe(status)
