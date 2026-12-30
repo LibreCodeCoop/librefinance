@@ -23,7 +23,7 @@ export function quoteLine({ description, quantity, unitPriceMinor, ...rest }) {
 
 /** The line of a registered product or service, replacing the first line while it is empty. */
 export function addCatalogLine(lines, item, amountInput) {
-  const line = { ...emptyQuoteLine(), description: item.name, price: amountInput(Number(item.unit_price_minor)), taxRuleId: lines.at(-1)?.taxRuleId || 0 }
+  const line = { ...emptyQuoteLine(), description: item.name, price: amountInput(Number(item.sale_price_minor ?? item.unit_price_minor)), taxRuleId: lines.at(-1)?.taxRuleId || 0 }
   const blank = lines.length === 1 && !lines[0].description.trim() && !String(lines[0].price).trim()
   return blank ? [line] : [...lines, line]
 }

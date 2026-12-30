@@ -31,6 +31,7 @@ final class ContactMergeService {
         'lfi_invoices' => ['contact_id'],
         'lfi_orders' => ['contact_id'],
         'lfi_party_snapshots' => ['contact_id'],
+        'lfi_quotes' => ['contact_id'],
         'lfi_rec_templates' => ['contact_id'],
         'lfob_obligations' => ['contact_id'],
         'lfob_rec_templates' => ['contact_id'],
