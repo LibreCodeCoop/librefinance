@@ -90,8 +90,19 @@ connector needs no scheduler of its own. Where the bank offers webhooks, expose
 one endpoint that only *hints* the core to re-read (never trust a webhook body as
 the record) and verify the bank's signature or mutual TLS where it has one.
 
+## Where a connector shows up
+
+Each connector is its own Nextcloud app; the core has no list of banks. Once the
+app is enabled, its name appears under Banking → Bank connections → New
+connection. From there on the connection is offered wherever its capabilities
+are used, such as charging an invoice. Without any connector app the section is
+hidden, unless the workspace already has connections.
+
 ## Examples
 
 `librefinance-sicoob` (statement API, BACEN Pix, Cobrança Bancária boleto,
 Pix Pagamentos batches) and `librefinance-pagbank` (EDI statements, BACEN Pix,
 Orders API boleto, one webhook URL for every event, Transfers API payouts).
+`librefinance-mercadopago` (Orders API Pix and boleto, statements from a report
+the bank generates in the background, signed webhook) is a development preview
+that has not been homologated yet.
