@@ -1041,6 +1041,16 @@
       "route": "librefinance.report.memberequityattribute"
     },
     {
+      "path": "/apps/librefinance/api/appearance",
+      "request": "GET",
+      "route": "librefinance.appearance.show"
+    },
+    {
+      "path": "/apps/librefinance/api/appearance",
+      "request": "PUT",
+      "route": "librefinance.appearance.save"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/saved-reports",
       "request": "GET",
       "route": "librefinance.savedreport.index"
