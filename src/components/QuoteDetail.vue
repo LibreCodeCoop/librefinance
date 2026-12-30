@@ -99,11 +99,11 @@ const order = () => run(async () => {
         <template v-if="!quote.isTemplate"> · {{ t('librefinance', 'Valid until {date}', { date: formatLedgerDate(quote.validUntil) }, { escape: false, sanitize: false }) }}</template></p>
       <NcNoteCard v-if="quote.invoiceId" type="info">{{ t('librefinance', 'This quote already became an invoice.') }}</NcNoteCard>
       <NcNoteCard v-else-if="quote.orderId && !notice" type="info">{{ t('librefinance', 'This quote already became an order.') }}</NcNoteCard>
-      <div class="lf-table-scroll"><table class="lf-data-table">
-        <thead><tr><th>{{ t('librefinance', 'Description') }}</th><th class="lf-numeric">{{ t('librefinance', 'Quantity') }}</th>
-          <th class="lf-numeric">{{ t('librefinance', 'Unit price') }}</th><th class="lf-numeric">{{ t('librefinance', 'Total') }}</th></tr></thead>
-        <tbody><tr v-for="(line, index) in quote.details" :key="index"><td>{{ line.description }}</td><td class="lf-numeric">{{ line.quantity }}</td>
-          <td class="lf-numeric">{{ money(line.unitPriceMinor) }}</td><td class="lf-numeric">{{ money(line.totalMinor) }}</td></tr></tbody>
+      <div class="lf-detail-table-scroll"><table class="lf-detail-table">
+        <thead><tr><th>{{ t('librefinance', 'Description') }}</th><th class="lf-detail-number">{{ t('librefinance', 'Quantity') }}</th>
+          <th class="lf-detail-number">{{ t('librefinance', 'Unit price') }}</th><th class="lf-detail-number">{{ t('librefinance', 'Total') }}</th></tr></thead>
+        <tbody><tr v-for="(line, index) in quote.details" :key="index"><td>{{ line.description }}</td><td class="lf-detail-number">{{ line.quantity }}</td>
+          <td class="lf-detail-number">{{ money(line.unitPriceMinor) }}</td><td class="lf-detail-number">{{ money(line.totalMinor) }}</td></tr></tbody>
       </table></div>
       <dl class="lf-invoice-totals">
         <div v-if="quote.taxMinor"><dt>{{ t('librefinance', 'Taxes') }}</dt><dd>{{ money(quote.taxMinor) }}</dd></div>
