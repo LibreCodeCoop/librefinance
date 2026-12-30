@@ -21,8 +21,8 @@ use InvalidArgumentException;
  *   `<appId>.` and match `[a-z0-9_.]+`. The only exception is the built-in
  *   `librefinance.page.index`, accepted solely for the core domains
  *   librefinance_reports, librefinance_obligations, librefinance_banking,
- *   librefinance_invoicing and librefinance_import. An extension can never
- *   claim another app's route nor the core page.
+ *   librefinance_invoicing, librefinance_import and librefinance_stock. An
+ *   extension can never claim another app's route nor the core page.
  * - requiredRole: viewer, auditor, operator or manager. It is a server-side
  *   floor enforced by ModuleService, not only a menu filter.
  * - contractVersion: integer in 1..65535.
@@ -73,7 +73,7 @@ final readonly class ModuleDescriptor {
             ($routeName === 'librefinance.page.index' && in_array($appId, [
                 'librefinance_reports', 'librefinance_obligations',
                 'librefinance_banking', 'librefinance_invoicing',
-                'librefinance_import',
+                'librefinance_import', 'librefinance_stock',
             ], true))) || !preg_match('/^[a-z0-9_.]+$/D', $routeName)) {
             throw new InvalidArgumentException('Module route must belong to its app');
         }
