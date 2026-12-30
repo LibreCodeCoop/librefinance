@@ -49,7 +49,7 @@ final class QuoteRulesTest extends TestCase {
     public function testTextIsTrimmedAndBounded(): void {
         self::assertNull(QuoteRules::text('  ', 10));
         self::assertSame("a\nb", QuoteRules::text("a\r\nb ", 10, true));
-        foreach ([["a\nb", 10, false], ["a\0", 10, true], ['abc', 2, true]] as [$text, $limit, $breaks]) {
+        foreach ([["a\nb", 10, false], ["a\0b", 10, true], ['abc', 2, true]] as [$text, $limit, $breaks]) {
             try {
                 QuoteRules::text($text, $limit, $breaks);
                 self::fail('accepted');
