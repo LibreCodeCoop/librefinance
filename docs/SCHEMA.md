@@ -52,6 +52,10 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Pedidos de assinatura (`lfk_signatures`)
+
+Pedido de assinatura no LibreSign de um arquivo vinculado: `space_id`, `evidence_id`, `request_id` (número do arquivo no LibreSign, vazio até ele responder), `created_by` e `created_at`. A situação e os signatários ficam só no LibreSign. A chave única (`space_id`, `evidence_id`) impede dois pedidos para o mesmo vínculo.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

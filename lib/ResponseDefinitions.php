@@ -3155,6 +3155,11 @@ namespace OCA\LibreFinance;
  *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
+ * @psalm-type LibreFinanceSignatures = array{
+ *     available: bool,
+ *     requests: list<array{id: int, evidenceId: string, fileId: int, requestId: ?int, changed: bool, createdBy: string, createdAt: int, mine: bool, removable: bool}>,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }

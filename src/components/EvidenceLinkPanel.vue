@@ -10,8 +10,9 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import EvidenceBulkPreview from './EvidenceBulkPreview.vue'
+import EvidenceSignature from './EvidenceSignature.vue'
 import {
-  confirmEvidenceLinks, evidenceErrorCode, financeError, listEvidence, previewEvidenceLinks,
+  confirmEvidenceLinks, financeApi, evidenceErrorCode, financeError, listEvidence, previewEvidenceLinks,
   readEvidence, revokeEvidence, uploadErrorMessage, uploadEvidenceFile,
 } from '../services/api.js'
 
@@ -185,6 +186,23 @@ watch(() => [props.spaceId, props.subjectType, props.subjectId], () => {
   loadLinked()
 })
 onMounted(loadLinked)
+
+// Signature requests in LibreSign. Files and evidence work the same when this cannot be read.
+const signatures = ref({ available: false, requests: [] })
+let signatureSequence = 0
+async function loadSignatures() {
+  const token = ++signatureSequence
+  const query = new URLSearchParams({ subjectType: props.subjectType, subjectId: props.subjectId })
+  try {
+    const result = await financeApi('librefinance', props.spaceId, '/signatures?' + query, 'GET')
+    if (token === signatureSequence) signatures.value = result
+  } catch {
+    if (token === signatureSequence) signatures.value = { available: false, requests: [] }
+  }
+}
+watch(() => linked.value.map(item => item.evidenceId + item.state).join(), ids => { if (ids) loadSignatures() }, { immediate: true })
+const signatureOf = item => signatures.value.requests.find(request => request.evidenceId === item.evidenceId) || null
+const showSignature = item => item.fileId && item.state === 'active' && (signatureOf(item) || (signatures.value.available && props.canLink))
 onBeforeUnmount(() => { ++generation; ++listGeneration })
 
 const busy = computed(() => ['previewing', 'confirming', 'uploading'].includes(phase.value))
@@ -583,6 +601,12 @@ async function revoke(index) {
         </tbody>
       </table>
     </div>
+    <!-- Outside the table: on a phone, its width would push the form off the screen. -->
+    <section v-for="item in linked.filter(showSignature)" :key="item.evidenceId">
+      <p><strong>{{ t('librefinance', 'File ID') }}: {{ item.fileId }}</strong></p>
+      <EvidenceSignature :space-id="spaceId" :file="item" :request="signatureOf(item)"
+        :available="signatures.available" :can-request="canLink" @changed="loadSignatures" />
+    </section>
     <div class="lf-form-actions">
       <NcButton v-if="listFailed" variant="tertiary" type="button" data-testid="evidence-list-retry"
         @click="loadLinked()">
