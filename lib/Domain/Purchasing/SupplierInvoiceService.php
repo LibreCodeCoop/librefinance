@@ -178,7 +178,8 @@ class SupplierInvoiceService {
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'number', 'status')->from('lfi_invoices')->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+            ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($q->expr()->neq('status', $q->createNamedParameter('removed'))); // an audited mark, no longer a bill
         $bills = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $bills[(int)$row['id']] = ['number' => (string)$row['number'], 'status' => (string)$row['status']];
