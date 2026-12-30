@@ -3144,6 +3144,22 @@ namespace OCA\LibreFinance;
  *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
+ * @psalm-type LibreFinanceRecord = array{
+ *     record: string,
+ *     kind: string,
+ *     id: int,
+ *     number: string,
+ *     status: string,
+ *     dueOn: string,
+ *     url: string,
+ * }
+ *
+ * @psalm-type LibreFinanceConversations = array{
+ *     canStart: bool,
+ *     url: string,
+ *     conversations: list<array{id: int, url: string, createdBy: string, createdAt: int, people: int, mine: bool}>,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }
