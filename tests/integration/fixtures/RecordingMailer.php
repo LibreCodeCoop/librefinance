@@ -29,6 +29,11 @@ final class RecordingMailer implements IMailer {
         if ($this->refuse) {
             return array_values($message->getTo());
         }
+        // The real mailer completes the message like this just before it sends.
+        if ($message->getFrom() === []) {
+            $message->setFrom([\OCP\Util::getDefaultEmailAddress('no-reply') => 'Nextcloud']);
+        }
+        $message->setRecipients();
         $this->sent[] = $message;
         return [];
     }

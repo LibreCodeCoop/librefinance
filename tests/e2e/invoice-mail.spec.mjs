@@ -46,6 +46,7 @@ test('previews an invoice message, shows a failure and holds the reminders', asy
   await page.screenshot({ path: 'test-results/invoice-mail.png' })
   await panel.getByTestId('invoice-mail-send').click()
   await expect(panel.getByRole('alert')).toContainText('O servidor de e-mail não aceitou a mensagem')
+  await expect(panel.getByRole('checkbox', { name: 'O cliente contesta esta fatura' })).toBeEnabled()
   await panel.getByText('O cliente contesta esta fatura').click()
   await expect(panel.getByRole('checkbox', { name: 'O cliente contesta esta fatura' })).toBeChecked()
 })

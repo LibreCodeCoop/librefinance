@@ -22,7 +22,7 @@ test('shows the statement of a customer and exports it', async ({ page }) => {
   await post('/invoices/' + invoice.id + '/issue', {})
 
   await page.reload()
-  await goToView(page, 'Contatos')
+  await goToView(page, 'Clientes e fornecedores')
   await page.getByText('Cliente do extrato').first().click()
   await page.getByTestId('statement-open').click()
   const dialog = page.getByTestId('contact-statement')
