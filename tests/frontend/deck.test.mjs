@@ -11,7 +11,7 @@ globalThis.document ??= { head: { dataset: {} }, documentElement: { dataset: {} 
 const { default: axios } = await import('@nextcloud/axios')
 const { boards, cardFromUrl, createCard, hasRecordUrl, readCard } = await import('../../src/services/deck.js')
 
-const url = 'https://cloud.example.org/apps/librefinance/?view=invoices&spaceId=5&record=invoice-1'
+const url = 'https://cloud.example.org/apps/librefinance/?view=documents&spaceId=5&record=invoice-1'
 const failure = status => Object.assign(new Error('synthetic'), { response: { status } })
 
 test('the address of a card is read, and nothing else', () => {
