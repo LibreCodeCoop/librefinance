@@ -66,7 +66,7 @@ $foreign = (int)$call('contact elsewhere', 'POST', $other . '/contacts', ['name'
 // Only a person creates the draft, once.
 $ask = ['contactId' => $supplier, 'number' => 'NF-123-' . $tag, 'dueOn' => '2027-01-10'];
 $bill = static fn(string $name, array $more, int $status = 201, ?callable $check = null, string $user = 'lfmaintestA'): array => $call($name, 'POST', $path . '/bill', $more + $ask, $status, $check, $user);
-$bill('without a supplier', ['contactId' => 0], 404, $error('contact_not_found'));
+$bill('without a supplier', ['contactId' => 0], 422, $error('contact_required'));
 $bill('a supplier of another workspace', ['contactId' => $foreign], 404, $error('contact_not_found'));
 $bill('an impossible day', ['dueOn' => '2027-02-30'], 422);
 $request = static fn(string $number): array => ['user' => $a, 'method' => 'POST', 'path' => $path . '/bill', 'data' => ['number' => $number] + $ask];
