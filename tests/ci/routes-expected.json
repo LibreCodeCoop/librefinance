@@ -451,6 +451,46 @@
       "route": "librefinance.stock.correct"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts",
+      "request": "GET",
+      "route": "librefinance.stockcount.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts",
+      "request": "POST",
+      "route": "librefinance.stockcount.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts/{countId}",
+      "request": "GET",
+      "route": "librefinance.stockcount.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts/{countId}/items/{itemId}",
+      "request": "PUT",
+      "route": "librefinance.stockcount.enter"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts/{countId}/finish",
+      "request": "POST",
+      "route": "librefinance.stockcount.finish"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts/{countId}/reopen",
+      "request": "POST",
+      "route": "librefinance.stockcount.reopen"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts/{countId}/approve",
+      "request": "POST",
+      "route": "librefinance.stockcount.approve"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/stock/counts/{countId}/cancel",
+      "request": "POST",
+      "route": "librefinance.stockcount.cancel"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/modules",
       "request": "GET",
       "route": "librefinance.module.index"

@@ -3129,6 +3129,60 @@ namespace OCA\LibreFinance;
  *     replayed: bool,
  * }
  *
+ * @psalm-type LibreFinanceStockCount = array{
+ *     id: int,
+ *     name: string,
+ *     whole: bool,
+ *     blind: bool,
+ *     twice: bool,
+ *     status: 'open'|'review'|'approved'|'cancelled',
+ *     round: int,
+ *     reason: ?string,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     closedBy: ?string,
+ *     closedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockCountList = array{
+ *     counts: list<LibreFinanceStockCount>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockCountLine = array{
+ *     itemId: int,
+ *     sku: string,
+ *     name: string,
+ *     barcode: ?string,
+ *     unit: ?string,
+ *     decimals: int,
+ *     counted: string,
+ *     firstCount: ?string,
+ *     expected: ?string,
+ *     difference: ?string,
+ *     countAgain: bool,
+ *     movedSince: int,
+ *     countedBy: string,
+ *     countedAt: int,
+ *     movementId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockCountMissing = array{
+ *     itemId: int,
+ *     sku: string,
+ *     name: string,
+ *     barcode: ?string,
+ *     unit: ?string,
+ *     decimals: int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockCountDetail = array{
+ *     count: LibreFinanceStockCount,
+ *     lines: list<LibreFinanceStockCountLine>,
+ *     missingTotal: int,
+ *     missing: list<LibreFinanceStockCountMissing>,
+ * }
+ *
  * @psalm-type LibreFinanceItemList = array{
  *     items: list<LibreFinanceItem>,
  *     nextAfterId: ?int,

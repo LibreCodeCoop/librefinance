@@ -51,6 +51,28 @@ These are proposed by this first stage and are what the later stages build on.
 - A product that tracks stock cannot become a service. Turning tracking or the
   module off keeps the history.
 
+## Counting
+
+*Stock counts* compares what is on the shelf with the recorded balances (#648).
+
+1. Start a count of some products or of all of them. It can hide the balances
+   while counting, and can ask for a second count of what differs.
+2. Type or scan a product and its quantity. Each entry is saved at once, so an
+   interrupted count continues later, on any device.
+3. Finish the counting. A manager then reviews the differences and approves them
+   with a reason, goes back to counting, or cancels.
+
+- Each entry is compared with the balance of the moment it is typed. Approving
+  adds the **difference**; it does not set the balance. If 8 are counted where 10
+  were recorded and 3 are sold before the approval, the result is 5.
+- Stock that leaves the shelf before it is counted must be recorded before the
+  product is counted. The review shows which products moved after their count.
+- A product nobody counted keeps its balance. It is listed as not counted, and a
+  count of all products is approved only after confirming that.
+- The approval creates one adjustment for each difference, all of them or none.
+- Hiding the balances applies to the count. The product list still shows them to
+  who can see stock.
+
 ## Not in this stage
 
 Cost and value of the stock, ledger postings, several warehouses, lots, serial

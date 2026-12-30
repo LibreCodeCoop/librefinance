@@ -217,16 +217,7 @@ final class StockService {
             if (!(bool)$product['tracked']) {
                 throw new DomainException('stock_not_tracked');
             }
-            $values = $build($product);
-            $balance = $this->balance($spaceId, $itemId) + $values['quantity'];
-            if ($balance < 0 && $values['quantity'] < 0 && !$this->allowNegative($spaceId)) {
-                throw new DomainException('stock_would_be_negative');
-            }
-            $this->write->insert('lfs_movements', ['space_id' => $spaceId, 'item_id' => $itemId, ...$values,
-                'request_key' => $requestKey, 'payload_hash' => $hash, 'created_by' => $this->access->uid(),
-                'created_at' => $this->clock->timestamp()]);
-            $id = (int)$this->db->lastInsertId('*PREFIX*lfs_movements');
-            $this->audit($spaceId, 'stock.' . $values['kind'], 'stock_movement', $id);
+            $id = $this->insertMovement($spaceId, $itemId, $build($product), $requestKey, $hash);
             $this->db->commit();
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
@@ -235,6 +226,64 @@ final class StockService {
             throw $e;
         }
         return $this->answer($spaceId, $itemId, $this->one('lfs_movements', $spaceId, $id, 'id'), false);
+    }
+
+    /** Adds one movement; the caller holds the lock of the product. */
+    private function insertMovement(int $spaceId, int $itemId, array $values, string $requestKey, string $hash): int {
+        $balance = $this->balance($spaceId, $itemId) + $values['quantity'];
+        if ($balance < 0 && $values['quantity'] < 0 && !$this->allowNegative($spaceId)) {
+            throw new DomainException('stock_would_be_negative');
+        }
+        $this->write->insert('lfs_movements', ['space_id' => $spaceId, 'item_id' => $itemId, ...$values,
+            'request_key' => $requestKey, 'payload_hash' => $hash, 'created_by' => $this->access->uid(),
+            'created_at' => $this->clock->timestamp()]);
+        $id = (int)$this->db->lastInsertId('*PREFIX*lfs_movements');
+        $this->audit($spaceId, 'stock.' . $values['kind'], 'stock_movement', $id);
+        return $id;
+    }
+
+    /**
+     * For a count: queue the other movements of these products until the caller's transaction ends.
+     *
+     * @internal
+     * @param list<int> $itemIds
+     */
+    public function lockProducts(int $spaceId, array $itemIds): void {
+        sort($itemIds); // always the same order, so two counts never wait for each other
+        foreach ($itemIds as $itemId) {
+            $this->lock('lfs_products', $spaceId, $itemId, 'item_id');
+        }
+    }
+
+    /**
+     * What a count compares with: the balance of a locked product at this moment and its last movement.
+     *
+     * @internal
+     * @return array{decimals:int,balance:int,lastMovementId:int}
+     */
+    public function snapshot(int $spaceId, int $itemId): array {
+        $product = $this->one('lfs_products', $spaceId, $itemId, 'item_id');
+        if ($product === null || !(bool)$product['tracked']) {
+            throw new DomainException('stock_not_tracked');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select($q->createFunction('MAX(id)'))->from('lfs_movements')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('item_id', $q->createNamedParameter($itemId, IQueryBuilder::PARAM_INT)));
+        return ['decimals' => (int)$product['decimals'], 'balance' => $this->balance($spaceId, $itemId),
+            'lastMovementId' => (int)$q->executeQuery()->fetchOne()];
+    }
+
+    /**
+     * The adjustment of an approved count, for a locked product.
+     *
+     * @internal
+     */
+    public function adjustFromCount(int $spaceId, int $itemId, int $difference, string $note, string $requestKey): int {
+        $this->snapshot($spaceId, $itemId); // still tracked
+        return $this->insertMovement($spaceId, $itemId, ['kind' => 'adjustment', 'quantity' => $difference,
+            'moved_on' => $this->clock->today($spaceId), 'reason' => 'count', 'note' => $note, 'corrects_id' => null],
+            $requestKey, hash('sha256', $requestKey));
     }
 
     /** @return array<string,mixed> */

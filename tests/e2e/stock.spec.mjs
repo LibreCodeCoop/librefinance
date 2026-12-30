@@ -12,7 +12,7 @@ test('stock is turned on, counted, corrected and never posts to the ledger', asy
   const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
   const url = view => '/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=' + view
   const shot = async name => {
-    if (process.env.LF_STOCK_CAPTURE === '1') await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
   }
   expect((await page.request.post(api + '/items', { headers, data: { sku: 'RICE', name: 'Synthetic rice', kind: 'product',
     unitPriceMinor: 1000, unitLabel: 'kg', barcode: '0078900012345' } })).status()).toBe(201)

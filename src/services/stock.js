@@ -21,6 +21,13 @@ export const trackStock = (spaceId, itemId, data) => api(spaceId, '/items/' + it
 export const recordStock = (spaceId, itemId, data) => api(spaceId, '/items/' + itemId + '/movements', 'POST', data)
 export const correctStock = (spaceId, movementId, data) => api(spaceId, '/movements/' + movementId + '/correct', 'POST', data)
 
+export const stockCounts = (spaceId, beforeId = 0) => api(spaceId, '/counts' + (beforeId ? '?beforeId=' + beforeId : ''))
+export const stockCount = (spaceId, id) => api(spaceId, '/counts/' + id)
+export const createStockCount = (spaceId, data) => api(spaceId, '/counts', 'POST', data)
+export const enterStockCount = (spaceId, id, itemId, quantity) => api(spaceId, '/counts/' + id + '/items/' + itemId, 'PUT', { quantity })
+// action: finish, reopen, approve or cancel
+export const changeStockCount = (spaceId, id, action, data = {}) => api(spaceId, '/counts/' + id + '/' + action, 'POST', data)
+
 export function stockError(error) {
   const known = {
     stock_would_be_negative: t('librefinance', 'There is not enough stock. A manager can allow negative balances in the stock settings.'),
@@ -30,6 +37,11 @@ export function stockError(error) {
     stock_decimals_in_use: t('librefinance', 'Recorded quantities use more decimal places. Keep at least as many.'),
     stock_quantity_too_precise: t('librefinance', 'The quantity has more decimal places than this product accepts.'),
     stock_movement_corrected: t('librefinance', 'This movement was already corrected.'),
+    stock_count_closed: t('librefinance', 'Someone already moved this count to another step. Open it again.'),
+    stock_count_empty: t('librefinance', 'Count at least one product first.'),
+    stock_count_incomplete: t('librefinance', 'Some products were not counted. Confirm that they keep their balances.'),
+    stock_second_count_only: t('librefinance', 'Only the products that differed are counted again.'),
+    stock_second_count_missing: t('librefinance', 'Count again every product marked first.'),
     invalid_stock_quantity: t('librefinance', 'Enter a valid quantity.'),
     invalid_stock_date: t('librefinance', 'Choose a day that is not in the future, and not before the movement being corrected.'),
     invalid_stock_reason: t('librefinance', 'Choose a reason. “Other” needs a note.'),

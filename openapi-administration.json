@@ -1578,6 +1578,10 @@
             "description": "Quantities of the catalog products. Nothing here creates an accounting entry."
         },
         {
+            "name": "stock_count",
+            "description": "Stock counts and the approval of their differences."
+        },
+        {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
         },
