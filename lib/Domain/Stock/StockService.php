@@ -68,7 +68,7 @@ final class StockService {
         $values = ['allow_negative' => $allowNegative, 'updated_by' => $this->access->uid(), 'updated_at' => $this->clock->timestamp()];
         $this->db->beginTransaction();
         try {
-            $this->db->insertIgnoreConflict('lfs_settings', ['space_id' => $spaceId, ...$values]);
+            $this->db->insertIgnoreConflict('lfs_settings', ['space_id' => $spaceId, ...$values, 'allow_negative' => (int)$allowNegative]);
             $this->values->lock($spaceId);
             if ($allowNegative && $this->values->enabled($spaceId)) {
                 throw new DomainException('stock_value_needs_no_negative'); // units that are not there have no cost
@@ -101,7 +101,7 @@ final class StockService {
             if ($item['kind'] !== 'product') {
                 throw new DomainException('stock_product_only');
             }
-            $this->db->insertIgnoreConflict('lfs_products', ['space_id' => $spaceId, 'item_id' => $itemId, 'tracked' => $tracked,
+            $this->db->insertIgnoreConflict('lfs_products', ['space_id' => $spaceId, 'item_id' => $itemId, 'tracked' => (int)$tracked,
                 'decimals' => $decimals, 'minimum' => $minimum, 'created_by' => $this->access->uid(), 'created_at' => $this->clock->timestamp()]);
             $this->lock('lfs_products', $spaceId, $itemId, 'item_id');
             foreach ($this->quantities($spaceId, $itemId) as $quantity) {
