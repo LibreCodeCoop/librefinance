@@ -27,7 +27,7 @@ $money = static function (int $minor) use ($quote, $l): string {
 	<h2><?php p($l->t('Quote %1$s, version %2$s', [$quote['number'], (string)$quote['version']])); ?></h2>
 	<dl>
 		<div><dt><?php p($l->t('From')); ?></dt><dd><?php p($quote['issuer']); ?></dd></div>
-		<div><dt><?php p($l->t('To')); ?></dt><dd><?php p($quote['contactName']); ?></dd></div>
+		<div><dt><?php p($l->t('Customer')); ?></dt><dd><?php p($quote['contactName']); ?></dd></div>
 		<div><dt><?php p($l->t('Date')); ?></dt><dd><?php p($day($quote['issueOn'])); ?></dd></div>
 		<div><dt><?php p($l->t('Valid until')); ?></dt><dd><?php p($day($quote['validUntil'])); ?></dd></div>
 	</dl>

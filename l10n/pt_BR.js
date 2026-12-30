@@ -3451,6 +3451,8 @@ OC.L10N.register(
     "This link is not available" : "Este link não está disponível",
     "Your answer" : "Sua resposta",
     "Your answer was not recorded. Review the fields and try again." : "Sua resposta não foi registrada. Confira os campos e tente de novo.",
-    "Your name" : "Seu nome"
+    "Your name" : "Seu nome",
+    "Duplicate quote" : "Duplicar orçamento",
+    "Open quotes" : "Em aberto"
 },
 "nplurals=2; plural=(n > 1);");
