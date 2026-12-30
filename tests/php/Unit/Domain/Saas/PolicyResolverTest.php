@@ -141,10 +141,10 @@ final class PolicyResolverTest extends TestCase {
         ]);
     }
 
-    public function testBankFormatDefaultsPreserveCsvAndOfx(): void {
+    public function testBankFormatDefaultsAllowEverySupportedFormat(): void {
         $policy = $this->registry->get('banking.allowedImportFormats');
 
-        self::assertSame(['csv', 'ofx'], $this->resolver->resolve($policy, [])['effectiveValue']);
+        self::assertSame(['csv', 'ofx', 'camt053', 'mt940'], $this->resolver->resolve($policy, [])['effectiveValue']);
     }
 
     public function testBankFormatIntersectionCannotWidenEnvironment(): void {

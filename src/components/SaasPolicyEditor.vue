@@ -74,7 +74,7 @@ const name = key => ({
   'environments.enabled': t('librefinance', 'Enable SaaS environments'),
   'externalSharing.enabled': t('librefinance', 'External sharing'),
   'imports.enabled': t('librefinance', 'Data import'),
-  'banking.allowedImportFormats': t('librefinance', 'Allowed bank statement formats (CSV or OFX)'),
+  'banking.allowedImportFormats': t('librefinance', 'Allowed bank statement formats (csv, ofx, camt053, mt940)'),
   'modules.reports.enabled': t('librefinance', 'Financial reports'),
   'regional.nfseDrafts.enabled': t('librefinance', 'NFS-e drafts (optional integration)'),
   'workspaces.maxCount': t('librefinance', 'Workspace limit per environment'),

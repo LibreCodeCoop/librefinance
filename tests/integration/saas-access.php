@@ -436,7 +436,7 @@ try {
     $t->check('banking format policy defaults to existing CSV and OFX', $a,
         'GET', $bankFormatPathA1, null, 200,
         static fn(array $r): bool =>
-            ($r['effectiveValue'] ?? null) === ['csv', 'ofx']
+            ($r['effectiveValue'] ?? null) === ['csv', 'ofx', 'camt053', 'mt940']
             && ($r['sourceScope'] ?? null) === 'default');
     $t->check('unknown actor cannot view A1 import formats', $b,
         'GET', $bankFormatPathA1, null, 404);
@@ -449,10 +449,10 @@ try {
             && ($r['sourceScope'] ?? null) === 'workspace');
     $t->check('A2 sibling ledger retains both bank formats', $a,
         'GET', $bankFormatPathA2, null, 200,
-        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === ['csv', 'ofx']);
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === ['csv', 'ofx', 'camt053', 'mt940']);
     $t->check('different environment B retains both bank formats', $b,
         'GET', $bankFormatPathB, null, 200,
-        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === ['csv', 'ofx']);
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === ['csv', 'ofx', 'camt053', 'mt940']);
     $t->check('stale bank import format CAS cannot overwrite restriction', $a,
         'PUT', $bankFormatPathA1,
         ['valueJson' => '["ofx"]', 'expectedRevision' => 0], 409);
@@ -487,6 +487,14 @@ try {
         ['bankAccountId' => $bankAccountA1, 'format' => 'ofx',
             'ofx' => $ofxPolicyProof], 403,
         static fn(array $r): bool => ($r['error'] ?? null) === 'module_disabled');
+    // The policy judges the format found in the content, not the 'auto' the client asked for.
+    foreach (['auto', 'mt940'] as $statementFormat) {
+        $t->check('detected MT940 is blocked by the CSV-only restriction (' . $statementFormat . ')', $a,
+            'POST', '/spaces/' . $spaceA . '/imports/preview',
+            ['bankAccountId' => $bankAccountA1, 'format' => $statementFormat, 'statementBase64' => base64_encode(
+                ":20:S\n:25:1\n:60F:C261130BRL0,00\n:61:261201C1,00NTRFX\n:62F:C261201BRL1,00\n")], 403,
+            static fn(array $r): bool => $r === ['error' => 'module_disabled']);
+    }
     $t->check('blocked OFX left no bank transaction record', $a,
         'GET', '/spaces/' . $spaceA . '/transactions', null, 200,
         static fn(array $r): bool => count($r['transactions'] ?? []) === 1);
@@ -530,7 +538,7 @@ try {
             ($r['imported'] ?? null) === 1 && ($r['skipped'] ?? null) === 0);
     $t->check('removing environment format restriction restores CSV and OFX', $b,
         'DELETE', $bankFormatEnvironmentA . '?expectedRevision=1', null, 200,
-        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === ['csv', 'ofx']);
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === ['csv', 'ofx', 'camt053', 'mt940']);
     $t->check('CSV import replay is still idempotent after policy reset', $a,
         'POST', '/spaces/' . $spaceA . '/imports',
         ['bankAccountId' => $bankAccountA1, 'format' => 'csv',

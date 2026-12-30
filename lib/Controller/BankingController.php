@@ -198,13 +198,14 @@ final class BankingController extends Controller {
     }
 
     /**
-     * Preview a CSV or OFX bank statement import (nothing is stored or posted)
+     * Preview a CSV, OFX, CAMT.053 or MT940 bank statement import (nothing is stored or posted)
      *
      * @param int $spaceId Workspace identifier
      * @param int $bankAccountId Bank account receiving the statement
      * @param string $csv CSV statement text (format csv)
-     * @param string $format Statement format: csv or ofx
+     * @param string $format Statement format: csv, ofx, camt053, mt940, or auto to detect camt053 or mt940 from the content
      * @param string $ofx OFX statement text (format ofx)
+     * @param string $statementBase64 Exact bytes of the file in Base64 (formats camt053, mt940 and auto; at most 2 MiB decoded)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankImportPreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Preview; a malformed or unsupported file is reported in fileError with ready=false
@@ -217,22 +218,23 @@ final class BankingController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/imports/preview')]
     public function previewImport(int $spaceId, int $bankAccountId, string $csv = '',
-        string $format = 'csv', string $ofx = ''): JSONResponse {
+        string $format = 'csv', string $ofx = '', string $statementBase64 = ''): JSONResponse {
         return $this->respond(
-            fn() => $this->service->previewImport($spaceId, $bankAccountId, $csv, $format, $ofx));
+            fn() => $this->service->previewImport($spaceId, $bankAccountId, $csv, $format, $ofx, $statementBase64));
     }
 
     /**
-     * Import a CSV or OFX bank statement as pending transactions
+     * Import a CSV, OFX, CAMT.053 or MT940 bank statement as pending transactions
      *
      * @param int $spaceId Workspace identifier
      * @param int $bankAccountId Bank account receiving the statement
      * @param string $csv CSV statement text (format csv)
-     * @param string $format Statement format: csv or ofx
+     * @param string $format Statement format: csv, ofx, camt053, mt940, or auto to detect camt053 or mt940 from the content
      * @param string $ofx OFX statement text (format ofx)
      * @param ?string $previewHash Optional SHA-256 fingerprint of the reviewed preview
      * @param ?int $sourceFileId Optional Nextcloud Files ID of the exact submitted bytes; preserves them as immutable evidence (requires previewHash)
      * @param ?string $supersedesSourceId Optional earlier source this import corrects (requires sourceFileId)
+     * @param string $statementBase64 Exact bytes of the file in Base64 (formats camt053, mt940 and auto; requires previewHash). Without sourceFileId the original is saved in the caller's own Files
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankImportResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Counts of created and replayed (skipped) rows and, when preserved, the source and its hash
@@ -247,10 +249,10 @@ final class BankingController extends Controller {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/imports')]
     public function import(int $spaceId, int $bankAccountId, string $csv = '',
         string $format = 'csv', string $ofx = '', ?string $previewHash = null,
-        ?int $sourceFileId = null, ?string $supersedesSourceId = null): JSONResponse {
+        ?int $sourceFileId = null, ?string $supersedesSourceId = null, string $statementBase64 = ''): JSONResponse {
         return $this->respond(
             fn() => $this->service->import($spaceId, $bankAccountId, $csv, $format, $ofx, $previewHash,
-                $sourceFileId, $supersedesSourceId), 201);
+                $sourceFileId, $supersedesSourceId, $statementBase64), 201);
     }
 
     /**
@@ -637,6 +639,7 @@ final class BankingController extends Controller {
                 'journal_already_claimed', 'journal_not_available',
                 'not_matched', 'journal_claim_owner_mismatch',
                 'account_reference_busy', 'fiscal_period_closed', 'idempotency_conflict',
+                'file_path_conflict', 'file_write_failed',
                 'connection_duplicate_active', 'connection_version_conflict',
                 'connection_state_conflict', 'sync_lease_held', 'sync_lease_stale',
                 'sync_connection_inactive', 'sync_evidence_conflict' => 409,

@@ -667,6 +667,21 @@ conta bancária ativa e as políticas vigentes. A moeda do OFX, quando
 informada, deve corresponder à da conta. O contrato de importação
 continua usando duas casas decimais.
 
+Para CAMT.053 ou MT940, informe `statementBase64` com os bytes exatos do
+arquivo (até 2 MiB) e `format` igual a `camt053`, `mt940` ou `auto`. Com
+`auto` o servidor reconhece o formato pelo conteúdo, aplica a política a ele e
+o devolve em `format`. A prévia inclui `statement` com `openingMinor`,
+`closingMinor`, `from`, `through` e `accountChecked` (falso quando a conta de
+destino não tem dados bancários para comparar). A importação desses formatos
+exige `previewHash`; sem `sourceFileId`, o original é gravado nos Arquivos de
+quem importa e a resposta traz `sourceId` e `sourceSha256`. Uma linha de um
+formato já gravada por outro (mesmo valor e data) é `replayed`. Códigos de
+recusa: `invalid_statement_file`, `statement_too_large`,
+`statement_too_many_rows`, `statement_accounts`, `statement_balance_missing`,
+`statement_balance_mismatch`, `statement_pages_incomplete`,
+`invalid_statement_row`, `invalid_statement_date`, `invalid_statement_amount`,
+`bank_import_account_mismatch` e `bank_import_currency_mismatch`.
+
 O retorno 200 (`contractVersion: 1`) informa a conta, formato, moeda,
 `currencyPrecision`, `counts` de `new`, `replayed` e `conflicting`,
 e `rows` com a posição lógica, identificador externo normalizado, data,
