@@ -10356,6 +10356,432 @@
                     }
                 }
             },
+            "Loan": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "contactId",
+                    "currency",
+                    "method",
+                    "principalMinor",
+                    "monthlyRate",
+                    "feeMinor",
+                    "releasedOn",
+                    "loanAccountId",
+                    "feeAccountId",
+                    "categoryId",
+                    "outstandingMinor",
+                    "status",
+                    "revision",
+                    "nextDueOn",
+                    "openInstallments",
+                    "futureInterestMinor"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "method": {
+                        "type": "string"
+                    },
+                    "principalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "monthlyRate": {
+                        "type": "string"
+                    },
+                    "feeMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "releasedOn": {
+                        "type": "string"
+                    },
+                    "loanAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "feeAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "categoryId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outstandingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextDueOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "openInstallments": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "futureInterestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "LoanDetail": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "contactId",
+                    "currency",
+                    "method",
+                    "principalMinor",
+                    "monthlyRate",
+                    "feeMinor",
+                    "releasedOn",
+                    "loanAccountId",
+                    "feeAccountId",
+                    "categoryId",
+                    "outstandingMinor",
+                    "status",
+                    "revision",
+                    "installments",
+                    "events"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "method": {
+                        "type": "string"
+                    },
+                    "principalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "monthlyRate": {
+                        "type": "string"
+                    },
+                    "feeMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "releasedOn": {
+                        "type": "string"
+                    },
+                    "loanAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "feeAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "categoryId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outstandingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "installments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LoanInstallment"
+                        }
+                    },
+                    "events": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LoanEvent"
+                        }
+                    }
+                }
+            },
+            "LoanEvent": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "kind",
+                    "effectiveOn",
+                    "principalMinor",
+                    "interestMinor",
+                    "feeMinor",
+                    "journalId",
+                    "undoneOn",
+                    "reversalJournalId"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "effectiveOn": {
+                        "type": "string"
+                    },
+                    "principalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "feeMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "undoneOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "reversalJournalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "LoanInstallment": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "number",
+                    "dueOn",
+                    "principalMinor",
+                    "interestMinor",
+                    "feeMinor",
+                    "totalMinor",
+                    "balanceMinor",
+                    "status",
+                    "obligationId"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "number": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "principalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "feeMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "obligationId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "LoanList": {
+                "type": "object",
+                "required": [
+                    "loans"
+                ],
+                "properties": {
+                    "loans": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Loan"
+                        }
+                    }
+                }
+            },
+            "LoanPlannedInstallment": {
+                "type": "object",
+                "required": [
+                    "number",
+                    "dueOn",
+                    "principalMinor",
+                    "interestMinor",
+                    "feeMinor",
+                    "totalMinor",
+                    "balanceMinor"
+                ],
+                "properties": {
+                    "number": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "principalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "feeMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "LoanReconciliation": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "accounts"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LoanReconciliationAccount"
+                        }
+                    }
+                }
+            },
+            "LoanReconciliationAccount": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "name",
+                    "loansMinor",
+                    "ledgerMinor",
+                    "differenceMinor"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "loansMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "ledgerMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "LoanSchedule": {
+                "type": "object",
+                "required": [
+                    "installments",
+                    "interestMinor",
+                    "feeMinor",
+                    "totalMinor"
+                ],
+                "properties": {
+                    "installments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LoanPlannedInstallment"
+                        }
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "feeMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "McpErrorMessage": {
                 "type": "object",
                 "required": [
@@ -46755,6 +47181,1170 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loans": {
+            "get": {
+                "operationId": "loan-index",
+                "summary": "Loans of the workspace",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Loans with their outstanding principal",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "loan-create",
+                "summary": "Record a loan and create its payables",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "name",
+                                    "method",
+                                    "principalMinor",
+                                    "monthlyRate",
+                                    "count",
+                                    "releasedOn",
+                                    "firstDueOn",
+                                    "loanAccountId",
+                                    "categoryId",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "description": "Name, 1 to 160 characters"
+                                    },
+                                    "method": {
+                                        "type": "string",
+                                        "description": "fixed (equal installments) or constant (equal amortization)"
+                                    },
+                                    "principalMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Amount borrowed, in minor units"
+                                    },
+                                    "monthlyRate": {
+                                        "type": "string",
+                                        "description": "Interest a month in percent, with at most six decimals (1.5)"
+                                    },
+                                    "count": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Number of monthly installments, 1 to 600"
+                                    },
+                                    "releasedOn": {
+                                        "type": "string",
+                                        "description": "Date the money was received (Y-m-d)"
+                                    },
+                                    "firstDueOn": {
+                                        "type": "string",
+                                        "description": "Due date of the first installment (Y-m-d)"
+                                    },
+                                    "loanAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Liability account of the loan"
+                                    },
+                                    "categoryId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Expense category of the interest"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters"
+                                    },
+                                    "feeMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Fees and insurance added to each installment"
+                                    },
+                                    "bankAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Account that received the money, posted now; 0 when the balance is already in the ledger"
+                                    },
+                                    "upfrontFeeMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Fees kept by the lender from the money released"
+                                    },
+                                    "feeAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Expense account of the fees; 0 to use the one of the interest"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Lender; 0 for none"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Loan; a retry returns the first one",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, account, category or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The key belongs to another request, or the period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value, account or category",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loan-schedule": {
+            "get": {
+                "operationId": "loan-preview",
+                "summary": "Schedule of a loan before it is recorded",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "method",
+                        "in": "query",
+                        "description": "fixed (equal installments) or constant (equal amortization)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "principalMinor",
+                        "in": "query",
+                        "description": "Amount borrowed, in minor units",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "monthlyRate",
+                        "in": "query",
+                        "description": "Interest a month in percent, with at most six decimals (1.5)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "count",
+                        "in": "query",
+                        "description": "Number of monthly installments, 1 to 600",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "firstDueOn",
+                        "in": "query",
+                        "description": "Due date of the first installment (Y-m-d)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "feeMinor",
+                        "in": "query",
+                        "description": "Fees and insurance added to each installment",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Installments; nothing was written",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanSchedule"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}": {
+            "get": {
+                "operationId": "loan-show",
+                "summary": "One loan with its open and paid installments and its history",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "loanId",
+                        "in": "path",
+                        "description": "Loan identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Loan",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or loan not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}/payments": {
+            "post": {
+                "operationId": "loan-pay",
+                "summary": "Pay the next installment",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "installmentId",
+                                    "bankAccountId",
+                                    "paidOn",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "installmentId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "The first open installment"
+                                    },
+                                    "bankAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Account that paid"
+                                    },
+                                    "paidOn": {
+                                        "type": "string",
+                                        "description": "Date of the payment (Y-m-d)"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "loanId",
+                        "in": "path",
+                        "description": "Loan identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Paid, with principal, interest and fees in separate legs of one entry",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, loan or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "It is not the next installment, comes before another payment, the period is closed or the loan changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}/early-payments": {
+            "post": {
+                "operationId": "loan-pay-early",
+                "summary": "Pay principal early and recalculate the open installments",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "principalMinor",
+                                    "reduce",
+                                    "bankAccountId",
+                                    "paidOn",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "principalMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Principal paid, in minor units"
+                                    },
+                                    "reduce": {
+                                        "type": "string",
+                                        "description": "term (fewer installments) or installment (smaller ones)"
+                                    },
+                                    "bankAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Account that paid"
+                                    },
+                                    "paidOn": {
+                                        "type": "string",
+                                        "description": "Date of the payment (Y-m-d)"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters"
+                                    },
+                                    "interestMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Interest the lender charged since the last installment"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "loanId",
+                        "in": "path",
+                        "description": "Loan identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Paid; paid installments did not change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.reverse denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, loan or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "More than the balance, an installment is overdue, the period is closed or the loan changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loans/{loanId}/events/{eventId}/undo": {
+            "post": {
+                "operationId": "loan-undo",
+                "summary": "Undo the newest payment of a loan by reversal, or the loan itself when nothing was paid",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedRevision"
+                                ],
+                                "properties": {
+                                    "expectedRevision": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Revision last read"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "loanId",
+                        "in": "path",
+                        "description": "Loan identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "eventId",
+                        "in": "path",
+                        "description": "The newest payment that was not undone",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Undone; the installments are as they were before it",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.reverse denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or loan not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "It is not the newest one, the loan changed meanwhile or the current period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/loan-reconciliation": {
+            "get": {
+                "operationId": "loan-reconciliation",
+                "summary": "Outstanding principal compared with the ledger, by account",
+                "tags": [
+                    "loan"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Balances and differences",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LoanReconciliation"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/mcp": {
             "post": {
                 "operationId": "mcp-handle",
@@ -69120,6 +70710,10 @@
         {
             "name": "inventory",
             "description": "Strictly read-only source inventory coverage audit."
+        },
+        {
+            "name": "loan",
+            "description": "Loans taken, their installments and payments."
         },
         {
             "name": "movement",

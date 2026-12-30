@@ -1546,6 +1546,10 @@
             "description": "Strictly read-only source inventory coverage audit."
         },
         {
+            "name": "loan",
+            "description": "Loans taken, their installments and payments."
+        },
+        {
             "name": "movement",
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },
