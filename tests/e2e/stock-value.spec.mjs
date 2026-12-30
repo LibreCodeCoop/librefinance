@@ -41,7 +41,7 @@ test('the stock value is turned on with its accounts, follows each movement and 
   const dialog = page.getByTestId('stock-dialog')
   await row.getByRole('button', { name: 'Entrada de estoque: Synthetic cup' }).click()
   await dialog.locator('#lf-stock-kind').click()
-  await page.getByRole('option', { name: 'Entrada de estoque', exact: true }).click()
+  await page.getByRole('option').filter({ hasText: 'Entrada de estoque' }).click()
   await dialog.locator('#lf-stock-quantity').fill('10')
   await expect(dialog.getByRole('button', { name: 'Registrar', exact: true })).toBeDisabled()
   await dialog.locator('#lf-stock-cost').fill('100,00')
