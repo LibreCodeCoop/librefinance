@@ -17,7 +17,6 @@ use OCA\LibreFinance\Service\AccessService;
 use OCA\LibreFinance\Service\BusinessClock;
 use OCA\LibreFinance\Service\CurrencyMetadata;
 use OCA\LibreFinance\Service\WriteService;
-use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -36,8 +35,6 @@ class InvoiceMailService {
     /** Reminders of one workspace per run; the next hour goes on. */
     private const BATCH = 100;
     private const LIMIT_WINDOW = 7 * 86400;
-    /** Messages a person may send to one customer in a day. */
-    private const MANUAL_LIMIT = 20;
     /** Reminders go out during the day of the workspace. */
     private const HOURS = [8, 20];
 
@@ -49,6 +46,7 @@ class InvoiceMailService {
         private DocumentSettingsService $documents,
         private MailSettingsService $settings,
         private CustomerMailer $mailer,
+        private MailLog $log,
         private WriteService $writer,
         private BusinessClock $clock,
         private IDBConnection $db,
@@ -91,21 +89,19 @@ class InvoiceMailService {
         $contactId = (int)$invoice['contact_id'];
         $this->mailer->address($this->contact($spaceId, $contactId)['email']);
         $key = 'invoice:' . $invoiceId . ':' . $requestKey;
-        $stored = $this->byKey($spaceId, $key);
+        $stored = $this->log->byKey($spaceId, $key);
         if ($stored !== null) {
-            return self::row($stored);
+            return MailLog::row($stored);
         }
-        if ($this->countSince($spaceId, $contactId, ['invoice', 'statement'], 86400) >= self::MANUAL_LIMIT) {
-            throw new DomainException('mail_limit');
-        }
+        $this->log->requireManualRoom($spaceId, $contactId);
         // Made before the claim: a missing issuer is said now, not kept as a failed message.
         $this->pdfs->forSending($spaceId, $invoiceId, $language);
-        $id = $this->claim($spaceId, $contactId, $invoiceId, 'invoice', $key, $this->access->uid());
+        $id = $this->log->claim($spaceId, $contactId, $invoiceId, 'invoice', $key, $this->access->uid());
         if ($id === null) {
-            return self::row($this->byKey($spaceId, $key) ?? throw new DomainException('invoice_concurrent_change'));
+            return MailLog::row($this->log->byKey($spaceId, $key) ?? throw new DomainException('invoice_concurrent_change'));
         }
         $this->deliver($spaceId, $id, $invoiceId, 'invoice', $language, false);
-        return self::row($this->byKey($spaceId, $key) ?? throw new DomainException('invoice_concurrent_change'));
+        return MailLog::row($this->log->byKey($spaceId, $key) ?? throw new DomainException('invoice_concurrent_change'));
     }
 
     /** What was sent about an invoice and whether its reminders are held. @return array<string,mixed> */
@@ -113,12 +109,7 @@ class InvoiceMailService {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         $invoice = $this->sale($spaceId, $invoiceId);
         $contact = $this->contact($spaceId, (int)$invoice['contact_id']);
-        $q = $this->db->getQueryBuilder();
-        $q->select('*')->from('lfi_mails')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'DESC')->setMaxResults(100);
-        return ['mails' => array_map(self::row(...), $q->executeQuery()->fetchAllAssociative()), 'recipient' => $contact['email'],
+        return ['mails' => $this->log->history($spaceId, 'invoice_id', $invoiceId), 'recipient' => $contact['email'],
             'hold' => $this->hold($spaceId, $invoiceId), 'contactPaused' => $contact['paused'],
             'remindersEnabled' => $this->settings->read($spaceId)['enabled']];
     }
@@ -209,15 +200,15 @@ class InvoiceMailService {
                     continue;
                 }
                 $key = ReminderRules::key($after, $reminder['kind'], $reminder['days'], (string)$row['due_on']);
-                if ($this->byKey($spaceId, $key) !== null) {
+                if ($this->log->byKey($spaceId, $key) !== null) {
                     continue;
                 }
-                $id = $this->claim($spaceId, (int)$row['contact_id'], $after, $reminder['kind'], $key, $this->access->uid());
+                $id = $this->log->claim($spaceId, (int)$row['contact_id'], $after, $reminder['kind'], $key, $this->access->uid());
                 if ($id === null) {
                     continue;
                 }
-                $status = $this->countSince($spaceId, (int)$row['contact_id'], ['before', 'after'], self::LIMIT_WINDOW, $id) >= $rules['limitPerContact']
-                    ? $this->finish($id, 'skipped', 'contact_limit')
+                $status = $this->log->countSince($spaceId, (int)$row['contact_id'], ['before', 'after'], self::LIMIT_WINDOW, $id) >= $rules['limitPerContact']
+                    ? $this->log->finish($id, 'skipped', 'contact_limit')
                     : $this->deliver($spaceId, $id, $after, $reminder['kind'], null, true);
                 $summary[$status]++;
                 if (array_sum($summary) >= self::BATCH) {
@@ -256,58 +247,19 @@ class InvoiceMailService {
                 $problem = 'reminders_stopped';
             }
             if ($problem !== null) {
-                return $this->finish($id, 'skipped', $problem);
+                return $this->log->finish($id, 'skipped', $problem);
             }
             $to = $this->mailer->address($contact['email']);
             $message = $this->compose($spaceId, $invoice, $contact, $kind, $language);
-            $this->writer->update('lfi_mails', ['recipient' => $to, 'language' => $message['language'], 'subject' => $message['subject'],
-                'body' => $message['body'], 'attachment' => $attachment['name'] ?? null], ['id' => $id]);
+            $this->log->describe($id, $to, $message, $attachment['name'] ?? null);
             $this->mailer->send($to, $message, $message['replyTo'], $attachment === null ? null : $attachment + ['type' => 'application/pdf'], $automatic);
         } catch (DomainException $e) {
-            return $this->finish($id, 'failed', $e->getMessage());
+            return $this->log->finish($id, 'failed', $e->getMessage());
         } catch (\Throwable $e) {
             $this->logger->error('LibreFinance could not prepare a message', ['app' => 'librefinance', 'exception' => $e]);
-            return $this->finish($id, 'failed', 'mail_failed');
+            return $this->log->finish($id, 'failed', 'mail_failed');
         }
-        return $this->finish($id, 'sent', null);
-    }
-
-    /** @return 'sent'|'failed'|'skipped' */
-    private function finish(int $id, string $status, ?string $error): string {
-        $this->writer->update('lfi_mails', ['status' => $status, 'error' => $error === null ? null : substr($error, 0, 64),
-            'finished_at' => $this->clock->timestamp()], ['id' => $id]);
-        return $status;
-    }
-
-    /** The row that makes a message unique, or null when somebody else has it. */
-    private function claim(int $spaceId, int $contactId, ?int $invoiceId, string $kind, string $key, string $uid): ?int {
-        if ($this->db->insertIgnoreConflict('lfi_mails', ['space_id' => $spaceId, 'contact_id' => $contactId, 'invoice_id' => $invoiceId,
-            'kind' => $kind, 'send_key' => $key, 'status' => 'sending', 'actor_uid' => $uid, 'created_at' => $this->clock->timestamp()]) !== 1) {
-            return null;
-        }
-        return (int)($this->byKey($spaceId, $key)['id'] ?? 0) ?: null;
-    }
-
-    /** @return ?array<string,mixed> */
-    private function byKey(int $spaceId, string $key): ?array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('*')->from('lfi_mails')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('send_key', $q->createNamedParameter($key)));
-        return $q->executeQuery()->fetchAssociative() ?: null;
-    }
-
-    /** Messages to a customer that went out or may have. @param list<string> $kinds */
-    private function countSince(int $spaceId, int $contactId, array $kinds, int $seconds, int $except = 0): int {
-        $q = $this->db->getQueryBuilder();
-        $q->select($q->func()->count('*'))->from('lfi_mails')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('kind', $q->createNamedParameter($kinds, IQueryBuilder::PARAM_STR_ARRAY)))
-            ->andWhere($q->expr()->in('status', $q->createNamedParameter(['sending', 'sent'], IQueryBuilder::PARAM_STR_ARRAY)))
-            ->andWhere($q->expr()->gt('created_at', $q->createNamedParameter($this->clock->timestamp() - $seconds, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->neq('id', $q->createNamedParameter($except, IQueryBuilder::PARAM_INT)));
-        return (int)$q->executeQuery()->fetchOne();
+        return $this->log->finish($id, 'sent', null);
     }
 
     /**
@@ -389,13 +341,5 @@ class InvoiceMailService {
             throw new DomainException('invalid_mail_template');
         }
         return $kind;
-    }
-
-    /** @param array<string,mixed> $row @return array<string,mixed> */
-    private static function row(array $row): array {
-        return ['id' => (int)$row['id'], 'kind' => (string)$row['kind'], 'status' => (string)$row['status'], 'error' => $row['error'],
-            'recipient' => $row['recipient'], 'language' => $row['language'], 'subject' => $row['subject'], 'body' => $row['body'],
-            'attachment' => $row['attachment'], 'actorUid' => (string)$row['actor_uid'], 'createdAt' => (int)$row['created_at'],
-            'finishedAt' => $row['finished_at'] === null ? null : (int)$row['finished_at']];
     }
 }
