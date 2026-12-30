@@ -14,6 +14,7 @@ use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCA\LibreFinance\PublicAPI\LoadModuleScreensEvent;
+use OCA\LibreFinance\Service\AppearanceService;
 use OCA\LibreFinance\Service\ListPreferencesService;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Services\IInitialState;
@@ -24,7 +25,8 @@ use OCP\Util;
 final class PageController extends Controller {
     public function __construct(string $appName, IRequest $request,
         private IEventDispatcher $events, private IAppManager $apps,
-        private IInitialState $initialState, private ListPreferencesService $listPreferences) {
+        private IInitialState $initialState, private ListPreferencesService $listPreferences,
+        private AppearanceService $appearance) {
         parent::__construct($appName, $request);
     }
 
@@ -53,6 +55,11 @@ final class PageController extends Controller {
         }
         // The lists open with the user's own columns, sort and filters, without waiting for a request.
         $this->initialState->provideInitialState('list-preferences', $this->listPreferences->all());
-        return new TemplateResponse($this->appName, 'index');
+        // The page is already sent in the user's own theme, so it never shows another one first.
+        $appearance = $this->appearance->read();
+        $this->initialState->provideInitialState('appearance', $appearance);
+        return new TemplateResponse($this->appName, 'index', [
+            'theme' => $appearance['enforced'] || $appearance['theme'] === 'nextcloud' ? '' : $appearance['theme'],
+        ]);
     }
 }

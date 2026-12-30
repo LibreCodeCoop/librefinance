@@ -9,4 +9,4 @@ declare(strict_types=1);
 \OCP\Util::addScript('librefinance', 'main');
 \OCP\Util::addStyle('librefinance', 'main');
 ?>
-<div id="librefinance-app"></div>
+<div id="librefinance-app"<?php if ($_['theme'] !== ''): ?> class="lf-themed" data-theme-<?php p($_['theme']); ?>="<?php p($_['theme']); ?>"<?php endif; ?>></div>

@@ -3144,6 +3144,11 @@ namespace OCA\LibreFinance;
  *     lists: array<string, LibreFinanceListPreference>,
  * }
  *
+ * @psalm-type LibreFinanceAppearance = array{
+ *     theme: 'nextcloud'|'light'|'dark',
+ *     enforced: bool,
+ * }
+ *
  * @psalm-type LibreFinanceDashboardLayout = array{
  *     widgets: list<LibreFinanceDashboardWidget>,
  * }
