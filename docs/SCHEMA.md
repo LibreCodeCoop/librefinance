@@ -52,6 +52,10 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Eventos para o Nextcloud Flow e webhooks (`lfe_settings`)
+
+Uma linha por espaço que publica eventos: `events` (JSON com cada evento ligado e o instante em que foi ligado) e `cursors` (JSON com a última linha lida de `lfi_audit`, `lfob_audit`, `lfb_audit` e `lfm_audit`, e o último vencimento anunciado). Sem linha, nada é publicado. Os eventos são lidos do histórico de auditoria, gravado na mesma transação de cada alteração; nenhuma outra tabela guarda uma cópia deles.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16
