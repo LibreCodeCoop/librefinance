@@ -2203,6 +2203,98 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceAsset = array{
+ *     id: int,
+ *     name: string,
+ *     reference: ?string,
+ *     location: ?string,
+ *     responsible: ?string,
+ *     currency: string,
+ *     costMinor: int,
+ *     residualMinor: int,
+ *     lifeMonths: int,
+ *     acquiredOn: string,
+ *     inServiceOn: string,
+ *     openingMinor: int,
+ *     openingMonths: int,
+ *     assetAccountId: int,
+ *     accumulatedAccountId: int,
+ *     categoryId: int,
+ *     status: string,
+ *     endedOn: ?string,
+ *     revision: int,
+ *     depreciatedMonths: int,
+ *     depreciatedThrough: ?string,
+ *     accumulatedMinor: int,
+ *     bookMinor: int,
+ *     nextMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAssetMovement = array{
+ *     id: int,
+ *     kind: string,
+ *     effectiveOn: string,
+ *     amountMinor: int,
+ *     journalId: ?int,
+ *     note: string,
+ *     undoneOn: ?string,
+ *     reversalJournalId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAssetDetail = array{
+ *     id: int,
+ *     name: string,
+ *     reference: ?string,
+ *     location: ?string,
+ *     responsible: ?string,
+ *     currency: string,
+ *     costMinor: int,
+ *     residualMinor: int,
+ *     lifeMonths: int,
+ *     acquiredOn: string,
+ *     inServiceOn: string,
+ *     openingMinor: int,
+ *     openingMonths: int,
+ *     assetAccountId: int,
+ *     accumulatedAccountId: int,
+ *     categoryId: int,
+ *     status: string,
+ *     endedOn: ?string,
+ *     revision: int,
+ *     depreciatedMonths: int,
+ *     depreciatedThrough: ?string,
+ *     accumulatedMinor: int,
+ *     bookMinor: int,
+ *     nextMinor: int,
+ *     movements: list<LibreFinanceAssetMovement>,
+ * }
+ *
+ * @psalm-type LibreFinanceAssetList = array{
+ *     assets: list<LibreFinanceAsset>,
+ * }
+ *
+ * @psalm-type LibreFinanceAssetDepreciationEntry = array{
+ *     month: string,
+ *     postingDate: string,
+ *     categoryId: int,
+ *     accumulatedAccountId: int,
+ *     amountMinor: int,
+ *     assets: list<array{assetId: int, name: string, amountMinor: int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceAssetDepreciation = array{
+ *     through: string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     entries: list<LibreFinanceAssetDepreciationEntry>,
+ *     previewHash: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAssetReconciliation = array{
+ *     currency: string,
+ *     accounts: list<array{accountId: int, name: string, registerMinor: int, ledgerMinor: int, differenceMinor: int}>,
+ * }
+ *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{
  *     id: int,
  *     code: string,

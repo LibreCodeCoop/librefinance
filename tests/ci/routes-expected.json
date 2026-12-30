@@ -266,6 +266,61 @@
       "route": "librefinance.accrual.post"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets",
+      "request": "GET",
+      "route": "librefinance.asset.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets",
+      "request": "POST",
+      "route": "librefinance.asset.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets/{assetId}",
+      "request": "GET",
+      "route": "librefinance.asset.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets/{assetId}",
+      "request": "PUT",
+      "route": "librefinance.asset.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets/{assetId}",
+      "request": "DELETE",
+      "route": "librefinance.asset.destroy"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets/{assetId}/disposal",
+      "request": "POST",
+      "route": "librefinance.asset.dispose"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/assets/{assetId}/disposal/undo",
+      "request": "POST",
+      "route": "librefinance.asset.undodisposal"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/asset-depreciation",
+      "request": "GET",
+      "route": "librefinance.asset.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/asset-depreciation",
+      "request": "POST",
+      "route": "librefinance.asset.approve"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/asset-depreciation/undo",
+      "request": "POST",
+      "route": "librefinance.asset.undomonth"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/asset-reconciliation",
+      "request": "GET",
+      "route": "librefinance.asset.reconciliation"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview",
       "request": "POST",
       "route": "librefinance.yearendclosing.preview"
