@@ -16,7 +16,7 @@ $money = static function (int $minor) use ($quote, $l): string {
     $digits = str_pad((string)abs($minor), $quote['precision'] + 1, '0', STR_PAD_LEFT);
     $whole = $quote['precision'] > 0 ? substr($digits, 0, -$quote['precision']) : $digits;
     $whole = strrev(implode($point === '.' ? ',' : '.', str_split(strrev($whole), 3)));
-    return ($minor < 0 ? '-' : '') . $quote['currency'] . ' ' . $whole . ($quote['precision'] > 0 ? $point . substr($digits, -$quote['precision']) : '');
+    return ($minor < 0 ? '-' : '') . ($quote['currency'] === 'BRL' ? 'R$' : $quote['currency']) . ' ' . $whole . ($quote['precision'] > 0 ? $point . substr($digits, -$quote['precision']) : '');
 };
 ?>
 <div class="lf-quote">

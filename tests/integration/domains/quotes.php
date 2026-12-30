@@ -137,6 +137,7 @@ $page = $http('/quote/' . $token);
 $t->record('the page opens without an account', $page['code'] === 200 && str_contains($page['body'], 'ORC-0001') && str_contains($page['body'], 'Referrer-Policy: no-referrer'),
     'HTTP ' . $page['code']);
 $t->record('what people wrote is escaped', str_contains($page['body'], '&lt;script&gt;') && !str_contains($page['body'], 'Serviço <script>') && !str_contains($page['body'], 'Cliente <b>'), '');
+$t->record('the total has the symbol of the currency', str_contains($page['body'], 'R$ '), '');
 $t->record('an unknown link is a plain 404', $http('/quote/' . str_repeat('b', 48))['code'] === 404, '');
 $t->record('an answer from another site is refused', $http('/quote/' . $token, ['answer' => 'accepted', 'person' => 'x'])['code'] === 412
     && $service->publicView($token)['answer'] === null, '');
