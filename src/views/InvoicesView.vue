@@ -37,6 +37,7 @@ import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
 import LfCategory from '../components/LfCategory.vue'
 import LfContactName from '../components/LfContactName.vue'
 import InvoiceTaxComponents from '../components/InvoiceTaxComponents.vue'
+import RecordCards from '../components/RecordCards.vue'
 import RecordConversations from '../components/RecordConversations.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
@@ -1523,8 +1524,9 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
             :upload-kind="chosen.kind === 'bill' ? 'supplier_document' : ''" />
         </details>
         <details class="lf-invoice-files" data-testid="invoice-conversations">
-          <summary>{{ t('librefinance', 'Link and conversations') }}</summary>
+          <summary>{{ t('librefinance', 'Link, conversations and cards') }}</summary>
           <RecordConversations :key="activeId + ':' + chosen.id" :space-id="Number(activeId)" :record="'invoice-' + chosen.id" />
+          <RecordCards :key="'cards-' + activeId + ':' + chosen.id" :space-id="Number(activeId)" :record="'invoice-' + chosen.id" />
         </details>
         <NcButton v-if="manager&&chosenObligationId&&chosen.status==='issued'" variant="error"
           data-testid="invoice-cancel-open" :disabled="busy || detailLoading" @click="beginCancel">

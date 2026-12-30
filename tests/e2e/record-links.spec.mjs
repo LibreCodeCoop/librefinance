@@ -50,7 +50,7 @@ test('a link opens the record, and a conversation starts with chosen people', as
   await page.goto(`${APP}?view=invoices&spaceId=${id}&record=invoice-${invoice.id}`)
   const details = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await expect(details).toContainText('RI-' + tag)
-  await details.getByText('Link e conversas').click()
+  await details.getByText('Link, conversas e cartões').click()
   await details.getByRole('button', { name: 'Iniciar uma conversa no Talk' }).click()
   await details.getByText('lfmaintestB').click()
   await page.setViewportSize({ width: 390, height: 844 })

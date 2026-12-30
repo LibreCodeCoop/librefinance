@@ -56,6 +56,10 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 
 Conversas iniciadas a partir de uma fatura, conta a pagar ou a receber: `space_id`, `record` (`invoice-<id>` ou `obligation-<id>`), `token` e `url` da conversa, `people` (JSON com as pessoas escolhidas; só elas veem o link), `created_by` e `created_at`. A conversa e as mensagens ficam no Talk.
 
+## Cartões do Deck (`lfk_cards`)
+
+Cartões associados a um registro: `space_id`, `record`, `board_id`, `stack_id`, `card_id`, `created_by` e `created_at`. Só números: título, situação e pessoas do cartão ficam no Deck. A chave única (`space_id`, `record`, `card_id`) impede associar o mesmo cartão duas vezes.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16
