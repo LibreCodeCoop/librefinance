@@ -28,6 +28,7 @@ export const PAGE_NAMES = Object.freeze({
   items: t('librefinance', 'Products and services'),
   categories: t('librefinance', 'Categories'),
   accounts: t('librefinance', 'Chart of accounts'),
+  assets: t('librefinance', 'Fixed assets'),
   companies: t('librefinance', 'Organization details'),
   ai: t('librefinance', 'Financial assistant'),
   settings: t('librefinance', 'Access and sharing'), // legacy route aliases access control
@@ -83,6 +84,8 @@ export const MENU_STRUCTURE = Object.freeze([
         keywords: t('librefinance', 'accounts banks cash register bank details finance') },
       { id: 'accounts', icon: 'accounts', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'),
         keywords: t('librefinance', 'chart of accounts accounting equity assets liabilities') },
+      { id: 'assets', icon: 'companies', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'),
+        keywords: t('librefinance', 'fixed assets equipment property depreciation') },
       { id: 'transactions', icon: 'transactions', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'),
         keywords: t('librefinance', 'accounting journal debit credit actual inflows outflows history') },
       { id: 'paymentMethods', icon: 'banking', group: 'financeTax', groupLabel: t('librefinance', 'Finance and tax'), managerOnly: true,
