@@ -723,6 +723,38 @@ final class ObligationService {
         if ($amountMinor <= 0 || $journalId <= 0) {
             throw new DomainException('invalid_allocation');
         }
+        $q = $this->db->getQueryBuilder();
+        $q->select('effective_on')->from('lf_journals')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id',
+                $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $paidOn = $q->executeQuery()->fetchOne();
+        if ($paidOn === false) {
+            throw new DomainException('journal_posting_not_found');
+        }
+        $this->settleInvoice($spaceId, $invoiceId, $amountMinor, $previousPaidMinor, $invoiceTotalMinor,
+            (string)$paidOn, $journalId, 'invoice:' . $invoiceId . ':journal:' . $journalId,
+            'Commercial invoice payment allocation', 'obligation.invoice_allocation');
+    }
+
+    /**
+     * Settle part of the receivable or payable with a credit instead of money, inside the caller's
+     * transaction. The settlement has no journal: no cash moved.
+     */
+    public function recordInvoiceCredit(int $spaceId, int $invoiceId, int $useId, int $amountMinor,
+        string $usedOn, int $previousPaidMinor, int $invoiceTotalMinor): void {
+        $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.manage');
+        if ($amountMinor <= 0 || $useId <= 0) {
+            throw new DomainException('invalid_allocation');
+        }
+        $this->settleInvoice($spaceId, $invoiceId, $amountMinor, $previousPaidMinor, $invoiceTotalMinor,
+            $usedOn, null, 'invoice:' . $invoiceId . ':credit:' . $useId,
+            'Credit applied to the document', 'obligation.invoice_credit');
+    }
+
+    private function settleInvoice(int $spaceId, int $invoiceId, int $amountMinor, int $previousPaidMinor,
+        int $invoiceTotalMinor, string $paidOn, ?int $journalId, string $key, string $note, string $action): void {
         $obligationId = $this->linkedObligationId($spaceId, $invoiceId);
         if ($obligationId === null) {
             // Do not fabricate past payments or link unrelated legacy
@@ -738,16 +770,6 @@ final class ObligationService {
         $newPaid = $previousPaidMinor + $amountMinor;
         if ($newPaid > $invoiceTotalMinor) {
             throw new DomainException('amount_exceeds_balance');
-        }
-        $q = $this->db->getQueryBuilder();
-        $q->select('effective_on')->from('lf_journals')
-            ->where($q->expr()->eq('space_id',
-                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('id',
-                $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
-        $paidOn = $q->executeQuery()->fetchOne();
-        if ($paidOn === false) {
-            throw new DomainException('journal_posting_not_found');
         }
         $status = $newPaid === $invoiceTotalMinor ? 'settled' : 'partial';
         $q = $this->db->getQueryBuilder();
@@ -771,18 +793,19 @@ final class ObligationService {
         $this->insert('lfob_settlements', [
             'space_id' => $spaceId,
             'obligation_id' => $obligationId,
-            'operation_key' => 'invoice:' . $invoiceId . ':journal:' . $journalId,
+            'operation_key' => $key,
             'request_hash' => hash('sha256', json_encode(
-                [$obligationId, $amountMinor, (string)$paidOn, $journalId],
+                $journalId === null ? [$obligationId, $amountMinor, $paidOn, $key]
+                    : [$obligationId, $amountMinor, $paidOn, $journalId],
                 JSON_THROW_ON_ERROR)),
             'amount_minor' => $amountMinor,
-            'paid_on' => (string)$paidOn,
+            'paid_on' => $paidOn,
             'journal_id' => $journalId,
-            'note' => 'Commercial invoice payment allocation',
+            'note' => $note,
             'created_by' => $this->uid(),
             'created_at' => time(),
         ]);
-        $this->audit($spaceId, $obligationId, 'obligation.invoice_allocation');
+        $this->audit($spaceId, $obligationId, $action);
     }
 
     /**
@@ -791,12 +814,22 @@ final class ObligationService {
      * never recorded a settlement (imported before obligations were linked) changes nothing here.
      */
     public function reverseInvoiceAllocation(int $spaceId, int $invoiceId, int $journalId, int $amountMinor): void {
+        $this->undoInvoiceSettlement($spaceId, $invoiceId, 'invoice:' . $invoiceId . ':journal:' . $journalId,
+            $amountMinor, 'obligation.invoice_allocation_reversed');
+    }
+
+    /** Undo recordInvoiceCredit(), inside the caller's transaction. */
+    public function reverseInvoiceCredit(int $spaceId, int $invoiceId, int $useId, int $amountMinor): void {
+        $this->undoInvoiceSettlement($spaceId, $invoiceId, 'invoice:' . $invoiceId . ':credit:' . $useId,
+            $amountMinor, 'obligation.invoice_credit_reversed');
+    }
+
+    private function undoInvoiceSettlement(int $spaceId, int $invoiceId, string $key, int $amountMinor, string $action): void {
         $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.manage');
         $obligationId = $this->linkedObligationId($spaceId, $invoiceId);
         if ($obligationId === null) {
             return;
         }
-        $key = 'invoice:' . $invoiceId . ':journal:' . $journalId;
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'amount_minor')->from('lfob_settlements')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -830,7 +863,7 @@ final class ObligationService {
         if ($removed !== 1 || $changed !== 1) {
             throw new DomainException('invoice_obligation_mismatch');
         }
-        $this->audit($spaceId, $obligationId, 'obligation.invoice_allocation_reversed');
+        $this->audit($spaceId, $obligationId, $action);
     }
 
     /**
