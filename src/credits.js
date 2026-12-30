@@ -34,6 +34,7 @@ export function creditError(code) {
     payment_account_not_found: t('librefinance', 'Choose an active account.'),
     invalid_payment_counterpart: t('librefinance', 'Choose the account of the category of the document.'),
     fiscal_period_closed: t('librefinance', 'The accounting period of this date is closed.'),
+    advance_account_incompatible: t('librefinance', 'Choose an active liability account for customers or asset account for suppliers.'),
     contact_required: t('librefinance', 'The document has no contact.'),
     concurrent_change: t('librefinance', 'The document changed meanwhile. Close and open it again.'),
     invoice_concurrent_change: t('librefinance', 'The document changed meanwhile. Close and open it again.'),

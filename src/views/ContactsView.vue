@@ -29,6 +29,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfCustomFieldValues from '../components/LfCustomFieldValues.vue'
 import ContactProfileFields from '../components/ContactProfileFields.vue'
 import PayeeDestinationsPanel from '../components/PayeeDestinationsPanel.vue'
+import InvoiceCredits from '../components/InvoiceCredits.vue'
 import ContactMergeDialog from '../components/ContactMergeDialog.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfFilterBar from '../components/LfFilterBar.vue'
@@ -43,6 +44,7 @@ const props = defineProps({ section: { type: String, default: 'contacts' } })
 const w = inject('lfWorkspace')
 const { activeId, manager, busy, contacts, items, contactNextAfterId,
   itemNextAfterId, money, refreshCurrent, loadMoreCatalog, contactAccessEpoch, invalidateContacts, isContactAccessDenied } = w
+const canInvoice = computed(() => (w.modules.value || []).some(module => module.id === 'librefinance_invoicing' && module.enabled))
 const active = computed(() => props.section === 'items' ? 'items' : 'contacts')
 const personal = computed(() => w.space.value?.kind === 'personal')
 const pageTitle = computed(() => active.value === 'items' ? t('librefinance', 'Products and services')
@@ -633,6 +635,8 @@ async function merged() {
       </form>
       <PayeeDestinationsPanel v-if="dialog === 'contacts' && editId" :key="activeId + ':' + editId"
         :contact-id="Number(editId)" :contact-name="form.name" :contact-tax-id="form.taxId" />
+      <InvoiceCredits v-if="dialog === 'contacts' && editId && canInvoice" :key="'credits:' + activeId + ':' + editId"
+        :contact-id="Number(editId)" :can-issue="Boolean(manager)" :can-use="Boolean(w.writable.value)" :money="money" />
     </NcDialog>
     <ContactMergeDialog v-if="merging" :open="Boolean(merging)" :space-id="Number(activeId)" :contact="merging"
       :kind-label="kind => contactKinds.find(k => k.value === kind)?.label || kind"
