@@ -297,6 +297,7 @@ $t->check('recognize at the issue from now on', $a, 'PUT', $base . '/accruals/se
     'receivableAccountId' => $receivable, 'payableAccountId' => $payable, 'openingAccountId' => $opening,
     'expectedVersion' => 0], 200);
 $note($base, $late, 1000, $key('late'), 409, $error('accrual_not_posted'));
+$apply($base, $credit['id'], $late, 1000, $key('late'), 409, $error('accrual_not_posted'));
 $posted = $t->check('post what waits', $a, 'POST', $base . '/accruals/post', [], 200);
 $t->record('credited documents wait with the reason', array_column($posted['failed'], 'reason', 'invoiceId')
     === [$open => 'invoice_has_credit_notes', $next => 'invoice_has_credit_notes'] && $posted['posted'] === 2, 'posted', $posted);
