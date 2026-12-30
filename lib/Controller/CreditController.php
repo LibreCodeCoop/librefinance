@@ -17,10 +17,11 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
 /**
- * Credit notes of issued sales and purchases, and what is done with their credit.
+ * Credits of customers and suppliers: credit notes, advances and what is done with them.
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceCredit from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCreditPage from ResponseDefinitions
  * @psalm-import-type LibreFinanceCreditResult from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceCredits from ResponseDefinitions
  */
@@ -85,6 +86,63 @@ final class CreditController extends ApiController {
         string $operationKey, string $number = ''): JSONResponse {
         return $this->run(fn() => $this->credits->issueNote($spaceId, $invoiceId, $amountMinor, $issueOn, $reason,
             $number, $operationKey), 201);
+    }
+
+    /**
+     * Credits of the workspace or of one contact, newest first
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Optional contact filter; 0 for all contacts
+     * @param string $kind invoice for credits of customers, bill for credits with suppliers, empty for both
+     * @param bool $available Only credits with an amount available
+     * @param int $beforeId Cursor: nextBeforeId of the previous page
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCreditPage, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of credits, void ones included unless only the available ones are asked for
+     * 401: Authentication required
+     * 403: Capability invoice.read denied
+     * 404: Workspace not found
+     * 422: Invalid filter or cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/credits')]
+    public function list(int $spaceId, int $contactId = 0, string $kind = '', bool $available = false, int $beforeId = 0): JSONResponse {
+        return $this->run(fn() => $this->credits->list($spaceId, $contactId, $kind, $available, $beforeId));
+    }
+
+    /**
+     * Record an advance or an overpayment: money without a document yet, or above it
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $kind invoice: received from a customer; bill: paid to a supplier
+     * @param int $contactId Contact identifier
+     * @param int $bankAccountId Bank or cash account of the money
+     * @param int $holdingAccountId Account that holds the credit: a liability for a customer, an asset for a supplier
+     * @param int $amountMinor Whole amount that moved, in minor units
+     * @param string $receivedOn Date of the movement (Y-m-d)
+     * @param string $description Description, 1 to 255 characters
+     * @param string $operationKey Unique key of this request, 12 to 64 characters
+     * @param string $number Own number; empty creates one
+     * @param int $invoiceId Issued document that the money settles first; 0 for none. Only the rest is available
+     * @param int $counterAccountId Revenue or expense account of that document when it is on the cash basis; 0 otherwise
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceCreditResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Recorded, or the same request replayed (replayed true)
+     * 401: Authentication required
+     * 403: Capability invoice.manage or ledger.post denied
+     * 404: Workspace, contact, document or account not found
+     * 409: Document without an open amount or waiting for its posting, closed period or changed meanwhile
+     * 422: Invalid value or account
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/advances')]
+    public function advance(int $spaceId, string $kind, int $contactId, int $bankAccountId, int $holdingAccountId,
+        int $amountMinor, string $receivedOn, string $description, string $operationKey, string $number = '',
+        int $invoiceId = 0, int $counterAccountId = 0): JSONResponse {
+        return $this->run(fn() => $this->credits->recordAdvance($spaceId, $kind, $contactId, $bankAccountId, $holdingAccountId,
+            $amountMinor, $receivedOn, $description, $number, $invoiceId, $counterAccountId, $operationKey), 201);
     }
 
     /**

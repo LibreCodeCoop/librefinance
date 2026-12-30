@@ -2206,7 +2206,7 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceCreditUse = array{
  *     id: int,
  *     kind: string,
- *     invoiceId: int,
+ *     invoiceId: ?int,
  *     invoiceNumber: string,
  *     bankAccountId: ?int,
  *     amountMinor: int,
@@ -2224,7 +2224,7 @@ namespace OCA\LibreFinance;
  *     number: string,
  *     kind: string,
  *     status: string,
- *     invoiceId: int,
+ *     invoiceId: ?int,
  *     contactId: int,
  *     issueOn: string,
  *     reason: string,
@@ -2234,6 +2234,7 @@ namespace OCA\LibreFinance;
  *     withheldMinor: int,
  *     totalMinor: int,
  *     availableMinor: int,
+ *     holdingAccountId: ?int,
  *     journalId: ?int,
  *     voidJournalId: ?int,
  *     voidReason: ?string,
@@ -2248,7 +2249,7 @@ namespace OCA\LibreFinance;
  *     number: string,
  *     kind: string,
  *     status: string,
- *     invoiceId: int,
+ *     invoiceId: ?int,
  *     contactId: int,
  *     issueOn: string,
  *     reason: string,
@@ -2258,6 +2259,7 @@ namespace OCA\LibreFinance;
  *     withheldMinor: int,
  *     totalMinor: int,
  *     availableMinor: int,
+ *     holdingAccountId: ?int,
  *     journalId: ?int,
  *     voidJournalId: ?int,
  *     voidReason: ?string,
@@ -2271,6 +2273,11 @@ namespace OCA\LibreFinance;
  *     currency: string,
  *     creditableMinor: int,
  *     notes: list<LibreFinanceCredit>,
+ * }
+ *
+ * @psalm-type LibreFinanceCreditPage = array{
+ *     credits: list<LibreFinanceCredit>,
+ *     nextBeforeId: ?int,
  * }
  *
  * @psalm-type LibreFinanceBalanceSheetAccount = array{

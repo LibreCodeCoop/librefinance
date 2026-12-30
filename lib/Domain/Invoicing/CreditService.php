@@ -22,7 +22,9 @@ use OCP\IDBConnection;
 use OCP\IUserSession;
 
 /**
- * Credit notes: correct an issued sale or purchase without changing it.
+ * Credits of customers and suppliers: credit notes and advances.
+ *
+ * A credit note corrects an issued sale or purchase without changing it.
  *
  * A credit note first settles what is still open of its own document. The rest is money that came in (or
  * went out) for something that was taken back: it stays available to settle another document of the same
@@ -33,6 +35,10 @@ use OCP\IUserSession;
  * the credit then sits in the receivable or payable account until it is used. A document on the cash
  * basis was never posted, so its credit note posts nothing until money is refunded.
  *
+ * An advance is money that came in (or went out) before its document, or above it: a credit without a
+ * document. It stays in a liability (or asset) account and becomes revenue or expense only when it settles
+ * a document.
+ *
  * Every operation is one transaction. Creations are idempotent by operation key, reversals by their
  * nature: a second one returns the first.
  */
@@ -40,6 +46,7 @@ final class CreditService {
     public const MODULE = 'librefinance_invoicing';
     private const APPLICATION = 'application';
     private const REFUND = 'refund';
+    private const PAGE = 100;
     private const PARTS = ['subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor'];
     /** A reversal keeps these claims on the original journal, as the reversal of a payment does. */
     private const KEPT_CLAIMS = [self::MODULE, 'librefinance_banking'];
@@ -136,6 +143,105 @@ final class CreditService {
     }
 
     /**
+     * Record money received from a customer, or paid to a supplier, before its document or above it.
+     *
+     * With a document, the money first settles what is open there and only the rest is available: that is how
+     * an overpayment is recorded, with one bank journal.
+     *
+     * @param int $holdingAccountId liability account for a customer, asset account for a supplier
+     * @param int $counterAccountId as in apply(), when the document is on the cash basis
+     * @return array<string,mixed> the credit, with replayed
+     */
+    public function recordAdvance(int $spaceId, string $kind, int $contactId, int $bankAccountId, int $holdingAccountId,
+        int $amountMinor, string $receivedOn, string $description, string $number, int $invoiceId, int $counterAccountId,
+        string $operationKey): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        if (!in_array($kind, ['invoice', 'bill'], true)) {
+            throw new DomainException('invalid_invoice_kind');
+        }
+        self::amount($amountMinor);
+        self::date($receivedOn);
+        $description = self::text($description, 255, 'invalid_reason');
+        $number = trim($number) === '' ? '' : self::text($number, 80, 'invalid_number');
+        self::key($operationKey);
+        $hash = self::hash(['advance', $kind, $contactId, $bankAccountId, $holdingAccountId, $amountMinor, $receivedOn,
+            $description, $number, $invoiceId, $counterAccountId]);
+        $replay = fn(): ?array => $this->replayOf($spaceId, 'lfi_credits', $operationKey, $hash, 'id');
+        return $this->atomic($replay, function () use ($spaceId, $kind, $contactId, $bankAccountId, $holdingAccountId,
+            $amountMinor, $receivedOn, $description, $number, $invoiceId, $counterAccountId, $operationKey, $hash): array {
+            $this->periods->assertPostingAllowed($spaceId, $receivedOn);
+            $this->requireContact($spaceId, $contactId);
+            $currency = $this->finance->currency($spaceId, self::MODULE);
+            if ($this->finance->requireBankAccount($spaceId, self::MODULE, $bankAccountId) !== $currency) {
+                throw new DomainException('payment_currency_mismatch');
+            }
+            $this->requireHolding($spaceId, $holdingAccountId, $kind === 'invoice' ? 'liability' : 'asset', $currency);
+            $this->insert('lfi_credits', ['space_id' => $spaceId, 'kind' => $kind, 'contact_id' => $contactId,
+                'invoice_id' => null, 'number' => $number, 'issue_on' => $receivedOn, 'reason' => $description,
+                'currency' => $currency, 'subtotal_minor' => $amountMinor, 'tax_minor' => 0, 'withheld_minor' => 0,
+                'total_minor' => $amountMinor, 'status' => 'issued', 'holding_account_id' => $holdingAccountId,
+                'operation_key' => $operationKey, 'request_hash' => $hash, 'created_by' => $this->uid(), 'created_at' => time()]);
+            $creditId = (int)$this->db->lastInsertId('*PREFIX*lfi_credits');
+            $number = $number !== '' ? $number : 'AD-' . $creditId;
+            $signed = $kind === 'invoice' ? $amountMinor : -$amountMinor;
+            $journal = $this->ledger->postJournal($spaceId, $receivedOn, mb_substr('Adiantamento ' . $number . ' ' . $description, 0, 255),
+                'credit:' . $creditId . ':advance', [AccrualPlan::leg($bankAccountId, $signed), AccrualPlan::leg($holdingAccountId, -$signed)]);
+            if (($journal['replayed'] ?? false) === true) {
+                throw new DomainException('idempotency_conflict');
+            }
+            $this->claims->claim($spaceId, (int)$journal['id'], self::MODULE, 'advance:' . $creditId);
+            $this->change($spaceId, $creditId, 0, ['number' => $number, 'journal_id' => (int)$journal['id']]);
+            $credit = $this->credit($spaceId, $creditId);
+            $this->record($spaceId, $credit, 'credit.advance');
+            if ($invoiceId > 0) {
+                $target = $this->invoice($spaceId, $invoiceId);
+                $open = min($amountMinor, $target['total_minor'] - $target['historical_minor'] - $target['paid_minor']);
+                if ($open < 1) {
+                    throw new DomainException('credit_exceeds_open_amount');
+                }
+                $this->settle($spaceId, $credit, $target, $open, $receivedOn, $counterAccountId, null, null);
+            }
+            return ['replayed' => false] + $this->show($spaceId, $creditId);
+        }, fn(array $row): array => ['replayed' => true] + $this->show($spaceId, (int)$row['id']));
+    }
+
+    /**
+     * Credits of the workspace, or of one contact, newest first.
+     *
+     * @return array{credits:list<array<string,mixed>>,nextBeforeId:?int}
+     */
+    public function list(int $spaceId, int $contactId, string $kind, bool $available, int $beforeId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
+        if ($contactId < 0 || $beforeId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
+        if (!in_array($kind, ['', 'invoice', 'bill'], true)) {
+            throw new DomainException('invalid_invoice_kind');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfi_credits')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'DESC')->setMaxResults(self::PAGE + 1);
+        if ($contactId > 0) {
+            $q->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)));
+        }
+        if ($kind !== '') {
+            $q->andWhere($q->expr()->eq('kind', $q->createNamedParameter($kind)));
+        }
+        if ($available) {
+            $q->andWhere($q->expr()->eq('status', $q->createNamedParameter('issued')))
+                ->andWhere($q->expr()->gt('total_minor', 'used_minor'));
+        }
+        if ($beforeId > 0) {
+            $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
+        }
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > self::PAGE;
+        $rows = array_slice($rows, 0, self::PAGE);
+        return ['credits' => $this->present($spaceId, $rows), 'nextBeforeId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    /**
      * Settle part of a document of the same contact with an available credit.
      *
      * @param int $counterAccountId revenue or expense account of the document that is on the cash basis, when
@@ -149,39 +255,9 @@ final class CreditService {
         self::date($usedOn);
         self::key($operationKey);
         $hash = self::hash([self::APPLICATION, $creditId, $invoiceId, $amountMinor, $usedOn, $counterAccountId]);
-        return $this->useCredit($spaceId, $creditId, $amountMinor, $usedOn, $operationKey, $hash, function (array $credit)
-            use ($spaceId, $invoiceId, $amountMinor, $usedOn, $counterAccountId, $operationKey, $hash): void {
-            $target = $this->invoice($spaceId, $invoiceId);
-            if ($target['kind'] !== $credit['kind'] || $target['contact_id'] !== $credit['contact_id']) {
-                throw new DomainException('credit_document_mismatch');
-            }
-            if ($target['currency'] !== $credit['currency']) {
-                throw new DomainException('payment_currency_mismatch');
-            }
-            if ($usedOn < $target['issue_on']) {
-                throw new DomainException('credit_before_document');
-            }
-            $control = $this->accruals->controlAccount($spaceId, $invoiceId);
-            $from = $credit['holding_account_id'];
-            if ($from === null && $control !== null) {
-                $from = $this->cashCounterpart($spaceId, $this->invoice($spaceId, (int)$credit['invoice_id']), $counterAccountId);
-            }
-            $to = $control;
-            if ($to === null && $credit['holding_account_id'] !== null) {
-                $to = $this->cashCounterpart($spaceId, $target, $counterAccountId);
-            }
-            $useId = $this->insertUse($spaceId, $credit['id'], self::APPLICATION, $invoiceId, null, $amountMinor, $usedOn,
-                $control, $operationKey, $hash);
-            // Both on the cash basis: the money was already revenue or expense when it moved. Same receivable
-            // or payable account: one open amount there cancels the other.
-            if ($from !== $to) {
-                $category = $control === null ? $target['category_id'] : null;
-                $this->post($spaceId, $credit, $useId, $usedOn, 'Crédito ' . $credit['number'] . ' em ' . $target['number'],
-                    (int)$from, (int)$to, $amountMinor, $category);
-            }
-            $this->change($spaceId, $credit['id'], $credit['version'], ['used_minor' => $credit['used_minor'] + $amountMinor]);
-            $this->invoices->applyCredit($spaceId, $invoiceId, $useId, $amountMinor, $usedOn, $target['version']);
-        });
+        return $this->useCredit($spaceId, $creditId, $amountMinor, $usedOn, $operationKey, $hash, fn(array $credit): int
+            => $this->settle($spaceId, $credit, $this->invoice($spaceId, $invoiceId), $amountMinor, $usedOn, $counterAccountId,
+                $operationKey, $hash));
     }
 
     /**
@@ -203,21 +279,22 @@ final class CreditService {
             if ($this->finance->requireBankAccount($spaceId, self::MODULE, $bankAccountId) !== $credit['currency']) {
                 throw new DomainException('payment_currency_mismatch');
             }
-            $origin = $this->invoice($spaceId, (int)$credit['invoice_id']);
-            $held = $credit['holding_account_id'] ?? $this->cashCounterpart($spaceId, $origin, $counterAccountId);
+            $origin = $credit['invoice_id'] === null ? null : $this->invoice($spaceId, $credit['invoice_id']);
+            $held = $credit['holding_account_id'] ?? $this->cashCounterpart($spaceId,
+                $origin ?? throw new DomainException('invoice_not_found'), $counterAccountId);
             $before = $this->refunded($spaceId, $credit['id']);
-            $useId = $this->insertUse($spaceId, $credit['id'], self::REFUND, $origin['id'], $bankAccountId, $amountMinor,
+            $useId = $this->insertUse($spaceId, $credit['id'], self::REFUND, $credit['invoice_id'], $bankAccountId, $amountMinor,
                 $paidOn, null, $operationKey, $hash);
             $journalId = $this->post($spaceId, $credit, $useId, $paidOn, 'Reembolso do crédito ' . $credit['number'],
-                $held, $bankAccountId, $amountMinor, $credit['holding_account_id'] === null ? $origin['category_id'] : null);
+                $held, $bankAccountId, $amountMinor, $credit['holding_account_id'] === null ? $origin['category_id'] ?? null : null);
             $this->change($spaceId, $credit['id'], $credit['version'], ['used_minor' => $credit['used_minor'] + $amountMinor]);
-            if ($credit['holding_account_id'] !== null) {
+            if ($credit['holding_account_id'] !== null && $origin !== null) {
                 $result = AccrualPlan::result($credit);
                 $this->accruals->creditRefunded($spaceId, $origin['id'], $journalId,
                     AccrualPlan::share($result, $before + $amountMinor, $credit['total_minor'])
                         - AccrualPlan::share($result, $before, $credit['total_minor']));
             }
-            $this->audit($spaceId, $origin['id'], 'credit.refunded');
+            $this->record($spaceId, $credit, 'credit.refunded');
         });
     }
 
@@ -273,16 +350,62 @@ final class CreditService {
             foreach ($own as $use) {
                 $this->release($spaceId, $credit, $use, $reason);
             }
-            $this->audit($spaceId, (int)$credit['invoice_id'], 'credit.voided', $reason);
+            $this->record($spaceId, $credit, 'credit.voided', $reason);
             return ['replayed' => false] + $this->show($spaceId, $creditId);
         }, fn(): array => ['replayed' => true] + $this->show($spaceId, $creditId));
+    }
+
+    /**
+     * Settle part of a document with a credit, in the caller's transaction.
+     *
+     * @param array<string,mixed> $credit
+     * @param array<string,mixed> $target
+     */
+    private function settle(int $spaceId, array $credit, array $target, int $amountMinor, string $usedOn,
+        int $counterAccountId, ?string $operationKey, ?string $hash): int {
+        $invoiceId = $target['id'];
+        if ($target['kind'] !== $credit['kind'] || $target['contact_id'] !== $credit['contact_id']) {
+            throw new DomainException('credit_document_mismatch');
+        }
+        if ($target['currency'] !== $credit['currency']) {
+            throw new DomainException('payment_currency_mismatch');
+        }
+        if ($usedOn < $target['issue_on']) {
+            throw new DomainException('credit_before_document');
+        }
+        $this->accruals->requireNotWaiting($spaceId, $invoiceId);
+        $control = $this->accruals->controlAccount($spaceId, $invoiceId);
+        $from = $credit['holding_account_id'];
+        if ($from === null && $control !== null) {
+            $from = $this->cashCounterpart($spaceId, $this->invoice($spaceId, (int)$credit['invoice_id']), $counterAccountId);
+        }
+        $to = $control;
+        if ($to === null && $credit['holding_account_id'] !== null) {
+            $to = $this->cashCounterpart($spaceId, $target, $counterAccountId);
+        }
+        $useId = $this->insertUse($spaceId, $credit['id'], self::APPLICATION, $invoiceId, null, $amountMinor, $usedOn,
+            $control, $operationKey, $hash);
+        // Both on the cash basis: the money was already revenue or expense when it moved. Same receivable
+        // or payable account: one open amount there cancels the other.
+        if ($from !== $to) {
+            $category = $control === null ? $target['category_id'] : null;
+            $journalId = $this->post($spaceId, $credit, $useId, $usedOn, 'Crédito ' . $credit['number'] . ' em ' . $target['number'],
+                (int)$from, (int)$to, $amountMinor, $category);
+            if ($credit['invoice_id'] === null) {
+                // The money of an advance was no revenue or expense when it moved: on the cash basis it is now.
+                $this->accruals->advanceApplied($spaceId, $invoiceId, $journalId, $amountMinor, (int)$to);
+            }
+        }
+        $this->change($spaceId, $credit['id'], $credit['version'], ['used_minor' => $credit['used_minor'] + $amountMinor]);
+        $this->invoices->applyCredit($spaceId, $invoiceId, $useId, $amountMinor, $usedOn, $target['version']);
+        return $useId;
     }
 
     /**
      * Common part of apply() and refund(): the replay, the period and the limit of the credit. The credit is
      * changed by its version, so two simultaneous uses can never spend the same amount.
      *
-     * @param \Closure(array<string,mixed>):void $use
+     * @param \Closure(array<string,mixed>):mixed $use
      * @return array<string,mixed>
      */
     private function useCredit(int $spaceId, int $creditId, int $amountMinor, string $usedOn, string $operationKey,
@@ -336,8 +459,10 @@ final class CreditService {
         if ($application) {
             $this->invoices->releaseCredit($spaceId, $invoiceId, $useId, (int)$use['amount_minor'], $reason);
         } else {
-            $this->accruals->creditRefundReversed($spaceId, (int)$credit['invoice_id'], (int)$use['journal_id'], (int)$reversal);
-            $this->audit($spaceId, $invoiceId, 'credit.refund_reversed', $reason);
+            $this->record($spaceId, $credit, 'credit.refund_reversed', $reason);
+        }
+        if ($reversal !== null) {
+            $this->accruals->creditUseReversed($spaceId, (int)$use['journal_id'], $reversal);
         }
     }
 
@@ -356,7 +481,7 @@ final class CreditService {
             throw new DomainException('idempotency_conflict');
         }
         // Undone only through the credit, never by itself from the journal.
-        $this->claims->claim($spaceId, (int)$journal['id'], self::MODULE, 'credit:' . $credit['invoice_id']);
+        $this->claims->claim($spaceId, (int)$journal['id'], self::MODULE, self::reference($credit));
         $q = $this->db->getQueryBuilder();
         $q->update('lfi_credit_uses')
             ->set('journal_id', $q->createNamedParameter((int)$journal['id'], IQueryBuilder::PARAM_INT))
@@ -390,6 +515,31 @@ final class CreditService {
             throw new DomainException('invalid_payment_counterpart');
         }
         return $accountId;
+    }
+
+    private function requireContact(int $spaceId, int $contactId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_contacts')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        if ($q->executeQuery()->fetchOne() === false) {
+            throw new DomainException('contact_not_found');
+        }
+    }
+
+    /** Never a revenue or expense account: that is what keeps an advance out of the result until it is used. */
+    private function requireHolding(int $spaceId, int $accountId, string $class, string $currency): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('class', 'currency', 'active', 'is_bank')->from('lf_accounts')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $account = $q->executeQuery()->fetchAssociative();
+        if ($account === false || !(bool)$account['active']) {
+            throw new DomainException('payment_account_not_found');
+        }
+        if ($account['class'] !== $class || (bool)$account['is_bank'] || $account['currency'] !== $currency) {
+            throw new DomainException('advance_account_incompatible');
+        }
     }
 
     /**
@@ -444,6 +594,15 @@ final class CreditService {
                     ? new DomainException('account_reference_busy', previous: $e) : $e;
             }
         }
+    }
+
+    /**
+     * What a journal of a credit names: the credited document, or the advance itself.
+     *
+     * @param array<string,mixed> $credit
+     */
+    private static function reference(array $credit): string {
+        return $credit['invoice_id'] === null ? 'advance:' . $credit['id'] : 'credit:' . $credit['invoice_id'];
     }
 
     /** @return array<string,mixed>|null */
@@ -591,7 +750,7 @@ final class CreditService {
         $uses = [];
         foreach ($this->uses($spaceId, array_map(static fn(array $r): int => (int)$r['id'], $rows)) as $use) {
             $uses[(int)$use['credit_id']][] = ['id' => (int)$use['id'], 'kind' => (string)$use['kind'],
-                'invoiceId' => (int)$use['invoice_id'], 'invoiceNumber' => (string)$use['invoice_number'],
+                'invoiceId' => self::id($use['invoice_id']), 'invoiceNumber' => (string)$use['invoice_number'],
                 'bankAccountId' => self::id($use['bank_account_id']), 'amountMinor' => (int)$use['amount_minor'],
                 'usedOn' => (string)$use['used_on'], 'journalId' => self::id($use['journal_id']),
                 'reversed' => $use['reversed_at'] !== null, 'reversalJournalId' => self::id($use['reversal_journal_id']),
@@ -599,19 +758,20 @@ final class CreditService {
                 'createdBy' => (string)$use['created_by'], 'createdAt' => (int)$use['created_at']];
         }
         return array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'number' => (string)$r['number'],
-            'kind' => (string)$r['kind'], 'status' => (string)$r['status'], 'invoiceId' => (int)$r['invoice_id'],
+            'kind' => (string)$r['kind'], 'status' => (string)$r['status'], 'invoiceId' => self::id($r['invoice_id']),
             'contactId' => (int)$r['contact_id'], 'issueOn' => (string)$r['issue_on'], 'reason' => (string)$r['reason'],
             'currency' => (string)$r['currency'], 'subtotalMinor' => (int)$r['subtotal_minor'],
             'taxMinor' => (int)$r['tax_minor'], 'withheldMinor' => (int)$r['withheld_minor'],
             'totalMinor' => (int)$r['total_minor'],
             'availableMinor' => $r['status'] === 'issued' ? (int)$r['total_minor'] - (int)$r['used_minor'] : 0,
+            'holdingAccountId' => self::id($r['holding_account_id']),
             'journalId' => self::id($r['journal_id']), 'voidJournalId' => self::id($r['void_journal_id']),
             'voidReason' => $r['void_reason'] === null ? null : (string)$r['void_reason'],
             'createdBy' => (string)$r['created_by'], 'createdAt' => (int)$r['created_at'],
             'uses' => $uses[(int)$r['id']] ?? []], $rows);
     }
 
-    private function insertUse(int $spaceId, int $creditId, string $kind, int $invoiceId, ?int $bankAccountId,
+    private function insertUse(int $spaceId, int $creditId, string $kind, ?int $invoiceId, ?int $bankAccountId,
         int $amountMinor, string $usedOn, ?int $controlAccountId, ?string $operationKey, ?string $hash): int {
         $this->insert('lfi_credit_uses', ['space_id' => $spaceId, 'credit_id' => $creditId, 'kind' => $kind,
             'invoice_id' => $invoiceId, 'bank_account_id' => $bankAccountId, 'amount_minor' => $amountMinor,
@@ -643,6 +803,20 @@ final class CreditService {
             $params[$column] = $q->createNamedParameter($value, self::type($value));
         }
         $q->insert($table)->values($params)->executeStatement();
+    }
+
+    /**
+     * History of a credit: in its document, or in the workspace when it has none.
+     *
+     * @param array<string,mixed> $credit
+     */
+    private function record(int $spaceId, array $credit, string $action, ?string $reason = null): void {
+        if ($credit['invoice_id'] !== null) {
+            $this->audit($spaceId, (int)$credit['invoice_id'], $action, $reason);
+            return;
+        }
+        $this->insert('lf_audit', ['space_id' => $spaceId, 'actor_uid' => $this->uid(), 'action' => $action,
+            'entity' => 'credit', 'entity_id' => (int)$credit['id'], 'occurred_at' => time()]);
     }
 
     private function audit(int $spaceId, int $invoiceId, string $action, ?string $reason = null): void {

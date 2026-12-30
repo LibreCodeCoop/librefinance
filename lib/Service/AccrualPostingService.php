@@ -377,15 +377,45 @@ final class AccrualPostingService {
             'category_id' => $row['category_id'], 'realized_minor' => $kind === 'invoice' ? $resultMinor : -$resultMinor]);
     }
 
-    /** A refund was reversed, in the caller's transaction. */
-    public function creditRefundReversed(int $spaceId, int $invoiceId, int $journalId, int $reversalJournalId): void {
+    /**
+     * An advance settled a document, in the caller's transaction. Its money was not revenue or expense when it
+     * moved, so on the cash basis it becomes that on the day it is applied.
+     */
+    public function advanceApplied(int $spaceId, int $invoiceId, int $journalId, int $amountMinor, int $accountId): void {
+        $row = $this->row($spaceId, $invoiceId);
+        $invoice = $this->invoice($spaceId, $invoiceId) ?? throw new DomainException('invoice_not_found');
+        $accrued = $row !== null && $row['journal_id'] !== null;
+        $this->writer->insert('lf_accrual_payments', ['space_id' => $spaceId, 'invoice_id' => $invoiceId,
+            'journal_id' => $journalId, 'transfer_journal_id' => null,
+            'result_account_id' => $accrued ? $row['result_account_id'] : $accountId,
+            'category_id' => $accrued ? $row['category_id'] : self::id($invoice['category_id']),
+            'realized_minor' => $accrued ? $this->realized($spaceId, $invoiceId, $row['result_minor'], $invoice, $amountMinor)
+                : ($invoice['kind'] === 'invoice' ? -$amountMinor : $amountMinor)]);
+    }
+
+    /** @return array{0:int,1:int} what advances in force settled of a document and what it realized */
+    private function advances(int $spaceId, int $invoiceId): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('result_account_id', 'category_id', 'realized_minor')->from('lf_accrual_payments')
+        $q->select('u.amount_minor', 'p.realized_minor')->from('lfi_credit_uses', 'u')
+            ->innerJoin('u', 'lf_accrual_payments', 'p', 'p.journal_id = u.journal_id AND p.space_id = u.space_id')
+            ->where($q->expr()->eq('u.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('u.invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('u.kind', $q->createNamedParameter('application')))
+            ->andWhere($q->expr()->isNull('u.reversed_at'));
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        return [array_sum(array_map('intval', array_column($rows, 'amount_minor'))),
+            array_sum(array_map(static fn(array $r): int => abs((int)$r['realized_minor']), $rows))];
+    }
+
+    /** A refund or the use of an advance was reversed, in the caller's transaction. */
+    public function creditUseReversed(int $spaceId, int $journalId, int $reversalJournalId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('invoice_id', 'result_account_id', 'category_id', 'realized_minor')->from('lf_accrual_payments')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
         $refund = $q->executeQuery()->fetchAssociative();
         if ($refund !== false) {
-            $this->writer->insert('lf_accrual_payments', ['space_id' => $spaceId, 'invoice_id' => $invoiceId,
+            $this->writer->insert('lf_accrual_payments', ['space_id' => $spaceId, 'invoice_id' => (int)$refund['invoice_id'],
                 'journal_id' => $reversalJournalId, 'transfer_journal_id' => null,
                 'result_account_id' => (int)$refund['result_account_id'], 'category_id' => self::id($refund['category_id']),
                 'realized_minor' => -(int)$refund['realized_minor']]);
@@ -616,8 +646,7 @@ final class AccrualPostingService {
             $share = AccrualPlan::share($resultMinor, -$amountMinor, $invoice['total_minor']);
             return $invoice['kind'] === 'invoice' ? $share : -$share;
         }
-        $sum = 0;
-        $before = 0;
+        [$before, $sum] = $this->advances($spaceId, $invoiceId);
         foreach ($this->payments($spaceId, $invoiceId) as $payment) {
             if ($payment['transferJournalId'] === null && $payment['cleared']) {
                 $before += $payment['amountMinor'];

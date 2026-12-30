@@ -55,6 +55,7 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 ## Notas de crédito (`lfi_credits`, `lfi_credit_uses`)
 
 - `lfi_credits`: uma linha por nota de crédito. `subtotal_minor + tax_minor - withheld_minor = total_minor`, na proporção do documento em `invoice_id`; a soma das notas em vigor nunca passa do total do documento. `used_minor` é a soma dos usos ativos e `version` impede que dois pedidos simultâneos gastem o mesmo valor. `journal_id` é o lançamento inverso (nulo no regime de caixa), `holding_account_id` a conta a receber ou a pagar onde o crédito fica, e `void_*` registram a anulação. `operation_key` é única por workspace.
+- Um adiantamento é uma linha de `lfi_credits` com `invoice_id` nulo: `journal_id` é o recebimento (ou pagamento) e `holding_account_id` a conta de passivo (cliente) ou de ativo (fornecedor) onde ele fica até abater um documento. A parte que vira receita ou despesa no regime de caixa fica em `lf_accrual_payments`, com a data do abatimento, também para documentos fora da competência.
 - `lfi_credit_uses`: uma linha por abatimento (`application`) ou reembolso (`refund`). `control_account_id` é a conta a receber ou a pagar do documento abatido naquele momento; o estorno é recusado se ela mudou. A linha estornada permanece, com `reversal_journal_id`, motivo e autor.
 
 O abatimento também grava uma linha em `lfob_settlements` sem lançamento, para que o `paid_minor` da obrigação continue igual à soma das suas liquidações.

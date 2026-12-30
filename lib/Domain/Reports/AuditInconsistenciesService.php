@@ -460,6 +460,10 @@ final class AuditInconsistenciesService {
                 || !($readable[$target[3]] ?? false)) {
                 continue;
             }
+            if ($c['module_id'] === self::INVOICING && preg_match('/^advance:([1-9][0-9]*)$/D', (string)$c['reference']) === 1) {
+                // Money before its document: it names its own credit, not a document.
+                continue;
+            }
             if (preg_match('/^' . $target[0] . ':([1-9][0-9]*)$/D', (string)$c['reference'], $m) !== 1
                 || !isset($ids[$target[1]][(int)$m[1]])) {
                 $out[] = self::finding('documents', 'claim_target_missing', 'error', 'journal',
