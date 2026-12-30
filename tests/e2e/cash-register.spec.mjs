@@ -51,6 +51,7 @@ test('a register is opened, supplied, closed with a difference and the differenc
   await pick(form, 'other', 'Quebra de caixa')
   await form.getByTestId('cash-confirm').click()
   await expect(page.getByTestId('cash-detail')).toContainText('Diferença lançada')
+  await page.waitForTimeout(600) // the dialog fades in
   await page.screenshot({ path: test.info().outputPath('cash-detail.png') })
   const { accounts } = await call('get', '/accounts')
   expect(Number(accounts.find(account => account.code === '1090').balance_minor)).toBe(19500)
