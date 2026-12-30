@@ -32,6 +32,7 @@ const deposits = ref([])
 const totalOpen = ref(0)
 const stores = ref([])
 const busy = ref(false)
+const sending = ref(false)
 const error = ref('')
 const input = ref(null)
 const open = ref(null) // closing
@@ -66,8 +67,9 @@ async function load(before = 0) {
 async function upload(event) {
   const [file] = event.target.files
   event.target.value = ''
-  if (!file || busy.value) return
-  busy.value = true
+  // A list still loading must not swallow the file.
+  if (!file || sending.value) return
+  sending.value = true
   error.value = ''
   try {
     open.value = await financeApi('librefinance', target, '/sales-closings', 'POST', { content: await file.text() })
@@ -76,7 +78,7 @@ async function upload(event) {
   } catch (cause) {
     error.value = salesError(cause)
   } finally {
-    busy.value = false
+    sending.value = false
   }
 }
 async function mapMissing(closing) {
@@ -106,7 +108,7 @@ onBeforeUnmount(() => { ++generation })
       :description="t('librefinance', 'Bring the sales of each day from your sales system. Nothing is posted before you check it.')">
       <template #actions>
         <NcButton v-if="w.manager.value" @click="editing = { store: null }">{{ t('librefinance', 'New store') }}</NcButton>
-        <NcButton v-if="w.writable.value" variant="primary" :disabled="busy" @click="input.click()">{{ t('librefinance', 'Send a file') }}</NcButton>
+        <NcButton v-if="w.writable.value" variant="primary" :disabled="sending" @click="input.click()">{{ t('librefinance', 'Send a file') }}</NcButton>
         <input ref="input" type="file" class="hidden-visually" tabindex="-1" accept=".csv,.json,text/csv,application/json"
           :aria-label="t('librefinance', 'Daily sales file')" @change="upload">
       </template>
