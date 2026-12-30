@@ -381,6 +381,17 @@ test('a chosen image is cropped to the selected part and always fits the size li
   await expect(dialog).toBeVisible()
   await expect(preview).toHaveCount(0)
 
+  // An image chosen while the previous dialog is still closing keeps its own dialog. The
+  // late closing notice comes 300 ms after the dialog is hidden, so wait past it.
+  await input.setInputFiles(file)
+  await expect(crop.getByRole('button', { name: 'Usar imagem' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await input.setInputFiles(file)
+  await page.waitForTimeout(600)
+  await expect(crop).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(crop).toHaveCount(0)
+
   // Confirming at once keeps the whole image in a square with transparent bands.
   await input.setInputFiles(file)
   await crop.getByRole('button', { name: 'Usar imagem' }).click()
