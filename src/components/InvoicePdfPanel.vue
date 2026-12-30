@@ -10,8 +10,9 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import LfSelect from './LfSelect.vue'
+import { DOCUMENT_LANGUAGES } from '../customerDocuments.js'
 import { formatInstantDate } from '../date.js'
-import { DOCUMENT_LANGUAGES, createInvoicePdf, invoicePdfError, invoicePdfUrl, listInvoicePdfs, saveContactLanguage,
+import { createInvoicePdf, invoicePdfError, invoicePdfUrl, listInvoicePdfs, saveContactLanguage,
   saveInvoicePdf } from '../invoicePdfs.js'
 
 const props = defineProps({

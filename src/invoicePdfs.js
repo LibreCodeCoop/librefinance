@@ -4,20 +4,9 @@
 import { t } from '@nextcloud/l10n'
 import { generateUrl } from '@nextcloud/router'
 import { financeApi, financeError } from './services/api.js'
+import { documentSettingsPayload, invoicePath, invoicePdfPath } from './customerDocuments.js'
 
 const app = 'librefinance_invoicing'
-
-/** Languages are named in themselves, so whoever reads one finds it. */
-export const DOCUMENT_LANGUAGES = Object.freeze([
-  { value: 'pt_BR', label: 'Português (Brasil)' },
-  { value: 'en', label: 'English' },
-])
-
-function invoicePath(invoiceId) {
-  const id = Number(invoiceId)
-  if (!Number.isSafeInteger(id) || id < 1) throw new Error(t('librefinance', 'Invalid financial request'))
-  return '/invoices/' + id
-}
 
 export function listInvoicePdfs(spaceId, invoiceId) {
   return financeApi(app, spaceId, invoicePath(invoiceId) + '/pdfs')
@@ -33,10 +22,8 @@ export function saveInvoicePdf(spaceId, invoiceId, version) {
 }
 
 /** Address of a stored version, or of the marked preview of a draft. */
-export function invoicePdfUrl(spaceId, invoiceId, { version = 0, language = '' } = {}) {
-  const base = '/apps/librefinance/api/spaces/' + Number(spaceId) + invoicePath(invoiceId)
-  return generateUrl(version ? base + '/pdfs/' + Number(version)
-    : base + '/pdf-preview' + (language ? '?language=' + encodeURIComponent(language) : ''))
+export function invoicePdfUrl(spaceId, invoiceId, choice) {
+  return generateUrl(invoicePdfPath(spaceId, invoiceId, choice))
 }
 
 export function saveContactLanguage(spaceId, contactId, language) {
@@ -50,15 +37,6 @@ export function readDocumentSettings(spaceId) {
 
 export function saveDocumentSettings(spaceId, settings) {
   return financeApi(app, spaceId, '/document-settings', 'PUT', documentSettingsPayload(settings))
-}
-
-/** Only the known fields; an empty text is no text. */
-export function documentSettingsPayload(settings) {
-  const text = value => String(value ?? '').trim() || null
-  const bank = {}
-  for (const field of ['holder', 'bank', 'iban', 'account', 'swift', 'details']) bank[field] = text(settings.bank?.[field])
-  return { language: settings.language, companyId: Number(settings.companyId) || null, bank,
-    notes: text(settings.notes), footer: text(settings.footer) }
 }
 
 export function invoicePdfError(error) {

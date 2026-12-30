@@ -10,8 +10,9 @@ import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfSelect from './LfSelect.vue'
+import { DOCUMENT_LANGUAGES } from '../customerDocuments.js'
 import { financeApi } from '../services/api.js'
-import { DOCUMENT_LANGUAGES, invoicePdfError, readDocumentSettings, saveDocumentSettings } from '../invoicePdfs.js'
+import { invoicePdfError, readDocumentSettings, saveDocumentSettings } from '../invoicePdfs.js'
 
 const { activeId, manager } = inject('lfWorkspace')
 const form = ref(null)
