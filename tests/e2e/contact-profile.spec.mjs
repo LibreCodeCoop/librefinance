@@ -292,7 +292,7 @@ test('a contact linked to a Nextcloud account shows its photo in lists, choices 
   await page.reload()
 
   await goToView(page, 'Clientes e fornecedores')
-  await page.getByRole('searchbox', { name: 'Buscar contatos' }).or(page.getByLabel('Buscar contatos')).first().fill(name)
+  await page.getByRole('searchbox', { name: 'Buscar contatos' }).fill(name)
   const row = page.getByRole('row').filter({ hasText: name })
   const photo = scope => scope.locator('.lf-record-avatar img[src*="/avatar/"]')
   await expect(row.locator('.lf-record-avatar')).toBeVisible()
