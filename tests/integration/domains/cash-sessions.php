@@ -56,7 +56,7 @@ $open(0, 422, $error('invalid_idempotency_key'), ['operationKey' => 'short']);
 
 $key = ['operationKey' => 'cash-first:' . $tag];
 $one = $open(0, 201, null, $key);
-$t->record('a retry is the same session', $open(0, 201, null, $key)['id'] === $one['id'], 'id', $one['id']);
+$t->record('a retry is the same session', $open(0, 201, null, $key)['id'] === $one['id'], 'id', $one);
 $open(1, 409, $error('idempotency_conflict'), $key);
 $open(0, 409, $error('cash_session_already_open'));
 $t->record('the register knows it is open', $book() === ['accountId' => $register, 'bookMinor' => 0, 'openSessionId' => $one['id']], 'register', $book());
