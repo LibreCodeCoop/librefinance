@@ -699,6 +699,12 @@ namespace OCA\LibreFinance;
  *     calendars: list<LibreFinanceCalendarTarget>,
  * }
  *
+ * @psalm-type LibreFinanceDashboardTasksSettings = array{
+ *     spaces: list<array{spaceId: int, name: string, enabled: bool}>,
+ *     showAmounts: bool,
+ *     daysAhead: int,
+ * }
+ *
  * @psalm-type LibreFinanceProjectedCashFlow = array{
  *     asOf: string,
  *     through: string,

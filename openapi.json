@@ -4354,6 +4354,46 @@
                     }
                 }
             },
+            "DashboardTasksSettings": {
+                "type": "object",
+                "required": [
+                    "spaces",
+                    "showAmounts",
+                    "daysAhead"
+                ],
+                "properties": {
+                    "spaces": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "spaceId",
+                                "name",
+                                "enabled"
+                            ],
+                            "properties": {
+                                "spaceId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "enabled": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "showAmounts": {
+                        "type": "boolean"
+                    },
+                    "daysAhead": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "DashboardWidget": {
                 "type": "object",
                 "required": [
@@ -36075,6 +36115,197 @@
                     },
                     "422": {
                         "description": "Invalid date or period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/dashboard-tasks": {
+            "get": {
+                "operationId": "financial_tasks-settings",
+                "summary": "Read what the caller's \"Financial tasks\" widget shows on the Nextcloud dashboard",
+                "tags": [
+                    "financial_tasks"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Workspaces the caller can open, with the chosen ones, and the display options",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DashboardTasksSettings"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "financial_tasks-save",
+                "summary": "Choose what the caller's \"Financial tasks\" widget shows on the Nextcloud dashboard",
+                "tags": [
+                    "financial_tasks"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "spaceIds": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Workspaces to show, up to 20; empty shows none",
+                                        "items": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "showAmounts": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Show open amounts on the dashboard"
+                                    },
+                                    "daysAhead": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Show titles due up to this many days ahead: 0, 3, 7, 15 or 30"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Choice saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DashboardTasksSettings"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid workspaces or number of days",
                         "content": {
                             "application/json": {
                                 "schema": {

@@ -781,6 +781,16 @@
       "route": "librefinance.reconciliation.candidates"
     },
     {
+      "path": "/apps/librefinance/api/dashboard-tasks",
+      "request": "GET",
+      "route": "librefinance.financialtasks.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/dashboard-tasks",
+      "request": "PUT",
+      "route": "librefinance.financialtasks.save"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/reconciliation-matches/batch",
       "request": "POST",
       "route": "librefinance.reconciliation.confirmbatch"

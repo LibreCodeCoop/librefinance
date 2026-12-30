@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\AppInfo;
 
 use OCP\AppFramework\App;
+use OCA\LibreFinance\Dashboard\FinancialTasksWidget;
 use OCA\LibreFinance\Search\FinanceSearchProvider;
 use OCA\LibreFinance\Listener\GroupDeletedListener;
 use OCA\LibreFinance\Listener\PortalUserDeletedListener;
@@ -29,6 +30,7 @@ final class Application extends App implements IBootstrap {
 
     public function register(IRegistrationContext $context): void {
         $context->registerSearchProvider(FinanceSearchProvider::class);
+        $context->registerDashboardWidget(FinancialTasksWidget::class);
         $context->registerEventListener(GroupDeletedEvent::class, GroupDeletedListener::class);
         $context->registerEventListener(UserDeletedEvent::class, PortalUserDeletedListener::class);
         $context->registerNotifierService(Notifier::class);
