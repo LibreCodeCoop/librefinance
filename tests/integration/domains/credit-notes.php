@@ -303,9 +303,9 @@ $t->record('credited documents wait with the reason', array_column($posted['fail
     === [$open => 'invoice_has_credit_notes', $next => 'invoice_has_credit_notes'] && $posted['posted'] === 2, 'posted', $posted);
 $apply($base, $credit['id'], $late, 2000, $key('bases'), 404, $error('payment_account_not_found'));
 $mixed = $apply($base, $credit['id'], $late, 2000, $key('bases'), 201, null, $income);
-$expect('a credit of a cash basis sale clears the receivable', [$income => -6000 - 5000 + 2000, $receivable => 3000, $bank => 6000]);
+$expect('a credit of a cash basis sale clears the receivable', [$income => -6000 - 5000 + 2000, $receivable => 3000 + 7700, $bank => 6000]);
 $undo($base, $credit['id'], end($mixed['uses'])['id']);
-$expect('and is given back', [$income => -11000, $receivable => 5000, $bank => 6000]);
+$expect('and is given back', [$income => -11000, $receivable => 5000 + 7700, $bank => 6000]);
 // An older document entered the opening balance with its total: its credit note takes it out of there.
 $note($base, $old, 3300, $key('old'));
 $expect('only the opening balance changes', [$income => -11000, $receivable => 5000 + 7700 - 3300, $opening => -7700 + 3300, $bank => 6000]);
