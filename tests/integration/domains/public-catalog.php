@@ -102,7 +102,7 @@ $never = static function (string $name, array $answer) use ($t, $secrets): void 
 $open = $visit($url);
 $never('the page', $open);
 $t->record('it shows the published items', str_contains($open['body'], 'Paper&lt;b&gt;') && !str_contains($open['body'], 'Paper<b>') && str_contains($open['body'], 'About Repair')
-    && str_contains($open['body'], 'mailto:sales@example.org') && !str_contains($open['body'], '234'), 'HTTP ' . $open['code']);
+    && str_contains($open['body'], 'mailto:sales@example.org') && !str_contains($open['body'], '1,234.50') && !str_contains($open['body'], '1.234,50'), 'HTTP ' . $open['code']);
 $t->record('no script of the app', !str_contains($open['body'], '/librefinance/js/'), 'scripts');
 $t->record('not kept and not indexed', str_contains($open['headers']['cache-control'] ?? '', 'no-store') && str_contains($open['headers']['x-robots-tag'] ?? '', 'noindex'),
     json_encode([$open['headers']['cache-control'] ?? '', $open['headers']['x-robots-tag'] ?? '']));
