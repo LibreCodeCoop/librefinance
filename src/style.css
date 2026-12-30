@@ -487,6 +487,13 @@
   .lf-dialog-form .lf-form-grid { grid-template-columns: 1fr; }
 }
 
+/* A theme of the user's own (src/appearance.js): colors that are inherited from the
+   page must be resolved again where the theme starts. */
+.lf-themed { color: var(--color-main-text); }
+/* Nextcloud changes its icons only for a theme of the whole page; the home of the breadcrumbs is one. */
+.lf-themed[data-theme-light] { color-scheme: light; --icon-home-dark: var(--original-icon-home-dark); }
+.lf-themed[data-theme-dark] { color-scheme: dark; --icon-home-dark: var(--original-icon-home-white); }
+
 /* 2026 workspace refinement: task-first navigation, finance dashboard and
    secondary administration. Theme-aware, no hardcoded light-only surfaces. */
 #librefinance-app {
