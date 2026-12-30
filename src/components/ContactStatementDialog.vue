@@ -136,12 +136,12 @@ async function send() {
               <dd data-testid="statement-balance">{{ money(account.closingMinor, account) }}</dd></div>
             <div><dt>{{ t('librefinance', 'Of which overdue') }}</dt><dd>{{ money(account.overdueMinor, account) }}</dd></div>
           </dl>
-          <div v-if="account.entries.length" class="lf-table-scroll"><table class="lf-data-table">
+          <div v-if="account.entries.length" class="lf-detail-table-scroll"><table class="lf-detail-table">
             <thead><tr><th>{{ t('librefinance', 'Date') }}</th><th>{{ t('librefinance', 'Description') }}</th>
-              <th class="lf-numeric">{{ t('librefinance', 'Amount') }}</th><th class="lf-numeric">{{ t('librefinance', 'Balance') }}</th></tr></thead>
+              <th class="lf-detail-number">{{ t('librefinance', 'Amount') }}</th><th class="lf-detail-number">{{ t('librefinance', 'Balance') }}</th></tr></thead>
             <tbody><tr v-for="(entry, index) in account.entries" :key="index">
               <td>{{ formatLedgerDate(entry.date) }}</td><td>{{ entryLabel(entry) }}</td>
-              <td class="lf-numeric">{{ money(entry.amountMinor, account) }}</td><td class="lf-numeric">{{ money(entry.balanceMinor, account) }}</td>
+              <td class="lf-detail-number">{{ money(entry.amountMinor, account) }}</td><td class="lf-detail-number">{{ money(entry.balanceMinor, account) }}</td>
             </tr></tbody>
           </table></div>
           <h4>{{ t('librefinance', 'Open on the last day') }}</h4>
