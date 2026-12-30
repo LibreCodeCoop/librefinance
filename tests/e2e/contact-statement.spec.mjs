@@ -23,7 +23,7 @@ test('shows the statement of a customer and exports it', async ({ page }) => {
 
   await page.reload()
   await goToView(page, 'Clientes e fornecedores')
-  await page.getByText('Cliente do extrato').first().click()
+  await page.getByRole('button', { name: 'Editar Cliente do extrato' }).click()
   await page.getByTestId('statement-open').click()
   const dialog = page.getByTestId('contact-statement')
   await expect(dialog.getByTestId('statement-balance')).toContainText('123,45')
