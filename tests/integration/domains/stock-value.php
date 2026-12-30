@@ -153,9 +153,16 @@ $journal = $t->check('the newest journal', $a, 'GET', $base . '/journals', null,
 $t->check('a stock journal is not reversed alone', $a, 'POST', $base . '/journals/' . $journal['id'] . '/reverse', [], 409, $error('journal_claimed'));
 
 // A closed period refuses the whole movement; another day records it.
-$t->check('close November', $a, 'POST', $base . '/fiscal-periods', ['startsOn' => '2026-11-01', 'endsOn' => '2026-11-30', 'name' => 'November'], 201,
-    static function (array $v) use (&$period): bool { $period = $v; return true; });
-$t->check('close it', $a, 'POST', $base . '/fiscal-periods/' . (int)$period['id'] . '/close', ['confirmed' => true, 'expectedVersion' => (int)($period['version'] ?? 1)], 200);
+$year = $t->check('define a fiscal year', $a, 'POST', $base . '/fiscal-years',
+    ['key' => 'fy-stock', 'label' => 'Stock 2026', 'startsOn' => '2026-11-01', 'endsOn' => '2026-12-31'], 201)['year'];
+foreach ([['nov', '2026-11-01', '2026-11-30'], ['dec', '2026-12-01', '2026-12-31']] as [$key, $starts, $ends]) {
+    $year = $t->check('define ' . $key, $a, 'POST', $base . '/fiscal-years/' . $year['id'] . '/periods',
+        ['key' => 'fy-stock-' . $key, 'label' => $key, 'startsOn' => $starts, 'endsOn' => $ends, 'expectedRevision' => $year['revision']], 201)['year'];
+}
+$year = $t->check('prepare the year', $a, 'POST', $base . '/fiscal-years/' . $year['id'] . '/prepare', ['expectedRevision' => $year['revision']], 200)['year'];
+$november = array_values(array_filter($year['periods'], static fn(array $p): bool => $p['startsOn'] === '2026-11-01'))[0];
+$t->check('close November', $a, 'POST', $base . '/fiscal-periods/' . $november['id'] . '/close',
+    ['expectedRevision' => $november['revision'], 'reason' => 'Synthetic close'], 200);
 $move($cup, 'in', '1', 'purchase', ['costMinor' => 500, 'date' => '2026-11-15'], 409, $error('fiscal_period_closed'));
 $t->check('nothing moved', $a, 'GET', $base . '/stock?search=CUP', null, 200, static fn(array $v): bool => $v['products'][0]['balance'] === '1');
 $move($cup, 'in', '1', 'purchase', ['costMinor' => 500, 'note' => 'Received on 15 November']);
