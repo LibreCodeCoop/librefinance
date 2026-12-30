@@ -29,6 +29,7 @@ final class ContactMergeService {
         'lf_payment_batch_items' => ['contact_id'],
         'lf_portal_grants' => ['contact_id'],
         'lfi_invoices' => ['contact_id'],
+        'lfi_mails' => ['contact_id'],
         'lfi_party_snapshots' => ['contact_id'],
         'lfi_rec_templates' => ['contact_id'],
         'lfob_obligations' => ['contact_id'],
@@ -148,7 +149,7 @@ final class ContactMergeService {
         if (self::blank($kept['user_id'] ?? null) && $accounts !== []) {
             $values['user_id'] = reset($accounts);
         }
-        foreach (['email', 'tax_id', 'contact_person', 'phone', 'website'] as $column) {
+        foreach (['email', 'tax_id', 'contact_person', 'phone', 'website', 'document_language', 'reminders_paused_at'] as $column) {
             if (!self::blank($kept[$column] ?? null)) {
                 continue;
             }

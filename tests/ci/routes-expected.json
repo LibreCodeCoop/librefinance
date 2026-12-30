@@ -1834,6 +1834,46 @@
       "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/pdf",
       "request": "GET",
       "route": "librefinance.portal.pdf"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/mail-settings",
+      "request": "GET",
+      "route": "librefinance.invoicemail.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/mail-settings",
+      "request": "PUT",
+      "route": "librefinance.invoicemail.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/mail-settings/reminders",
+      "request": "PUT",
+      "route": "librefinance.invoicemail.reminders"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/mails",
+      "request": "GET",
+      "route": "librefinance.invoicemail.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/mail-preview",
+      "request": "GET",
+      "route": "librefinance.invoicemail.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/mails",
+      "request": "POST",
+      "route": "librefinance.invoicemail.send"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/reminder-hold",
+      "request": "PUT",
+      "route": "librefinance.invoicemail.hold"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/reminders",
+      "request": "PUT",
+      "route": "librefinance.invoicemail.contact"
     }
   ],
   "librefinance_nfse": [

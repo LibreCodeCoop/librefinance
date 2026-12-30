@@ -357,6 +357,34 @@ digitável vêm só de cobranças abertas da própria fatura; não há QR code. 
 `invoice_pdf_issuer_required`, `invoice_pdf_limit`, `invoice_pdf_unavailable`, `pdf_unavailable`; 422
 `invalid_document_language`, `invalid_document_iban`, `invalid_document_swift`, `invalid_document_text`, `pdf_too_large`.
 
+### E-mail das faturas e lembretes (#610)
+
+As mensagens saem pelo servidor de e-mail configurado no Nextcloud, só para o endereço cadastrado do contato, com
+`Reply-To` do e-mail da empresa emitente. O texto do usuário é sempre escapado.
+
+- `GET /api/spaces/{spaceId}/invoices/{invoiceId}/mail-preview?kind=&language=` (`invoice.read`): a mensagem como seria
+  agora (`invoice`, `before` ou `after`) e, em `problem`, o que a impediria. Nada é enviado.
+- `POST …/invoices/{invoiceId}/mails` (`invoice.manage`; `requestKey`, `language` opcional): envia a fatura emitida com o
+  PDF anexado. A mesma chave nunca envia duas vezes. No máximo 20 por cliente em 24 horas (409 `mail_limit`).
+- `GET …/invoices/{invoiceId}/mails` (`invoice.read`): histórico, endereço cadastrado e pausas. `sent` quer dizer que o
+  servidor de e-mail aceitou a mensagem, nunca que foi lida. `failed` e `skipped` trazem o motivo em `error`. Uma linha
+  que fica em `sending` quer dizer que não se sabe: ela é mostrada assim e não é reenviada sozinha.
+- `PUT …/invoices/{invoiceId}/reminder-hold` (`invoice.manage`; `paused`, `disputed` ou nulo) e
+  `PUT …/contacts/{contactId}/reminders` (`invoice.manage`; `paused`).
+- `GET` e `PUT /api/spaces/{spaceId}/mail-settings` (`invoice.read` / `workspace.configure`): dias, limite por cliente em
+  sete dias e modelos em português e inglês. Campos: `{customer}`, `{issuer}`, `{number}`, `{due_date}`, `{amount}`
+  (em aberto) e `{total}`. A forma de pagar entra no fim da mensagem.
+- `PUT …/mail-settings/reminders` (`workspace.configure`; `enabled`, `expectedVersion`): aprova ou desliga os lembretes.
+
+Os lembretes vêm desligados. A aprovação vale só para a versão vista: qualquer mudança desliga de novo. O job
+`SendRemindersJob` entra na lista com a primeira aprovação, roda de hora em hora, envia entre 8h e 20h no fuso do espaço
+e age com o acesso de quem aprovou; sem esse acesso, nada sai. Cada lembrete ganha antes uma linha única (fatura, tipo,
+dias e vencimento) e só depois a fatura é lida de novo: paga, cancelada, pausada ou contestada, não sai. Um dia perdido é
+recuperado por até dois dias, só com o lembrete mais recente. Erros: 409 `invoice_not_issued`, `invoice_cancelled`,
+`mail_no_address`, `mail_limit`, `mail_settings_changed`, `invoice_pdf_issuer_required`; 422 `mail_invalid_address`,
+`invalid_mail_template`, `invalid_reminder_days`, `reminder_days_required`, `invalid_reminder_hold`,
+`invalid_idempotency_key`.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo

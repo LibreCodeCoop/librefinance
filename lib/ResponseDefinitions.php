@@ -4410,6 +4410,74 @@ namespace OCA\LibreFinance;
  *     warnings: list<string>,
  * }
  *
+ * @psalm-type LibreFinanceMailTemplate = array{
+ *     subject: string,
+ *     body: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMailTemplates = array{
+ *     invoice: LibreFinanceMailTemplate,
+ *     before: LibreFinanceMailTemplate,
+ *     after: LibreFinanceMailTemplate,
+ * }
+ *
+ * @psalm-type LibreFinanceMailTemplateSet = array{
+ *     pt_BR: LibreFinanceMailTemplates,
+ *     en: LibreFinanceMailTemplates,
+ * }
+ *
+ * @psalm-type LibreFinanceMailSettings = array{
+ *     before: list<int>,
+ *     after: list<int>,
+ *     limitPerContact: int,
+ *     templates: LibreFinanceMailTemplateSet,
+ *     version: int,
+ *     enabled: bool,
+ *     approvedBy: ?string,
+ *     approvedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceMailPreview = array{
+ *     kind: 'invoice'|'before'|'after',
+ *     recipient: ?string,
+ *     language: 'pt_BR'|'en',
+ *     subject: string,
+ *     body: string,
+ *     problem: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceMail = array{
+ *     id: int,
+ *     kind: string,
+ *     status: 'sending'|'sent'|'failed'|'skipped',
+ *     error: ?string,
+ *     recipient: ?string,
+ *     language: ?string,
+ *     subject: ?string,
+ *     body: ?string,
+ *     attachment: ?string,
+ *     actorUid: string,
+ *     createdAt: int,
+ *     finishedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceMails = array{
+ *     mails: list<LibreFinanceMail>,
+ *     recipient: ?string,
+ *     hold: 'paused'|'disputed'|null,
+ *     contactPaused: bool,
+ *     remindersEnabled: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceReminderHold = array{
+ *     hold: 'paused'|'disputed'|null,
+ * }
+ *
+ * @psalm-type LibreFinanceContactReminders = array{
+ *     contactId: int,
+ *     paused: bool,
+ * }
+ *
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }

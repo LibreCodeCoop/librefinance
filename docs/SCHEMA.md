@@ -64,6 +64,16 @@ quando ele foi lançado direto em contas a receber ou a pagar.
   hash do conteúdo e do arquivo. Os bytes ficam em `appdata`, na pasta `invoice-pdfs-<espaço>`, sob o hash; os logotipos
   usados ficam em `document-logos-<espaço>`. Apagar essa pasta torna o download 409, e uma nova versão pode ser feita.
 
+## E-mail das faturas (`lfi_mail_settings`, `lfi_mails`, `lfi_reminder_holds`)
+
+`Version008520Date20261230200000` é aditiva.
+
+- `lf_contacts.reminders_paused_at` (anulável): lembretes pausados para o cliente.
+- `lfi_mail_settings`: uma linha por espaço. Os lembretes só rodam quando `approved_version` é igual a `version`.
+- `lfi_mails`: cada mensagem, única por `(space_id, send_key)`. A linha é gravada antes do envio (`sending`) e termina em
+  `sent`, `failed` ou `skipped`. Guarda destinatário, assunto e texto enviados.
+- `lfi_reminder_holds`: faturas sem lembrete, com o motivo (`paused` ou `disputed`).
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

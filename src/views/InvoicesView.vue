@@ -32,6 +32,7 @@ import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
+import InvoiceMailPanel from '../components/InvoiceMailPanel.vue'
 import InvoicePdfPanel from '../components/InvoicePdfPanel.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import InvoiceLinesEditor from '../components/InvoiceLinesEditor.vue'
@@ -1480,6 +1481,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         </section>
         <InvoicePdfPanel v-if="chosen.kind==='invoice'&&!['removed','archived'].includes(chosen.status)"
           :key="'pdf-'+activeId+':'+chosen.id" :invoice="chosen" @saved="filesRevision++" />
+        <InvoiceMailPanel v-if="chosen.kind==='invoice'&&!['draft','removed','archived','cancelled'].includes(chosen.status)"
+          :key="'mail-'+activeId+':'+chosen.id" :invoice="chosen" />
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <div v-if="chosen.status==='draft'&&(manager||writable)" class="lf-invoice-detail-actions">
           <template v-if="writable">

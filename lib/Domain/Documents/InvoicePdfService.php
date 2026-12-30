@@ -148,6 +148,47 @@ class InvoicePdfService {
     }
 
     /**
+     * The document to send with a message: the last version when it still says how the invoice is, or a new one.
+     *
+     * @return array{content:string,name:string}
+     */
+    public function forSending(int $spaceId, int $invoiceId, ?string $language): array {
+        $list = $this->versions($spaceId, $invoiceId);
+        $last = $list['versions'][0] ?? null;
+        $version = $last !== null && !$last['outdated'] && $last['language'] === ($language ?? $list['language']) ? $last['version']
+            : $this->issue($spaceId, $invoiceId, $language, null, null)['version']['version'];
+        return $this->download($spaceId, $invoiceId, $version);
+    }
+
+    /** The last version of an invoice that is not cancelled, or null. @return ?array{content:string,name:string} */
+    public function latest(int $spaceId, int $invoiceId): ?array {
+        $last = $this->versions($spaceId, $invoiceId)['versions'][0] ?? null;
+        try {
+            return $last === null || $last['documentStatus'] === 'cancelled' ? null : $this->download($spaceId, $invoiceId, $last['version']);
+        } catch (DomainException) {
+            return null; // the file is gone; the message says everything that matters
+        }
+    }
+
+    /** Who signs the messages about an invoice, and where answers go. @return array{name:string,email:?string} */
+    public function issuer(int $spaceId, int $invoiceId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
+        $identity = $this->issuers->find($spaceId, $invoiceId) ?? $this->issuers->current($spaceId);
+        $emails = array_values(array_filter($identity['contact'] ?? [], static fn(string $text): bool => str_contains($text, '@')));
+        return ['name' => $identity['name'] ?? $this->spaceName($spaceId), 'email' => $emails[0] ?? null];
+    }
+
+    /** How to pay an open invoice, as plain text; empty when there is nothing to say. @param array<string,mixed> $invoice */
+    public function paymentText(int $spaceId, array $invoice, string $language): string {
+        if (!in_array($invoice['status'], ['issued', 'partially_paid'], true)) {
+            return '';
+        }
+        return InvoicePdfTemplate::paymentText($this->payment($spaceId, $invoice, $this->settings->read($spaceId)['bank']), $language,
+            static fn(int $minor): string => DocumentText::money($minor, (string)$invoice['currency'],
+                CurrencyMetadata::precision((string)$invoice['currency']), $language));
+    }
+
+    /**
      * The latest version a customer may download, by invoice id. A version made before the invoice was cancelled
      * lacks the mark, so it is no longer offered. The caller (the portal) has checked the grant and the documents.
      *
@@ -224,6 +265,14 @@ class InvoicePdfService {
         $settings = $this->settings->read($spaceId);
         $language = DocumentText::requireLanguage($language
             ?? $this->settings->contactLanguage($spaceId, (int)$invoice['contact_id']) ?? $settings['language']);
+        return self::compose($detail, $issuer, $customer, $language, $this->payment($spaceId, $invoice, $settings['bank']),
+            // Null takes the workspace's default; an empty text prints none.
+            $notes === null ? $settings['notes'] : DocumentSettingsService::text($notes, DocumentSettingsService::NOTES_LIMIT, true),
+            $footer === null ? $settings['footer'] : DocumentSettingsService::text($footer, DocumentSettingsService::FOOTER_LIMIT, true));
+    }
+
+    /** @param array<string,mixed> $invoice @param array<string,?string> $bank @return array{charges:list<array<string,mixed>>,bank:array<string,?string>} */
+    private function payment(int $spaceId, array $invoice, array $bank): array {
         $charges = [];
         if (in_array($invoice['status'], ['issued', 'partially_paid'], true)) {
             foreach ($this->charges->forInvoice($spaceId, (int)$invoice['id'])['charges'] as $charge) {
@@ -233,10 +282,7 @@ class InvoicePdfService {
                 }
             }
         }
-        return self::compose($detail, $issuer, $customer, $language, ['charges' => $charges, 'bank' => $settings['bank']],
-            // Null takes the workspace's default; an empty text prints none.
-            $notes === null ? $settings['notes'] : DocumentSettingsService::text($notes, DocumentSettingsService::NOTES_LIMIT, true),
-            $footer === null ? $settings['footer'] : DocumentSettingsService::text($footer, DocumentSettingsService::FOOTER_LIMIT, true));
+        return ['charges' => $charges, 'bank' => $bank];
     }
 
     /**

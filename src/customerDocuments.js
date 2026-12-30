@@ -29,3 +29,9 @@ export function documentSettingsPayload(settings) {
   return { language: settings.language, companyId: Number(settings.companyId) || null, bank,
     notes: text(settings.notes), footer: text(settings.footer) }
 }
+
+/** "3, 1" as whole days, or null when something else was typed. */
+export function reminderDays(text) {
+  const parts = String(text ?? '').split(',').map(part => part.trim()).filter(Boolean)
+  return parts.every(part => /^\d{1,3}$/.test(part)) ? parts.map(Number) : null
+}
