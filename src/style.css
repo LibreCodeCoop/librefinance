@@ -144,8 +144,8 @@
 .lf-quote h2 { margin: 0 0 16px; }
 .lf-quote h3 { margin: 24px 0 8px; font-size: 16px; }
 .lf-quote dl { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0 0 16px; }
+.lf-quote dt, .lf-quote dd { display: block; width: auto; margin: 0; padding: 0; text-align: start; overflow-wrap: anywhere; }
 .lf-quote dt { color: var(--color-text-maxcontrast); }
-.lf-quote dd { margin: 0; overflow-wrap: anywhere; }
 .lf-quote__scroll { overflow-x: auto; }
 .lf-quote table { width: 100%; border-collapse: collapse; }
 .lf-quote th, .lf-quote td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--color-border); text-align: start; white-space: normal; }

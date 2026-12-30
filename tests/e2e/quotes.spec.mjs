@@ -39,7 +39,7 @@ test('sends a quote, the customer accepts it and it becomes a draft invoice', as
   const customer = await context.newPage()
   await customer.goto(url)
   await expect(customer.getByRole('heading', { name: /Orçamento ORC-0001, versão 1/ })).toBeVisible()
-  await expect(customer.locator('.lf-quote__total')).toContainText('BRL 3.001,00')
+  await expect(customer.locator('.lf-quote__total')).toContainText('R$ 3.001,00')
   await customer.screenshot({ path: 'test-results/quote-public.png', fullPage: true })
   await customer.getByLabel('Seu nome').fill('Ana')
   const accept = customer.getByRole('button', { name: 'Aceitar' })
