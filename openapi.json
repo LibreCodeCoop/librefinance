@@ -3079,6 +3079,311 @@
                     }
                 }
             },
+            "CashRegister": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "bookMinor",
+                    "openSessionId"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bookMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "openSessionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "CashSession": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "accountId",
+                    "accountName",
+                    "currency",
+                    "status",
+                    "openedOn",
+                    "openedBy",
+                    "closedOn",
+                    "closedBy",
+                    "bookMinor",
+                    "openingMinor",
+                    "inMinor",
+                    "outMinor",
+                    "countedMinor",
+                    "openingDifferenceMinor",
+                    "expectedMinor",
+                    "countDifferenceMinor",
+                    "differenceMinor",
+                    "explanation",
+                    "approval",
+                    "adjustmentJournalId",
+                    "approvedBy"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accountName": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "openedOn": {
+                        "type": "string"
+                    },
+                    "openedBy": {
+                        "type": "string"
+                    },
+                    "closedOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "closedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bookMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "openingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "inMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "countedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "openingDifferenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "expectedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "countDifferenceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "explanation": {
+                        "type": "string"
+                    },
+                    "approval": {
+                        "type": "string"
+                    },
+                    "adjustmentJournalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "approvedBy": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "CashSessionDetail": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "accountId",
+                    "accountName",
+                    "currency",
+                    "status",
+                    "openedOn",
+                    "openedBy",
+                    "closedOn",
+                    "closedBy",
+                    "bookMinor",
+                    "openingMinor",
+                    "inMinor",
+                    "outMinor",
+                    "countedMinor",
+                    "openingDifferenceMinor",
+                    "expectedMinor",
+                    "countDifferenceMinor",
+                    "differenceMinor",
+                    "explanation",
+                    "approval",
+                    "adjustmentJournalId",
+                    "approvedBy",
+                    "entries",
+                    "moreEntries"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accountName": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "openedOn": {
+                        "type": "string"
+                    },
+                    "openedBy": {
+                        "type": "string"
+                    },
+                    "closedOn": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "closedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bookMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "openingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "inMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "countedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "openingDifferenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "expectedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "countDifferenceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "explanation": {
+                        "type": "string"
+                    },
+                    "approval": {
+                        "type": "string"
+                    },
+                    "adjustmentJournalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "approvedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CashSessionEntry"
+                        }
+                    },
+                    "moreEntries": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "CashSessionEntry": {
+                "type": "object",
+                "required": [
+                    "journalId",
+                    "date",
+                    "memo",
+                    "amountMinor",
+                    "createdBy"
+                ],
+                "properties": {
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "memo": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "createdBy": {
+                        "type": "string"
+                    }
+                }
+            },
+            "CashSessionList": {
+                "type": "object",
+                "required": [
+                    "sessions"
+                ],
+                "properties": {
+                    "sessions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CashSession"
+                        }
+                    }
+                }
+            },
             "Category": {
                 "type": "object",
                 "required": [
@@ -27324,6 +27629,1126 @@
                                             "type": "string"
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-sessions": {
+            "get": {
+                "operationId": "cash_session-index",
+                "summary": "Sessions of the cash registers, the newest first",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "accountId",
+                        "in": "query",
+                        "description": "Only this register; 0 for all",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Sessions per page, 1 to 100",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 50
+                        }
+                    },
+                    {
+                        "name": "beforeId",
+                        "in": "query",
+                        "description": "Only sessions before this one; 0 for the newest",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Sessions with their expected and counted amounts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid filter",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "cash_session-open",
+                "summary": "Open a session with the amount that was counted",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "accountId",
+                                    "openingMinor",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "accountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Cash or bank account used as a register"
+                                    },
+                                    "openingMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Money in the drawer, in minor units"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Session; a retry returns the first one",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The register already has an open session, or the key belongs to another request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-registers/{accountId}": {
+            "get": {
+                "operationId": "cash_session-register",
+                "summary": "What a register should hold now",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "accountId",
+                        "in": "path",
+                        "description": "Cash or bank account used as a register",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Amount to compare with the count before opening",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashRegister"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "The account cannot be a register",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-sessions/{sessionId}": {
+            "get": {
+                "operationId": "cash_session-show",
+                "summary": "One session with its entries",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sessionId",
+                        "in": "path",
+                        "description": "Session identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Session with up to 500 entries, the newest first",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or session not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-sessions/{sessionId}/movements": {
+            "post": {
+                "operationId": "cash_session-move",
+                "summary": "Put money in the drawer or take it out",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "direction",
+                                    "amountMinor",
+                                    "otherAccountId",
+                                    "memo",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "direction": {
+                                        "type": "string",
+                                        "description": "in (addition) or out (withdrawal)"
+                                    },
+                                    "amountMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Amount, in minor units"
+                                    },
+                                    "otherAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Asset, liability or equity account on the other side, such as the safe"
+                                    },
+                                    "memo": {
+                                        "type": "string",
+                                        "description": "Description, 1 to 255 characters"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Idempotency key, 12 to 64 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sessionId",
+                        "in": "path",
+                        "description": "Session identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Posted; a retry returns the same entry",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, session or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The session is closed, the period is closed, or the key belongs to another request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-sessions/{sessionId}/close": {
+            "post": {
+                "operationId": "cash_session-close",
+                "summary": "Close a session with the amount that was counted",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "countedMinor",
+                                    "expectedMinor"
+                                ],
+                                "properties": {
+                                    "countedMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Money in the drawer, in minor units"
+                                    },
+                                    "expectedMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Expected amount the person saw"
+                                    },
+                                    "explanation": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Required when the opening or the closing count differs, up to 500 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sessionId",
+                        "in": "path",
+                        "description": "Session identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closed; nothing was posted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or session not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "An entry arrived meanwhile, or the session is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value, or a difference without explanation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-sessions/{sessionId}/approval": {
+            "post": {
+                "operationId": "cash_session-approve",
+                "summary": "Approve and post the difference of a closed session",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "accountId",
+                                    "differenceMinor",
+                                    "postedOn"
+                                ],
+                                "properties": {
+                                    "accountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Account that receives the difference"
+                                    },
+                                    "differenceMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Difference that is approved, signed"
+                                    },
+                                    "postedOn": {
+                                        "type": "string",
+                                        "description": "Date of the entry, from the closing until today (Y-m-d)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sessionId",
+                        "in": "path",
+                        "description": "Session identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Posted; the session itself did not change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.reverse denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, session or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The session is open, its difference was already posted, or the period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value or account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cash-sessions/{sessionId}/approval/undo": {
+            "post": {
+                "operationId": "cash_session-undo-approval",
+                "summary": "Reverse an approved difference",
+                "tags": [
+                    "cash_session"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "journalId"
+                                ],
+                                "properties": {
+                                    "journalId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Entry of the approval"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sessionId",
+                        "in": "path",
+                        "description": "Session identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Reversed; the difference waits for approval again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CashSessionDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.reverse denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or session not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "It is not the approval in force, or the current period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
                                 }
                             }
                         }
@@ -69080,6 +70505,10 @@
         {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
+        },
+        {
+            "name": "cash_session",
+            "description": "Sessions of a cash register: opening, movements, count and approved differences."
         },
         {
             "name": "dimension",

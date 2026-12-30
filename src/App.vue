@@ -48,6 +48,7 @@ import ReportsView from './views/ReportsView.vue'
 import ObligationsView from './views/ObligationsView.vue'
 import InvoicesView from './views/InvoicesView.vue'
 import CashflowView from './views/CashflowView.vue'
+import CashRegisterView from './views/CashRegisterView.vue'
 import MovementsView from './views/MovementsView.vue'
 import DocumentsView from './views/DocumentsView.vue'
 import SpacesView from './views/SpacesView.vue'
@@ -119,6 +120,7 @@ const screens = {
   reports: ReportsView,
   companies: CompaniesView,
   categories: CategoriesView,
+  cashRegister: CashRegisterView,
   import: ImportView,
   ai: AiView,
   settings: SettingsView, // compatibility for historic links

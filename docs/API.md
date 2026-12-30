@@ -1963,6 +1963,19 @@ A sale debits the receivable (total) and the tax that the customer withheld, and
 
 Issuing, reclassifying and cancelling never fail because of the ledger: what cannot be posted waits with its reason. A payment of a recognized document always uses the receivable or payable account, whatever `counterAccountId` was sent, and documents with taxes can then be paid. A payment journal recorded before it was linked to the document is moved to that account by a second journal. A new category moves the recognized amount to its account. These journals are reversed only through the document. Reports on the cash basis take the revenue or expense of each payment from its share of the document. Documents issued before `startOn` stay on the cash basis.
 
+### Cash register sessions
+
+A register is one of the cash and bank accounts of the workspace. A session marks where its count starts and ends; every entry of the account in between belongs to it, whatever screen recorded it.
+
+- `GET /spaces/{spaceId}/cash-registers/{accountId}` (`ledger.read`): what the register should hold now and its open session.
+- `GET /spaces/{spaceId}/cash-sessions`, `GET /spaces/{spaceId}/cash-sessions/{sessionId}` (`ledger.read`): pages by `beforeId`; the second one with its entries.
+- `POST /spaces/{spaceId}/cash-sessions` (`ledger.post`): opens with the counted amount, idempotent by `operationKey`. Each register has at most one open session (409 `cash_session_already_open`), enforced by a unique index.
+- `POST /spaces/{spaceId}/cash-sessions/{sessionId}/movements` (`ledger.post`): posts an addition or a withdrawal against an asset, liability or equity account.
+- `POST /spaces/{spaceId}/cash-sessions/{sessionId}/close` (`ledger.post`): `expectedMinor` is the amount the person saw; if an entry arrived meanwhile the answer is 409 `cash_session_changed`. Nothing is posted. A difference needs an explanation.
+- `POST /spaces/{spaceId}/cash-sessions/{sessionId}/approval` (`ledger.reverse`): posts the difference in the chosen account. `POST .../approval/undo` reverses it.
+
+`expectedMinor` is the opening count plus the money that came in less what went out. `differenceMinor` joins the difference at opening and at closing. Until it is approved, the next session starts from what was counted. A closed session never changes; the approval is a record of its own, and its entry is claimed by the owner `librefinance_cash`.
+
 ### Cash-basis posting of imported history
 
 A staged capture is posted to the ledger on a cash basis, as the source (Akaunting) books it. The history rows above stay read-only evidence; the journals are separate and deterministic:
