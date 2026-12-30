@@ -65,7 +65,7 @@ test('daily sales: register a store, send a file, choose accounts, post and reco
   await page.getByRole('button', { name: 'Registrar um depósito do extrato' }).click()
   const payout = page.getByTestId('sales-payout')
   await payout.locator('#lf-payout-line').click()
-  await page.getByRole('option', { name: /Repasse cartao/ }).click()
+  await page.getByRole('option').filter({ hasText: 'Repasse cartao' }).click()
   await expect(payout).toContainText('Os depósitos conferem com o lançamento do banco.')
   await page.screenshot({ path: 'test-results/sales-payout.png' })
   await payout.getByRole('button', { name: 'Lançar e conciliar' }).click()
