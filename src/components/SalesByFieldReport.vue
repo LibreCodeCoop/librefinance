@@ -34,7 +34,7 @@ const query = (extra = {}) => new URLSearchParams({ fieldId: report.value.fieldI
 const amount = (minor, row) => w.money(minor, { currency: row.currency })
 const columns = [
   ['invoicedMinor', t('librefinance', 'Invoiced')], ['receivedMinor', t('librefinance', 'Received')],
-  ['openMinor', t('librefinance', 'Open')], ['overdueMinor', t('librefinance', 'Overdue')], ['cancelledMinor', t('librefinance', 'Cancelled')],
+  ['openMinor', t('librefinance', 'Outstanding')], ['overdueMinor', t('librefinance', 'Overdue')], ['cancelledMinor', t('librefinance', 'Verified cancellation')],
 ]
 const invoiceUrl = item => generateUrl('/apps/librefinance') + '?' + new URLSearchParams({ spaceId, view: 'documents', search: item.number })
 const listed = computed(() => selected.value ? groupLabel(selected.value) : '')

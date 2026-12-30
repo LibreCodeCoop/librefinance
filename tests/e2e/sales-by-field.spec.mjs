@@ -17,12 +17,12 @@ test('sales by salesperson: totals, invoices behind them and CSV', async ({ page
     expect(response.status(), path).toBe(status)
     return response.json()
   }
-  await post('/custom-fields/invoice', { key: 'seller', label: 'Vendedor', type: 'select', options: ['Ana', 'Bia'] })
+  const { id: fieldId } = await post('/custom-fields/invoice', { key: 'seller', label: 'Vendedor', type: 'select', options: ['Ana', 'Bia'] })
   const { id: contactId } = await post('/contacts', { name: 'Cliente sintético', kind: 'both' })
   const day = await page.evaluate(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }))
   for (const [number, seller, unitPriceMinor] of [['V-1', 'Ana', 150000], ['V-2', 'Ana', 25000], ['V-3', 'Bia', 90000], ['V-4', null, 1000]]) {
     const { id } = await post('/invoices', { number, kind: 'invoice', contactId, issueOn: day, dueOn: '2099-01-31', country: 'BR',
-      customFields: seller ? { seller } : {}, lines: [{ description: 'Serviço', quantity: 1, unitPriceMinor, taxRuleId: null }] })
+      customFields: seller ? { [fieldId]: seller } : {}, lines: [{ description: 'Serviço', quantity: 1, unitPriceMinor, taxRuleId: null }] })
     await post('/invoices/' + id + '/issue', {}, 200)
   }
   await page.reload()

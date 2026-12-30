@@ -37,11 +37,11 @@ $bySeller = $field($base, 'bill', 'buyer', 'select', ['Ana', 'Bia']);
 $number = $field($base, 'invoice', 'score', 'integer');
 $foreign = $field($otherBase, 'invoice', 'seller', 'select', ['Ana']);
 
-$invoice = static function (string $name, string $issueOn, int $minor, ?string $who) use ($t, $a, $app, $base, $contact, $tag): int {
+$invoice = static function (string $name, string $issueOn, int $minor, ?string $who) use ($t, $a, $app, $base, $contact, $seller, $tag): int {
     $id = (int)$t->checkModule('create ' . $name, $a, $app, 'POST', $base . '/invoices', ['number' => $name . '-' . $tag, 'kind' => 'invoice',
         'contactId' => $contact, 'issueOn' => $issueOn, 'dueOn' => '2026-12-10', 'country' => 'BR',
         'lines' => [['description' => 'Synthetic', 'quantity' => 1, 'unitPriceMinor' => $minor, 'taxRuleId' => null]],
-        'customFields' => $who === null ? [] : ['seller' => $who]], 201)['id'];
+        'customFields' => $who === null ? [] : [(string)$seller => $who]], 201)['id'];
     $t->checkModule('issue ' . $name, $a, $app, 'POST', $base . '/invoices/' . $id . '/issue', [], 200);
     return $id;
 };
@@ -55,9 +55,9 @@ $bia = $invoice('B1', '2026-11-10', 30000, 'Bia');
 $old = $invoice('B0', '2026-10-15', 7000, 'Bia');
 $none = $invoice('N1', '2026-11-12', 900, null);
 $gone = $invoice('C1', '2026-11-13', 4000, 'Ana');
-$t->checkModule('cancel C1', $a, $app, 'POST', $base . '/invoices/' . $gone . '/cancel', ['reason' => 'Synthetic'], 200);
+$t->checkModule('cancel C1', $a, $app, 'POST', $base . '/invoices/' . $gone . '/cancel', ['reason' => 'Synthetic', 'expectedVersion' => (int)$t->request($a, 'GET', $base . '/invoices/' . $gone)['body']['invoice']['version']], 200);
 $draft = (int)$t->checkModule('a draft', $a, $app, 'POST', $base . '/invoices', ['number' => 'D1-' . $tag, 'kind' => 'invoice', 'contactId' => $contact,
-    'issueOn' => '2026-11-05', 'dueOn' => '2026-12-10', 'country' => 'BR', 'customFields' => ['seller' => 'Ana'],
+    'issueOn' => '2026-11-05', 'dueOn' => '2026-12-10', 'country' => 'BR', 'customFields' => [(string)$seller => 'Ana'],
     'lines' => [['description' => 'Synthetic', 'quantity' => 1, 'unitPriceMinor' => 77, 'taxRuleId' => null]]], 201)['id'];
 $pay('part', $ana1, 40000, '2026-11-25');
 $pay('next', $ana1, 60001, '2026-12-02');
@@ -106,7 +106,7 @@ $t->checkModule('the export has them all', $a, $reports, 'GET', $url('2026-11-01
 
 // A reversed payment comes back on the day of the reversal; the closed month keeps its value.
 $t->checkModule('reverse the wrong payment', $a, $app, 'POST', $base . '/invoices/' . $bia . '/allocations/' . (int)$allocations[0]['id'] . '/reverse',
-    ['reason' => 'Synthetic mistake', 'operationKey' => 'by-field:reverse:' . $tag], 201);
+    ['reason' => 'Synthetic mistake', 'operationKey' => 'by-field:reverse:' . $tag], 200);
 $t->checkModule('November keeps what was received in it', $a, $reports, 'GET', $url('2026-11-01', '2026-11-30'), null, 200,
     static fn(array $v): bool => $group($v, 'Bia') === [1, 30000, 0, 37000, 30000]);
 $today = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d');
