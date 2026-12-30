@@ -100,9 +100,10 @@ $first = $move($cup, 'in', '2', 'purchase', 201, $balance('5'), $same);
 $move($cup, 'in', '2', 'purchase', 201, static fn(array $v): bool => $v['replayed'] === true && $v['product']['balance'] === '5'
     && $v['movement']['id'] === $first['movement']['id'], $same);
 $move($cup, 'in', '3', 'purchase', 409, $error('idempotency_conflict'), $same);
-$correct = static fn(int $id, int $status, ?callable $check = null, array $more = [], string $user = 'lfmaintestA', ?string $where = null): array =>
-    $t->check('correct -> ' . $status, $user, 'POST', ($where ?? $base) . '/stock/movements/' . $id . '/correct',
+$correct = static function (int $id, int $status, ?callable $check = null, array $more = [], string $user = 'lfmaintestA', ?string $where = null) use ($t, $base, $day, $tag, &$n): array {
+    return $t->check('correct -> ' . $status, $user, 'POST', ($where ?? $base) . '/stock/movements/' . $id . '/correct',
         ['date' => $day, 'note' => 'Typed twice', 'requestKey' => 'test:' . $tag . ':' . ++$n, ...$more], $status, $check);
+};
 $correct($in['movement']['id'], 422, $error('invalid_stock_reason'), ['note' => ' ']);
 $correct($in['movement']['id'], 422, $error('invalid_stock_date'), ['date' => '2026-11-30']);
 $fix = $correct($in['movement']['id'], 201, static fn(array $v): bool => $v['movement']['quantity'] === '-0.1' && $v['product']['balance'] === '6.9'
