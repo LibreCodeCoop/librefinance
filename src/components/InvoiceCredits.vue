@@ -12,6 +12,7 @@ import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { defaultCounterpart, documentCounterparts } from '../categories.js'
 import { creditError, creditNeedsAccount, creditTargets } from '../credits.js'
+import { documentOpen } from '../movementLinks.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { financeApi, financeError } from '../services/api.js'
 
@@ -53,7 +54,7 @@ const minor = computed(() => {
 const bankOptions = computed(() => w.accounts.value.filter(account => account.is_bank && account.active)
   .map(account => ({ value: account.id, label: account.name })))
 const targetOptions = computed(() => targets.value.map(invoice => ({ value: Number(invoice.id),
-  label: invoice.number + ' · ' + props.money(invoice.remaining_minor, invoice) })))
+  label: invoice.number + ' · ' + props.money(documentOpen(invoice), invoice) })))
 const needsAccount = computed(() => mode.value === 'refund' ? creditNeedsAccount(credit.value, null)
   : mode.value === 'apply' && target.value !== null && creditNeedsAccount(credit.value, target.value))
 // The result account belongs to the document that is not in the ledger since its issue.

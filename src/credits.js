@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { t } from '@nextcloud/l10n'
+import { documentOpen } from './movementLinks.js'
 
 /** Issued documents a credit may settle: same contact and direction, with something open. */
 export function creditTargets(invoices, credit) {
   return (invoices || []).filter(invoice => invoice.kind === credit.kind
     && Number(invoice.contact_id) === Number(credit.contactId) && invoice.currency === credit.currency
-    && ['issued', 'partially_paid'].includes(invoice.status) && Number(invoice.remaining_minor) > 0)
+    && ['issued', 'partially_paid'].includes(invoice.status) && documentOpen(invoice) > 0)
 }
 
 /** Only one of the two documents is in the ledger since its issue: the other needs a result account. */

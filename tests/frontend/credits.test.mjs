@@ -4,12 +4,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { creditError, creditNeedsAccount, creditTargets } from '../../src/credits.js'
 
-const invoice = values => ({ id: 1, kind: 'invoice', contact_id: 7, currency: 'BRL', status: 'issued', remaining_minor: 100, ...values })
+const invoice = values => ({ id: 1, kind: 'invoice', contact_id: 7, currency: 'BRL', status: 'issued', total_minor: 100, paid_minor: 0, ...values })
 const credit = { kind: 'invoice', contactId: 7, currency: 'BRL', journalId: null }
 
 test('a credit settles only open documents of its contact, direction and currency', () => {
   const list = [invoice(), invoice({ id: 2, status: 'partially_paid' }), invoice({ kind: 'bill' }), invoice({ contact_id: 8 }),
-    invoice({ currency: 'USD' }), invoice({ status: 'draft' }), invoice({ remaining_minor: 0 })]
+    invoice({ currency: 'USD' }), invoice({ status: 'draft' }), invoice({ paid_minor: 100 })]
   assert.deepEqual(creditTargets(list, credit).map(item => item.id), [1, 2])
   assert.deepEqual(creditTargets(undefined, credit), [])
 })
