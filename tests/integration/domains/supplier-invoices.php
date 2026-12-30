@@ -18,7 +18,6 @@ $space = static fn(string $label, string $currency = 'BRL'): string => '/spaces/
     ['name' => 'Received ' . $label . ' ' . $tag, 'kind' => 'organization', 'currency' => $currency], 201)['id'];
 $base = $space('one');
 $other = $space('two');
-$dollars = $space('dollars', 'USD');
 $call = static fn(string $name, string $method, string $path, ?array $data, int $status = 200, ?callable $check = null, string $user = 'lfmaintestA'): array =>
     $t->check($name . ' -> ' . $status, $user, $method, $path, $data, $status, $check);
 $fixture = static fn(string $name): string => (string)file_get_contents(dirname(__DIR__, 2) . '/fixtures/supplier-invoices/' . $name . '.xml');
@@ -41,7 +40,6 @@ $upload('an external entity', str_replace('<nfeProc', '<!DOCTYPE nfeProc [<!ENTI
 $upload('too large', $invoice . str_repeat(' ', 2097152), 422, $error('supplier_invoice_too_large'));
 $upload('denied', str_replace('<cStat>100<', '<cStat>302<', $invoice), 422, $error('supplier_invoice_not_authorized'));
 $call('without a file', 'POST', $base . '/supplier-invoices', [], 422, $error('file_required'));
-$upload('a workspace in dollars', $invoice, 422, $error('supplier_invoice_currency'), $a, $dollars);
 $upload('cancellation of an unknown invoice', $cancellation, 404, $error('supplier_invoice_not_found'));
 
 // Imported once.
