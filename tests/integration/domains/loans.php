@@ -27,7 +27,7 @@ $fees = $account('5810', 'expense');
 $equity = $account('3900', 'equity');
 $category = (int)$t->check('create category', $a, 'POST', $base . '/categories', ['code' => 'interest' . $tag, 'name' => 'Synthetic interest',
     'kind' => 'expense', 'accountId' => $interest], 201)['id'];
-$lender = (int)$t->check('create lender', $a, 'POST', $base . '/contacts', ['name' => 'Synthetic lender', 'kind' => 'supplier'], 201)['id'];
+$lender = (int)$t->check('create lender', $a, 'POST', $base . '/contacts', ['name' => 'Synthetic lender', 'kind' => 'vendor'], 201)['id'];
 $expect = static function (string $label, array $expected) use ($t, $a, $base): void {
     $now = array_intersect_key(array_map('intval', array_column($t->check('read balances', $a, 'GET', $base . '/accounts', null, 200)['accounts'],
         'balance_minor', 'id')), $expected);
