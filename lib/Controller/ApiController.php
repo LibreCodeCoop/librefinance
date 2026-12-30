@@ -34,7 +34,7 @@ abstract class ApiController extends Controller {
                 'ai_task_not_found' => 404,
                 'sales_token_invalid' => 401,
                 'sales_store_not_found', 'sales_token_not_found', 'sales_closing_not_found', 'sales_deposit_not_found' => 404,
-                'sales_store_code_conflict', 'closing_status_conflict', 'closing_preview_changed', 'closing_revision_conflict', 'closing_outdated' => 409,
+                'sales_store_code_conflict', 'closing_status_conflict', 'closing_preview_changed', 'closing_revision_conflict', 'closing_outdated', 'bank_transaction_matched' => 409,
                 'ai_provider_unavailable' => 503,
                 'policy_override_forbidden', 'module_disabled', 'governance_disabled' => 403,
                 'environment_suspended' => 423,
