@@ -111,7 +111,7 @@ function back() {
         <p>{{ t('librefinance', 'Import the XML of an NF-e or NFC-e, or the XML of its cancellation. The file is kept, and nothing is recorded until you create and issue the bill.') }}</p>
         <div v-if="writable">
           <NcButton variant="primary" :disabled="busy" @click="input.click()">{{ t('librefinance', 'Import an XML file') }}</NcButton>
-          <input ref="input" type="file" accept=".xml,text/xml,application/xml" class="hidden-visually" tabindex="-1" :aria-label="t('librefinance', 'Import an XML file')" data-testid="supplier-invoice-file" @change="upload">
+          <input ref="input" type="file" accept=".xml,text/xml,application/xml" class="hidden" data-testid="supplier-invoice-file" @change="upload">
         </div>
         <div v-if="rows.length" class="lf-table-scroll">
           <table class="lf-dialog-table" :aria-busy="busy">
