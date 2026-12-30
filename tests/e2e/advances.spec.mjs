@@ -30,10 +30,8 @@ test('an advance is recorded in the contact and settles a sale later', async ({ 
   await form.getByLabel('Valor').fill('100,00')
   await form.locator('#lf-credit-date').fill('2026-12-01')
   await form.getByLabel('Descrição').fill('Sinal do serviço')
-  if (process.env.LF_E2E_SHOTS) {
-    await form.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: process.env.LF_E2E_SHOTS + '/advance-form.png' })
-  }
+  await form.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: test.info().outputPath('advance-form.png') })
   await form.getByTestId('invoice-credit-confirm').click()
   await expect(section.getByTestId('invoice-credit-available')).toContainText('100,00')
   const balances = async () => Object.fromEntries((await call('get', '/accounts')).accounts.map(a => [a.id, a.balance_minor]))
