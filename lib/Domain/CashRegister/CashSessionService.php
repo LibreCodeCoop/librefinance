@@ -230,6 +230,10 @@ final class CashSessionService {
             if ($postedOn < $session['closed_on'] || $postedOn > $this->clock->today($spaceId)) {
                 throw new DomainException('invalid_date');
             }
+            if ($accountId === $register) {
+                // Both sides on the register would approve the difference without changing any balance.
+                throw new DomainException('cash_account_incompatible');
+            }
             $this->requireAccount($spaceId, $accountId, ['revenue', 'expense', 'asset', 'liability']);
             $this->periods->assertPostingAllowed($spaceId, $postedOn);
             $journal = $this->ledger->postJournal($spaceId, $postedOn, mb_substr('Diferença de caixa: ' . $session['explanation'], 0, 255),
