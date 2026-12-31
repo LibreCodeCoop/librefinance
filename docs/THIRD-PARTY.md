@@ -22,6 +22,23 @@ Dependências declaradas de produção e suas licenças informadas nos manifests
 
 Os textos integrais MIT, GPL, AGPL e Apache-2.0 são mantidos em LICENSES/. Os pacotes transitivos devem ser reavaliados a cada alteração do lock de dependências. A existência deste inventário não substitui uma auditoria independente de todas as licenças e avisos dos artefatos gerados.
 
+# PHP libraries in the package
+
+`make appstore` installs `composer.lock` without development tools and puts it in `vendor/`. Only the PDF of customer
+documents uses it. Each package keeps its own licence file there.
+
+| Package | Licence | Use |
+| --- | --- | --- |
+| dompdf/dompdf 3.1.6 | LGPL-2.1 | Lays out the HTML of a document as PDF |
+| dompdf/php-font-lib 1.0.2 | LGPL-2.1-or-later | Reads and subsets fonts |
+| dompdf/php-svg-lib 1.0.2 | LGPL-3.0-or-later | Dependency of dompdf |
+| masterminds/html5 2.15.1 | MIT | Dependency of dompdf |
+| sabberworm/php-css-parser 9.5.0 | MIT | Dependency of dompdf |
+| DejaVu Sans, regular and bold | Bitstream Vera and Arev licences, public domain changes | Text of the PDF: Latin, Greek and Cyrillic |
+
+The package leaves out the other fonts of dompdf. The library runs without network access, PHP or scripts in the
+document (`lib/Domain/Documents/PdfRenderer.php`).
+
 See [Localization](LOCALIZATION.md) for the native translation workflow.
 
 ## Optional WebDAV dependency security maintenance

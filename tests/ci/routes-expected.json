@@ -1789,6 +1789,51 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/document-settings",
+      "request": "GET",
+      "route": "librefinance.invoicepdf.settings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/document-settings",
+      "request": "PUT",
+      "route": "librefinance.invoicepdf.savesettings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/document-language",
+      "request": "PUT",
+      "route": "librefinance.invoicepdf.contactlanguage"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/pdfs",
+      "request": "GET",
+      "route": "librefinance.invoicepdf.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/pdfs",
+      "request": "POST",
+      "route": "librefinance.invoicepdf.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/pdf-preview",
+      "request": "GET",
+      "route": "librefinance.invoicepdf.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/pdfs/{version}",
+      "request": "GET",
+      "route": "librefinance.invoicepdf.download"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/pdfs/{version}/file",
+      "request": "POST",
+      "route": "librefinance.invoicepdf.save"
+    },
+    {
+      "path": "/apps/librefinance/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/pdf",
+      "request": "GET",
+      "route": "librefinance.portal.pdf"
     }
   ],
   "librefinance_nfse": [

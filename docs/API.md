@@ -328,6 +328,36 @@ conta no Nextcloud apaga os acessos de portal dela.
 - Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
   removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
 
+### PDF das faturas de venda (#606)
+
+O PDF é um documento comercial para o cliente. Não é documento fiscal, e cada página diz isso. Fazer um PDF não lança,
+não transmite e não envia nada.
+
+- `GET /api/spaces/{spaceId}/invoices/{invoiceId}/pdf-preview?language=` (`invoice.read`): prévia de um rascunho, com a
+  marca "RASCUNHO". Nada é guardado.
+- `POST …/invoices/{invoiceId}/pdfs` (`invoice.manage`; `language`, `notes` e `footer` opcionais): faz uma versão da
+  fatura emitida. Uma versão nunca é trocada. Se nada do que é impresso mudou, a última volta com `created: false`.
+  `warnings` traz `unsupported_characters` quando há texto em escrita que a fonte não imprime certo (árabe, hebraico,
+  chinês, japonês, coreano e outras).
+- `GET …/invoices/{invoiceId}/pdfs` lista as versões. `outdated` avisa que a fatura foi paga, reaberta ou cancelada
+  depois da versão. `GET …/pdfs/{version}` devolve os bytes guardados (`private, no-store`), conferidos pelo hash.
+- `POST …/pdfs/{version}/file` (`invoice.read` e `evidence.link`) salva a versão na pasta do tipo `sales_invoice` do
+  leiaute de arquivos e a vincula à fatura.
+- `GET` e `PUT /api/spaces/{spaceId}/document-settings` (`invoice.read` / `workspace.configure`): idioma padrão, empresa
+  emitente, dados bancários (dígitos do IBAN e formato do SWIFT/BIC conferidos), observações e rodapé.
+- `PUT /api/spaces/{spaceId}/contacts/{contactId}/document-language` (`contacts.manage`): idioma do cliente. A ordem é:
+  o pedido, o cliente, o espaço.
+- `GET /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/pdf`: a última versão, para a conta com
+  acesso ao contato. `pdfVersion` na lista do portal diz se existe. De uma fatura cancelada só sai uma versão com a marca
+  "CANCELADA".
+
+Emitente e cliente são os da data da emissão. Em faturas emitidas antes desta função o emitente é gravado no primeiro PDF.
+Valores são inteiros na menor unidade; o PDF imprime os totais guardados e não recalcula nada. Pix copia e cola e linha
+digitável vêm só de cobranças abertas da própria fatura; não há QR code. Erros: 404 `invoice_not_found`,
+`invoice_pdf_not_found`; 409 `invoice_not_draft`, `invoice_not_issued`, `invoice_pdf_sales_only`,
+`invoice_pdf_issuer_required`, `invoice_pdf_limit`, `invoice_pdf_unavailable`, `pdf_unavailable`; 422
+`invalid_document_language`, `invalid_document_iban`, `invalid_document_swift`, `invalid_document_text`, `pdf_too_large`.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo

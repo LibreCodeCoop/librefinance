@@ -25,17 +25,19 @@ use OCP\IUserSession;
  * folder they can see and create files in. This never widens anyone's access to it.
  */
 final class FileLayoutService {
-    public const KINDS = ['receipt', 'supplier_document', 'nfse', 'portal_upload'];
+    public const KINDS = ['receipt', 'supplier_document', 'nfse', 'portal_upload', 'sales_invoice'];
     public const DEFAULTS = [
         'receipt' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}_CP',
         'supplier_document' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/{number} - {description}_{yyyymm}',
         'nfse' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/NFSe/{nfse_number}',
         // Files sent through the portal, waiting for review, next to the month's receipts.
         'portal_upload' => '{year}_Comprovantes de Pagamento/{month} - {month_name}/Portal/{document_number} - {contact?cliente}_{yyyymmdd}',
+        // PDF of a sales invoice; {number} is its version (v1, v2...).
+        'sales_invoice' => '{year}_Faturas/{month} - {month_name}/{document_number} - {contact?cliente} - {number}',
     ];
     /** Values every record of a kind has, besides its date. */
     private const GUARANTEED = ['receipt' => ['number'], 'supplier_document' => [], 'nfse' => ['nfse_number'],
-        'portal_upload' => ['document_number']];
+        'portal_upload' => ['document_number'], 'sales_invoice' => ['document_number', 'number']];
     /** Example values for a preview without a record: synthetic, clearly not real. */
     public const EXAMPLE = ['date' => '2026-11-05', 'number' => '343', 'document_number' => 'NF 1234',
         'description' => 'Exemplo', 'category' => 'Impostos', 'contact' => 'Fornecedor Exemplo',

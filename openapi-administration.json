@@ -1546,6 +1546,10 @@
             "description": "Strictly read-only source inventory coverage audit."
         },
         {
+            "name": "invoice_pdf",
+            "description": "Customer PDF of sales invoices: a commercial document, never a tax document."
+        },
+        {
             "name": "movement",
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },

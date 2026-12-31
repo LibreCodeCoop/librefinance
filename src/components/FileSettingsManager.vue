@@ -17,6 +17,7 @@ const kindLabels = {
   supplier_document: t('librefinance', 'Supplier bill or invoice'),
   nfse: t('librefinance', 'NFS-e (PDF and XML)'),
   portal_upload: t('librefinance', 'Sent through the portal (waiting for review)'),
+  sales_invoice: t('librefinance', 'Sales invoice PDF'),
 }
 const placeholders = '{year} {yy} {month} {month_name} {month_short} {day} {yyyymm} {yyyymmdd} {number} {document_number} {description} {category} {contact} {contact_tax_id} {bank_account} {kind} {space} {cnpj} {nfse_number} {chave_acesso} {rps_number} {customer_name} {customer_tax_id}'
 const receipt = ref({ format: '{seq}', yearlyReset: true, inUse: false })

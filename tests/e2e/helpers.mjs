@@ -80,6 +80,7 @@ export async function goToView(page, view) {
     'Acessos e compartilhamento': 'Gerenciar',
     'Campos personalizados': 'Gerenciar',
     'Formas de pagamento': 'Gerenciar',
+    'Arquivos e número do comprovante': 'Gerenciar',
     'Recursos instalados': 'Gerenciar',
     'Dados e migração': 'Gerenciar',
   })[view]
@@ -107,6 +108,7 @@ export async function goToView(page, view) {
       'Histórico contábil':'Financeiro e fiscal',
       'Contas e bancos':'Cadastros',
       'Formas de pagamento':'Financeiro e fiscal',
+      'Arquivos e número do comprovante':'Financeiro e fiscal',
       'Regras tributárias':'Financeiro e fiscal',
       'Acessos e compartilhamento':'Equipe e personalização',
       'Campos personalizados':'Equipe e personalização',

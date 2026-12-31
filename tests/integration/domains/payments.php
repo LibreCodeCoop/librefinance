@@ -1037,7 +1037,7 @@ $t->check('another user cannot number journals of this workspace', $b, 'POST',
 // preview without writing, and a root folder the configuring user can create files in.
 $layouts = $base.'/file-layouts';
 $t->check('file layouts default to today\'s layout for every kind', $a, 'GET', $layouts, null, 200,
-    static fn(array $r): bool => array_column($r['layouts'] ?? [], 'kind') === ['receipt', 'supplier_document', 'nfse', 'portal_upload']
+    static fn(array $r): bool => array_column($r['layouts'] ?? [], 'kind') === ['receipt', 'supplier_document', 'nfse', 'portal_upload', 'sales_invoice']
         && ($r['layouts'][0]['isDefault'] ?? null) === true
         && array_key_exists('rootFileId', $r['layouts'][0]) && $r['layouts'][0]['rootFileId'] === null
         && ($r['layouts'][0]['template'] ?? null)
@@ -1276,7 +1276,7 @@ $t->check('the portal lists exactly the contact\'s issued documents', $b, 'GET',
         return $ids === $expectedDocs && in_array($invoiceId, $ids, true)
             && array_intersect([$draftId, $removedId, $archivedId], $ids) === []
             && array_diff(array_keys($r['documents'][0]), ['id', 'kind', 'number', 'status', 'currency', 'issueOn',
-                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor', 'currencyPrecision']) === [];
+                'dueOn', 'totalMinor', 'paidMinor', 'remainingMinor', 'currencyPrecision', 'pdfVersion']) === [];
     });
 $t->check('another contact stays hidden from the account', $b, 'GET',
     '/portal/spaces/'.$id.'/contacts/'.$otherContact.'/documents', null, 404, $notFound('portal_grant_not_found'));

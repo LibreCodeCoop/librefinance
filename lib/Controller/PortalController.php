@@ -217,6 +217,38 @@ final class PortalController extends ApiController {
     }
 
     /**
+     * Download the PDF of a sales invoice of a contact the caller was granted
+     *
+     * The latest version the finance team made. A cancelled invoice only offers a version marked as cancelled.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Granted contact
+     * @param int $documentId Sales invoice of that contact
+     * @return DataDownloadResponse<Http::STATUS_OK, 'application/pdf', array{Cache-Control: string, Content-Disposition: string, X-Content-Type-Options: string}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: The PDF (Cache-Control private, no-store; X-Content-Type-Options nosniff)
+     * 401: Authentication required
+     * 404: No grant, no such document of the contact, or no PDF made yet
+     * 409: The stored file is unavailable
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/pdf')]
+    public function pdf(int $spaceId, int $contactId, int $documentId): Response {
+        try {
+            $result = $this->portal->pdf($spaceId, $contactId, $documentId);
+        } catch (DomainException $e) {
+            return $this->respond(static fn() => throw $e);
+        }
+        $response = new DataDownloadResponse($result['content'], $result['name'], 'application/pdf');
+        $response->addHeader('Cache-Control', 'private, no-store');
+        $response->addHeader('X-Content-Type-Options', 'nosniff');
+        return $response;
+    }
+
+    /**
      * Send a file for a document of a contact the caller was granted
      *
      * Multipart form with the field `file` (pdf, png, jpg, jpeg, webp or xml). The file is written by the

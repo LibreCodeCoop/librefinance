@@ -4374,6 +4374,51 @@ namespace OCA\LibreFinance;
  *     paidMinor: int,
  *     remainingMinor: int,
  *     currencyPrecision: ?int,
+ *     pdfVersion: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceDocumentBankDetails = array{
+ *     holder: ?string,
+ *     bank: ?string,
+ *     iban: ?string,
+ *     account: ?string,
+ *     swift: ?string,
+ *     details: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceDocumentSettings = array{
+ *     language: 'pt_BR'|'en',
+ *     companyId: ?int,
+ *     bank: LibreFinanceDocumentBankDetails,
+ *     notes: ?string,
+ *     footer: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceContactDocumentLanguage = array{
+ *     contactId: int,
+ *     language: 'pt_BR'|'en'|null,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoicePdfVersion = array{
+ *     version: int,
+ *     language: 'pt_BR'|'en',
+ *     documentStatus: string,
+ *     outdated: bool,
+ *     byteSize: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoicePdfVersions = array{
+ *     versions: list<LibreFinanceInvoicePdfVersion>,
+ *     language: 'pt_BR'|'en',
+ *     contactLanguage: 'pt_BR'|'en'|null,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoicePdfCreated = array{
+ *     version: LibreFinanceInvoicePdfVersion,
+ *     created: bool,
+ *     warnings: list<string>,
  * }
  *
  * @psalm-type LibreFinancePortalDocuments = array{

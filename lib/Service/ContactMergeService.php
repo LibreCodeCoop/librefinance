@@ -148,7 +148,7 @@ final class ContactMergeService {
         if (self::blank($kept['user_id'] ?? null) && $accounts !== []) {
             $values['user_id'] = reset($accounts);
         }
-        foreach (['email', 'tax_id', 'contact_person', 'phone', 'website'] as $column) {
+        foreach (['email', 'tax_id', 'contact_person', 'phone', 'website', 'document_language'] as $column) {
             if (!self::blank($kept[$column] ?? null)) {
                 continue;
             }
