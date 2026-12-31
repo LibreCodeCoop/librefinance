@@ -175,6 +175,29 @@ final class InvoicePdfTemplate {
         return $html === '' ? '' : '<h2>' . $e($w['payment']) . '</h2>' . $html;
     }
 
+    /** The same payment details as plain text. @param array<string,mixed> $payment */
+    public static function paymentText(array $payment, string $language, callable $money): string {
+        $w = self::WORDS[$language];
+        $parts = [];
+        foreach ($payment['charges'] as $charge) {
+            foreach (['pixCopyPaste' => 'pix', 'boletoLine' => 'boleto'] as $field => $word) {
+                if ($charge[$field] !== null) {
+                    $parts[] = $w[$word] . ' (' . $money($charge['amountMinor']) . "):\n" . $charge[$field];
+                }
+            }
+        }
+        $bank = [];
+        foreach (['holder', 'bank', 'iban', 'account', 'swift', 'details'] as $field) {
+            if (($payment['bank'][$field] ?? null) !== null) {
+                $bank[] = $w[$field] . ': ' . $payment['bank'][$field];
+            }
+        }
+        if ($bank !== []) {
+            $parts[] = $w['transfer'] . ":\n" . implode("\n", $bank);
+        }
+        return implode("\n\n", $parts);
+    }
+
     public static function css(): string {
         return '@page{margin:34pt 40pt 64pt}body{font-family:"DejaVu Sans",sans-serif;font-size:8.5pt;color:#1f2328;margin:0}'
             . 'h1{font-size:15pt;margin:0 0 4pt}h2{font-size:9pt;margin:10pt 0 2pt;color:#4a4f55;page-break-after:avoid}p{margin:0 0 6pt;line-height:1.35}'
