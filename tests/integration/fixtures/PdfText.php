@@ -11,7 +11,8 @@ namespace LibreFinance\Tests\Integration;
 final class PdfText {
     public static function of(string $pdf): string {
         $text = '';
-        preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $pdf, $streams);
+        // The compressed bytes may end with a carriage return: it belongs to them, not to the line break.
+        preg_match_all('/stream\r?\n(.*?)\nendstream/s', $pdf, $streams);
         foreach ($streams[1] as $stream) {
             $plain = @gzuncompress($stream);
             if ($plain === false || !str_contains($plain, ' Tf')) {
