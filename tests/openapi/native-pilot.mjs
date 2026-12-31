@@ -31,7 +31,7 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
 // Invoice charges by Pix or boleto are checked in their own group below.
 const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
 // Customer PDF of sales invoices and the defaults printed on it (#606).
-const customerPdfPath = path => /\/(invoices\/\{invoiceId\}\/(pdf(s|-preview)(\/.*)?|mails|mail-preview|reminder-hold)|contacts\/\{contactId\}\/reminders|document-settings|document-language|mail-settings(\/reminders)?)$/.test(path)
+const customerPdfPath = path => /\/(invoices\/\{invoiceId\}\/(pdf(s|-preview)(\/.*)?|mails|mail-preview|reminder-hold)|contacts\/\{contactId\}\/(reminders|statement(\/pdf|\/mails)?)|document-settings|document-language|mail-settings(\/reminders)?)$/.test(path)
 const invoicingPath = path => !chargePath(path) && !customerPdfPath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
@@ -2164,11 +2164,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 {
   const native = native30.standard
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
-    .librefinance.filter(route => /^librefinance\.(invoicepdf|invoicemail)\./.test(route.route))
+    .librefinance.filter(route => /^librefinance\.(invoicepdf|invoicemail|contactstatement)\./.test(route.route))
   const operations = new Map(Object.entries(native.paths).filter(([path]) => customerPdfPath(path))
     .flatMap(([path, item]) => ['get', 'post', 'put', 'patch', 'delete'].filter(method => item[method])
       .map(method => [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 16)
+  assert.equal(routes.length, 20)
   assert.deepEqual([...operations.keys()].sort(), routes.map(route => route.request + ' ' + route.path).sort())
   for (const [key, operation] of operations) {
     for (const status of ['401', '403', '404', '422']) assert(operation.responses[status], key + ': ' + status)
@@ -2178,7 +2178,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(download.content['application/pdf'], name + ' answers a PDF')
     assert(download.headers['Cache-Control'] && download.headers['X-Content-Type-Options'], name + ' declares its headers')
   }
-  console.log('Strict native OpenAPI group: 16 customer document operations verified')
+  console.log('Strict native OpenAPI group: 20 customer document operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).

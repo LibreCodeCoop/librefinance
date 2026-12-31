@@ -386,6 +386,22 @@ recuperado por até dois dias, só com o lembrete mais recente. Erros: 409 `invo
 `invalid_mail_template`, `invalid_reminder_days`, `reminder_days_required`, `invalid_reminder_hold`,
 `invalid_idempotency_key`.
 
+### Extrato de conta de um contato (#635)
+
+- `GET /api/spaces/{spaceId}/contacts/{contactId}/statement?from=&through=&direction=` (`obligations.read` e
+  `contacts.read`): saldo anterior, lançamentos com saldo corrente e documentos em aberto no último dia, como cliente
+  (`receivable`) ou fornecedor (`payable`). Há uma conta por moeda; moedas nunca são somadas.
+- `GET …/statement/pdf` (também `reports.export`; `language` opcional): o mesmo em PDF, feito na hora e não guardado. O CSV
+  é montado na tela com os mesmos dados.
+- `POST …/statement/mails` (`invoice.manage` e `reports.export`; `requestKey`): envia o PDF só para o endereço cadastrado,
+  com as regras do e-mail de faturas. `GET …/statement/mails` (`invoice.read`) traz o histórico.
+
+O extrato lê só os títulos a pagar e a receber do contato, com ou sem fatura; rascunhos e cancelados ficam fora. O saldo
+final é conferido com a soma dos documentos em aberto naquele dia; se um pagamento não fecha, a resposta é 409
+`statement_inconsistent`, nunca um saldo aproximado. Um pagamento feito antes da emissão conta na data da emissão. O que um
+documento importado já tinha pago sem data aparece como `undated_payment`. Não há notas de crédito no aplicativo, então não
+há lançamento desse tipo. Limites: 5.000 títulos e 1.000 linhas (422 `statement_too_large`).
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo

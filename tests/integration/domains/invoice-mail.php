@@ -8,45 +8,16 @@ declare(strict_types=1);
 /** E-mail of invoices and reminders (#610). The mailer is replaced: this suite never opens a connection. */
 require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
+require_once dirname(__DIR__) . '/fixtures/RecordingMailer.php';
+use LibreFinance\Tests\Integration\RecordingMailer;
 use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinance\Domain\Mail\InvoiceMailService;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use OCP\IUserSession;
-use OCP\Mail\IAttachment;
-use OCP\Mail\IEMailTemplate;
-use OCP\Mail\IMailer;
-use OCP\Mail\IMessage;
 use OCP\Server;
 
-$recorder = new class(Server::get(IMailer::class)) implements IMailer {
-    /** @var list<\OC\Mail\Message> */
-    public array $sent = [];
-    public bool $refuse = false;
-    public ?\Closure $before = null;
-    public function __construct(private IMailer $real) {}
-    public function createMessage(): IMessage { return $this->real->createMessage(); }
-    public function createAttachment($data = null, $filename = null, $contentType = null): IAttachment {
-        ($this->before ?? static fn() => null)();
-        return $this->real->createAttachment($data, $filename, $contentType);
-    }
-    public function createAttachmentFromPath(string $path, $contentType = null): IAttachment { return $this->real->createAttachmentFromPath($path, $contentType); }
-    public function createEMailTemplate(string $emailId, array $data = []): IEMailTemplate { return $this->real->createEMailTemplate($emailId, $data); }
-    public function send(IMessage $message): array {
-        if ($this->refuse) {
-            return array_values($message->getTo());
-        }
-        // The real mailer completes the message like this just before it sends.
-        if ($message->getFrom() === []) {
-            $message->setFrom([\OCP\Util::getDefaultEmailAddress('no-reply') => 'Nextcloud']);
-        }
-        $message->setRecipients();
-        $this->sent[] = $message;
-        return [];
-    }
-    public function validateMailAddress(string $email): bool { return $this->real->validateMailAddress($email); }
-};
-\OC::$server->registerService(IMailer::class, static fn(): IMailer => $recorder);
+$recorder = RecordingMailer::install();
 
 $t = new TestHarness();
 $a = 'lfmaintestA';

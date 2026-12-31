@@ -1874,6 +1874,26 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/reminders",
       "request": "PUT",
       "route": "librefinance.invoicemail.contact"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/statement",
+      "request": "GET",
+      "route": "librefinance.contactstatement.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/statement/pdf",
+      "request": "GET",
+      "route": "librefinance.contactstatement.pdf"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/statement/mails",
+      "request": "GET",
+      "route": "librefinance.contactstatement.mails"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/statement/mails",
+      "request": "POST",
+      "route": "librefinance.contactstatement.send"
     }
   ],
   "librefinance_nfse": [

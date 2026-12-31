@@ -1506,6 +1506,10 @@
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
         },
         {
+            "name": "contact_statement",
+            "description": "Statement of account of a customer or supplier."
+        },
+        {
             "name": "dimension",
             "description": "Organizational dimension definitions and values. Authorization is enforced by DimensionService with the existing categories.* workspace capabilities."
         },
