@@ -1077,6 +1077,7 @@ export function statementRecordError(error) {
     invoice_tax_allocation_required: t('librefinance', 'This invoice has taxes or withholdings, so it cannot be paid automatically here. Record the money as income or expense and link the entry to the invoice.'),
     invoice_overpayment: t('librefinance', 'The amount is greater than what is open in this bill.'),
     amount_exceeds_balance: t('librefinance', 'The amount is greater than what is open in this bill.'),
+    payments_total_mismatch: t('librefinance', 'The amounts of the bills do not add up to this movement.'),
     category_not_found: t('librefinance', 'Choose a category without subcategories.'),
     category_not_leaf: t('librefinance', 'Choose a category without subcategories.'),
     invalid_payment_counterpart: t('librefinance', 'Choose a classification that fits this movement.'),

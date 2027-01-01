@@ -200,3 +200,57 @@ test('a refused second recording of a transfer leads back to its entry', async (
   await expect(dialog).toHaveCount(0)
   expect((await request('GET', '/transactions', 200)).transactions.map(row => row.status)).toEqual(['matched', 'matched'])
 })
+
+test('one statement line pays several open bills', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, { method, headers, ...(data === undefined ? {} : { data }) })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const cash = (await request('GET', '/accounts', 200)).accounts.find(account => account.code === '1000')
+  const bill = (description, amountMinor, dueOn) => request('POST', '/obligations', 201,
+    { kind: 'payable', description, amountMinor, issuedOn: '2026-12-01', dueOn })
+  const rent = await bill('Synthetic rent', 30000, '2026-12-18')
+  const power = await bill('Synthetic power', 12050, '2026-12-19')
+  const water = await bill('Synthetic water', 9000, '2026-12-20')
+  await request('POST', '/imports', 201, { bankAccountId: cash.id,
+    csv: 'id,date,amount,description\ngroup-1,2026-12-21,-470.50,Synthetic grouped line\n' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=banking')
+  await page.getByRole('button', { name: /^Conferir movimento \d+$/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Conferir movimentação', exact: true })
+  await dialog.getByRole('button', { name: 'Ainda não foi lançado? Lance agora' }).click()
+  await dialog.getByTestId('statement-record-group').click()
+  const group = dialog.getByTestId('statement-group')
+  const submit = group.getByRole('button', { name: 'Lançar e conferir' })
+  const row = record => group.locator('[data-obligation-id="' + record.id + '"]')
+  await expect(group.locator('[data-obligation-id]')).toHaveCount(3)
+  await expect(submit).toBeDisabled()
+  for (const record of [rent, power, water]) await row(record).getByText('Synthetic').click()
+  const total = group.getByTestId('statement-group-total')
+  await expect(total).toContainText('a mais que esta movimentação')
+  // The last bill is paid in part: the amounts have to match the line exactly.
+  await row(water).getByRole('textbox').fill('50,00')
+  await expect(total).toHaveText('A soma confere com esta movimentação.')
+  // A ticked bill stays in view and selected while another search is made.
+  await group.getByRole('searchbox').fill('no such bill')
+  await expect(group.locator('[data-obligation-id]')).toHaveCount(3)
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  if (process.env.LF_RECONCILIATION_CAPTURE === '1') await page.screenshot({ path: 'test-results/statement-group-phone.png', animations: 'disabled' })
+  await submit.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Movimentação lançada e conferida.')).toBeVisible()
+  const state = async record => (await request('GET', '/obligations/' + record.id, 200)).obligation
+  expect((await state(rent)).status).toBe('settled')
+  expect((await state(power)).status).toBe('settled')
+  expect((await state(water)).paid_minor).toBe(5000)
+  const accounts = (await request('GET', '/accounts', 200)).accounts
+  expect(Number(accounts.find(account => account.code === 'GROUPED').balance_minor)).toBe(0)
+  expect(Number(accounts.find(account => account.code === '1000').balance_minor)).toBe(-47050)
+})
