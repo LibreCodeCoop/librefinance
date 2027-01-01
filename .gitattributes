@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Files that run or are compared byte by byte on Linux keep their line endings in a Windows clone.
+*.sh text eol=lf
+*.php text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.vue text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+Makefile text eol=lf

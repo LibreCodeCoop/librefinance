@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Proves what docs/WINDOWS.md says: the frontend is tested and built in a Windows shell.
+name: Windows build
+
+on:
+  pull_request:
+    paths:
+      - '.gitattributes'
+      - '.github/workflows/windows-build.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/**'
+      - 'vite*.config.js'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows frontend build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npm test
+      - run: npm run build
+      - name: Check the four bundles
+        run: |
+          foreach ($file in 'js/main.js', 'js/admin.js', 'css/main.css', 'css/admin.css') {
+            if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) { throw "Missing $file" }
+          }
+      - name: Check that nothing tracked changed
+        run: |
+          $changes = git status --porcelain
+          if ($changes) { $changes; throw 'The build changed tracked files' }
