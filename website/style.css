@@ -1,0 +1,47 @@
+/*
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+:root {
+  color-scheme: light dark;
+  --page: #fbfbf8; --text: #1b2423; --soft: #4a5856; --line: #d3dad7; --panel: #f0f3ee;
+  --brand: #14615e; --notice: #fdf3d3; --notice-line: #a37500;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #141a19; --text: #e8eeec; --soft: #b3c0bd; --line: #384442; --panel: #1d2625;
+    --brand: #8fd3ce; --notice: #33290c; --notice-line: #d9a520;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1rem; }
+body {
+  margin: 0; background: var(--page); color: var(--text);
+  font: 1.0625rem/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+}
+.wrap { max-width: 62rem; margin: 0 auto; padding: 0 1.25rem; }
+.skip { position: absolute; left: 1rem; top: -6rem; padding: .6rem 1rem; background: var(--page); z-index: 1; }
+.skip:focus { top: 1rem; }
+a { color: var(--brand); text-underline-offset: .15em; }
+:focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; border-radius: 2px; }
+header.wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 2rem; padding-block: 1.25rem; }
+.brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; }
+nav ul { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; margin: 0; padding: 0; list-style: none; }
+h1 { margin: 2rem 0 0; font-size: clamp(2rem, 1.4rem + 3vw, 3.25rem); line-height: 1.12; letter-spacing: -.02em; max-width: 18ch; text-wrap: balance; }
+h2 { margin: 3.5rem 0 1rem; font-size: 1.6rem; line-height: 1.25; text-wrap: balance; }
+h3 { margin: 0 0 .4rem; font-size: 1.1rem; }
+p, li, dd { max-width: 65ch; overflow-wrap: break-word; }
+.lead { font-size: 1.2rem; color: var(--soft); max-width: 48ch; }
+.notice { margin: 1.75rem 0; padding: 1rem 1.25rem; background: var(--notice); border-inline-start: .35rem solid var(--notice-line); }
+.notice p { margin: 0; }
+main ul, main ol { padding-inline-start: 1.3rem; }
+main li { margin-block: .5rem; }
+figure { margin: 2rem 0; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: .5rem; }
+figcaption { margin-top: .6rem; color: var(--soft); font-size: .95rem; }
+.pair { margin-top: 2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1.5rem 2.5rem; align-items: start; }
+.pair figure { margin: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 34rem; }
+th, td { padding: .6rem .9rem .6rem 0; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+footer { margin-top: 4rem; padding-block: 1.5rem 3rem; background: var(--panel); border-top: 1px solid var(--line); }
