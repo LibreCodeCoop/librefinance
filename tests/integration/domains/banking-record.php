@@ -246,6 +246,81 @@ $t->checkModule('pay the document from the statement', $a, $app, 'POST', $route(
 $t->checkModule('document paid', $a, 'librefinance_invoicing', 'GET', $base . '/invoices/' . $document, null, 200,
     static fn(array $v): bool => $v['invoice']['status'] === 'paid');
 
+// One bank movement that paid several bills: all of them or none.
+$passage = (int)$t->check('create the passage account', $a, 'POST', $base . '/accounts',
+    ['code' => 'GROUPED', 'name' => 'Synthetic grouped payments', 'class' => 'asset', 'isBank' => true], 201)['id'];
+$supplies = (int)$t->check('create a second expense account', $a, 'POST', $base . '/accounts',
+    ['code' => '5100', 'name' => 'Synthetic supplies', 'class' => 'expense'], 201)['id'];
+$t->checkModule('import the grouped movements', $a, $app, 'POST', $base . '/imports', ['bankAccountId' => $bank,
+    'csv' => "id,date,amount,description\ngroup-$tag,$date,-100.00,Synthetic group\ngroupin-$tag,$date,55.00,Synthetic group in\n"], 201);
+$statement = $lines();
+$first = $bill('grouped first', 2500);
+$second = $bill('grouped second', 9000);
+$groupedDocument = (int)$t->checkModule('create a grouped bill document', $a, 'librefinance_invoicing', 'POST', $base . '/invoices',
+    ['contactId' => $vendor, 'issueOn' => $date, 'dueOn' => '2026-12-22', 'country' => 'BR', 'number' => 'GROUP-' . $tag,
+        'kind' => 'bill', 'lines' => [['description' => 'Synthetic parts', 'quantity' => 1, 'unitPriceMinor' => 3500,
+            'taxRuleId' => null]]], 201)['id'];
+$t->checkModule('issue the grouped bill document', $a, 'librefinance_invoicing', 'POST', $base . '/invoices/' . $groupedDocument . '/issue', [], 200);
+$documentObligation = (int)$t->check('find its payable', $a, 'GET',
+    $base . '/activity?direction=out&state=planned&amountMin=3500&amountMax=3500', null, 200)['items'][0]['obligationId'];
+$part = static fn(int $obligation, int $minor, int $account): array =>
+    ['obligationId' => $obligation, 'amountMinor' => $minor, 'counterAccountId' => $account];
+$good = [$part($first, 2500, $expense), $part($second, 4000, $supplies), $part($documentObligation, 3500, $expense)];
+$group = static fn(array $payments, string $suffix = '', ?int $through = null): array => ['kind' => 'payments',
+    'operationKey' => $key('group' . $suffix), 'counterAccountId' => $through ?? $passage, 'payments' => $payments];
+$count = count($journals());
+$t->checkModule('another user cannot record a group', $b, $app, 'POST', $route('group'), $group($good), 404);
+$t->checkModule('a group needs bills', $a, $app, 'POST', $route('group'), $group([]), 422, $error('invalid_payment'));
+$t->checkModule('a bill is not listed twice', $a, $app, 'POST', $route('group'),
+    $group([$part($first, 2500, $expense), $part($first, 7500, $expense)]), 422, $error('invalid_payment'));
+$t->checkModule('a negative amount never balances the group', $a, $app, 'POST', $route('group'),
+    $group([$part($first, 12500, $expense), $part($second, -2500, $expense)]), 422, $error('invalid_payment'));
+$t->checkModule('the bills add up to the statement', $a, $app, 'POST', $route('group'),
+    $group([$part($first, 2500, $expense), $part($second, 4000, $supplies)]), 422, $error('payments_total_mismatch'));
+$t->checkModule('the passage account is another own account', $a, $app, 'POST', $route('group'), $group($good, '', $bank), 422,
+    $error('invalid_postings'));
+$t->checkModule('the passage account holds money', $a, $app, 'POST', $route('group'), $group($good, '', $expense), 404,
+    $error('bank_account_not_found'));
+$t->checkModule('one bill above its balance refuses the whole group', $a, $app, 'POST', $route('group'),
+    $group([$part($first, 3000, $expense), $part($second, 7000, $supplies)]), 409, $error('amount_exceeds_balance'));
+$t->checkModule('a receivable is not paid with money out', $a, $app, 'POST', $route('group'),
+    $group([$part($first, 2500, $expense), $part($second, 3500, $supplies), $part($receivable, 4000, $expense)]), 422, $error('invalid_payment'));
+$t->record('refused groups store nothing', count($journals()) === $count && $pending('group'), 'rolled back');
+$t->check('no bill of a refused group is paid', $a, 'GET', $base . '/obligations/' . $first, null, 200,
+    static fn(array $v): bool => (int)$v['obligation']['paid_minor'] === 0);
+$grouped = $t->checkModule('one movement pays three bills', $a, $app, 'POST', $route('group'), $group($good), 201,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['replayed'] === false && $v['otherSideId'] === null);
+$rows = array_column($journals(), null, 'id');
+$legs = array_column($rows[$grouped['journalId']]['postings'], 'amountMinor', 'accountId');
+$t->record('the line has one entry with the statement amount', (int)$legs[$bank] === -10000 && (int)$legs[$passage] === 10000, 'legs', $legs);
+$t->record('each bill has its own entry', count($rows) === $count + 4, 'three payments and the movement');
+$t->check('first bill settled', $a, 'GET', $base . '/obligations/' . $first, null, 200,
+    static fn(array $v): bool => $v['obligation']['status'] === 'settled');
+$t->check('second bill paid in part', $a, 'GET', $base . '/obligations/' . $second, null, 200,
+    static fn(array $v): bool => $v['obligation']['status'] === 'partial' && (int)$v['obligation']['paid_minor'] === 4000);
+$t->checkModule('document of the group paid', $a, 'librefinance_invoicing', 'GET', $base . '/invoices/' . $groupedDocument, null, 200,
+    static fn(array $v): bool => $v['invoice']['status'] === 'paid');
+$balance = static fn(int $id): int => (int)array_column($t->check('read balances', $a, 'GET', $base . '/accounts', null, 200)['accounts'],
+    'balance_minor', 'id')[$id];
+$t->record('nothing stays in the passage account', $balance($passage) === 0 && $balance($supplies) === 4000, 'zero');
+$t->checkModule('a group retry is replayed', $a, $app, 'POST', $route('group'), $group($good), 201,
+    static fn(array $v): bool => $v['replayed'] === true && $v['journalId'] === $grouped['journalId']);
+$t->record('the retry posts nothing', count($journals()) === $count + 4, 'no duplicate');
+$allocation = (int)$t->checkModule('read the document payment', $a, 'librefinance_invoicing', 'GET', $base . '/invoices/' . $groupedDocument, null, 200)['allocations'][0]['id'];
+$t->checkModule('one payment of the group is undone alone', $a, 'librefinance_invoicing', 'POST',
+    $base . '/invoices/' . $groupedDocument . '/allocations/' . $allocation . '/reverse',
+    ['reason' => 'Synthetic mistake', 'operationKey' => $key('group-undo')], 200);
+$t->record('its money waits in the passage account', $balance($passage) === 3500, 'pending destination');
+$t->check('the other bills stay paid', $a, 'GET', $base . '/obligations/' . $first, null, 200,
+    static fn(array $v): bool => $v['obligation']['status'] === 'settled');
+$incomeOne = $bill('grouped receivable one', 2000, 'receivable');
+$incomeTwo = $bill('grouped receivable two', 3500, 'receivable');
+$t->checkModule('one receipt settles two receivables', $a, $app, 'POST', $route('groupin'),
+    $group([$part($incomeOne, 2000, $income), $part($incomeTwo, 3500, $income)], 'in'), 201);
+$t->record('the receipt leaves the passage account as it was', $balance($passage) === 3500, 'unchanged');
+$t->record('the audit report accepts the group', !str_contains(json_encode($t->check('audit after groups', $a, 'GET',
+    $base . '/audit-inconsistencies', null, 200), JSON_THROW_ON_ERROR), 'bank_line_claim_missing'), 'no finding');
+
 // Closed period: the reason reaches the user and nothing is stored, for entries and payments alike.
 $year = $t->check('define a synthetic October', $a, 'POST', $base . '/fiscal-years',
     ['key' => 'fy-rec', 'label' => 'Synthetic October', 'startsOn' => '2026-10-01', 'endsOn' => '2026-10-31'], 201)['year'];
@@ -260,6 +335,8 @@ $count = count($journals());
 $t->checkModule('no entry in a closed period', $a, $app, 'POST', $route('closed'),
     ['kind' => 'entry', 'operationKey' => $key('closed'), 'categoryId' => $category['id']], 409, $error('fiscal_period_closed'));
 $t->checkModule('no payment in a closed period', $a, $app, 'POST', $route('closed'), $pay('closed', $large, '-pay'), 409,
+    $error('fiscal_period_closed'));
+$t->checkModule('no group in a closed period', $a, $app, 'POST', $route('closed'), ['payments' => [$part($large, 700, $expense)]] + $group([], '-closed'), 409,
     $error('fiscal_period_closed'));
 $t->record('closed period stores nothing', count($journals()) === $count && $pending('closed'), 'rolled back');
 $t->finish();

@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Banking;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\FiscalPeriodService;
 use OCA\LibreFinance\Service\LedgerService;
@@ -25,7 +26,9 @@ use OCP\IDBConnection;
  */
 final class StatementRecordingService {
     private const MODULE = 'librefinance_banking';
-    public const KINDS = ['entry', 'transfer', 'payment'];
+    public const KINDS = ['entry', 'transfer', 'payment', 'payments'];
+    /** One bank movement rarely settles more, and every payment posts its own entry. */
+    public const MAX_PAYMENTS = 50;
 
     public function __construct(
         private FinanceApi $finance,
@@ -35,25 +38,28 @@ final class StatementRecordingService {
         private CategoryService $categories,
         private PaymentWorkflowService $payments,
         private FiscalPeriodService $periods,
+        private AccountReferenceGuard $accountGuard,
         private IDBConnection $db,
     ) {}
 
     /**
      * @param bool $separateMoney The user confirmed that this is not the other side of a recorded transfer
+     * @param array<array-key,mixed> $payments Documents settled together by kind "payments"
      * @return array{id:int,status:string,journalId:int,replayed:bool,otherSideId:?int}
      */
     public function record(int $spaceId, int $transactionId, string $kind, string $operationKey,
         ?int $counterAccountId = null, ?int $categoryId = null, ?int $obligationId = null,
-        string $description = '', bool $separateMoney = false): array {
+        string $description = '', bool $separateMoney = false, array $payments = []): array {
         $recorded = $this->recordLine($spaceId, $transactionId, $kind, $operationKey, $counterAccountId,
-            $categoryId, $obligationId, $description, $separateMoney);
+            $categoryId, $obligationId, $description, $separateMoney, $payments);
         // After the commit: the line of the other statement never undoes what was recorded here.
         return $recorded + ['otherSideId' => $this->candidates->matchOtherSide($spaceId, $transactionId, $recorded['journalId'])];
     }
 
     /** @return array{id:int,status:string,journalId:int,replayed:bool} */
     private function recordLine(int $spaceId, int $transactionId, string $kind, string $operationKey,
-        ?int $counterAccountId, ?int $categoryId, ?int $obligationId, string $description, bool $separateMoney): array {
+        ?int $counterAccountId, ?int $categoryId, ?int $obligationId, string $description, bool $separateMoney,
+        array $payments): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.reconcile');
         if (!in_array($kind, self::KINDS, true)) {
             throw new DomainException('invalid_record_kind');
@@ -62,6 +68,7 @@ final class StatementRecordingService {
         if (preg_match('/^[A-Za-z0-9_.:-]{12,55}$/D', $operationKey) !== 1) {
             throw new DomainException('invalid_idempotency_key');
         }
+        $parts = $kind === 'payments' ? self::parts($payments) : [];
         $this->db->beginTransaction();
         try {
             $line = $this->line($spaceId, $transactionId);
@@ -79,6 +86,7 @@ final class StatementRecordingService {
             $memo = mb_substr(trim($description) !== '' ? trim($description) : $line['description'], 0, 255);
             $journalId = match ($kind) {
                 'payment' => $this->payment($spaceId, $line, $obligationId, $counterAccountId, $operationKey),
+                'payments' => $this->payments($spaceId, $line, $counterAccountId, $parts, $memo, $operationKey),
                 'transfer' => $this->transfer($spaceId, $line, $counterAccountId, $memo, $operationKey),
                 'entry' => $this->entry($spaceId, $line, $counterAccountId, $categoryId, $memo, $operationKey),
             };
@@ -192,6 +200,67 @@ final class StatementRecordingService {
             : $this->payments->forObligation($spaceId, $obligationId, $line['account'], $counterId,
                 $amount, $line['date'], $key);
         return (int)$paid['journalId'];
+    }
+
+    /**
+     * One bank movement that settled several documents. Each document is paid in the passage account with
+     * its own entry, receipt and rules, and the whole amount moves between that account and the account of
+     * the statement, so the passage account ends where it was and the line has its single entry. Undoing
+     * one of the payments later leaves its money in the passage account, waiting for its real destination.
+     *
+     * @param array{account:int,date:string,amount:int} $line
+     * @param non-empty-list<array{obligationId:int,amountMinor:int,counterAccountId:int}> $parts
+     */
+    private function payments(int $spaceId, array $line, ?int $passageId, array $parts, string $memo, string $key): int {
+        if ($passageId === null || $passageId === $line['account']) {
+            throw new DomainException('invalid_postings');
+        }
+        if (array_sum(array_column($parts, 'amountMinor')) !== abs($line['amount'])) {
+            throw new DomainException('payments_total_mismatch');
+        }
+        $this->finance->requireBankAccount($spaceId, self::MODULE, $passageId);
+        // Every account of the group is reserved first, in the ascending order shared by all postings.
+        $accounts = array_unique([$line['account'], $passageId, ...array_column($parts, 'counterAccountId')]);
+        sort($accounts, SORT_NUMERIC);
+        foreach ($accounts as $account) {
+            $this->accountGuard->reserve($spaceId, $account);
+        }
+        foreach ($parts as $part) {
+            $this->payment($spaceId, ['account' => $passageId, 'date' => $line['date'],
+                'amount' => $line['amount'] > 0 ? $part['amountMinor'] : -$part['amountMinor']],
+                $part['obligationId'], $part['counterAccountId'],
+                'group:' . substr(hash('sha256', $key . '|' . $part['obligationId']), 0, 48));
+        }
+        return $this->transfer($spaceId, $line, $passageId, $memo, $key);
+    }
+
+    /**
+     * @param array<array-key,mixed> $payments
+     * @return non-empty-list<array{obligationId:int,amountMinor:int,counterAccountId:int}>
+     */
+    private static function parts(array $payments): array {
+        $parts = [];
+        foreach ($payments as $payment) {
+            $part = [];
+            foreach (['obligationId', 'amountMinor', 'counterAccountId'] as $field) {
+                $value = is_array($payment) ? ($payment[$field] ?? null) : null;
+                if (!is_int($value) || $value < 1) {
+                    throw new DomainException('invalid_payment');
+                }
+                $part[$field] = $value;
+            }
+            // A document listed twice is a mistake of the request, never two payments.
+            if (isset($parts[$part['obligationId']])) {
+                throw new DomainException('invalid_payment');
+            }
+            $parts[$part['obligationId']] = $part;
+        }
+        if ($parts === [] || count($parts) > self::MAX_PAYMENTS) {
+            throw new DomainException('invalid_payment');
+        }
+        // The same order for every request, so two groups never wait for each other's documents.
+        ksort($parts, SORT_NUMERIC);
+        return array_values($parts);
     }
 
     /** @param array{account:int,date:string,amount:int} $line */
