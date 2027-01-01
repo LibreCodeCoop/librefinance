@@ -21,14 +21,18 @@ final class DailyClosing {
     /** Category of the sales of a closing that does not split them. */
     public const ALL_SALES = 'sales';
     /** Totals and the account role each one needs; sales, payments and fees are mapped by key. */
-    public const ROLES = ['discounts', 'cancellations', 'refunds', 'taxes', 'tips', 'shipping', 'paymentFees', 'platformFees'];
-    private const TOTALS = ['grossSalesMinor', 'discountsMinor', 'cancellationsMinor', 'refundsMinor', 'taxesMinor', 'tipsMinor', 'shippingMinor'];
+    public const ROLES = ['discounts', 'cancellations', 'refunds', 'taxes', 'tips', 'shipping', 'paymentFees', 'platformFees',
+        'customerBalances', 'cashDifferences'];
+    private const TOTALS = ['grossSalesMinor', 'discountsMinor', 'cancellationsMinor', 'refundsMinor', 'taxesMinor', 'tipsMinor', 'shippingMinor',
+        'topUpsMinor', 'balanceRefundsMinor', 'paidWithBalanceMinor', 'cashDifferenceMinor'];
     private const FIELDS = ['format', 'store', 'closingId', 'revision', 'businessDate', 'currency', 'payments', 'categories', 'products'];
     private const CSV_HEADER = ['type', 'key', 'value', 'fee', 'platform_fee', 'deposit_on'];
     private const CSV_FIELDS = ['format' => 'format', 'store' => 'store', 'closing_id' => 'closingId', 'revision' => 'revision',
         'business_date' => 'businessDate', 'currency' => 'currency'];
     private const CSV_TOTALS = ['gross_sales' => 'grossSalesMinor', 'discounts' => 'discountsMinor', 'cancellations' => 'cancellationsMinor',
-        'refunds' => 'refundsMinor', 'taxes' => 'taxesMinor', 'tips' => 'tipsMinor', 'shipping' => 'shippingMinor'];
+        'refunds' => 'refundsMinor', 'taxes' => 'taxesMinor', 'tips' => 'tipsMinor', 'shipping' => 'shippingMinor',
+        'top_ups' => 'topUpsMinor', 'balance_refunds' => 'balanceRefundsMinor', 'paid_with_balance' => 'paidWithBalanceMinor',
+        'cash_difference' => 'cashDifferenceMinor'];
     private const MAX_MINOR = 900_000_000_000_000;
     private const MAX_ROWS = ['payments' => 100, 'categories' => 200, 'products' => 5000];
 
@@ -55,7 +59,8 @@ final class DailyClosing {
             'closingId' => self::text($in['closingId'] ?? null, 80), 'revision' => $revision,
             'businessDate' => self::date($in['businessDate'] ?? null), 'currency' => $currency];
         foreach (self::TOTALS as $name) {
-            $out[$name] = self::amount($in[$name] ?? 0, false);
+            // Only the cash counted at the end of the day may be more or less than expected.
+            $out[$name] = self::amount($in[$name] ?? 0, $name === 'cashDifferenceMinor');
         }
         $out['payments'] = [];
         foreach (self::rows($in, 'payments', ['method', 'amountMinor', 'feeMinor', 'platformFeeMinor', 'depositOn']) as $row) {
@@ -212,7 +217,10 @@ final class DailyClosing {
             'refunds' => $closing['refundsMinor'], 'taxes' => -$closing['taxesMinor'], 'tips' => -$closing['tipsMinor'],
             'shipping' => -$closing['shippingMinor'],
             'paymentFees' => array_sum(array_column($closing['payments'], 'feeMinor')),
-            'platformFees' => array_sum(array_column($closing['payments'], 'platformFeeMinor'))];
+            'platformFees' => array_sum(array_column($closing['payments'], 'platformFeeMinor')),
+            // Money kept for customers is owed to them until they spend it or take it back.
+            'customerBalances' => $closing['balanceRefundsMinor'] + $closing['paidWithBalanceMinor'] - $closing['topUpsMinor'],
+            'cashDifferences' => -$closing['cashDifferenceMinor']];
     }
 
     /**
@@ -233,7 +241,8 @@ final class DailyClosing {
     /** @param array<string,mixed> $c */
     private static function balance(array $c): void {
         $charged = $c['grossSalesMinor'] - $c['discountsMinor'] - $c['cancellationsMinor'] - $c['refundsMinor']
-            + $c['taxesMinor'] + $c['tipsMinor'] + $c['shippingMinor'];
+            + $c['taxesMinor'] + $c['tipsMinor'] + $c['shippingMinor']
+            + $c['topUpsMinor'] - $c['balanceRefundsMinor'] - $c['paidWithBalanceMinor'] + $c['cashDifferenceMinor'];
         if ($charged !== array_sum(array_column($c['payments'], 'amountMinor'))) {
             throw new DomainException('closing_payments_mismatch');
         }

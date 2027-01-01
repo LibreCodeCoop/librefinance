@@ -3427,6 +3427,8 @@ OC.L10N.register(
     "Shipping charged" : "Frete cobrado",
     "Card and payment fees" : "Taxas de cartão e pagamento",
     "Platform fees" : "Taxas da plataforma",
+    "Balances owed to customers" : "Saldos devidos a clientes",
+    "Cash differences" : "Diferenças de caixa",
     "All sales" : "Todas as vendas",
     "To check" : "A conferir",
     "Posted" : "Lançado",

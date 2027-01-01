@@ -9,13 +9,14 @@ import { financeError } from './services/api.js'
 export const roleClasses = Object.freeze({
   discounts: ['revenue', 'expense'], cancellations: ['revenue', 'expense'], refunds: ['revenue', 'expense'],
   taxes: ['liability', 'revenue'], tips: ['liability', 'revenue'], shipping: ['revenue', 'liability'],
-  paymentFees: ['expense'], platformFees: ['expense'],
+  paymentFees: ['expense'], platformFees: ['expense'], customerBalances: ['liability'], cashDifferences: ['expense', 'revenue'],
 })
 export const roleName = role => ({
   discounts: t('librefinance', 'Discounts'), cancellations: t('librefinance', 'Cancellations'),
   refunds: t('librefinance', 'Refunds'), taxes: t('librefinance', 'Taxes charged'), tips: t('librefinance', 'Tips'),
   shipping: t('librefinance', 'Shipping charged'), paymentFees: t('librefinance', 'Card and payment fees'),
-  platformFees: t('librefinance', 'Platform fees'),
+  platformFees: t('librefinance', 'Platform fees'), customerBalances: t('librefinance', 'Balances owed to customers'),
+  cashDifferences: t('librefinance', 'Cash differences'),
 }[role] || role)
 export const categoryName = name => name === 'sales' ? t('librefinance', 'All sales') : name
 export const closingStatus = status => ({

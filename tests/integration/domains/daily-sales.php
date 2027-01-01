@@ -206,6 +206,50 @@ $t->record('clearing accounts are zero and the bank has the money', [$balance($m
     === [0, 0, 20000 + 56570 + 57000], json_encode([$balance($market), $balance($cards), $balance($chart['1000'])]));
 $t->record('a payout is not a sale', [$balance($online), $balance($drinks), $balance($meals)] === $revenue && $balance($cardFees) === 1770 + 230 + 1500 + 630, 'revenue');
 
+// A cashless event (#618): the file tools/cashless-closing.mjs makes of the synthetic event.
+$eventCash = $account('1192', 'asset');
+$eventCards = $account('1193', 'asset');
+$owed = $account('2191', 'liability');
+$stall = $account('4150', 'revenue');
+$t->check('balances of customers are never revenue', $a, 'POST', $base . '/sales-stores',
+    ['code' => 'x2', 'name' => 'X', 'roles' => ['customerBalances' => $stall]], 422, $error('sales_account_incompatible'));
+$t->check('register the event', $a, 'POST', $base . '/sales-stores', ['code' => 'festival', 'name' => 'Festival',
+    'roles' => ['customerBalances' => $owed, 'cancellations' => $stall, 'cashDifferences' => $discounts],
+    'methods' => ['Dinheiro' => $eventCash, 'Cartão' => $eventCards], 'categories' => ['Barraca 1' => $stall]], 201);
+$eventFile = (string)file_get_contents($examples . 'cashless-closing.json');
+$event = $t->check('receive the event', $a, 'POST', $base . '/sales-closings', $file($eventFile), 200,
+    static fn(array $v): bool => $v['entry']['missing'] === ['roles' => [], 'methods' => [], 'categories' => []] && count($v['entry']['lines']) === 4);
+$t->check('post the event', $a, 'POST', $base . '/sales-closings/' . (int)$event['id'] . '/post', ['previewHash' => $event['entry']['previewHash']], 200);
+$eventBalances = static fn(): array => [$balance($eventCash), $balance($eventCards), $balance($owed), $balance($stall)];
+$t->record('a top-up is owed until it is spent or returned', $eventBalances() === [21800, 10000, -3000, -28800], json_encode($eventBalances()));
+$count = $journalCount();
+$t->check('the same event again', $a, 'POST', $base . '/sales-closings', $file($eventFile), 200, static fn(array $v): bool => $v['replayed'] === true);
+$t->record('posts nothing', $journalCount() === $count, 'journals');
+// R$ 5.00 less in the drawer, and a sale of R$ 3.00 cancelled after the event.
+$corrected = ['revision' => 2, 'cashDifferenceMinor' => -500, 'cancellationsMinor' => 1500, 'paidWithBalanceMinor' => 28500,
+    'payments' => [['method' => 'Dinheiro', 'amountMinor' => 21300], ['method' => 'Cartão', 'amountMinor' => 10000]]] + json_decode($eventFile, true);
+$correction = $t->check('a correction of the event', $a, 'POST', $base . '/sales-closings', $file(json_encode($corrected, JSON_THROW_ON_ERROR)), 200,
+    static function (array $v) use ($eventCash, $owed, $stall, $discounts): bool {
+        $lines = array_column($v['entry']['lines'], 'amountMinor', 'accountId');
+        ksort($lines);
+        $wanted = [$eventCash => -500, $owed => -300, $stall => 300, $discounts => 500];
+        ksort($wanted);
+        return $v['entry']['adjusts'] === 1 && $lines === $wanted;
+    });
+$t->check('post the correction', $a, 'POST', $base . '/sales-closings/' . (int)$correction['id'] . '/post',
+    ['previewHash' => $correction['entry']['previewHash']], 200);
+$t->record('the correction is an entry of its own', $journalCount() === $count + 1 && $eventBalances() === [21300, 10000, -3300, -28500], json_encode($eventBalances()));
+$t->checkModule('import the deposits of the event', $a, $bankModule, 'POST', $base . '/imports', ['bankAccountId' => $chart['1000'],
+    'csv' => "id,date,amount,description\nevcash-$tag,2026-12-14,213.00,Deposito do evento\nevcard-$tag,2026-12-15,97.50,Cartoes do evento\n"], 201);
+$bank = array_column($t->checkModule('read the event statement', $a, $bankModule, 'GET', $base . '/transactions', null, 200)['transactions'], 'id', 'external_id');
+$eventDeposits = $t->check('the event expects its money', $a, 'GET', $base . '/sales-deposits?storeId=' . (int)$event['storeId'], null, 200,
+    static fn(array $v): bool => $v['totalOpenMinor'] === 31300)['deposits'];
+$of = static fn(string $method): array => array_values(array_map(static fn(array $d): array => [$d['id'], $d['openMinor']],
+    array_filter($eventDeposits, static fn(array $d): bool => $d['method'] === $method)));
+$t->check('the cash reached the bank', $a, 'POST', $base . '/sales-payouts', $payout('evcash', $of('Dinheiro')), 201);
+$t->check('the cards came without the fee, known only now', $a, 'POST', $base . '/sales-payouts', $payout('evcard', $of('Cartão'), 250), 201);
+$t->record('only what is owed to participants is left', $eventBalances() === [0, 0, -3300, -28500], json_encode($eventBalances()));
+
 // Double counting is shown, not guessed.
 $t->check('an invoice receipt reaches the same account', $a, 'POST', $base . '/journals', ['debitId' => $drawer, 'creditId' => $online,
     'amountMinor' => 700, 'date' => '2026-11-26', 'memo' => 'Synthetic other sale', 'externalKey' => 'sales:other:' . $tag], 201);

@@ -1,0 +1,30 @@
+{
+  "format": "librefinance.daily-sales.v1",
+  "store": "festival",
+  "closingId": "event-42-2026-12-12",
+  "revision": 1,
+  "businessDate": "2026-12-12",
+  "currency": "BRL",
+  "grossSalesMinor": 30000,
+  "cancellationsMinor": 1200,
+  "topUpsMinor": 40000,
+  "balanceRefundsMinor": 8200,
+  "paidWithBalanceMinor": 28800,
+  "cashDifferenceMinor": 0,
+  "payments": [
+    {
+      "method": "Dinheiro",
+      "amountMinor": 21800
+    },
+    {
+      "method": "Cartão",
+      "amountMinor": 10000
+    }
+  ],
+  "categories": [
+    {
+      "category": "Barraca 1",
+      "amountMinor": 30000
+    }
+  ]
+}

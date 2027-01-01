@@ -57,19 +57,23 @@ Uma mudança que quebre arquivos antigos terá outro número de versão.
 | `grossSalesMinor` | `total,gross_sales` | Vendas antes de tudo, sem frete, gorjeta e imposto cobrado à parte |
 | `discountsMinor`, `cancellationsMinor`, `refundsMinor` | `total,…` | Positivos; diminuem o que foi cobrado |
 | `taxesMinor`, `tipsMinor`, `shippingMinor` | `total,…` | Positivos; somam ao que foi cobrado |
+| `topUpsMinor`, `balanceRefundsMinor`, `paidWithBalanceMinor` | `total,top_ups`, `total,balance_refunds`, `total,paid_with_balance` | Crédito pré-pago: recargas, devoluções de saldo e vendas pagas com saldo. Positivos. O saldo é dívida com o cliente, nunca receita |
+| `cashDifferenceMinor` | `total,cash_difference` | Sobra (positivo) ou falta (negativo) na contagem do caixa |
 | `payments` | `payment` | Forma, valor pago pelo cliente, taxa do pagamento, taxa da plataforma e data prevista do depósito. Negativo em reembolso |
 | `categories` | `category` | Opcional; soma igual às vendas brutas |
 | `products` | `product` | Opcional; código e quantidade, até 3 casas |
 
 A conta que precisa fechar:
 
-    vendas − descontos − cancelamentos − reembolsos + impostos + gorjetas + frete = pagamentos
+    vendas − descontos − cancelamentos − reembolsos + impostos + gorjetas + frete
+      + recargas − devoluções de saldo − vendas pagas com saldo + diferença de caixa = pagamentos
 
 No JSON os valores são inteiros na menor unidade da moeda (centavos). No CSV são
 decimais com ponto, sem separador de milhar, em UTF-8 e separados por vírgula.
 
 Exemplos: [arquivo CSV](examples/daily-sales.csv) e
-[loja online em JSON](examples/daily-sales-online-store.json).
+[loja online em JSON](examples/daily-sales-online-store.json). Para um evento com pulseiras,
+veja [CASHLESS-EVENT.md](CASHLESS-EVENT.md).
 
 ## Loja online
 
