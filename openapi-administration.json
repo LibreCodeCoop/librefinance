@@ -1546,6 +1546,10 @@
             "description": "Strictly read-only source inventory coverage audit."
         },
         {
+            "name": "journal_entry",
+            "description": "Journal entries of several lines and their templates."
+        },
+        {
             "name": "movement",
             "description": "Explicitly scoped historical statement import, without fiscal or ledger writes."
         },

@@ -143,6 +143,17 @@ razão e no extrato e pode ser ligada a outro documento. Repetir o pedido repete
 `payment_unlink_unavailable` um pagamento feito por cobrança, por lote ou direto em contas a receber ou a pagar, que deve ser
 estornado, e com 409 `fiscal_period_closed` um pagamento em período fechado.
 
+## Lançamento contábil com várias linhas e modelos
+
+`POST /spaces/{spaceId}/journal-entries` (`ledger.post`) grava um lançamento com 2 a 50 linhas, cada uma com
+`accountId` e `debitMinor` **ou** `creditMinor`. O total dos débitos precisa ser igual ao dos créditos (422
+`entry_not_balanced`). O lançamento é definitivo: corrige-se por estorno. Repetir o mesmo `operationKey` devolve o mesmo
+lançamento com `replayed: true`. `categoryId` é opcional e precisa levar a uma das contas.
+
+`GET`, `POST`, `PUT` e `DELETE` em `/spaces/{spaceId}/journal-templates` guardam modelos (até 200 por espaço): nome,
+descrição e linhas com `accountId`, `side` (`debit` ou `credit`) e `amountMinor`, que fica em zero quando o valor é digitado
+no uso. Um modelo não lança nada, e mudar ou excluir um modelo não altera os lançamentos feitos com ele.
+
 ## Número do comprovante de pagamento
 
 Cada pagamento lançado recebe um número de comprovante atribuído pelo servidor, na mesma transação do

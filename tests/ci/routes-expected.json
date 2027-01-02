@@ -1276,6 +1276,31 @@
       "route": "librefinance.paymentworkflow.reverseinvoice"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-entries",
+      "request": "POST",
+      "route": "librefinance.journalentry.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-templates",
+      "request": "GET",
+      "route": "librefinance.journalentry.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-templates",
+      "request": "POST",
+      "route": "librefinance.journalentry.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-templates/{templateId}",
+      "request": "PUT",
+      "route": "librefinance.journalentry.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journal-templates/{templateId}",
+      "request": "DELETE",
+      "route": "librefinance.journalentry.delete"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/allocations/{allocationId}/unlink",
       "request": "POST",
       "route": "librefinance.paymentworkflow.unlinkinvoice"
