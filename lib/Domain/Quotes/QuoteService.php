@@ -138,7 +138,7 @@ final class QuoteService {
 
     /** Change a draft version. @param array<string,mixed> $input @return array<string,mixed> */
     public function update(int $spaceId, int $quoteId, int $expectedRevision, array $input): array {
-        $quote = $this->begin($spaceId, $quoteId, 'edit');
+        $quote = $this->begin($spaceId, $quoteId, 'edit', $expectedRevision);
         $values = $this->prepare($spaceId, $input, (bool)$quote['is_template']);
         $this->write(function () use ($spaceId, $quoteId, $expectedRevision, $quote, $values): void {
             $this->move($spaceId, $quoteId, $expectedRevision, 'draft', $values['head']);
@@ -171,7 +171,7 @@ final class QuoteService {
 
     /** Freeze the draft version. It records that the quote left; it sends nothing by itself. @return array<string,mixed> */
     public function send(int $spaceId, int $quoteId, int $expectedRevision): array {
-        $quote = $this->begin($spaceId, $quoteId, 'send');
+        $quote = $this->begin($spaceId, $quoteId, 'send', $expectedRevision);
         if ((bool)$quote['is_template']) {
             throw new DomainException('quote_is_template');
         }
@@ -199,7 +199,7 @@ final class QuoteService {
 
     /** Start the next version from the last one; the links of every earlier version stop working. @return array<string,mixed> */
     public function revise(int $spaceId, int $quoteId, int $expectedRevision): array {
-        $quote = $this->begin($spaceId, $quoteId, 'revise');
+        $quote = $this->begin($spaceId, $quoteId, 'revise', $expectedRevision);
         $last = $this->versions($spaceId, $quoteId)[(int)$quote['version']];
         $this->write(function () use ($spaceId, $quoteId, $expectedRevision, $quote, $last): void {
             $this->move($spaceId, $quoteId, $expectedRevision, (string)$quote['status'], ['status' => 'draft', 'version' => (int)$quote['version'] + 1]);
@@ -213,7 +213,7 @@ final class QuoteService {
 
     /** @return array<string,mixed> */
     public function cancel(int $spaceId, int $quoteId, int $expectedRevision): array {
-        $quote = $this->begin($spaceId, $quoteId, 'cancel');
+        $quote = $this->begin($spaceId, $quoteId, 'cancel', $expectedRevision);
         if ((int)$quote['invoice_id'] > 0) {
             throw new DomainException('quote_converted');
         }
@@ -227,7 +227,7 @@ final class QuoteService {
 
     /** Record an answer the customer gave outside the link. @return array<string,mixed> */
     public function answer(int $spaceId, int $quoteId, int $expectedRevision, string $answer, ?string $person, ?string $note): array {
-        $quote = $this->begin($spaceId, $quoteId, 'answer');
+        $quote = $this->begin($spaceId, $quoteId, 'answer', $expectedRevision);
         $this->record($spaceId, $quote, $expectedRevision, $answer, $person, $note, ['origin' => 'user', 'actor_uid' => $this->access->uid(), 'link_id' => null]);
         return $this->show($spaceId, $quoteId);
     }
@@ -235,7 +235,9 @@ final class QuoteService {
     /** A private link to the sent version. The address is shown once; only its hash is kept. @return array{id:int,token:string,expiresOn:string} */
     public function link(int $spaceId, int $quoteId, ?string $expiresOn): array {
         $quote = $this->begin($spaceId, $quoteId, 'link');
-        if (!$this->linksAllowed($this->access->uid())) {
+        // The same rules that later stop the link, plus what the instance says about this user.
+        if (!$this->access->allowsUnattended($spaceId) || $this->shares->sharingDisabledForUser($this->access->uid())
+            || !$this->linksAllowed($this->access->uid())) {
             throw new DomainException('quote_links_disabled');
         }
         $expires = min((string)$quote['valid_until'], $expiresOn === null ? '9999-12-31' : QuoteRules::date($expiresOn));
@@ -398,11 +400,14 @@ final class QuoteService {
         return (string)$q->executeQuery()->fetchOne();
     }
 
-    /** Access first, then the state of the quote. @return array<string,mixed> */
-    private function begin(int $spaceId, int $quoteId, string $action): array {
+    /** Access first, then the revision the user saw, so the checks and the later swap speak of the same row. @return array<string,mixed> */
+    private function begin(int $spaceId, int $quoteId, string $action, ?int $expectedRevision = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $quote = $this->quote($spaceId, $quoteId);
         QuoteRules::assertAllowed($action, QuoteRules::state((string)$quote['status'], (string)$quote['valid_until'], $this->clock->today($spaceId)));
+        if ($expectedRevision !== null && $expectedRevision !== (int)$quote['revision']) {
+            throw new DomainException('quote_concurrent_change');
+        }
         return $quote;
     }
 

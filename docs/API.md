@@ -348,6 +348,8 @@ versão de um orçamento e aceita uma resposta. O endereço aparece uma vez, ao 
 ou de versão antiga recebe a mesma página 404, e tentativas repetidas ficam mais lentas.
 O nome de quem responde é obrigatório. Os nomes mostrados são os do envio. O link também para quando o ambiente é suspenso ou
 quando a instância não permite links públicos sem senha (409 `quote_links_disabled` ao criar); o prazo máximo da instância vale aqui.
+Em um espaço hospedado, o link também exige a política `externalSharing.enabled` em todos os níveis. Ela vem desligada, e
+desligá-la depois para os links já criados.
 
 ### Arquivos enviados pelo portal
 

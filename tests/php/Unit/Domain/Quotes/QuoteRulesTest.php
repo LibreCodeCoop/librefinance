@@ -36,7 +36,9 @@ final class QuoteRulesTest extends TestCase {
     public function testLinesTakeOnlyTheFieldsOfAnInvoice(): void {
         $line = ['description' => 'x', 'quantity' => 1, 'unitPriceMinor' => 1, 'taxRuleId' => null];
         self::assertSame([$line], QuoteRules::lines([$line]));
-        foreach ([[], [$line + ['recordedWithholdings' => []]], ['x' => $line], array_fill(0, QuoteRules::MAX_LINES + 1, $line)] as $lines) {
+        self::assertSame([$line], QuoteRules::lines([['description' => str_repeat(' ', 5000) . 'x'] + $line]));
+        foreach ([[], [$line + ['recordedWithholdings' => []]], ['x' => $line], array_fill(0, QuoteRules::MAX_LINES + 1, $line),
+            [['description' => ['x']] + $line], [['description' => ' '] + $line], [['description' => str_repeat('x', 256)] + $line]] as $lines) {
             try {
                 QuoteRules::lines($lines);
                 self::fail('accepted');
