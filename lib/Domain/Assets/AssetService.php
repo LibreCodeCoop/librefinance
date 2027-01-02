@@ -69,6 +69,7 @@ final class AssetService {
             'movements' => array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'kind' => (string)$r['kind'],
                 'effectiveOn' => (string)$r['effective_on'], 'amountMinor' => (int)$r['amount_minor'],
                 'journalId' => self::nullable($r['journal_id']), 'note' => (string)$r['note'],
+                'changes' => $r['changes'] === null ? [] : json_decode((string)$r['changes'], true, 8, JSON_THROW_ON_ERROR),
                 'undoneOn' => $r['undone_on'] === null ? null : (string)$r['undone_on'],
                 'reversalJournalId' => self::nullable($r['reversal_journal_id'])], $q->executeQuery()->fetchAllAssociative())];
     }
@@ -92,7 +93,9 @@ final class AssetService {
             'acquired_on' => self::date($data['acquiredOn']), 'in_service_on' => self::date($data['inServiceOn']),
             'opening_minor' => $data['openingMinor'], 'opening_months' => $data['openingMonths'],
             'asset_account_id' => $data['assetAccountId'], 'accumulated_account_id' => $data['accumulatedAccountId'],
-            'category_id' => $data['categoryId']];
+            'category_id' => $data['categoryId'],
+            'asset_condition' => AssetCustody::choice($data['condition'], AssetCustody::CONDITIONS),
+            'situation' => AssetCustody::choice($data['situation'], AssetCustody::SITUATIONS)];
         $rest = $asset['cost_minor'] - $asset['residual_minor'] - $asset['opening_minor'];
         if ($asset['cost_minor'] < 1 || $asset['cost_minor'] > self::MAX_MINOR || $asset['residual_minor'] < 0
             || $asset['opening_minor'] < 0 || $rest < 0 || $asset['life_months'] < 1 || $asset['life_months'] > self::MAX_LIFE
@@ -117,9 +120,17 @@ final class AssetService {
             }
             $this->requireCategory($spaceId, $asset['category_id'], 'expense');
             $currency = $this->currency($spaceId);
-            $this->write->insert('lfa_assets', $asset + ['space_id' => $spaceId, 'currency' => $currency, 'status' => 'active',
-                'revision' => 1, 'operation_key' => $operationKey, 'request_hash' => $hash,
-                'created_by' => $this->access->uid(), 'created_at' => time()]);
+            $this->requireFreeReference($spaceId, $asset['reference']);
+            try {
+                $this->write->insert('lfa_assets', $asset + ['reference_key' => AssetCustody::key($asset['reference']),
+                    'space_id' => $spaceId, 'currency' => $currency, 'status' => 'active',
+                    'revision' => 1, 'operation_key' => $operationKey, 'request_hash' => $hash,
+                    'created_by' => $this->access->uid(), 'created_at' => time()]);
+            } catch (\OCP\DB\Exception $e) {
+                // An equal request that won the race is found by its key afterwards and answered as a retry.
+                throw $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION
+                    ? new DomainException('asset_reference_in_use', previous: $e) : $e;
+            }
             $id = (int)$this->registered($spaceId, $operationKey, $hash);
             $journal = null;
             if ($funding > 0) {
@@ -139,15 +150,22 @@ final class AssetService {
     }
 
     /**
-     * Change the description, or move the asset to another place or person, keeping where it was.
+     * Change the description, condition or situation, or move the asset to another place or person, keeping what
+     * it was. Only the physical side changes: nothing is posted. A null condition or situation stays as it is.
      *
      * @return array<string,mixed>
      */
     public function transfer(int $spaceId, int $assetId, int $expectedRevision, string $name, string $reference, string $location,
-        string $responsible, string $movedOn, string $note): array {
+        string $responsible, string $movedOn, string $note, ?string $condition = null, ?string $situation = null): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
         $new = ['name' => self::text($name, 160) ?? throw new DomainException('invalid_name'), 'reference' => self::text($reference, 64),
             'location' => self::text($location, 160), 'responsible' => self::text($responsible, 160)];
+        if ($condition !== null) {
+            $new['asset_condition'] = AssetCustody::choice($condition, AssetCustody::CONDITIONS);
+        }
+        if ($situation !== null) {
+            $new['situation'] = AssetCustody::choice($situation, AssetCustody::SITUATIONS);
+        }
         self::date($movedOn);
         $note = (string)self::text($note, 400);
         return $this->atomic(function () use ($spaceId, $assetId, $expectedRevision, $new, $movedOn, $note): array {
@@ -155,11 +173,15 @@ final class AssetService {
             if ($asset['status'] !== 'active') {
                 throw new DomainException('asset_not_active');
             }
+            $changes = AssetCustody::changes($asset, $new);
+            if ($asset['reference'] !== $new['reference']) {
+                $this->requireFreeReference($spaceId, $new['reference'], $assetId);
+                $new['reference_key'] = AssetCustody::key($new['reference']);
+            }
             $this->change($spaceId, $assetId, $expectedRevision, $new);
-            if ([$asset['location'], $asset['responsible']] !== [$new['location'], $new['responsible']]) {
-                $from = trim($asset['location'] . ' / ' . $asset['responsible'], ' /');
-                $to = trim($new['location'] . ' / ' . $new['responsible'], ' /');
-                $this->movement($spaceId, $assetId, 'transfer', $movedOn, 0, null, trim(($from ?: '—') . ' → ' . ($to ?: '—') . '. ' . $note), null);
+            if ($changes !== []) {
+                $moved = array_intersect(array_column($changes, 'field'), ['location', 'responsible']) !== [];
+                $this->movement($spaceId, $assetId, $moved ? 'transfer' : 'update', $movedOn, 0, null, $note, null, $changes);
             }
             return $this->show($spaceId, $assetId);
         });
@@ -364,7 +386,7 @@ final class AssetService {
             if ($this->depreciated($spaceId, $assetId) !== []) {
                 throw new DomainException('asset_has_depreciation');
             }
-            $this->change($spaceId, $assetId, $expectedRevision, ['status' => 'removed']);
+            $this->change($spaceId, $assetId, $expectedRevision, ['status' => 'removed', 'reference_key' => null]);
             $this->undo($spaceId, $this->inForce($spaceId, 'acquisition', null, $assetId));
             return $this->show($spaceId, $assetId);
         });
@@ -412,7 +434,8 @@ final class AssetService {
         $rest = $asset['cost_minor'] - $asset['residual_minor'] - $asset['opening_minor'];
         $months = $asset['life_months'] - $asset['opening_months'];
         return ['id' => $asset['id'], 'name' => $asset['name'], 'reference' => $asset['reference'], 'location' => $asset['location'],
-            'responsible' => $asset['responsible'], 'currency' => $asset['currency'], 'costMinor' => $asset['cost_minor'],
+            'responsible' => $asset['responsible'], 'condition' => $asset['asset_condition'], 'situation' => $asset['situation'],
+            'currency' => $asset['currency'], 'costMinor' => $asset['cost_minor'],
             'residualMinor' => $asset['residual_minor'], 'lifeMonths' => $asset['life_months'], 'acquiredOn' => $asset['acquired_on'],
             'inServiceOn' => $asset['in_service_on'], 'openingMinor' => $asset['opening_minor'], 'openingMonths' => $asset['opening_months'],
             'assetAccountId' => $asset['asset_account_id'], 'accumulatedAccountId' => $asset['accumulated_account_id'],
@@ -512,11 +535,13 @@ final class AssetService {
         }
     }
 
+    /** @param list<array{field:string,from:?string,to:?string}> $changes */
     private function movement(int $spaceId, int $assetId, string $kind, string $on, int $amountMinor, ?int $journalId, ?string $note,
-        ?string $activeKey): void {
+        ?string $activeKey, array $changes = []): void {
         try {
             $this->write->insert('lfa_movements', ['space_id' => $spaceId, 'asset_id' => $assetId, 'kind' => $kind, 'effective_on' => $on,
                 'amount_minor' => $amountMinor, 'journal_id' => $journalId, 'note' => $note, 'active_key' => $activeKey,
+                'changes' => $changes === [] ? null : json_encode($changes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 'created_by' => $this->access->uid(), 'created_at' => time()]);
         } catch (\OCP\DB\Exception $e) {
             throw $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION
@@ -534,7 +559,13 @@ final class AssetService {
         $q->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($assetId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('revision', $q->createNamedParameter($expectedRevision, IQueryBuilder::PARAM_INT)));
-        if ($q->executeStatement() !== 1) {
+        try {
+            $changed = $q->executeStatement();
+        } catch (\OCP\DB\Exception $e) {
+            throw $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION
+                ? new DomainException('asset_reference_in_use', previous: $e) : $e;
+        }
+        if ($changed !== 1) {
             throw new DomainException('concurrent_change');
         }
     }
@@ -569,6 +600,22 @@ final class AssetService {
             return null;
         }
         return hash_equals((string)$row['request_hash'], $hash) ? (int)$row['id'] : throw new DomainException('idempotency_conflict');
+    }
+
+    /** A tag names one asset of the workspace. The database refuses the second of two requests at the same time. */
+    private function requireFreeReference(int $spaceId, ?string $reference, int $assetId = 0): void {
+        $key = AssetCustody::key($reference);
+        if ($key === null) {
+            return;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lfa_assets')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('reference_key', $q->createNamedParameter($key)))
+            ->andWhere($q->expr()->neq('id', $q->createNamedParameter($assetId, IQueryBuilder::PARAM_INT)));
+        if ($q->executeQuery()->fetchOne() !== false) {
+            throw new DomainException('asset_reference_in_use');
+        }
     }
 
     private function requireAssetAccount(int $spaceId, int $accountId): void {

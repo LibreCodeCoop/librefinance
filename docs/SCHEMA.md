@@ -54,7 +54,7 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 
 ## Bens do ativo (`lfa_assets`, `lfa_movements`)
 
-- `lfa_assets`: um bem por linha, com custo, valor residual, vida útil em meses, contas, categoria e depreciação anterior ao cadastro. `operation_key` é única por workspace.
+- `lfa_assets`: um bem por linha, com custo, valor residual, vida útil em meses, contas, categoria e depreciação anterior ao cadastro. `operation_key` é única por workspace. `reference_key` é a etiqueta sem diferença de maiúsculas e espaços, única por workspace; `asset_condition` e `situation` são o estado físico.
 - `lfa_movements`: histórico de cada bem (aquisição, meses de depreciação, transferências, baixa ou venda). `active_key` é única enquanto o movimento vale e fica nula quando é desfeito: o mesmo mês de um bem nunca é lançado duas vezes. Nada é apagado.
 
 ## Esquema físico consolidado do núcleo

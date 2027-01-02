@@ -1533,6 +1533,8 @@
                     "reference",
                     "location",
                     "responsible",
+                    "condition",
+                    "situation",
                     "currency",
                     "costMinor",
                     "residualMinor",
@@ -1570,6 +1572,14 @@
                         "nullable": true
                     },
                     "responsible": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "condition": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "situation": {
                         "type": "string",
                         "nullable": true
                     },
@@ -1741,6 +1751,8 @@
                     "reference",
                     "location",
                     "responsible",
+                    "condition",
+                    "situation",
                     "currency",
                     "costMinor",
                     "residualMinor",
@@ -1779,6 +1791,14 @@
                         "nullable": true
                     },
                     "responsible": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "condition": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "situation": {
                         "type": "string",
                         "nullable": true
                     },
@@ -1885,6 +1905,7 @@
                     "amountMinor",
                     "journalId",
                     "note",
+                    "changes",
                     "undoneOn",
                     "reversalJournalId"
                 ],
@@ -1910,6 +1931,30 @@
                     },
                     "note": {
                         "type": "string"
+                    },
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "field",
+                                "from",
+                                "to"
+                            ],
+                            "properties": {
+                                "field": {
+                                    "type": "string"
+                                },
+                                "from": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "to": {
+                                    "type": "string",
+                                    "nullable": true
+                                }
+                            }
+                        }
                     },
                     "undoneOn": {
                         "type": "string",
@@ -24362,7 +24407,7 @@
                                     "reference": {
                                         "type": "string",
                                         "default": "",
-                                        "description": "Tag or serial number"
+                                        "description": "Tag or serial number, unique in the workspace"
                                     },
                                     "location": {
                                         "type": "string",
@@ -24396,6 +24441,16 @@
                                         "type": "string",
                                         "default": "",
                                         "description": "Date of that entry (Y-m-d); empty for the date of acquisition"
+                                    },
+                                    "condition": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "new, good, fair, poor or unusable; empty when unknown"
+                                    },
+                                    "situation": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "in_use, stored, lent, maintenance or missing; empty when unknown"
                                     }
                                 }
                             }
@@ -24481,7 +24536,7 @@
                         }
                     },
                     "409": {
-                        "description": "The key belongs to another request, or the period is closed",
+                        "description": "The key belongs to another request, the tag to another asset, or the period is closed",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -24650,7 +24705,7 @@
                                     "reference": {
                                         "type": "string",
                                         "default": "",
-                                        "description": "Tag or serial number"
+                                        "description": "Tag or serial number, unique in the workspace"
                                     },
                                     "location": {
                                         "type": "string",
@@ -24666,6 +24721,18 @@
                                         "type": "string",
                                         "default": "",
                                         "description": "Note kept in the history"
+                                    },
+                                    "condition": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "new, good, fair, poor or unusable; empty when unknown, absent to keep it"
+                                    },
+                                    "situation": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "in_use, stored, lent, maintenance or missing; empty when unknown, absent to keep it"
                                     }
                                 }
                             }
@@ -24706,7 +24773,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Asset; the earlier place and person stay in its history",
+                        "description": "Asset; what changed, before and after, stays in its history",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -24761,7 +24828,7 @@
                         }
                     },
                     "409": {
-                        "description": "The asset ended or changed meanwhile",
+                        "description": "The asset ended or changed meanwhile, or the tag belongs to another asset",
                         "content": {
                             "application/json": {
                                 "schema": {
