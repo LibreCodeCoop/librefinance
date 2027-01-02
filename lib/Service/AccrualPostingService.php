@@ -176,6 +176,40 @@ final class AccrualPostingService {
     }
 
     /**
+     * Pending documents that belong to the books up to a date: issued by then or, for an opening
+     * balance, entering them the day before the accrual start. The caller authorizes the actor.
+     *
+     * @return array{count:int,items:list<array{invoiceId:int,number:string,issueOn:string,reason:string}>}
+     */
+    public function pendingThrough(int $spaceId, string $endsOn, int $limit): array {
+        $settings = $this->settingsRow($spaceId);
+        if ($settings === null) {
+            return ['count' => 0, 'items' => []];
+        }
+        $start = (string)$settings['start_on'];
+        $openingOn = (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d');
+        $query = function () use ($spaceId, $settings, $endsOn, $start, $openingOn): IQueryBuilder {
+            $q = $this->pendingQuery($spaceId, $settings);
+            $q->andWhere($q->expr()->lte('i.issue_on', $q->createNamedParameter($endsOn)));
+            if ($endsOn < $openingOn) {
+                $q->andWhere($q->expr()->gte('i.issue_on', $q->createNamedParameter($start)));
+            }
+            return $q;
+        };
+        $q = $query();
+        $q->select($q->func()->count('i.id'));
+        $count = (int)$q->executeQuery()->fetchOne();
+        if ($count === 0) {
+            return ['count' => 0, 'items' => []];
+        }
+        $q = $query();
+        $q->select('i.id', 'i.number', 'i.issue_on', 'x.reason')->orderBy('i.id', 'ASC')->setMaxResults($limit);
+        return ['count' => $count, 'items' => array_map(static fn(array $r): array => ['invoiceId' => (int)$r['id'],
+            'number' => (string)$r['number'], 'issueOn' => (string)$r['issue_on'],
+            'reason' => $r['reason'] === null ? 'not_posted' : (string)$r['reason']], $q->executeQuery()->fetchAllAssociative())];
+    }
+
+    /**
      * Post what is pending, one page per call.
      *
      * @return array{posted:int,failed:list<array{invoiceId:int,reason:string}>,nextAfterId:?int}
