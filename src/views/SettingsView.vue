@@ -57,6 +57,7 @@ const coreModuleLabels = {
   librefinance_obligations: { name: t('librefinance', 'Payables and receivables'), description: t('librefinance', 'Bills, obligations, due dates and settlements') },
   librefinance_invoicing: { name: t('librefinance', 'Sales, purchases and taxes'), description: t('librefinance', 'Commercial invoices and jurisdiction-specific tax rules') },
   librefinance_reports: { name: t('librefinance', 'Financial reports'), description: t('librefinance', 'Profit and loss, cash flow, trial balance and saved reports') },
+  librefinance_stock: { name: t('librefinance', 'Stock control'), description: t('librefinance', 'Quantities of the products, stock in and out, and minimum quantities') },
   librefinance_import: { name: t('librefinance', 'Data import and migration'), description: t('librefinance', 'Approved imports, source identity mapping and reconciliation') },
 }
 const current = computed(() => sections[props.sectionKey] || sections.access)

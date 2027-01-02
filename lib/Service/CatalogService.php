@@ -271,7 +271,7 @@ final class CatalogService {
         $this->access->requireFinancialCapability($spaceId, 'items.read');
         $qb = $this->db->getQueryBuilder();
         $qb->select('id', 'sku', 'name', 'kind', 'description', 'unit_price_minor', 'currency', 'active',
-            'unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor')
+            'unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor', 'barcode')
             ->from('lf_items')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
@@ -280,8 +280,10 @@ final class CatalogService {
         if (mb_strlen($search) > 120) throw new DomainException('invalid_search');
         $needle = trim($search);
         if ($needle !== '') {
-            $qb->andWhere($qb->expr()->iLike('name',
-                $qb->createNamedParameter('%' . $this->db->escapeLikeParameter($needle) . '%')));
+            // A scanned barcode finds its item; anything else is part of a name.
+            $qb->andWhere($qb->expr()->orX(
+                $qb->expr()->iLike('name', $qb->createNamedParameter('%' . $this->db->escapeLikeParameter($needle) . '%')),
+                $qb->expr()->eq('barcode', $qb->createNamedParameter($needle))));
         }
         $rows = $qb->executeQuery()->fetchAllAssociative();
         $more = count($rows) > 50;
@@ -334,7 +336,7 @@ final class CatalogService {
             });
         } catch (\Throwable $e) {
             if ($e instanceof \OCP\DB\Exception && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
-                throw new DomainException('sku_conflict', previous: $e);
+                throw new DomainException($this->conflict($spaceId, 0, $extra['barcode']), previous: $e);
             }
             throw $e;
         }
@@ -411,6 +413,9 @@ final class CatalogService {
             if ($existing === null) {
                 throw new DomainException('item_not_found');
             }
+            if ($kind !== 'product' && $this->tracksStock($spaceId, $itemId)) {
+                throw new DomainException('item_tracks_stock');
+            }
             // Omitted keys keep stored values; explicit null clears; 0 is kept as free.
             $extra = $this->normalizedPricing($kind, $unitPriceMinor,
                 [...$this->pricingFromRow($existing), ...$pricing]);
@@ -431,7 +436,7 @@ final class CatalogService {
         } catch (\Throwable $e) {
             $this->db->rollBack();
             if ($e instanceof \OCP\DB\Exception && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
-                throw new DomainException('sku_conflict', previous: $e);
+                throw new DomainException($this->conflict($spaceId, $itemId, $extra['barcode'] ?? null), previous: $e);
             }
             throw $e;
         }
@@ -467,11 +472,13 @@ final class CatalogService {
     }
 
     private const PRICING_KEYS = ['unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor'];
+    /** Optional keys of the same request: the prices and the barcode. */
+    private const OPTIONAL_KEYS = [...self::PRICING_KEYS, 'barcode'];
 
     /** @param array<string,mixed> $pricing */
     private function pricingKeys(array $pricing): void {
         foreach (array_keys($pricing) as $key) {
-            if (!in_array($key, self::PRICING_KEYS, true)) {
+            if (!in_array($key, self::OPTIONAL_KEYS, true)) {
                 throw new DomainException('invalid_item_pricing');
             }
         }
@@ -479,14 +486,14 @@ final class CatalogService {
 
     /**
      * @param array<string,mixed> $pricing
-     * @return array<string,mixed> the four storage columns, validated
+     * @return array<string,mixed> the optional storage columns, validated
      */
     private function normalizedPricing(string $kind, int $unitPriceMinor, array $pricing): array {
         $n = CatalogItemPricing::normalize([
             'kind' => $kind, 'unit_price_minor' => $unitPriceMinor,
             ...array_intersect_key($pricing, array_flip(self::PRICING_KEYS)),
         ]);
-        return array_intersect_key($n, array_flip(self::PRICING_KEYS));
+        return array_intersect_key($n, array_flip(self::PRICING_KEYS)) + ['barcode' => self::barcode($pricing['barcode'] ?? null)];
     }
 
     /**
@@ -495,11 +502,46 @@ final class CatalogService {
      */
     private function pricingFromRow(array $row): array {
         $out = [];
-        foreach (self::PRICING_KEYS as $key) {
+        foreach (self::OPTIONAL_KEYS as $key) {
             $v = $row[$key] ?? null;
             $out[$key] = $v === null ? null : (str_ends_with($key, '_minor') ? (int)$v : (string)$v);
         }
         return $out;
+    }
+
+    /** As printed on the label: text, so leading zeros count. */
+    private static function barcode(mixed $value): ?string {
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return null;
+        }
+        if (!is_string($value) || !preg_match('/^[\x21-\x7E]{1,64}$/D', trim($value))) {
+            throw new DomainException('invalid_barcode');
+        }
+        return trim($value);
+    }
+
+    /** Which of the two unique values of an item is taken. */
+    private function conflict(int $spaceId, int $itemId, ?string $barcode): string {
+        // Inside a caller's own transaction the database may refuse further reads after the violation.
+        if ($barcode === null || $this->db->inTransaction()) {
+            return 'sku_conflict';
+        }
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('id')->from('lf_items')
+            ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('barcode', $qb->createNamedParameter($barcode)))
+            ->andWhere($qb->expr()->neq('id', $qb->createNamedParameter($itemId, IQueryBuilder::PARAM_INT)));
+        return $qb->executeQuery()->fetchOne() === false ? 'sku_conflict' : 'barcode_conflict';
+    }
+
+    /** Services have no stock, so a product that tracks it stays a product. */
+    private function tracksStock(int $spaceId, int $itemId): bool {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('id')->from('lfs_products')
+            ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('item_id', $qb->createNamedParameter($itemId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('tracked', $qb->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        return $qb->executeQuery()->fetchOne() !== false;
     }
 
     private function description(?string $text): ?string {

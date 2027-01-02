@@ -3085,8 +3085,59 @@ namespace OCA\LibreFinance;
  *     unit_label: ?string,
  *     sale_price_minor: ?int,
  *     purchase_price_minor: ?int,
+ *     barcode: ?string,
  *     pricing_mapping: string,
  *     custom_fields: LibreFinanceCustomValues,
+ * }
+ *
+ * @psalm-type LibreFinanceStockProduct = array{
+ *     itemId: int,
+ *     sku: string,
+ *     name: string,
+ *     barcode: ?string,
+ *     unit: ?string,
+ *     active: bool,
+ *     tracked: bool,
+ *     decimals: int,
+ *     minimum: ?string,
+ *     balance: string,
+ *     belowMinimum: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceStockList = array{
+ *     allowNegative: bool,
+ *     products: list<LibreFinanceStockProduct>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockSettings = array{
+ *     allowNegative: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceStockMovement = array{
+ *     id: int,
+ *     itemId: int,
+ *     kind: string,
+ *     quantity: string,
+ *     date: string,
+ *     reason: string,
+ *     note: ?string,
+ *     correctsId: ?int,
+ *     correctedById: ?int,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockMovementList = array{
+ *     product: LibreFinanceStockProduct,
+ *     movements: list<LibreFinanceStockMovement>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceStockRecorded = array{
+ *     movement: LibreFinanceStockMovement,
+ *     product: LibreFinanceStockProduct,
+ *     replayed: bool,
  * }
  *
  * @psalm-type LibreFinanceItemList = array{

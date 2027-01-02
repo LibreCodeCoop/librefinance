@@ -918,6 +918,15 @@ export function financeError(error) {
   if (code === 'invalid_timezone') {
     return t('librefinance', 'Unknown time zone. Choose one from the list.')
   }
+  if (code === 'barcode_conflict') {
+    return t('librefinance', 'Another item already has this barcode.')
+  }
+  if (code === 'invalid_barcode') {
+    return t('librefinance', 'The barcode accepts letters, numbers and symbols without spaces, up to 64 characters.')
+  }
+  if (code === 'item_tracks_stock') {
+    return t('librefinance', 'This product tracks stock. Turn that off before making it a service.')
+  }
   // Closed vocabulary of fixed server codes that identify the failed action.
   // Membership is an exact match, so a body that merely contains one of them
   // (or any identifier) never reaches the screen.

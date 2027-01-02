@@ -18,6 +18,9 @@ use OCP\IUserSession;
 use OCP\IDBConnection;
 
 final class ModuleService {
+    /** Built-in modules a workspace only sees after a manager turns them on. */
+    private const OFF_BY_DEFAULT = ['librefinance_stock'];
+
     public function __construct(
         private AccessService $access,
         private IEventDispatcher $events,
@@ -51,6 +54,10 @@ final class ModuleService {
             'librefinance_reports' => new ModuleDescriptor(
                 'librefinance_reports', 'Financial reports',
                 'Profit and loss, cash flow, trial balance and saved reports',
+                'librefinance.page.index'),
+            'librefinance_stock' => new ModuleDescriptor(
+                'librefinance_stock', 'Stock control',
+                'Quantities of the products, stock in and out, and minimum quantities',
                 'librefinance.page.index'),
             'librefinance_import' => new ModuleDescriptor(
                 'librefinance_import', 'Data import and migration',
@@ -194,6 +201,6 @@ final class ModuleService {
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('module_id', $q->createNamedParameter($id)));
         $found = $q->executeQuery()->fetchAssociative();
-        return $found === false || (bool)$found['enabled'];
+        return $found === false ? !in_array($id, self::OFF_BY_DEFAULT, true) : (bool)$found['enabled'];
     }
 }

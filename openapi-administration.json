@@ -1574,6 +1574,10 @@
             "description": "Environment administration never implies access to financial entries."
         },
         {
+            "name": "stock",
+            "description": "Quantities of the catalog products. Nothing here creates an accounting entry."
+        },
+        {
             "name": "transfer",
             "description": "Source transfer staging is separate from import of bank statement entries. Reconciliation and posting require later explicit verified linkage."
         },

@@ -26,6 +26,7 @@ export const PAGE_NAMES = Object.freeze({
   cooperativeProduction: t('librefinance', 'Cooperative production'),
   contacts: t('librefinance', 'Customers and suppliers'),
   items: t('librefinance', 'Products and services'),
+  stock: t('librefinance', 'Stock'),
   categories: t('librefinance', 'Categories'),
   accounts: t('librefinance', 'Chart of accounts'),
   companies: t('librefinance', 'Organization details'),
@@ -63,6 +64,9 @@ export const MENU_STRUCTURE = Object.freeze([
     ] },
     { id: 'reports', icon: 'reports', module: 'librefinance_reports',
       keywords: t('librefinance', 'reports statements cash flow results profit and loss trial balance') },
+    // Built-in module, off until a manager turns it on.
+    { id: 'stock', icon: 'stock', module: 'librefinance_stock',
+      keywords: t('librefinance', 'stock quantities products in out minimum barcode') },
     // Optional external module (librefinance_coop_production): listed by the
     // server only when enabled for the space and the user has its manager role.
     { id: 'cooperativeProduction', icon: 'production', module: 'librefinance_coop_production', managerOnly: true,

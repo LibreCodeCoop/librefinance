@@ -42,7 +42,7 @@ let dialogGeneration = 0
 let dialogOpener = null
 const blankForm = () => ({
   sku: '', name: '', kind: 'service', description: '', price: '', active: true, customFields: {},
-  unitCode: '', unitLabel: '', salePrice: '', purchasePrice: '',
+  unitCode: '', unitLabel: '', salePrice: '', purchasePrice: '', barcode: '',
 })
 const form = ref(blankForm())
 const baseline = ref(null)
@@ -175,9 +175,10 @@ function openItem(row, event) {
     customFields: { ...row.custom_fields },
     unitCode: row.unit_code || '', unitLabel: row.unit_label || '',
     salePrice: priceText(row.sale_price_minor, row), purchasePrice: priceText(row.purchase_price_minor, row),
+    barcode: row.barcode || '',
   }
   // Original stored values (exact minor units, null = missing) for change detection.
-  baseline.value = { unitCode: row.unit_code ?? null, unitLabel: row.unit_label ?? null,
+  baseline.value = { barcode: row.barcode ?? null, unitCode: row.unit_code ?? null, unitLabel: row.unit_label ?? null,
     salePriceMinor: row.sale_price_minor ?? null, purchasePriceMinor: row.purchase_price_minor ?? null }
   problem.value = ''
   dialog.value = true
@@ -218,6 +219,7 @@ function pricingPayload() {
     // phpTrim strips only the characters PHP trim() does, so NBSP is preserved like on the server.
     unitCode: () => phpTrim(f.unitCode).replace(/[a-z]/g, c => c.toUpperCase()) || null,
     unitLabel: () => phpTrim(f.unitLabel) || null,
+    barcode: () => phpTrim(f.barcode) || null,
     salePriceMinor: () => parsePrice(f.salePrice), purchasePriceMinor: () => parsePrice(f.purchasePrice),
   }
   const out = {}
@@ -233,6 +235,7 @@ function pricingPayload() {
   // "15,00") is unchanged while null (missing) and 0 (free) stay distinct.
   for (const [key, read, stored] of [
     ['unitCode', all.unitCode, b.unitCode], ['unitLabel', all.unitLabel, b.unitLabel],
+    ['barcode', all.barcode, b.barcode],
     ['salePriceMinor', all.salePriceMinor, b.salePriceMinor],
     ['purchasePriceMinor', all.purchasePriceMinor, b.purchasePriceMinor],
   ]) {
@@ -296,7 +299,7 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
       <div class="lf-section-heading">
         <h2>{{ t('librefinance', 'Item catalog') }}</h2>
         <LfSearchField :model-value="searchTerm" :searching="searchLoading" :label="t('librefinance', 'Search products and services')"
-          :placeholder="t('librefinance', 'Search all records')" class="lf-search-field"
+          :placeholder="t('librefinance', 'Name or barcode')" class="lf-search-field"
           @typing="interruptSearch" @search="applySearch" />
       </div>
       <NcNoteCard v-if="searchProblem" type="error">{{ searchProblem }}</NcNoteCard>
@@ -354,6 +357,7 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
         <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
         <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" :disabled="viewing || working" />
         <NcTextField v-model="form.sku" :label="t('librefinance', 'Code/SKU')" maxlength="48" required :disabled="viewing || working" />
+        <NcTextField id="lf-item-barcode" v-model="form.barcode" :label="t('librefinance', 'Barcode (optional)')" maxlength="64" :disabled="viewing || working" />
         <LfSelect id="lf-item-kind" v-model="form.kind" :options="itemKinds" :label="t('librefinance', 'Type')" :disabled="viewing || working" />
         <NcTextField v-model="form.unitCode" :label="t('librefinance', 'Unit code')" maxlength="16" :disabled="viewing || working" />
         <NcTextField v-model="form.unitLabel" :label="t('librefinance', 'Unit')" :disabled="viewing || working" />

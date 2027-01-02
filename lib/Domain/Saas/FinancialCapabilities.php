@@ -56,6 +56,10 @@ final class FinancialCapabilities {
         'companies.resolve' => ['operator', 'manager', 'owner'],
         'items.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'items.manage' => ['manager', 'owner'],
+        // Quantities of the optional stock module. Adjustments, opening quantities and settings need stock.manage.
+        'stock.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
+        'stock.record' => ['operator', 'manager', 'owner'],
+        'stock.manage' => ['manager', 'owner'],
         'categories.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'categories.manage' => ['manager', 'owner'],
         'categories.use' => ['operator', 'manager', 'owner'],
