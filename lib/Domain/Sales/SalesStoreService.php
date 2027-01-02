@@ -30,7 +30,8 @@ final class SalesStoreService {
     private const CLASSES = ['methods' => ['asset'], 'categories' => ['revenue'],
         'discounts' => ['revenue', 'expense'], 'cancellations' => ['revenue', 'expense'], 'refunds' => ['revenue', 'expense'],
         'taxes' => ['liability', 'revenue'], 'tips' => ['liability', 'revenue'], 'shipping' => ['revenue', 'liability'],
-        'paymentFees' => ['expense'], 'platformFees' => ['expense']];
+        'paymentFees' => ['expense'], 'platformFees' => ['expense'],
+        'customerBalances' => ['liability'], 'cashDifferences' => ['expense', 'revenue']];
 
     public function __construct(
         private AccessService $access,

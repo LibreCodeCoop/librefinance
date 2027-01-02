@@ -43,6 +43,27 @@ final class DailyClosingTest extends TestCase {
         self::assertSame(['sales'], DailyClosing::needs($closing)['categories']);
     }
 
+    public function testAPrepaidBalanceIsOwedUntilItIsSpentOrReturned(): void {
+        $closing = DailyClosing::normalize(json_decode((string)file_get_contents(self::EXAMPLES . 'cashless-closing.json'), true));
+        self::assertSame(['roles' => ['cancellations', 'customerBalances'], 'methods' => ['Dinheiro', 'Cartão'], 'categories' => ['Barraca 1']],
+            DailyClosing::needs($closing));
+        $mapping = ['methods' => ['Dinheiro' => 1, 'Cartão' => 2], 'categories' => ['Barraca 1' => 4],
+            'roles' => ['cancellations' => 4, 'customerBalances' => 3, 'cashDifferences' => 5]];
+        self::assertSame([1 => 21800, 2 => 10000, 3 => -3000, 4 => -28800], DailyClosing::ledger($closing, $mapping));
+        $short = DailyClosing::normalize(self::closing(['cashDifferenceMinor' => -500, 'payments' => [['method' => 'Dinheiro', 'amountMinor' => 9500]]]));
+        self::assertSame([1 => 9500, 4 => -10000, 5 => 500], DailyClosing::ledger($short, ['categories' => ['sales' => 4]] + $mapping));
+    }
+
+    public function testTheCsvFormReadsPrepaidBalances(): void {
+        $csv = "type,key,value,fee,platform_fee,deposit_on\nfield,format,librefinance.daily-sales.v1\nfield,store,festival\nfield,closing_id,E1\n"
+            . "field,business_date,2026-12-12\nfield,currency,BRL\ntotal,gross_sales,65.00\ntotal,top_ups,80.00\ntotal,balance_refunds,15.00\n"
+            . "total,paid_with_balance,65.00\ntotal,cash_difference,-1.00\npayment,Dinheiro,64.00\n";
+        $closing = DailyClosing::fromCsv($csv, 2);
+        self::assertSame([8000, 1500, 6500, -100], [$closing['topUpsMinor'], $closing['balanceRefundsMinor'],
+            $closing['paidWithBalanceMinor'], $closing['cashDifferenceMinor']]);
+        self::assertNotContains('customerBalances', DailyClosing::needs($closing)['roles']);
+    }
+
     public function testARefundDaysLaterIsADayWithoutSales(): void {
         $closing = DailyClosing::normalize(self::closing(['grossSalesMinor' => 0, 'refundsMinor' => 1500,
             'payments' => [['method' => '10', 'amountMinor' => -1500, 'feeMinor' => -45]]]));
@@ -76,6 +97,8 @@ final class DailyClosingTest extends TestCase {
             'a card number field' => [['payments' => [['method' => 'Pix', 'amountMinor' => 10000, 'card' => '4111']]], 'closing_unknown_field'],
             'a card number as a name' => [['payments' => [['method' => '4111 1111 1111 1111', 'amountMinor' => 10000]]], 'closing_sensitive_data'],
             'a decimal amount' => [['grossSalesMinor' => 100.5], 'invalid_closing_amount'],
+            'a top-up that no payment explains' => [['topUpsMinor' => 100], 'closing_payments_mismatch'],
+            'a negative top-up' => [['topUpsMinor' => -1], 'invalid_closing_amount'],
             'a negative total' => [['discountsMinor' => -1], 'invalid_closing_amount'],
             'an impossible date' => [['businessDate' => '2026-02-30'], 'invalid_closing_date'],
             'no payment method' => [['payments' => [['method' => ' ', 'amountMinor' => 10000]]], 'invalid_closing'],

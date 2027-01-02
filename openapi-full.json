@@ -17254,6 +17254,22 @@
                         "type": "integer",
                         "format": "int64"
                     },
+                    "topUpsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanceRefundsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "paidWithBalanceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "cashDifferenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
                     "payments": {
                         "type": "array",
                         "items": {
@@ -17437,6 +17453,10 @@
                     "taxesMinor",
                     "tipsMinor",
                     "shippingMinor",
+                    "topUpsMinor",
+                    "balanceRefundsMinor",
+                    "paidWithBalanceMinor",
+                    "cashDifferenceMinor",
                     "payments",
                     "categories",
                     "products"
@@ -17486,6 +17506,22 @@
                         "format": "int64"
                     },
                     "shippingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "topUpsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "balanceRefundsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "paidWithBalanceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "cashDifferenceMinor": {
                         "type": "integer",
                         "format": "int64"
                     },
