@@ -11,11 +11,12 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
+import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
 import { accrualAccountOptions } from '../accruals.js'
-import { assetError, assetMovement, assetStatus, disposalResult } from '../assets.js'
+import { assetChanges, assetConditions, assetError, assetMovement, assetSituations, assetStatus, disposalResult } from '../assets.js'
 import { movementCategoryOptions } from '../categories.js'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { parseContextMoney } from '../money.js'
@@ -74,14 +75,14 @@ const resultCategories = computed(() => movementCategoryOptions(categoryRecords.
 
 function openNew() {
   error.value = ''
-  form.value = { name: '', reference: '', location: '', responsible: '', cost: '', residual: '', lifeMonths: '60', acquiredOn: businessToday(),
+  form.value = { name: '', reference: '', location: '', responsible: '', condition: '', situation: '', cost: '', residual: '', lifeMonths: '60', acquiredOn: businessToday(),
     inServiceOn: businessToday(), assetAccountId: 0, accumulatedAccountId: 0, categoryId: 0, fundingAccountId: 0, opening: '', openingMonths: '0',
     postOn: businessToday(), operationKey: 'asset:' + crypto.randomUUID() }
   dialog.value = 'new'
 }
 const register = () => run(async () => {
   const f = form.value
-  await api('/assets', 'POST', { name: f.name, reference: f.reference, location: f.location, responsible: f.responsible, costMinor: parse(f.cost),
+  await api('/assets', 'POST', { name: f.name, reference: f.reference, location: f.location, responsible: f.responsible, condition: f.condition, situation: f.situation, costMinor: parse(f.cost),
     residualMinor: parse(f.residual), lifeMonths: Number(f.lifeMonths), acquiredOn: f.acquiredOn, inServiceOn: f.inServiceOn,
     assetAccountId: Number(f.assetAccountId), accumulatedAccountId: Number(f.accumulatedAccountId), categoryId: Number(f.categoryId),
     fundingAccountId: Number(f.fundingAccountId), openingMinor: parse(f.opening), openingMonths: Number(f.openingMonths || 0),
@@ -92,7 +93,7 @@ const register = () => run(async () => {
 const open = id => run(async () => { const asset = await api('/assets/' + id); if (alive) chosen.value = asset })
 function openMove() {
   form.value = { name: chosen.value.name, reference: chosen.value.reference || '', location: chosen.value.location || '',
-    responsible: chosen.value.responsible || '', movedOn: businessToday(), note: '' }
+    responsible: chosen.value.responsible || '', condition: chosen.value.condition || '', situation: chosen.value.situation || '', movedOn: businessToday(), note: '' }
   dialog.value = 'move'
 }
 const act = (path, method, body = {}) => run(async () => {
@@ -156,8 +157,9 @@ onBeforeUnmount(() => { alive = false })
       </tr></thead>
       <tbody><tr v-for="asset in assets" :key="asset.id" data-testid="asset-row">
         <td><NcButton variant="tertiary" :disabled="busy" @click="open(asset.id)">{{ asset.name }}</NcButton>
+          <small v-if="asset.reference">{{ asset.reference }}</small>
           <small v-if="asset.status !== 'active'" class="lf-state">{{ assetStatus(asset.status) }}</small></td>
-        <td>{{ asset.location }}</td><td>{{ asset.responsible }}</td>
+        <td>{{ asset.location }}<small v-if="asset.situation && asset.situation !== 'in_use'" class="lf-state">{{ assetSituations().find(option => option.value === asset.situation)?.label }}</small></td><td>{{ asset.responsible }}</td>
         <td class="lf-numeric">{{ amount(asset.costMinor, asset) }}</td>
         <td class="lf-numeric">{{ amount(asset.accumulatedMinor, asset) }}</td>
         <td class="lf-numeric"><strong>{{ asset.status === 'active' ? amount(asset.bookMinor, asset) : '—' }}</strong></td>
@@ -169,6 +171,7 @@ onBeforeUnmount(() => { alive = false })
       <div class="lf-dialog-form" data-testid="asset-detail">
         <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
         <p>{{ assetStatus(chosen.status) }}<template v-if="chosen.endedOn"> · {{ formatLedgerDate(chosen.endedOn) }}</template><template v-if="chosen.reference"> · {{ chosen.reference }}</template></p>
+        <p v-if="chosen.condition || chosen.situation">{{ assetConditions().find(option => option.value === (chosen.condition || ''))?.label }} · {{ assetSituations().find(option => option.value === (chosen.situation || ''))?.label }}</p>
         <dl class="lf-report-metrics">
           <div><dt>{{ t('librefinance', 'Cost') }}</dt><dd>{{ amount(chosen.costMinor, chosen) }}</dd></div>
           <div><dt>{{ t('librefinance', 'Residual value') }}</dt><dd>{{ amount(chosen.residualMinor, chosen) }}</dd></div>
@@ -180,9 +183,14 @@ onBeforeUnmount(() => { alive = false })
           <tr v-for="item in chosen.movements" :key="item.id">
             <td>{{ formatLedgerDate(item.effectiveOn) }}</td>
             <td>{{ assetMovement(item.kind) }} <small v-if="item.undoneOn" class="lf-state">{{ t('librefinance', 'Undone') }}</small></td>
-            <td>{{ item.note }}</td><td class="lf-numeric">{{ item.kind === 'transfer' ? '' : amount(item.amountMinor, chosen) }}</td>
+            <td><div v-for="change in assetChanges(item.changes)" :key="change">{{ change }}</div>{{ item.note }}</td><td class="lf-numeric">{{ ['transfer', 'update'].includes(item.kind) ? '' : amount(item.amountMinor, chosen) }}</td>
           </tr>
         </tbody></table></div>
+        <details data-testid="asset-files">
+          <summary>{{ t('librefinance', 'Files') }}</summary>
+          <EvidenceLinkPanel :key="chosen.id" :space-id="spaceId" subject-type="asset" :subject-id="'asset:' + chosen.id"
+            :subject-label="chosen.name" :can-link="writable" :can-revoke="manager" />
+        </details>
         <div class="lf-form-actions">
           <template v-if="chosen.status === 'active'">
             <NcButton v-if="writable" variant="secondary" :disabled="busy" data-testid="asset-move" @click="openMove">{{ t('librefinance', 'Edit or transfer') }}</NcButton>
@@ -213,6 +221,10 @@ onBeforeUnmount(() => { alive = false })
           <NcTextField v-model="form.location" :label="t('librefinance', 'Location')" maxlength="160" />
           <NcTextField v-model="form.responsible" :label="t('librefinance', 'Responsible')" maxlength="160" />
         </div>
+        <div class="lf-filter-row">
+          <LfSelect id="lf-asset-condition" v-model="form.condition" :label="t('librefinance', 'State of conservation')" :options="assetConditions()" />
+          <LfSelect id="lf-asset-situation" v-model="form.situation" :label="t('librefinance', 'Situation')" :options="assetSituations()" />
+        </div>
         <LfSelect id="lf-asset-account" v-model="form.assetAccountId" :label="t('librefinance', 'Asset account')" :options="assetAccounts" />
         <LfSelect id="lf-asset-accumulated" v-model="form.accumulatedAccountId" :label="t('librefinance', 'Accumulated depreciation account')" :options="assetAccounts" />
         <LfSelect id="lf-asset-category" v-model="form.categoryId" :label="t('librefinance', 'Depreciation category')" :options="expenseCategories" />
@@ -237,6 +249,10 @@ onBeforeUnmount(() => { alive = false })
         <NcTextField v-model="form.reference" :label="t('librefinance', 'Tag or serial number')" maxlength="64" />
         <NcTextField v-model="form.location" :label="t('librefinance', 'Location')" maxlength="160" />
         <NcTextField v-model="form.responsible" :label="t('librefinance', 'Responsible')" maxlength="160" />
+        <div class="lf-filter-row">
+          <LfSelect id="lf-asset-move-condition" v-model="form.condition" :label="t('librefinance', 'State of conservation')" :options="assetConditions()" />
+          <LfSelect id="lf-asset-move-situation" v-model="form.situation" :label="t('librefinance', 'Situation')" :options="assetSituations()" />
+        </div>
         <LfDateField id="lf-asset-moved" v-model="form.movedOn" :label="t('librefinance', 'Date')" required />
         <NcTextField v-model="form.note" :label="t('librefinance', 'Note')" maxlength="400" />
         <div class="lf-form-actions"><NcButton variant="primary" type="submit" :disabled="busy">{{ t('librefinance', 'Save') }}</NcButton></div>
