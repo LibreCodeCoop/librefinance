@@ -45,7 +45,7 @@ test('a budget is planned, approved and compared with what was spent', async ({ 
   await page.screenshot({ path: test.info().outputPath('budget.png') })
   await expect(report.getByRole('columnheader', { name: 'Em aberto' })).toHaveCount(0)
   await report.locator('#lf-budget-basis').click()
-  await page.getByRole('option', { name: 'Regime de caixa' }).click()
+  await page.getByRole('option').filter({ hasText: 'Regime de caixa' }).click()
   await expect(report.getByRole('columnheader', { name: 'Em aberto' })).toBeVisible()
   await expect(row).toContainText('100,00')
   await page.screenshot({ path: test.info().outputPath('budget-open.png') })
