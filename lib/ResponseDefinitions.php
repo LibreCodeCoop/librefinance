@@ -4083,6 +4083,21 @@ namespace OCA\LibreFinance;
  *     receiptNumber: ?string,
  * }
  *
+ * @psalm-type LibreFinanceSeveralPaymentsResult = array{
+ *     obligationId: int,
+ *     recorded: bool,
+ *     replayed: bool,
+ *     journalId: ?int,
+ *     receiptNumber: ?string,
+ *     error: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceSeveralPayments = array{
+ *     recorded: int,
+ *     refused: int,
+ *     results: list<LibreFinanceSeveralPaymentsResult>,
+ * }
+ *
  * @psalm-type LibreFinancePaymentReversed = array{
  *     replayed: bool,
  *     invoiceId: int,

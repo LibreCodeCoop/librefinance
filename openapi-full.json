@@ -17506,6 +17506,66 @@
                     }
                 }
             },
+            "SeveralPayments": {
+                "type": "object",
+                "required": [
+                    "recorded",
+                    "refused",
+                    "results"
+                ],
+                "properties": {
+                    "recorded": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "refused": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SeveralPaymentsResult"
+                        }
+                    }
+                }
+            },
+            "SeveralPaymentsResult": {
+                "type": "object",
+                "required": [
+                    "obligationId",
+                    "recorded",
+                    "replayed",
+                    "journalId",
+                    "receiptNumber",
+                    "error"
+                ],
+                "properties": {
+                    "obligationId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "recorded": {
+                        "type": "boolean"
+                    },
+                    "replayed": {
+                        "type": "boolean"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "receiptNumber": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "error": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "SourceBinding": {
                 "type": "object",
                 "required": [
@@ -54416,6 +54476,169 @@
                     },
                     "422": {
                         "description": "Invalid payment, date, idempotency key or obligation not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/obligations/cash-payments": {
+            "post": {
+                "operationId": "payment_workflow-several",
+                "summary": "Record payments that already happened for several bills",
+                "description": "Each bill is recorded or refused alone and has its own result, so the answer is 200 even when some were refused. Sending the same request again records only what is missing. Nothing is sent to the bank.",
+                "tags": [
+                    "payment_workflow"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bankAccountId",
+                                    "paidOn",
+                                    "payments"
+                                ],
+                                "properties": {
+                                    "bankAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Bank or cash account of all payments"
+                                    },
+                                    "paidOn": {
+                                        "type": "string",
+                                        "description": "Date of all payments (YYYY-MM-DD)"
+                                    },
+                                    "payments": {
+                                        "type": "array",
+                                        "description": "1 to 50 rows, each bill once. amountMinor is in minor units and greater than zero; counterAccountId is the income or expense account; operationKey is a distinct idempotency key of 12 to 55 characters of A-Z a-z 0-9 _ . : -",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "obligationId",
+                                                "amountMinor",
+                                                "counterAccountId",
+                                                "operationKey"
+                                            ],
+                                            "properties": {
+                                                "obligationId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "amountMinor": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "counterAccountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "operationKey": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Result of each bill, in the order of the request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SeveralPayments"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability obligations.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or bank account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid list, date or idempotency key; nothing was recorded",
                         "content": {
                             "application/json": {
                                 "schema": {

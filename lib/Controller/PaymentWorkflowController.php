@@ -19,6 +19,7 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSeveralPayments from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentRecorded from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentReversed from ResponseDefinitions
  * @psalm-import-type LibreFinancePaymentUnlinked from ResponseDefinitions
@@ -178,6 +179,30 @@ final class PaymentWorkflowController extends ApiController {
         int $counterAccountId, int $amountMinor, string $paidOn, string $operationKey): JSONResponse {
         return $this->respond(fn() => $this->payments->forObligation($spaceId, $obligationId,
             $bankAccountId, $counterAccountId, $amountMinor, $paidOn, $operationKey), 201);
+    }
+
+    /**
+     * Record payments that already happened for several bills
+     *
+     * Each bill is recorded or refused alone and has its own result, so the answer is 200 even when some were refused. Sending the same request again records only what is missing. Nothing is sent to the bank.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank or cash account of all payments
+     * @param string $paidOn Date of all payments (YYYY-MM-DD)
+     * @param list<array{obligationId: int, amountMinor: int, counterAccountId: int, operationKey: string}> $payments 1 to 50 rows, each bill once. amountMinor is in minor units and greater than zero; counterAccountId is the income or expense account; operationKey is a distinct idempotency key of 12 to 55 characters of A-Z a-z 0-9 _ . : -
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSeveralPayments, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Result of each bill, in the order of the request
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or bank account not found
+     * 422: Invalid list, date or idempotency key; nothing was recorded
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/obligations/cash-payments')]
+    public function several(int $spaceId, int $bankAccountId, string $paidOn, array $payments): JSONResponse {
+        return $this->respond(fn() => $this->payments->forSeveral($spaceId, $bankAccountId, $paidOn, $payments));
     }
 
     /**
