@@ -62,8 +62,8 @@ onMounted(load)
     </div>
     <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
     <NcNoteCard v-if="notice" type="success" role="status">{{ notice }}</NcNoteCard>
-    <ul class="lf-due-reminders">
-      <li v-for="r in reminders" :key="r.spaceId" role="group" :aria-label="r.name">
+    <div class="lf-due-reminders">
+      <div v-for="r in reminders" :key="r.spaceId" role="group" :aria-label="r.name">
         <h3>{{ r.name }}</h3>
         <NcCheckboxRadioSwitch type="switch" :model-value="r.notifications" :disabled="busy"
           @update:model-value="save(r, { notifications: $event })">
@@ -90,13 +90,13 @@ onMounted(load)
             {{ t('librefinance', 'Show names and amounts in the notification (they can appear on a locked screen)') }}
           </NcCheckboxRadioSwitch>
         </template>
-      </li>
-    </ul>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.lf-due-reminders { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(4 * var(--default-grid-baseline)); }
+.lf-due-reminders { display: grid; gap: calc(4 * var(--default-grid-baseline)); }
 .lf-due-reminders h3 { margin: 0; }
 .lf-due-reminder-options { display: flex; flex-wrap: wrap; gap: calc(2 * var(--default-grid-baseline)); }
 .lf-due-reminder-options > * { min-width: min(100%, 26rem); }
