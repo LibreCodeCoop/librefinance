@@ -2350,4 +2350,34 @@ $t->check('category: once unused it can be deleted',$a,'DELETE',$base.'/categori
     static fn(array $v):bool=>($v['deleted']??null)===true);
 $t->checkModule('category: a deleted category no longer classifies',$a,$app,'PUT',
     $base.'/invoices/'.$catInvoiceId.'/category',['categoryId'=>(int)$catIncomeLeaf['id'],'expectedVersion'=>$v0+2],404);
+// Several drafts at once: each one is confirmed or removed alone (issue #46).
+$sevSpace = $t->check('create a space for several drafts', $a, 'POST', '/spaces', ['name' => 'Synthetic several drafts', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$sevBase = '/spaces/' . (int)$sevSpace['id'];
+$sevContact = (int)$t->check('create its customer', $a, 'POST', $sevBase . '/contacts', ['name' => 'Synthetic several customer', 'kind' => 'customer'], 201)['id'];
+$sevDraft = static fn(string $number): array => ['expectedVersion' => 0, 'id' => (int)$t->checkModule('draft ' . $number, $a, $app, 'POST', $sevBase . '/invoices',
+    ['number' => 'SEV-' . $number, 'kind' => 'invoice', 'contactId' => $sevContact, 'issueOn' => '2026-11-01', 'dueOn' => '2026-12-10', 'country' => 'BR',
+        'lines' => [['description' => 'Synthetic', 'quantity' => 1, 'unitPriceMinor' => 1000]]], 201)['id']];
+[$sevOne, $sevTwo, $sevThree] = [$sevDraft('1'), $sevDraft('2'), $sevDraft('3')];
+$sevCall = static fn(string $label, string $action, array $rows, int $status = 200, ?callable $test = null, string $who = 'lfmaintestA'): array
+    => $t->checkModule($label, $who, $app, 'POST', $sevBase . '/invoices/drafts', ['action' => $action, 'documents' => $rows], $status, $test);
+$sevStatus = static fn(): array => array_column($t->checkModule('read the documents', $a, $app, 'GET', $sevBase . '/invoices', null, 200)['invoices'], 'status', 'id');
+$sevCall('a stranger confirms nothing', 'issue', [$sevOne], 404, null, $b);
+$t->check('let B only read', $a, 'POST', $sevBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$sevCall('a reader confirms nothing', 'issue', [$sevOne], 403, null, $b);
+$sevCall('a reader removes nothing', 'remove', [$sevOne], 403, null, $b);
+$sevCall('a document twice is refused', 'issue', [$sevOne, $sevOne], 422);
+$sevCall('another action is refused', 'cancel', [$sevOne], 422);
+$t->record('refused lists change nothing', array_unique(array_values($sevStatus())) === ['draft'], 'drafts');
+$sevForeign = ['id' => $catInvoiceId, 'expectedVersion' => 0];
+$sevCall('good drafts are confirmed and the others say why not', 'issue', [$sevOne, ['expectedVersion' => 9] + $sevTwo, $sevForeign, $sevThree], 200,
+    static fn(array $v): bool => $v['done'] === 2 && $v['refused'] === 2 && array_column($v['results'], 'error') === [null, 'invoice_concurrent_change', 'invoice_not_found', null]);
+$sevBills = $t->checkModule('read the receivables', $a, 'librefinance_obligations', 'GET', $sevBase . '/obligations', null, 200)['obligations'];
+$t->record('each confirmed draft has one receivable', count($sevBills) === 2, (string)count($sevBills));
+$sevCall('confirming again changes nothing', 'issue', [$sevOne, $sevThree], 200,
+    static fn(array $v): bool => $v['done'] === 0 && array_column($v['results'], 'error') === ['invoice_not_draft', 'invoice_not_draft']);
+$sevCall('a confirmed document is never removed', 'remove', [$sevOne, $sevTwo], 200,
+    static fn(array $v): bool => array_column($v['results'], 'done') === [false, true]);
+$sevFound = $sevStatus();
+$t->record('the draft left the list and the others stay', ($sevFound[$sevOne['id']] ?? null) === 'issued' && ($sevFound[$sevThree['id']] ?? null) === 'issued'
+    && !isset($sevFound[$sevTwo['id']]), json_encode($sevFound));
 $t->finish();

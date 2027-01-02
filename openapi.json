@@ -17357,6 +17357,48 @@
                     }
                 }
             },
+            "SeveralDrafts": {
+                "type": "object",
+                "required": [
+                    "done",
+                    "refused",
+                    "results"
+                ],
+                "properties": {
+                    "done": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "refused": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "done",
+                                "error"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "done": {
+                                    "type": "boolean"
+                                },
+                                "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             "SourceBinding": {
                 "type": "object",
                 "required": [
@@ -43146,6 +43188,154 @@
                     },
                     "422": {
                         "description": "Invalid expectedVersion or category of the other kind",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/drafts": {
+            "post": {
+                "operationId": "invoice-several",
+                "summary": "Confirm or remove several drafts",
+                "description": "Each draft is done or refused alone and has its own result, so the answer is 200 even when some were refused. A draft that changed since it was read is refused.",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "action",
+                                    "documents"
+                                ],
+                                "properties": {
+                                    "action": {
+                                        "type": "string",
+                                        "description": "issue to confirm them, remove to take them off the worklist"
+                                    },
+                                    "documents": {
+                                        "type": "array",
+                                        "description": "1 to 50 drafts, each once, with the revision that was read",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "id",
+                                                "expectedVersion"
+                                            ],
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "expectedVersion": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Result of each draft, in the order of the request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SeveralDrafts"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.issue (to confirm) or invoice.manage (to remove) denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid action or list; nothing was changed",
                         "content": {
                             "application/json": {
                                 "schema": {

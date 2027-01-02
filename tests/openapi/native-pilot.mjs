@@ -2177,7 +2177,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || fileLayoutPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 48)
+  assert.equal(routes.length, 49)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2226,6 +2226,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['dueOn', true], ['lines', true], ['country', true], ['region', false], ['customFields', false]]],
     'librefinance.invoice.remove': ['200', write, ['id', 'number', 'status', 'version', 'disposition'],
       [['spaceId', true], ['invoiceId', true], ['expectedVersion', true]], null],
+    'librefinance.invoice.several': ['200', read, ['done', 'refused', 'results'],
+      [['spaceId', true]], [['action', true], ['documents', true]]],
     'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', false]]],
     'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId', 'replayed'],

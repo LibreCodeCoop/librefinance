@@ -3859,6 +3859,12 @@ namespace OCA\LibreFinance;
  *     totalMinor: int,
  * }
  *
+ * @psalm-type LibreFinanceSeveralDrafts = array{
+ *     done: int,
+ *     refused: int,
+ *     results: list<array{id: int, done: bool, error: ?string}>,
+ * }
+ *
  * @psalm-type LibreFinanceInvoiceIssued = array{
  *     id: int,
  *     status: 'issued',

@@ -143,6 +143,14 @@ razão e no extrato e pode ser ligada a outro documento. Repetir o pedido repete
 `payment_unlink_unavailable` um pagamento feito por cobrança, por lote ou direto em contas a receber ou a pagar, que deve ser
 estornado, e com 409 `fiscal_period_closed` um pagamento em período fechado.
 
+## Confirmar ou excluir vários rascunhos
+
+`POST /spaces/{spaceId}/invoices/drafts` com `action` (`issue` para confirmar, `remove` para tirar da lista) e `documents`, de 1
+a 50 itens com `id` e `expectedVersion`. Confirmar exige `invoice.issue`; excluir exige `invoice.manage`. Cada rascunho é feito
+ou recusado **sozinho**: a resposta é 200 com `done`, `refused` e um item em `results` por documento, com `error` quando foi
+recusado (por exemplo `invoice_concurrent_change`, se mudou desde a leitura). Documento confirmado não é excluído: a repetição
+do pedido responde `invoice_not_draft`.
+
 ## Número do comprovante de pagamento
 
 Cada pagamento lançado recebe um número de comprovante atribuído pelo servidor, na mesma transação do
