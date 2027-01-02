@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 FROM mirror.gcr.io/library/nextcloud:35-apache
-# Keep the fiscal extension's actual PHP platform requirement enabled.
+# Keep the fiscal extension's actual PHP platform requirement enabled. faketime runs the suite of a
+# pinned module in the tax year of its fixtures (see smoke.sh).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libxml2-dev \
+    && apt-get install -y --no-install-recommends libxml2-dev faketime \
     && docker-php-ext-install -j2 soap \
     && rm -rf /var/lib/apt/lists/*
