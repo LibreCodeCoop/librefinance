@@ -348,6 +348,120 @@ final class AccrualPostingService {
             ->executeStatement();
     }
 
+    /**
+     * Refuse a credit on a document that still waits for its posting: recognized later, it would not know
+     * what the credit had already settled.
+     */
+    public function requireNotWaiting(int $spaceId, int $invoiceId): void {
+        $settings = $this->settingsRow($spaceId);
+        if ($settings === null || $this->controlAccount($spaceId, $invoiceId) !== null) {
+            return;
+        }
+        try {
+            $waiting = $this->plan($spaceId, $invoiceId, $settings) !== null;
+        } catch (DomainException $e) {
+            throw new DomainException('accrual_not_posted', previous: $e);
+        }
+        if ($waiting) {
+            throw new DomainException('accrual_not_posted');
+        }
+    }
+
+    /**
+     * Undo the revenue or expense that a credit note takes back, in the caller's transaction: the exact
+     * inverse of the document's own legs, for the credited part. What is credited stays in the receivable or
+     * payable until it settles a document or is refunded.
+     *
+     * Null when the document is on the cash basis: nothing of it was posted, so there is nothing to undo.
+     *
+     * @param array{subtotal_minor:int,tax_minor:int,withheld_minor:int,total_minor:int} $credited
+     * @return array{journalId:int,controlAccountId:int}|null
+     */
+    public function creditIssued(int $spaceId, int $invoiceId, int $creditId, array $credited, string $date, string $memo): ?array {
+        $row = $this->row($spaceId, $invoiceId);
+        if ($row === null || $row['journal_id'] === null) {
+            return null;
+        }
+        $settings = $this->settingsRow($spaceId) ?? throw new DomainException('accrual_not_posted');
+        $invoice = $this->invoice($spaceId, $invoiceId) ?? throw new DomainException('invoice_not_found');
+        $opening = $this->isOpening($invoice, $settings);
+        $openingId = self::id($settings['opening_account_id']);
+        if ($opening && $openingId === null) {
+            throw new DomainException('accrual_not_posted');
+        }
+        // An older document entered with its total only: its revenue, expense and taxes are not in these books.
+        $signed = $invoice['kind'] === 'invoice' ? $credited['total_minor'] : -$credited['total_minor'];
+        $legs = $opening ? [AccrualPlan::leg((int)$openingId, $signed), AccrualPlan::leg($row['control_account_id'], -$signed)]
+            : array_map(static fn(array $leg): array => AccrualPlan::leg($leg['accountId'], -$leg['functionalMinor']),
+            AccrualPlan::legs($credited + ['kind' => $invoice['kind']], $row['result_account_id'], [
+                // The account the document was posted to, even if the settings name another one now.
+                'receivable' => $row['control_account_id'], 'payable' => $row['control_account_id'],
+                'salesTax' => self::id($settings['sales_tax_account_id']),
+                'withheldAsset' => self::id($settings['withheld_asset_account_id']),
+                'withheldDebt' => self::id($settings['withheld_debt_account_id'])]));
+        $result = AccrualPlan::result($credited + ['kind' => $invoice['kind']]);
+        $journal = $this->ledger->postJournal($spaceId, $date, $memo, 'credit:' . $creditId . ':issue', $legs,
+            $opening || $result === 0 ? null : $row['category_id']);
+        if (($journal['replayed'] ?? false) === true) {
+            throw new DomainException('idempotency_conflict');
+        }
+        return ['journalId' => (int)$journal['id'], 'controlAccountId' => $row['control_account_id']];
+    }
+
+    /**
+     * Money of a credit note went back, in the caller's transaction: on the cash basis that part of the
+     * document's revenue or expense is undone on the day of the refund.
+     */
+    public function creditRefunded(int $spaceId, int $invoiceId, int $journalId, int $resultMinor): void {
+        $row = $this->row($spaceId, $invoiceId);
+        if ($row === null || $row['journal_id'] === null || $resultMinor === 0) {
+            return;
+        }
+        $kind = ($this->invoice($spaceId, $invoiceId) ?? throw new DomainException('invoice_not_found'))['kind'];
+        $this->writer->insert('lf_accrual_payments', ['space_id' => $spaceId, 'invoice_id' => $invoiceId,
+            'journal_id' => $journalId, 'transfer_journal_id' => null, 'result_account_id' => $row['result_account_id'],
+            'category_id' => $row['category_id'], 'realized_minor' => $kind === 'invoice' ? $resultMinor : -$resultMinor]);
+    }
+
+    /** A refund was reversed, in the caller's transaction. */
+    public function creditRefundReversed(int $spaceId, int $invoiceId, int $journalId, int $reversalJournalId): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('result_account_id', 'category_id', 'realized_minor')->from('lf_accrual_payments')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $refund = $q->executeQuery()->fetchAssociative();
+        if ($refund !== false) {
+            $this->writer->insert('lf_accrual_payments', ['space_id' => $spaceId, 'invoice_id' => $invoiceId,
+                'journal_id' => $reversalJournalId, 'transfer_journal_id' => null,
+                'result_account_id' => (int)$refund['result_account_id'], 'category_id' => self::id($refund['category_id']),
+                'realized_minor' => -(int)$refund['realized_minor']]);
+        }
+    }
+
+    /** Whether a credit note in force undid part of this document in the ledger. */
+    public function hasPostedCredit(int $spaceId, int $invoiceId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lfi_credits')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('issued')))
+            ->andWhere($q->expr()->isNotNull('journal_id'))->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /** Credit that settled this document without money, up to a day (exclusive) or since it (inclusive). */
+    private function creditApplied(int $spaceId, int $invoiceId, string $day, bool $before): int {
+        $q = $this->db->getQueryBuilder();
+        $q->select($q->createFunction('COALESCE(SUM(amount_minor), 0)'))->from('lfi_credit_uses')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter('application')))
+            ->andWhere($q->expr()->isNull('reversed_at'))
+            ->andWhere($before ? $q->expr()->lt('used_on', $q->createNamedParameter($day))
+                : $q->expr()->gte('used_on', $q->createNamedParameter($day)));
+        return (int)$q->executeQuery()->fetchOne();
+    }
+
     /** How many times this movement was already unlinked from the document: each link posts under its own key. */
     private function unlinkedBefore(int $spaceId, int $invoiceId, int $journalId): int {
         $q = $this->db->getQueryBuilder();
@@ -400,6 +514,10 @@ final class AccrualPostingService {
                 return $unlinked === [] && $row['reason'] === null ? null
                     : ['action' => 'settled', 'invoice' => $invoice, 'row' => $row, 'payments' => $unlinked];
             }
+            if ($this->hasPostedCredit($spaceId, $invoiceId)) {
+                // The credit note took its part back from the former account.
+                throw new DomainException('invoice_has_credit_notes');
+            }
             $day = $invoice['issue_on'];
             // The revenue or expense of an opening balance is not in these books: only its label changes.
             if (!$opening && $this->isClosed($spaceId, $day)) {
@@ -408,6 +526,10 @@ final class AccrualPostingService {
             }
             return ['action' => 'move', 'invoice' => $invoice, 'row' => $row, 'resultId' => $resultId, 'date' => $day,
                 'opening' => $opening, 'payments' => $unlinked];
+        }
+        if ($this->creditApplied($spaceId, $invoiceId, $opening ? (string)$settings['start_on'] : '', false) > 0) {
+            // Settled by a credit while it was on the cash basis: void or undo it first, then repeat it.
+            throw new DomainException('invoice_has_credit_notes');
         }
         $controlId = (int)$settings[$invoice['kind'] === 'invoice' ? 'receivable_account_id' : 'payable_account_id'];
         $signed = $invoice['kind'] === 'invoice' ? $open : -$open;
@@ -656,6 +778,7 @@ final class AccrualPostingService {
         foreach ($this->payments($spaceId, $invoiceId) as $payment) {
             $open -= $payment['paidOn'] < $startOn ? $payment['amountMinor'] : 0;
         }
+        $open -= $this->creditApplied($spaceId, $invoiceId, $startOn, true);
         foreach ($this->reopened($spaceId, $invoiceId, $startOn) as $reversal) {
             $open += $reversal['amountMinor'];
         }
@@ -735,7 +858,10 @@ final class AccrualPostingService {
                 . ' + COALESCE((SELECT SUM(l.amount_minor) FROM *PREFIX*lfi_allocations l' . $paid . $of . '), 0)'
                 . ' + COALESCE((SELECT SUM(l.amount_minor) FROM *PREFIX*lfi_allocation_reversals l' . $paid
                 . ' INNER JOIN *PREFIX*lf_journals r ON r.id = l.reversal_journal_id AND r.space_id = l.space_id'
-                . $of . ' AND r.effective_on >= ' . $start . '), 0)');
+                . $of . ' AND r.effective_on >= ' . $start . '), 0)'
+                . ' + COALESCE((SELECT SUM(u.amount_minor) FROM *PREFIX*lfi_credit_uses u'
+                . ' WHERE u.invoice_id = i.id AND u.space_id = i.space_id AND u.reversed_at IS NULL AND u.kind = '
+                . $q->createNamedParameter('application') . ' AND u.used_on < ' . $start . '), 0)');
         }
         $q->from('lfi_invoices', 'i')
             ->leftJoin('i', 'lf_accruals', 'x', 'x.invoice_id = i.id AND x.space_id = i.space_id')

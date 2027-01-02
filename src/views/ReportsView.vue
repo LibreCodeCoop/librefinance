@@ -218,6 +218,7 @@ const summaryLimitationLabels = {
   undated_historical_settlements_not_included: t('librefinance', 'Undated historical settlements are not included on cash basis.'),
   partial_settlement_components_omitted: t('librefinance', 'Partially settled documents report only the exact cash settled; their components are omitted.'),
   evidence_unavailable_values_omitted: t('librefinance', 'Some documents lack complete evidence; their values are omitted, never shown as zero.'),
+  credit_notes_not_deducted: t('librefinance', 'Documents are shown at their issued value: credit notes are not deducted here. The ledger source deducts them.'),
   cancelled_documents_excluded: t('librefinance', 'Cancelled documents are excluded.'),
 }
 // Counts stay as they are; decimal amounts follow the user's locale.

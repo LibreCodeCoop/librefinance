@@ -29,6 +29,7 @@ import { accrualReason } from '../accruals.js'
 import { documentStatusClass, documentStatusLabel } from '../documentStatus.js'
 import LinkMovementsDialog from '../components/LinkMovementsDialog.vue'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
+import InvoiceCredits from '../components/InvoiceCredits.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
@@ -307,6 +308,11 @@ async function onUnlinked() {
 async function onPaymentReversed(result) {
   const id=chosen.value?.id
   success.value=t('librefinance', 'Payment reversed. Journal entry #{id} posts the inverse movement and the document is open again.', { id: result.reversalJournalId }, { escape: false, sanitize: false })
+  await load()
+  if(id)await showInvoice(id, true)
+}
+async function onCreditsChanged() {
+  const id=chosen.value?.id
   await load()
   if(id)await showInvoice(id, true)
 }
@@ -1461,6 +1467,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           :can-reverse="Boolean(manager)&&['partially_paid','paid'].includes(chosen.status)"
           :can-unlink="writable&&(manager||!chosenAccrual?.journalId)&&['partially_paid','paid'].includes(chosen.status)"
           :money="money" @reversed="onPaymentReversed" @unlinked="onUnlinked" />
+        <InvoiceCredits :record="chosen" :can-issue="Boolean(manager)" :can-use="Boolean(writable)" :money="money"
+          @changed="onCreditsChanged" />
         <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
           {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
         </p>

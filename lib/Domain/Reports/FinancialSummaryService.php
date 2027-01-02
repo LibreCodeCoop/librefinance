@@ -228,7 +228,8 @@ final class FinancialSummaryService {
     private static function flags(array $agg): int {
         $flags = 0;
         foreach ($agg as $a) {
-            $flags |= ($a['partial'] > 0 ? 1 : 0) | ($a['unavailable'] > 0 ? 2 : 0) | ($a['cancelled'] > 0 ? 4 : 0);
+            $flags |= ($a['partial'] > 0 ? 1 : 0) | ($a['unavailable'] > 0 ? 2 : 0) | ($a['cancelled'] > 0 ? 4 : 0)
+                | ($a['credited'] > 0 ? 8 : 0);
         }
         return $flags;
     }
@@ -240,7 +241,7 @@ final class FinancialSummaryService {
         $flags = (int)hexdec(substr($token, 63, 1));
         $limitations = $scope['basis'] === 'cash' ? ['undated_historical_settlements_not_included'] : [];
         foreach ([1 => 'partial_settlement_components_omitted', 2 => 'evidence_unavailable_values_omitted',
-            4 => 'cancelled_documents_excluded'] as $bit => $code) {
+            4 => 'cancelled_documents_excluded', 8 => 'credit_notes_not_deducted'] as $bit => $code) {
             if (($flags & $bit) !== 0) {
                 $limitations[] = $code;
             }
@@ -287,7 +288,12 @@ final class FinancialSummaryService {
             ->andWhere($r->expr()->eq('status', $r->createNamedParameter('posted')))
             ->andWhere($r->expr()->isNotNull('reversed_journal_id'));
         $reversals = $r->executeQuery()->fetchAssociative();
-        return hash('sha256', json_encode([$docs, $allocations, $reversals], JSON_THROW_ON_ERROR));
+        $c = $this->db->getQueryBuilder();
+        $c->select($c->createFunction('COUNT(id) AS c'), $c->createFunction('COALESCE(SUM(version), 0) AS v'))
+            ->from('lfi_credits')
+            ->where($c->expr()->eq('space_id', $c->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)));
+        $credits = $c->executeQuery()->fetchAssociative();
+        return hash('sha256', json_encode([$docs, $allocations, $reversals, $credits], JSON_THROW_ON_ERROR));
     }
 
     /** @return array{agg:array<string,array<string,mixed>>,buckets:array<string,array<string,int>>} */
@@ -562,6 +568,7 @@ final class FinancialSummaryService {
         }
         $ids = array_map(static fn(array $d): int => (int)$d['id'], $docs);
         $lines = $this->lines($scope['spaceId'], $ids);
+        $credited = $this->credited($scope['spaceId'], $ids);
         $cash = $scope['basis'] === 'cash';
         $allocations = $cash ? $this->allocations($scope['spaceId'], $ids) : [];
         $historical = $cash ? $this->historical($scope['spaceId'], $ids) : [];
@@ -576,6 +583,7 @@ final class FinancialSummaryService {
                 'recognizedOn' => null, 'settledOn' => null, 'evidence' => 'complete', 'reason' => null,
                 'discount' => 0, 'base' => 0, 'tax' => 0, 'withheld' => 0, 'total' => 0,
                 'settled' => null, 'components' => [], 'sales' => $doc['kind'] === 'invoice',
+                'credited' => isset($credited[$id]),
             ];
             if ($doc['status'] === 'cancelled') {
                 $item['evidence'] = 'cancelled_excluded';
@@ -735,6 +743,21 @@ final class FinancialSummaryService {
     }
 
     /**
+     * Documents with a credit note: the note does not change the document, so its values stay whole here.
+     *
+     * @param list<int> $ids
+     * @return array<int,true>
+     */
+    private function credited(int $spaceId, array $ids): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('invoice_id')->from('lfi_credits')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('issued')))
+            ->andWhere($q->expr()->in('invoice_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        return array_fill_keys(array_map('intval', $q->executeQuery()->fetchAll(\PDO::FETCH_COLUMN)), true);
+    }
+
+    /**
      * Imported bills with historical paid evidence have undated settlements.
      *
      * @param list<int> $ids
@@ -767,6 +790,7 @@ final class FinancialSummaryService {
             return;
         }
         ++$a['rows'];
+        $a['credited'] += ($item['credited'] ?? false) ? 1 : 0;
         ++$a['dirRows'][$item['direction']];
         if ($item['evidence'] === 'evidence_unavailable') {
             ++$a['unavailable'];
@@ -867,8 +891,9 @@ final class FinancialSummaryService {
                 }
                 foreach (['partial' => 'partial_settlement_components_omitted',
                     'unavailable' => 'evidence_unavailable_values_omitted',
-                    'cancelled' => 'cancelled_documents_excluded'] as $key => $code) {
-                    if ($a[$key] > 0) {
+                    'cancelled' => 'cancelled_documents_excluded',
+                    'credited' => 'credit_notes_not_deducted'] as $key => $code) {
+                    if (($a[$key] ?? 0) > 0) {
                         $limitations[] = $code;
                     }
                 }
@@ -943,6 +968,7 @@ final class FinancialSummaryService {
     private static function emptyAggregate(): array {
         return ['income' => 0, 'expense' => 0, 'rows' => 0, 'reversalRows' => 0, 'discount' => 0, 'tax' => 0,
             'withheld' => 0, 'total' => 0, 'settled' => 0, 'partial' => 0, 'unavailable' => 0, 'cancelled' => 0,
+            'credited' => 0,
             'dirRows' => ['income' => 0, 'expense' => 0], 'dirUnverified' => ['income' => 0, 'expense' => 0],
             'taxLines' => []];
     }

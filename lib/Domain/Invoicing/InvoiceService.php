@@ -1711,6 +1711,7 @@ final class InvoiceService {
                 $this->commitTransaction();
                 return ['id'=>$invoiceId,'category_id'=>$current,'version'=>$expectedVersion];
             }
+            if($this->accruals->hasPostedCredit($spaceId,$invoiceId)){throw new DomainException('invoice_has_credit_notes');}
             $q=$this->db->getQueryBuilder();
             $q->update('lfi_invoices')
                 ->set('category_id',$q->createNamedParameter($categoryId,$categoryId===null?IQueryBuilder::PARAM_NULL:IQueryBuilder::PARAM_INT))
@@ -2015,6 +2016,7 @@ final class InvoiceService {
         }
         $historical=$this->historicalPaid($spaceId,$invoiceId);
         $paid=(int)$inv['paid_minor']-$amount;
+        $this->assertCreditsFunded($spaceId,$invoiceId,$paid+$historical);
         // Back to the state before the first payment: an imported partial bill stays partially paid.
         $status=$paid===0&&$historical===0?'issued':'partially_paid';
         $d=$this->db->getQueryBuilder();
@@ -2054,6 +2056,82 @@ final class InvoiceService {
         return ['allocationId'=>$allocationId,'invoiceId'=>$invoiceId,'journalId'=>$journalId,
             'bankAccountId'=>(int)$row['bank_account_id'],'amountMinor'=>$amount,
             'createdAt'=>(int)$row['created_at'],'status'=>$status,'paidMinor'=>$paid];
+    }
+
+    /**
+     * Settle part of a document with a credit instead of money, inside CreditService's transaction: the paid
+     * amount, the status and the receivable or payable move together, as in allocate(). An amount of 0 only
+     * takes the document's version, so another credit or payment of it cannot be decided at the same time.
+     */
+    public function applyCredit(int $spaceId,int $invoiceId,int $useId,int $amountMinor,string $usedOn,
+        int $expectedVersion):void {
+        $this->requireCreditTransaction($spaceId);
+        $inv=$this->find($spaceId,$invoiceId);
+        if(!$inv){throw new DomainException('invoice_not_found');}
+        $historical=$this->historicalPaid($spaceId,$invoiceId);
+        $paid=(int)$inv['paid_minor']+$amountMinor;
+        $open=(int)$inv['total_minor']-$historical-$paid;
+        if($amountMinor<0||$open<0){throw new DomainException('credit_exceeds_open_amount');}
+        if($amountMinor>0&&!in_array($inv['status'],['issued','partially_paid'],true)){
+            throw new DomainException('invoice_not_issued');
+        }
+        $status=$amountMinor===0?(string)$inv['status']:($open===0?'paid':'partially_paid');
+        $this->storePaid($spaceId,$invoiceId,$paid,$status,$expectedVersion);
+        if($amountMinor>0){
+            $this->obligations->recordInvoiceCredit($spaceId,$invoiceId,$useId,$amountMinor,$usedOn,
+                (int)$inv['paid_minor']+$historical,(int)$inv['total_minor']);
+            $this->audit($spaceId,$invoiceId,'invoice.credit_applied');
+        }
+    }
+
+    /** Undo applyCredit(), inside CreditService's transaction: the document is open again for that amount. */
+    public function releaseCredit(int $spaceId,int $invoiceId,int $useId,int $amountMinor,string $reason):void {
+        $this->requireCreditTransaction($spaceId);
+        $inv=$this->find($spaceId,$invoiceId);
+        if(!$inv){throw new DomainException('invoice_not_found');}
+        $historical=$this->historicalPaid($spaceId,$invoiceId);
+        $paid=(int)$inv['paid_minor']-$amountMinor;
+        if($amountMinor<1||$paid<0||!in_array($inv['status'],['partially_paid','paid'],true)){
+            throw new DomainException('invoice_not_paid');
+        }
+        $this->assertCreditsFunded($spaceId,$invoiceId,$paid+$historical);
+        $this->storePaid($spaceId,$invoiceId,$paid,$paid===0&&$historical===0?'issued':'partially_paid',
+            (int)$inv['version']);
+        $this->obligations->reverseInvoiceCredit($spaceId,$invoiceId,$useId,$amountMinor);
+        $this->audit($spaceId,$invoiceId,'invoice.credit_released',$reason);
+    }
+
+    private function requireCreditTransaction(int $spaceId):void {
+        $this->finance->requireModuleCapability($spaceId,self::MODULE,'invoice.manage');
+        if(!$this->db->inTransaction()){throw new \LogicException('credit_requires_transaction');}
+    }
+
+    private function storePaid(int $spaceId,int $invoiceId,int $paidMinor,string $status,int $expectedVersion):void {
+        $u=$this->db->getQueryBuilder();
+        $updated=$u->update('lfi_invoices')
+            ->set('paid_minor',$u->createNamedParameter($paidMinor,IQueryBuilder::PARAM_INT))
+            ->set('status',$u->createNamedParameter($status))
+            ->set('version',$u->createNamedParameter($expectedVersion+1,IQueryBuilder::PARAM_INT))
+            ->where($u->expr()->eq('id',$u->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('space_id',$u->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($u->expr()->eq('version',$u->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        if($updated!==1){throw new DomainException('invoice_concurrent_change');}
+    }
+
+    /**
+     * The credit notes of a document either settle what was open of it or give back money that came in. A
+     * payment cannot be undone under them: the credit would be worth money that was never received.
+     */
+    private function assertCreditsFunded(int $spaceId,int $invoiceId,int $settledMinor):void {
+        $q=$this->db->getQueryBuilder();
+        $q->select($q->createFunction('COALESCE(SUM(total_minor), 0)'))->from('lfi_credits')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status',$q->createNamedParameter('issued')));
+        if((int)$q->executeQuery()->fetchOne()>$settledMinor){
+            throw new DomainException('invoice_has_credit_notes');
+        }
     }
 
     /** @return array<string,mixed>|null */

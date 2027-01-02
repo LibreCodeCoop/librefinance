@@ -52,6 +52,13 @@ quando ele foi lançado direto em contas a receber ou a pagar.
 - `lf_accruals`: uma linha por documento. `journal_id` é o lançamento da emissão (nulo enquanto não há), `control_account_id` a conta a receber ou a pagar, `result_account_id`, `category_id` e `result_minor` o que foi reconhecido, `reason` o motivo de ainda não estar lançado e `revision` protege contra gravação concorrente.
 - `lf_accrual_payments`: uma linha por lançamento de pagamento, ou do seu estorno, de documento reconhecido. `realized_minor` (com o sinal de um lançamento) é a parte da receita ou despesa que o pagamento realiza, usada pelos relatórios de caixa; `transfer_journal_id` é a transferência para a conta de controle quando o pagamento já tinha sido classificado em outra conta, caso em que `realized_minor` é zero.
 
+## Notas de crédito (`lfi_credits`, `lfi_credit_uses`)
+
+- `lfi_credits`: uma linha por nota de crédito. `subtotal_minor + tax_minor - withheld_minor = total_minor`, na proporção do documento em `invoice_id`; a soma das notas em vigor nunca passa do total do documento. `used_minor` é a soma dos usos ativos e `version` impede que dois pedidos simultâneos gastem o mesmo valor. `journal_id` é o lançamento inverso (nulo no regime de caixa), `holding_account_id` a conta a receber ou a pagar onde o crédito fica, e `void_*` registram a anulação. `operation_key` é única por workspace.
+- `lfi_credit_uses`: uma linha por abatimento (`application`) ou reembolso (`refund`). `control_account_id` é a conta a receber ou a pagar do documento abatido naquele momento; o estorno é recusado se ela mudou. A linha estornada permanece, com `reversal_journal_id`, motivo e autor.
+
+O abatimento também grava uma linha em `lfob_settlements` sem lançamento, para que o `paid_minor` da obrigação continue igual à soma das suas liquidações.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

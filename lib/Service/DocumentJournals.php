@@ -22,10 +22,12 @@ final class DocumentJournals {
     /**
      * Where a journal meets the document it pays. A reversed payment leaves lfi_allocations, so both of its
      * journals come from the history. A row there with reversal journal 0 was only unlinked: the money moved
-     * for something else and no longer belongs to that document.
+     * for something else and no longer belongs to that document. The refund of a credit note belongs to the
+     * document it credits.
      */
     private const LINKS = [['lfi_allocations', 'journal_id'], [self::REVERSALS, 'journal_id'],
-        [self::REVERSALS, 'reversal_journal_id']];
+        [self::REVERSALS, 'reversal_journal_id'], ['lfi_credit_uses', 'journal_id'],
+        ['lfi_credit_uses', 'reversal_journal_id']];
 
     /**
      * A journal shared by several documents answers only what all of them agree on.

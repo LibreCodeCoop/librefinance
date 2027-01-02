@@ -30,7 +30,9 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
 
 // Invoice charges by Pix or boleto are checked in their own group below.
 const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
-const invoicingPath = path => !chargePath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Credit notes and the uses of a credit, also checked below.
+const creditPath = path => /\/(invoices\/\{invoiceId\}\/credit-notes|credits\/\{creditId\}(\/.*)?)$/.test(path)
+const invoicingPath = path => !chargePath(path) && !creditPath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
@@ -2156,6 +2158,31 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.deepEqual(body.properties.method.enum ?? ['pix', 'boleto'], ['pix', 'boleto'])
   console.log('Strict native OpenAPI group: 4 invoice charge operations verified')
+}
+
+// Credit notes: every write says who may do it, what is missing and what conflicts, and creations are idempotent.
+{
+  const native = native30.standard
+  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => route.route.startsWith('librefinance.credit.'))
+  assert.equal(routes.length, 7)
+  const operations = new Map(Object.entries(native.paths)
+    .filter(([path]) => creditPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+      methods.filter(method => item[method]).map(method =>
+        [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.deepEqual([...operations.keys()].sort(), routes.map(route => route.request + ' ' + route.path).sort())
+  for (const [key, operation] of operations) {
+    const statuses = Object.keys(operation.responses)
+    const creates = /POST .*\/(credit-notes|applications|refunds)$/.test(key)
+    for (const status of [creates ? '201' : '200', '401', '403', '404', ...(key.startsWith('POST') ? ['409', '422'] : [])]) {
+      assert(statuses.includes(status), key + ': ' + status)
+    }
+    if (creates) {
+      const required = operation.requestBody.content['application/json'].schema.required
+      assert(required.includes('operationKey') && required.includes('amountMinor'), key + ' requires its key and amount')
+    }
+  }
+  console.log('Strict native OpenAPI group: 7 credit note operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).
