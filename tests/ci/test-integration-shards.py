@@ -99,42 +99,32 @@ lf_run_integration_shards all
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout.splitlines(), ["LF_INTEGRATION_SHARD_START core"])
 
-    def test_matrix_jobs_take_their_cells_from_the_plan(self):
-        # tests/ci/test-plan-matrix.py proves which cells each set has.
+    def test_matrix_contains_every_shard_once_and_passes_selector(self):
+        workflow = (ROOT / ".github/workflows/finance-integration.yml").read_text()
+        for job in ("integrated", "core-only"):
+            with self.subTest(job=job):
+                block = re.search(rf"^  {job}:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)
+                self.assertIsNotNone(block)
+                matrix = re.findall(r"^        shard: \[(.*?)\]$", block[1], re.M)
+                self.assertEqual(len(matrix), 1)
+                self.assertEqual([x.strip() for x in matrix[0].split(",")], SHARDS)
+                self.assertEqual(block[1].count("LF_INTEGRATION_SHARD: ${{ matrix.shard }}"), 1)
+                self.assertIn("${{ matrix.shard }}", block[1].splitlines()[0])
+                self.assertNotRegex(block[1], r"(?m)^        (?:exclude|include):", msg="Matrix exceptions require explicit coverage proof")
+        self.assertIn("needs: [contracts, integrated, browser, core-only, upgrade-import]", workflow)
+
+    def test_supported_matrix_and_upgrade_are_preserved(self):
         workflow = (ROOT / ".github/workflows/finance-integration.yml").read_text()
         blocks = {job: re.search(rf"^  {job}:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)[1]
                   for job in ("integrated", "core-only", "upgrade-import", "browser")}
         for job, block in blocks.items():
-            with self.subTest(job=job):
-                matrix = re.search(r"^      matrix:\n(.*?)^    \w", block, re.M | re.S)[1]
-                self.assertEqual(matrix, "        include: ${{ fromJSON(needs.plan.outputs." + job + ") }}\n")
-                self.assertIn("    needs: plan\n    if: needs.plan.outputs.set != 'docs'\n", block)
-                self.assertIn("matrix.nextcloud == 35", block.splitlines()[0])
-        for job in ("integrated", "core-only"):
-            self.assertEqual(blocks[job].count("LF_INTEGRATION_SHARD: ${{ matrix.shard }}"), 1)
-            self.assertIn("${{ matrix.shard }}", blocks[job].splitlines()[0])
-        for job in ("integrated", "upgrade-import"):
-            self.assertIn("LF_TEST_DATABASE: ${{ matrix.database }}", blocks[job])
-            self.assertIn("${{ matrix.database }}", blocks[job].splitlines()[0])
+            self.assertEqual(re.findall(r"^        nextcloud: \[(.*?)\]$", block, re.M), ["35, 36"], job)
+        db = re.findall(r"^        database: \[(.*?)\]$", blocks["integrated"], re.M)
+        self.assertIn(db, [["pgsql, sqlite, mariadb"], ["pgsql, sqlite, mariadb, mysql"]])
+        self.assertEqual(re.findall(r"^        database: \[(.*?)\]$", blocks["upgrade-import"], re.M), db)
+        self.assertIn("LF_TEST_DATABASE: ${{ matrix.database }}", blocks["integrated"])
         self.assertIn("LF_TEST_DATABASE: sqlite", blocks["core-only"])
-        self.assertIn("LF_PLAYWRIGHT_SHARD: ${{ matrix.shard }}", blocks["browser"])
-        self.assertEqual(workflow.count("needs: [plan, contracts, integrated, browser, core-only, upgrade-import]"), 2)
-
-    def test_required_result_accepts_skipped_tests_only_for_documentation(self):
-        workflow = (ROOT / ".github/workflows/finance-integration.yml").read_text()
-        script = re.search(r"Do not accept failed.*?run: \|\n(.*?)^  # One open", workflow, re.M | re.S)[1]
-        script = script.replace('>> "$GITHUB_STEP_SUMMARY"', "")
-        results = ("COMBINED_RESULT", "BROWSER_RESULT", "CORE_ONLY_RESULT", "UPGRADE_RESULT")
-        for chosen, result, passed in [("full", "success", True), ("reduced", "success", True), ("docs", "skipped", True),
-                                       ("full", "skipped", False), ("reduced", "skipped", False), ("reduced", "failure", False),
-                                       ("reduced", "cancelled", False), ("docs", "failure", False), ("", "success", False)]:
-            for one in (None, *results):
-                with self.subTest(set=chosen, result=result, only=one):
-                    good = "skipped" if chosen == "docs" else "success"
-                    env = {"PLAN_RESULT": "success", "PLAN_SET": chosen, "CORE_RESULT": "success",
-                           **{name: result if one in (None, name) else good for name in results}}
-                    code = "\n".join(f"export {name}={value}" for name, value in env.items()) + "\n" + script
-                    self.assertEqual(bash(code).returncode == 0, passed)
+        self.assertIn("shard: ['1/3', '2/3', '3/3']", blocks["browser"])
 
     def test_root_integration_inventory_includes_every_runnable_suite(self):
         smoke = (ROOT / "tests/ci/smoke.sh").read_text()

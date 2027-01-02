@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Controller;
 
 use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\FiscalPeriodService;
+use OCA\LibreFinance\Service\YearEndClosingService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -45,7 +46,8 @@ final class FiscalPeriodController extends ApiController {
         'fiscal_year_has_closed_periods' => 409,
     ];
 
-    public function __construct(string $appName, IRequest $request, private FiscalPeriodService $periods) {
+    public function __construct(string $appName, IRequest $request, private FiscalPeriodService $periods,
+        private YearEndClosingService $closing) {
         parent::__construct($appName, $request);
     }
 
@@ -181,9 +183,9 @@ final class FiscalPeriodController extends ApiController {
      * @param int $expectedRevision Revision the client last read
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Year is a draft again
+     * 200: Year is a draft again; its result closing, if any, was reversed on the last day of the year
      * 401: Authentication required
-     * 403: Capability workspace.configure denied
+     * 403: Capability workspace.configure denied, or ledger.reverse when the year has a result closing
      * 404: Workspace or year not found
      * 409: Stale revision, year not prepared, or the year still has closed periods (fiscal_year_has_closed_periods); explicitly reopen every closed period first, then return the year to draft
      * 422: Invalid revision
@@ -192,7 +194,7 @@ final class FiscalPeriodController extends ApiController {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/fiscal-years/{yearId}/reopen')]
     public function reopenYear(int $spaceId, int $yearId, int $expectedRevision): JSONResponse {
-        return $this->run(fn() => $this->periods->reopenYear($spaceId, $yearId, $expectedRevision));
+        return $this->run(fn() => $this->closing->reopenYear($spaceId, $yearId, $expectedRevision));
     }
 
     /**
