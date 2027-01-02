@@ -141,6 +141,7 @@ namespace OCA\LibreFinance;
  *     spaceId: int,
  *     bankAccountId: int,
  *     providerId: string,
+ *     providerName: string,
  *     appId: string,
  *     currency: string,
  *     credentialReference: string,
@@ -715,6 +716,25 @@ namespace OCA\LibreFinance;
  *     daysBefore: int,
  *     showDetails: bool,
  *     calendarAlarms: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceMessageContact = array{
+ *     channels: list<string>,
+ *     contact: ?array{channel: string, address: string, confirmed: bool, working: bool},
+ *     last: ?array{status: string, at: int},
+ * }
+ *
+ * @psalm-type LibreFinanceMessageSpace = array{
+ *     enabled: bool,
+ *     channels: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceMessageSettings = array{
+ *     installed: bool,
+ *     ready: list<string>,
+ *     channels: list<string>,
+ *     templateName: string,
+ *     templateLanguage: string,
  * }
  *
  * @psalm-type LibreFinanceDueReminders = array{
@@ -2166,6 +2186,14 @@ namespace OCA\LibreFinance;
  *     reason: string,
  * }
  *
+ * @psalm-type LibreFinanceYearEndClosingBlocker = array{
+ *     kind: string,
+ *     id: int,
+ *     reference: string,
+ *     date: string,
+ *     reason: string,
+ * }
+ *
  * @psalm-type LibreFinanceYearEndClosingPreview = array{
  *     yearId: int,
  *     yearLabel: string,
@@ -2178,6 +2206,8 @@ namespace OCA\LibreFinance;
  *     remainingAccounts: int,
  *     finalStep: bool,
  *     unresolved: list<LibreFinanceYearEndClosingUnresolved>,
+ *     blockers: list<LibreFinanceYearEndClosingBlocker>,
+ *     blockerCount: int,
  *     canConfirm: bool,
  *     previewHash: string,
  * }

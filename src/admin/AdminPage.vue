@@ -15,6 +15,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import LfSelect from '../components/LfSelect.vue'
+import MessageChannels from './MessageChannels.vue'
 import SaasPolicyEditor from '../components/SaasPolicyEditor.vue'
 
 const managed = ref(false)
@@ -254,6 +255,8 @@ onBeforeUnmount(() => {
       <p>{{ t('librefinance', 'The limits and restrictions defined here are inherited by environments and workspaces. Editing them does not grant access to financial ledgers.') }}</p>
       <SaasPolicyEditor scope="instance" />
     </div>
+
+    <MessageChannels />
 
     <div v-if="managed" class="lf-admin-card">
       <h3>{{ t('librefinance', 'Available Nextcloud groups') }}</h3>

@@ -17,6 +17,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import FieldStudioManager from '../components/FieldStudioManager.vue'
 import PaymentMethodsManager from '../components/PaymentMethodsManager.vue'
 import FileSettingsManager from '../components/FileSettingsManager.vue'
+import WorkspaceMessagesPanel from '../components/WorkspaceMessagesPanel.vue'
 import PortalSettingsManager from '../components/PortalSettingsManager.vue'
 import { financeApi, financeError } from '../services/api.js'
 const w=inject('lfWorkspace')
@@ -465,6 +466,7 @@ async function confirmRemoval() {
           @click="toggleModule(module)">{{ module.blockedByPolicy ? t('librefinance', 'Blocked by policy') : (module.enabled ? t('librefinance', 'Deactivate') : t('librefinance', 'Activate')) }}</NcButton>
       </div>
       <NcEmptyContent v-if="!modules.length" :name="t('librefinance', 'No additional features available')" />
+      <WorkspaceMessagesPanel v-if="manager && activeId" :space-id="Number(activeId)" />
     </section>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="Boolean(shareDialog)"
       :name="shareDialog==='member'?t('librefinance', 'Grant access to user'):t('librefinance', 'Grant access to group')"

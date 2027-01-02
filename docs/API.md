@@ -70,9 +70,10 @@ Toda conta tem `kind` (`leaf` = lançável, padrão; `group` = agrupador sem lan
 ### Encerramento do exercício (apuração do resultado)
 Com o exercício preparado (`ready_for_closure`), um único lançamento balanceado no último dia do exercício zera todas as contas de resultado (natureza `result`, isto é, receitas e despesas sem sobrescrita) contra uma conta de patrimônio líquido de destino (por exemplo "Lucros ou prejuízos acumulados" ou, em cooperativas, "Sobras ou perdas à disposição da AGO"). Regras opcionais destinam parte de uma sobra/lucro a outras contas de patrimônio (por exemplo Reserva Legal 10% e FATES 5% em cooperativas): `basisPoints` (10000 = 100%), no máximo 10 regras e soma até 10000, arredondamento para baixo com a diferença na conta de destino. Um prejuízo vai inteiro para a conta de destino. Exige `ledger.post` e `accounts.read`.
 
-- `POST /spaces/{spaceId}/fiscal-years/{yearId}/closing/preview` `{"remainderAccountId":30,"rules":[{"accountId":31,"basisPoints":1000},{"accountId":32,"basisPoints":500}]}` não grava e devolve `netResultMinor` (positivo = sobra/lucro), `lines` (lançamento de cada conta de resultado), `shares` (destinação: alvo, já lançado e valor deste passo), `remainder`, `unresolved` (conta de resultado em outra moeda bloqueia), `canConfirm` e `previewHash`.
+- `POST /spaces/{spaceId}/fiscal-years/{yearId}/closing/preview` `{"remainderAccountId":30,"rules":[{"accountId":31,"basisPoints":1000},{"accountId":32,"basisPoints":500}]}` não grava e devolve `netResultMinor` (positivo = sobra/lucro), `lines` (lançamento de cada conta de resultado), `shares` (destinação: alvo, já lançado e valor deste passo), `remainder`, `unresolved` (conta de resultado em outra moeda bloqueia), `blockers`, `blockerCount`, `canConfirm` e `previewHash`.
+- O encerramento é recusado (422 `closing_blocked`) enquanto houver item a resolver até o último dia do exercício. `blockers` lista até 100 e `blockerCount` traz o total; cada item tem `kind`, `id`, `reference`, `date` e `reason`. `accrual` é um documento emitido que ainda espera o lançamento de competência (o mesmo motivo de `GET /accruals/pending`), inclusive de exercícios anteriores; `journal` é um lançamento do exercício cujas partidas não somam zero (`unbalanced`). `year` indica que as contas de resultado já tinham saldo na véspera do início do exercício (`earlier_result_open`, com `id` 0 e `date` na véspera): o encerramento leva o saldo inteiro dessas contas, então os exercícios anteriores são encerrados primeiro. Rascunhos de documentos e extratos não conciliados não bloqueiam.
 - `POST /spaces/{spaceId}/fiscal-years/{yearId}/closing/confirm` repete o corpo com `previewHash` e `confirmed: true` (literal JSON) e registra o lançamento (201; repetição idêntica devolve o mesmo `journalId` com `replayed: true`). A prévia é revalidada dentro da transação sob o bloqueio das contas (422 `preview_stale` se algo mudou). Outros erros: 404 `fiscal_year_not_found`, 409 `fiscal_year_not_prepared`, 409 `fiscal_period_closed` (feche os períodos só depois do encerramento), 422 `invalid_closing_rule`, `invalid_closing_account` (destino precisa ser folha ativa de patrimônio na moeda do espaço), `closing_empty` e `closing_unresolved`.
-- O resultado do exercício é calculado sem os lançamentos de encerramento do próprio exercício e seus estornos, então um encerramento complementar (depois de lançamentos tardios) lança só a diferença, inclusive da destinação. Um plano com mais contas de resultado do que cabe em um lançamento (100 pernas) é encerrado em passos: cada confirmação lança as próximas contas e a destinação vai no último passo (`remainingAccounts`, `finalStep`). Para desfazer, estorne o lançamento de encerramento.
+- O resultado do exercício é calculado sem os lançamentos de encerramento do próprio exercício e seus estornos, então um encerramento complementar (depois de lançamentos tardios) lança só a diferença, inclusive da destinação. Um plano com mais contas de resultado do que cabe em um lançamento (100 pernas) é encerrado em passos: cada confirmação lança as próximas contas e a destinação vai no último passo (`remainingAccounts`, `finalStep`). Para desfazer, volte o exercício para rascunho (`POST /fiscal-years/{yearId}/reopen`), que estorna na mesma transação todos os encerramentos em vigor, ou estorne um lançamento de encerramento. Esse estorno tem a data do próprio encerramento, e não a de hoje, para o resultado voltar ao exercício; por isso o período dessa data precisa estar aberto.
 - A chave `year-close:` é reservada: lançamentos comuns não podem usá-la (422 `reserved_journal_key`).
 
 ### Documentos fiscais de aplicativos
@@ -504,7 +505,7 @@ a importação manual CSV/OFX é inalterada.
 |---|---|---|
 | `GET /spaces/{spaceId}/connections?afterId=` | `bank.read` | Página de 50 conexões (referências, nunca credenciais). Envie o `nextAfterId` de cada resposta como `afterId` da próxima e pare quando for `null` |
 | `GET /spaces/{spaceId}/connections/{connectionId}?afterEventId=` | `bank.read` | Conexão e uma página de 100 eventos de auditoria (`actorUid`, ação, estados, versão). Envie `nextEventAfterId` como `afterEventId` até ser `null` |
-| `POST /spaces/{spaceId}/connections` | `bank.manage` | Cria conexão ativa: `bankAccountId`, `providerId`, `currency`, `credentialReference` e `providerAccountRef` opcional (1–20 dígitos ASCII, não secreto; `422 invalid_provider_account_ref` se malformado ou longo, sem ecoar o valor). Imutável: para alterar, revogue e crie nova conexão. A resposta traz somente `providerAccountBound` e `providerAccountMask` (ex.: `********9012`), nunca o valor completo |
+| `POST /spaces/{spaceId}/connections` | `bank.manage` | Cria conexão ativa: `bankAccountId`, `providerId`, `currency`, `credentialReference` e `providerAccountRef` opcional (1–20 dígitos ASCII, não secreto; `422 invalid_provider_account_ref` se malformado ou longo, sem ecoar o valor). Imutável: para alterar, revogue e crie nova conexão. A resposta traz somente `providerAccountBound` e `providerAccountMask` (ex.: `********9012`), nunca o valor completo. `providerName` é o nome que o conector registrou, ou o próprio `providerId` quando o app dele não está ativo |
 | `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` (obrigatório) |
 | `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; corpo `expectedVersion` (obrigatório); revalida o app dono |
 | `GET .../connections/{connectionId}/sync` | `bank.read` | Estado seguro: janela, `leased`, `lastStatus` (`ok`\|`failed`), `lastFailureCode`, `lastAttemptAt`, `lastSuccessAt`, `stagedCount`; nunca titular do lease, payload ou credencial |
@@ -2174,6 +2175,19 @@ Rotas:
 
 `calendarAlarms` é uma escolha separada: acrescenta alarmes às 9h (`daysBefore` dias antes e no dia) aos eventos de títulos em aberto da seção anterior. Na cópia para uma agenda da pessoa, o próprio Nextcloud avisa; na agenda somente leitura, só os clientes que respeitam alarmes. O alarme mostra o título do evento, com nome e valor. Com as duas opções ligadas a pessoa recebe os dois avisos, e a tela diz isso.
 
+### Lembretes em aplicativos de mensagem
+
+Com o app opcional [Two-Factor Gateway](https://github.com/nextcloud/twofactor_gateway), a pessoa pode receber os mesmos lembretes por Signal, Telegram, SMS, XMPP ou WhatsApp. Sem o app, desativado ou sem canal configurado, nada muda. O LibreFinance usa só o serviço `GatewayDirectIntegrationService`, que aquele app mantém estável para outros apps (versão 5.1.6, lida em 29/12/2026), e não guarda credenciais de provedor.
+
+- **Quatro escolhas, todas desligadas:** o administrador permite canais (`GET`/`PUT /admin/messages`), o gestor permite mensagens no espaço (`GET`/`PUT /spaces/{spaceId}/messages`, `modules.configure`), a pessoa confirma um endereço e a pessoa liga os lembretes do espaço.
+- **Endereço:** `PUT /messages/contact` com `channel` e `address` envia um código de seis dígitos; `POST /messages/contact/confirm` o confirma em até 10 minutos e 5 tentativas; `DELETE /messages/contact` apaga o endereço. Antes da confirmação nenhum outro texto é enviado. O endereço usado nos códigos de login não é lido. O endereço fica cifrado no banco e a API só devolve uma máscara. Grupos são recusados.
+- **Texto:** só um aviso de que há itens que pedem atenção e um link que verifica o acesso. Nunca valores ou nomes, mesmo com `showDetails`.
+- **Envio:** `SendMessagesJob` roda a cada 5 minutos e envia no máximo 20 mensagens por ciclo, e uma por pessoa, espaço e dia. Logo antes de cada envio são lidos de novo o endereço, o canal, a permissão do espaço, o acesso da pessoa e se ainda há item em aberto. A linha do envio é gravada antes da mensagem: uma falha não é repetida, porque o serviço pode ter enviado antes do erro.
+- **Estado:** `sent` quer dizer que o serviço aceitou a mensagem. Não quer dizer entregue nem lida.
+- **Códigos de login:** usam o mesmo gateway, mas em outra requisição. O limite por ciclo reduz o consumo; a cota e o custo são do provedor, e a tela do administrador avisa.
+- **WhatsApp:** `whatsappbusiness` exige um modelo aprovado, cuja única variável é o link. `gowhatsapp` automatiza uma conta comum e o número pode ser bloqueado; a tela do administrador avisa.
+- **Logs:** só o canal e a classe do erro, nunca o endereço ou o texto.
+
 ## Contratos não implementados
 Permissões granulares adicionais, estoque, contabilidade de múltiplas moedas, notas fiscais efetivamente emitidas, sincronização bancária online, migração integral do Akaunting, fechamento fiscal e demonstrações contábeis formais continuam fora desta versão. A importação pertence ao core; a NFS-e brasileira permanece um aplicativo opcional independente. A interface IA usa `OCP\\TaskProcessing` com prévia de dados e consentimento; o transporte MCP oferece quatro ferramentas de leitura, sem ferramentas de pagamento/contabilização. Ver [OpenAPI](OPENAPI.md), [MCP/IA](MCP-AI.md) e [testes](TESTING.md).
 
@@ -2265,7 +2279,7 @@ up to 120 characters.
 | `PUT /spaces/{spaceId}/fiscal-periods/{periodId}` | `label`, `startsOn`, `endsOn`, `expectedRevision` (of the period) |
 | `DELETE /spaces/{spaceId}/fiscal-periods/{periodId}?expectedRevision=` | Draft year only |
 | `POST /spaces/{spaceId}/fiscal-years/{yearId}/prepare` | `expectedRevision`; draft to `ready_for_closure` |
-| `POST /spaces/{spaceId}/fiscal-years/{yearId}/reopen` | `expectedRevision`; back to `draft` |
+| `POST /spaces/{spaceId}/fiscal-years/{yearId}/reopen` | `expectedRevision`; back to `draft`; reverses the result closing of the year, if any (needs `ledger.reverse`) |
 | `GET /spaces/{spaceId}/fiscal-periods/lookup?date=` | Year and period covering the date (each null when absent) |
 | `POST /spaces/{spaceId}/fiscal-periods/{periodId}/close` | `expectedRevision` (of the period), `reason`; requires a `ready_for_closure` year |
 | `POST /spaces/{spaceId}/fiscal-periods/{periodId}/reopen` | `expectedRevision`, `reason`; explicit, audited |
@@ -2304,7 +2318,7 @@ outside every definition stays allowed. Lock order everywhere: period row,
 then account rows (ascending id), then journal, claim and payment rows. A
 concurrent close and post therefore serialize; the loser sees fresh state.
 Enforced in: `POST /journals` (and so payments that post a cash journal),
-`POST /journals/{id}/reverse` (the reversal is dated today and is denied when a
+`POST /journals/{id}/reverse` (the reversal is dated today, or on the closing date for a year-end closing, and is denied when a
 closed period covers today; no period needs to be defined), journal claims (`FinanceApi::claimJournal`) and linking an
 existing journal to an obligation. The current normalized imports create no
 journal (they register mappings and pending bank rows), so no import path
