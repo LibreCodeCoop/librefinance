@@ -2431,6 +2431,24 @@ namespace OCA\LibreFinance;
  *     nextBeforeId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceEntryTemplateLine = array{
+ *     accountId: int,
+ *     side: string,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceEntryTemplate = array{
+ *     id: int,
+ *     name: string,
+ *     memo: string,
+ *     lines: list<LibreFinanceEntryTemplateLine>,
+ *     revision: int,
+ * }
+ *
+ * @psalm-type LibreFinanceEntryTemplateList = array{
+ *     templates: list<LibreFinanceEntryTemplate>,
+ * }
+ *
  * @psalm-type LibreFinanceJournalPosted = array{
  *     id: int,
  *     replayed: bool,
