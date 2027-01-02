@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Invoicing;
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
+use OCA\LibreFinance\Domain\Pricing\PriceListService;
 use OCA\LibreFinance\Service\AccrualPostingService;
 use OCA\LibreFinance\Service\CategoryTree;
 use OCA\LibreFinance\Service\CustomFieldService;
@@ -60,6 +61,7 @@ final class InvoiceService {
         private CustomFieldService $customFields,
         private OriginIdentityService $origins,
         private AccrualPostingService $accruals,
+        private PriceListService $prices,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough='',
@@ -1219,6 +1221,7 @@ final class InvoiceService {
             $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId,$kind);
         }
         ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical,$recorded);
+        if($kind==='invoice' && !$historical && !$recorded){$this->prices->assertDiscounts($spaceId,$contactId,$issueOn,$lines);}
         $currency=$this->finance->currency($spaceId,self::MODULE);
         $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
         $lineCustom=$this->customFields->validateLineValues($spaceId,$kind,array_values($lines));

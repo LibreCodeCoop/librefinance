@@ -19,6 +19,7 @@ import LfSearchField from '../components/LfSearchField.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
+import PriceListsDialog from '../components/PriceListsDialog.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import { financeApi, financeError, financeRead } from '../services/api.js'
 import { parseContextMoney } from '../money.js'
@@ -29,6 +30,7 @@ import { parseContextMoney } from '../money.js'
 const w = inject('lfWorkspace')
 const { activeId, manager, items, itemNextAfterId, money, refreshCurrent, loadMoreCatalog } = w
 const personal = computed(() => w.space.value?.kind === 'personal')
+const pricing = ref(false)
 const editId = ref(null)
 const editingItem = ref(null)
 const dialog = ref(false)
@@ -286,6 +288,7 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
         : t('librefinance', 'Manage the products and services used in sales and purchases.')">
       <template #actions>
         <FieldStudioShortcut entity-kind="item" />
+        <NcButton v-if="!personal" variant="secondary" data-testid="price-lists-open" @click="pricing = true">{{ t('librefinance', 'Price lists') }}</NcButton>
         <NcButton v-if="manager" variant="primary" @click="newRecord">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ t('librefinance', 'New product or service') }}
@@ -376,5 +379,6 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
         </div>
       </form>
     </NcDialog>
+    <PriceListsDialog v-if="pricing" :key="activeId" @close="pricing = false" />
   </div>
 </template>

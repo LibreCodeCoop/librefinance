@@ -4376,6 +4376,82 @@ namespace OCA\LibreFinance;
  *     currencyPrecision: ?int,
  * }
  *
+ * @psalm-type LibreFinancePriceRuleInput = array{
+ *     itemId: int,
+ *     minQuantity: int,
+ *     mode: 'price'|'percent'|'fixed',
+ *     value: int,
+ * }
+ *
+ * @psalm-type LibreFinancePriceListInput = array{
+ *     name: string,
+ *     scope: 'everyone'|'customers',
+ *     active: bool,
+ *     validFrom?: ?string,
+ *     validThrough?: ?string,
+ *     rules: list<LibreFinancePriceRuleInput>,
+ *     customerIds?: list<int>,
+ * }
+ *
+ * @psalm-type LibreFinancePriceRule = array{
+ *     itemId: int,
+ *     itemName: string,
+ *     minQuantity: int,
+ *     mode: 'price'|'percent'|'fixed',
+ *     value: int,
+ * }
+ *
+ * @psalm-type LibreFinancePriceListCustomer = array{
+ *     id: int,
+ *     name: string,
+ * }
+ *
+ * @psalm-type LibreFinancePriceList = array{
+ *     id: int,
+ *     name: string,
+ *     scope: 'everyone'|'customers',
+ *     active: bool,
+ *     currency: string,
+ *     validFrom: ?string,
+ *     validThrough: ?string,
+ *     revision: int,
+ *     rules: list<LibreFinancePriceRule>,
+ *     customers: list<LibreFinancePriceListCustomer>,
+ * }
+ *
+ * @psalm-type LibreFinanceDiscountLimit = array{
+ *     role: 'operator'|'manager',
+ *     maxBps: int,
+ * }
+ *
+ * @psalm-type LibreFinanceDiscountLimitInput = array{
+ *     role: 'operator'|'manager',
+ *     maxBps: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePriceLists = array{
+ *     lists: list<LibreFinancePriceList>,
+ *     limits: list<LibreFinanceDiscountLimit>,
+ * }
+ *
+ * @psalm-type LibreFinanceAppliedPriceRule = array{
+ *     listId: int,
+ *     listName: string,
+ *     scope: 'everyone'|'customers',
+ *     minQuantity: int,
+ *     mode: 'price'|'percent'|'fixed',
+ *     value: int,
+ * }
+ *
+ * @psalm-type LibreFinanceItemPrice = array{
+ *     itemId: int,
+ *     name: string,
+ *     currency: string,
+ *     catalogPriceMinor: int,
+ *     unitPriceMinor: int,
+ *     rule: ?LibreFinanceAppliedPriceRule,
+ * }
+ *
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }
