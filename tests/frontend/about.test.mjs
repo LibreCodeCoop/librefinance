@@ -29,6 +29,10 @@ test('security problems never lead to public issues', () => {
   for (const link of Object.values(PROJECT_LINKS)) assert.match(link, /^https:\/\//)
 })
 
+test('the administrator can hide paid services', () => {
+  assert.deepEqual(helpPaths({ paidServices: false }).map(path => path.key), ['usage', 'bug', 'security'])
+})
+
 test('the page opens for everyone, without a workspace or role', () => {
   assert.equal(canOpenView([], 'about'), true)
   assert.ok(PAGE_NAMES.about)

@@ -23,7 +23,7 @@ $session = \OC::$server->get(\OCP\IUserSession::class);
 $original = $appConfig->getValueArray('librefinance', 'support_contact');
 $appConfig->deleteKey('librefinance', 'support_contact');
 
-$keys = ['version', 'nextcloudVersion', 'phpVersion', 'database', 'administrator', 'extensions', 'support'];
+$keys = ['version', 'nextcloudVersion', 'phpVersion', 'database', 'administrator', 'extensions', 'support', 'paidServices'];
 $t->check('any user reads the versions, without server internals', $a, 'GET', '/about', null, 200,
     static fn(array $v): bool => array_keys($v) === $keys && $v['version'] !== '' && $v['nextcloudVersion'] !== ''
         && $v['phpVersion'] === null && $v['database'] === null && $v['administrator'] === false && $v['support'] === null);

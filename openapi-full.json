@@ -29,7 +29,8 @@
                     "database",
                     "administrator",
                     "extensions",
-                    "support"
+                    "support",
+                    "paidServices"
                 ],
                 "properties": {
                     "version": {
@@ -78,6 +79,9 @@
                                 "$ref": "#/components/schemas/SupportContact"
                             }
                         ]
+                    },
+                    "paidServices": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -1783,6 +1787,58 @@
                     },
                     "fingerprint": {
                         "type": "string"
+                    }
+                }
+            },
+            "BackupStatus": {
+                "type": "object",
+                "required": [
+                    "kinds",
+                    "paidServices"
+                ],
+                "properties": {
+                    "kinds": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "kind",
+                                "state",
+                                "at",
+                                "tool",
+                                "lastSuccessAt",
+                                "maxAgeDays"
+                            ],
+                            "properties": {
+                                "kind": {
+                                    "type": "string"
+                                },
+                                "state": {
+                                    "type": "string"
+                                },
+                                "at": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                },
+                                "tool": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "lastSuccessAt": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                },
+                                "maxAgeDays": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "paidServices": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -69566,6 +69622,181 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/backup-status": {
+            "get": {
+                "operationId": "backup_report-status",
+                "summary": "Read the last reported backup and restore test (instance administrator only)",
+                "description": "This endpoint requires admin access",
+                "tags": [
+                    "backup_report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "What was reported, when and by which tool; LibreFinance does not check the backup itself",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BackupStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Logged in account must be an admin",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/backup-status/paid-services": {
+            "put": {
+                "operationId": "backup_report-services",
+                "summary": "Show or hide links to paid services in LibreFinance (instance administrator only)",
+                "description": "This endpoint requires admin access",
+                "tags": [
+                    "backup_report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "visible"
+                                ],
+                                "properties": {
+                                    "visible": {
+                                        "type": "boolean",
+                                        "description": "Show the links"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Choice saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BackupStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Logged in account must be an admin",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/admin/governance": {
             "get": {
                 "operationId": "governance-show",
@@ -70835,6 +71066,10 @@
         {
             "name": "activity",
             "description": "Cash movements and expected commitments, with bank evidence kept distinct."
+        },
+        {
+            "name": "backup_report",
+            "description": "Only instance administrators reach this controller (no NoAdminRequired)."
         },
         {
             "name": "dimension",

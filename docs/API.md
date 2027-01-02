@@ -2161,6 +2161,10 @@ Cada pessoa escolhe, por espaço, como os vencimentos aparecem nas suas agendas,
 
 `GET /about` devolve a versão do LibreFinance e do Nextcloud, as extensões instaladas que a pessoa pode usar e o contato de suporte da organização (`support`, nulo se não houver). A versão do PHP e o tipo de banco só vão para administradores da instância. Não há dado financeiro nem consulta a serviço externo. `PUT /about/support` (só administrador da instância) grava nome, página (`http` ou `https`), e-mail, telefone e instruções; todos os campos vazios removem o contato.
 
+## Relatos de backup
+
+`occ librefinance:backup:report <backup|restore-test> <success|partial|failed> --tool='<nome>' [--at=<época Unix>]` grava o último resultado que uma ferramenta de backup informou. Só o administrador da instância o lê, em `GET /backup-status` (`state`: `missing`, `failed`, `partial`, `old` ou `reported`) e na visão geral do Nextcloud. `PUT /backup-status/paid-services` com `visible` mostra ou esconde os links para serviços pagos. O [guia de backup e restauração](BACKUP.md) explica o uso.
+
 ## Contratos não implementados
 Permissões granulares adicionais, estoque, contabilidade de múltiplas moedas, notas fiscais efetivamente emitidas, sincronização bancária online, migração integral do Akaunting, fechamento fiscal e demonstrações contábeis formais continuam fora desta versão. A importação pertence ao core; a NFS-e brasileira permanece um aplicativo opcional independente. A interface IA usa `OCP\\TaskProcessing` com prévia de dados e consentimento; o transporte MCP oferece quatro ferramentas de leitura, sem ferramentas de pagamento/contabilização. Ver [OpenAPI](OPENAPI.md), [MCP/IA](MCP-AI.md) e [testes](TESTING.md).
 

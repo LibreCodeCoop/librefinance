@@ -12,6 +12,7 @@ export const PROJECT_LINKS = Object.freeze({
   documentation: REPOSITORY + '/tree/main/docs',
   license: REPOSITORY + '/blob/main/LICENSE',
   issues: REPOSITORY + '/issues',
+  backup: REPOSITORY + '/blob/main/docs/BACKUP.md',
   security: REPOSITORY + '/blob/main/SECURITY.md',
   developer: 'https://librecode.coop',
   professional: 'https://librecode.coop/contato/',
@@ -34,8 +35,8 @@ export function technicalDetails(about, userAgent = '') {
   ].filter(Boolean).join('\n')
 }
 
-/** Ways to get help from the project, each with its own destination. */
-export const helpPaths = () => [
+/** Ways to get help from the project, each with its own destination. The administrator may hide paid services. */
+export const helpPaths = ({ paidServices = true } = {}) => [
   { key: 'usage', title: t('librefinance', 'Questions about use'), href: PROJECT_LINKS.documentation,
     text: t('librefinance', 'Start with the documentation. If it does not answer, ask in a public issue of the project.'),
     action: t('librefinance', 'Open the documentation') },
@@ -45,7 +46,7 @@ export const helpPaths = () => [
   { key: 'security', title: t('librefinance', 'Report a security problem'), href: PROJECT_LINKS.security,
     text: t('librefinance', 'Never describe a security problem in a public issue. Follow the private process of the security policy.'),
     action: t('librefinance', 'Open the security policy') },
-  { key: 'professional', title: t('librefinance', 'Professional support'), href: PROJECT_LINKS.professional,
+  ...(paidServices ? [{ key: 'professional', title: t('librefinance', 'Professional support'), href: PROJECT_LINKS.professional,
     text: t('librefinance', 'LibreCode, the cooperative that develops LibreFinance, offers professional support.'),
-    action: t('librefinance', 'Contact LibreCode') },
+    action: t('librefinance', 'Contact LibreCode') }] : []),
 ]

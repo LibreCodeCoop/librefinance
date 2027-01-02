@@ -1131,6 +1131,16 @@
       "route": "librefinance.import.confirmsourcebinding"
     },
     {
+      "path": "/apps/librefinance/api/backup-status",
+      "request": "GET",
+      "route": "librefinance.backupreport.status"
+    },
+    {
+      "path": "/apps/librefinance/api/backup-status/paid-services",
+      "request": "PUT",
+      "route": "librefinance.backupreport.services"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/review",
       "request": "POST",
       "route": "librefinance.import.neutralreview"

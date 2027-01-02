@@ -28,6 +28,12 @@ namespace OCA\LibreFinance;
  *     administrator: bool,
  *     extensions: list<array{id: string, name: string, version: string}>,
  *     support: ?LibreFinanceSupportContact,
+ *     paidServices: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceBackupStatus = array{
+ *     kinds: list<array{kind: string, state: string, at: ?int, tool: ?string, lastSuccessAt: ?int, maxAgeDays: int}>,
+ *     paidServices: bool,
  * }
  *
  * @psalm-type LibreFinanceError = array{error: string}
