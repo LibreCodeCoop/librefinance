@@ -16,7 +16,9 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSearchField from '../components/LfSearchField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import StockCountsPanel from '../components/StockCountsPanel.vue'
+import StockValuePanel from '../components/StockValuePanel.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
+import { parseContextMoney } from '../money.js'
 import { financeRead } from '../services/api.js'
 import { correctStock, recordStock, saveStockSettings, stockError, stockList, stockMovements, trackStock } from '../services/stock.js'
 import { formatQuantity, kindNames, movementKinds, parseQuantity, reasonNames, stockRequestKey } from '../stock.js'
@@ -24,7 +26,8 @@ import { formatQuantity, kindNames, movementKinds, parseQuantity, reasonNames, s
 const w = inject('lfWorkspace')
 const manager = computed(() => Boolean(w.manager.value) && w.writable.value)
 const writable = computed(() => w.writable.value)
-const counting = ref(false)
+const panel = ref('products') // products | counts | value
+const valued = ref(false)
 const products = ref([])
 const nextAfterId = ref(null)
 const allowNegative = ref(false)
@@ -54,9 +57,20 @@ const kindOptions = computed(() => Object.entries(kinds).filter(([key, kind]) =>
   && (key !== 'opening' || form.value.canOpen)).map(([value, kind]) => ({ value, label: kind.label })))
 const reasonOptions = computed(() => (kinds[form.value.kind]?.reasons ?? []).map(value => ({ value, label: reasons[value] })))
 const amount = computed(() => (product.value ? parseQuantity(form.value.quantity ?? '', product.value.decimals) : null))
-const movable = computed(() => amount.value !== null && (Number(amount.value) !== 0 || form.value.kind === 'opening')
+const movable = computed(() => priced.value && amount.value !== null && (Number(amount.value) !== 0 || form.value.kind === 'opening')
   && Boolean(form.value.date) && form.value.date <= businessToday() && Boolean(form.value.reason)
   && (form.value.reason !== 'other' || Boolean(form.value.note.trim())))
+// With the stock value on: what comes in needs its cost, and a sale can say how much it was.
+const needsCost = computed(() => valued.value && ['in', 'opening'].includes(form.value.kind) && form.value.reason !== 'customer_return')
+const takesSale = computed(() => valued.value && ['sale', 'customer_return'].includes(form.value.reason))
+function money(text) {
+  if (!String(text ?? '').trim()) return null
+  try { return parseContextMoney(text, w.space.value, [], { allowZero: true }) } catch { return undefined }
+}
+const cost = computed(() => (needsCost.value ? money(form.value.cost) : null))
+const extraCost = computed(() => (needsCost.value ? money(form.value.extraCost) : null))
+const sale = computed(() => (takesSale.value ? money(form.value.sale) : null))
+const priced = computed(() => (!needsCost.value || Number.isInteger(cost.value)) && extraCost.value !== undefined && sale.value !== undefined)
 const minimumText = computed(() => (String(form.value.minimum ?? '').trim() === '' ? null
   : parseQuantity(form.value.minimum, Number(form.value.decimals)) ?? undefined))
 
@@ -71,6 +85,7 @@ async function load(append = false) {
     products.value = append ? [...products.value, ...page.products] : page.products
     nextAfterId.value = page.nextAfterId
     allowNegative.value = page.allowNegative
+    valued.value = page.valued
   } catch (error) {
     if (token === generation) problem.value = stockError(error)
   } finally {
@@ -137,7 +152,7 @@ const track = () => submit(spaceId => trackStock(spaceId, product.value.itemId,
 form.value.tracked ? t('librefinance', 'Product saved.') : t('librefinance', 'This product no longer tracks stock. Its history was kept.'))
 async function move(row, kind) {
   open('move', row)
-  form.value = { kind, quantity: '', date: businessToday(), reason: kinds[kind].reasons[0], note: '', canOpen: false }
+  form.value = { kind, quantity: '', date: businessToday(), reason: kinds[kind].reasons[0], note: '', cost: '', extraCost: '', sale: '', canOpen: false }
   // The opening quantity is only offered before the first movement.
   try {
     const page = await stockMovements(Number(w.activeId.value), row.itemId)
@@ -151,7 +166,9 @@ function setKind(kind) {
 }
 const record = () => submit(spaceId => recordStock(spaceId, product.value.itemId, { kind: kinds[form.value.kind].kind,
   quantity: (amount.value === '0' ? '' : kinds[form.value.kind].sign) + amount.value, date: form.value.date,
-  reason: form.value.reason, note: form.value.note.trim() || null, requestKey }), t('librefinance', 'Movement recorded. No accounting entry was created.'))
+  reason: form.value.reason, note: form.value.note.trim() || null,
+  ...(needsCost.value ? { costMinor: cost.value + (extraCost.value ?? 0) } : {}), ...(sale.value === null ? {} : { saleMinor: sale.value }), requestKey }),
+valued.value ? t('librefinance', 'Movement recorded, with its cost in the ledger.') : t('librefinance', 'Movement recorded. No accounting entry was created.'))
 async function showHistory(row, append = false) {
   if (!append) {
     open('history', row)
@@ -185,17 +202,19 @@ const title = computed(() => ({
 <template>
   <div class="lf-view" data-testid="stock-view">
     <LfPageHeader :title="t('librefinance', 'Stock')" :eyebrow="t('librefinance', 'RECORDS')"
-      :description="t('librefinance', 'How many units of each product you have and why. Stock never creates accounting entries.')">
+      :description="t('librefinance', 'How many units of each product you have and why.')">
       <template #actions>
-        <NcButton variant="secondary" data-testid="stock-counts-open" @click="counting = !counting">
-          {{ counting ? t('librefinance', 'Products in stock') : t('librefinance', 'Stock counts') }}</NcButton>
+        <NcButton v-if="panel !== 'products'" variant="secondary" data-testid="stock-products-open" @click="panel = 'products'">{{ t('librefinance', 'Products in stock') }}</NcButton>
+        <NcButton v-if="panel !== 'counts'" variant="secondary" data-testid="stock-counts-open" @click="panel = 'counts'">{{ t('librefinance', 'Stock counts') }}</NcButton>
+        <NcButton v-if="panel !== 'value'" variant="secondary" data-testid="stock-value-open" @click="panel = 'value'">{{ t('librefinance', 'Stock value') }}</NcButton>
         <NcButton v-if="manager" variant="tertiary" data-testid="stock-settings" @click="open('settings')">{{ t('librefinance', 'Stock settings') }}</NcButton>
         <NcButton v-if="manager" variant="primary" data-testid="stock-choose" @click="choose">{{ t('librefinance', 'Track a product') }}</NcButton>
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="notice" type="success" role="status">{{ notice }}</NcNoteCard>
     <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
-    <StockCountsPanel v-if="counting" @changed="load()" />
+    <StockCountsPanel v-if="panel === 'counts'" @changed="load()" />
+    <StockValuePanel v-else-if="panel === 'value'" @changed="load()" />
     <section v-else class="lf-surface">
       <div class="lf-section-heading">
         <h2>{{ t('librefinance', 'Products in stock') }}</h2>
@@ -274,9 +293,17 @@ const title = computed(() => ({
             :label="t('librefinance', 'Quantity')" />
           <LfDateField id="lf-stock-date" v-model="form.date" :label="t('librefinance', 'Date')" :disabled="busy" />
           <LfSelect v-if="form.kind !== 'opening'" id="lf-stock-reason" v-model="form.reason" :label="t('librefinance', 'Reason')" :options="reasonOptions" :disabled="busy" />
+          <template v-if="needsCost">
+            <NcTextField id="lf-stock-cost" v-model="form.cost" inputmode="decimal" required :disabled="busy" :error="cost === undefined" :label="t('librefinance', 'Total cost of these units')" />
+            <NcTextField id="lf-stock-extra-cost" v-model="form.extraCost" inputmode="decimal" :disabled="busy" :error="extraCost === undefined"
+              :label="t('librefinance', 'Freight and other costs of this purchase (optional)')" />
+          </template>
+          <NcTextField v-if="takesSale" id="lf-stock-sale" v-model="form.sale" inputmode="decimal" :disabled="busy" :error="sale === undefined"
+            :label="t('librefinance', 'Amount of the sale, without taxes (optional, for the margin)')" />
           <NcTextField id="lf-stock-note" v-model="form.note" maxlength="500" :disabled="busy"
             :label="form.reason === 'other' ? t('librefinance', 'Note (required)') : t('librefinance', 'Note (optional)')" />
-          <p class="lf-muted">{{ t('librefinance', 'This changes only the quantity. It creates no accounting entry, bill or payment.') }}</p>
+          <p class="lf-muted">{{ valued ? t('librefinance', 'The cost of these units is posted to the ledger. No bill, invoice or payment is created.')
+            : t('librefinance', 'This changes only the quantity. It creates no accounting entry, bill or payment.') }}</p>
           <div class="lf-form-actions">
             <NcButton variant="tertiary" type="button" :disabled="busy" @click="dialog = ''">{{ t('librefinance', 'Cancel') }}</NcButton>
             <NcButton variant="primary" type="submit" :disabled="busy || !movable">{{ t('librefinance', 'Record') }}</NcButton>
@@ -311,7 +338,7 @@ const title = computed(() => ({
         </form>
 
         <template v-else-if="dialog === 'settings'">
-          <NcCheckboxRadioSwitch :model-value="allowNegative" type="switch" :disabled="busy" @update:model-value="saveSettings">
+          <NcCheckboxRadioSwitch :model-value="allowNegative" type="switch" :disabled="busy || valued" @update:model-value="saveSettings">
             {{ t('librefinance', 'Allow negative balances') }}</NcCheckboxRadioSwitch>
           <p class="lf-muted">{{ t('librefinance', 'When off, stock out beyond the balance is refused. When on, it is recorded and the balance is marked as negative.') }}</p>
         </template>

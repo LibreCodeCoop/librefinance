@@ -34,6 +34,10 @@ final class StockController extends ApiController {
         'stock_not_tracked' => Http::STATUS_CONFLICT,
         'stock_already_open' => Http::STATUS_CONFLICT,
         'stock_would_be_negative' => Http::STATUS_CONFLICT,
+        'stock_value_missing' => Http::STATUS_CONFLICT,
+        'stock_cost_unknown' => Http::STATUS_CONFLICT,
+        'stock_value_needs_no_negative' => Http::STATUS_CONFLICT,
+        'stock_value_off' => Http::STATUS_CONFLICT,
         'stock_decimals_in_use' => Http::STATUS_CONFLICT,
         'stock_movement_corrected' => Http::STATUS_CONFLICT,
         'stock_movement_is_correction' => Http::STATUS_CONFLICT,
@@ -70,12 +74,13 @@ final class StockController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param bool $allowNegative True records the movement and shows the negative balance; false refuses it
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStockSettings, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceStockSettings, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
      *
      * 200: Settings saved
      * 401: Authentication required
      * 403: Capability stock.manage denied or module disabled
      * 404: Workspace not found
+     * 409: The stock value is on and needs balances that are never negative
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -129,7 +134,9 @@ final class StockController extends ApiController {
     }
 
     /**
-     * Record stock in, stock out, an adjustment or the opening quantity. It creates no accounting entry
+     * Record stock in, stock out, an adjustment or the opening quantity
+     *
+     * It creates no accounting entry, unless the stock value is on: then the value of the units is posted.
      *
      * @param int $spaceId Workspace identifier
      * @param int $itemId Catalog item identifier
@@ -139,22 +146,24 @@ final class StockController extends ApiController {
      * @param string $reason in: purchase, customer_return, production, other; out: sale, supplier_return, use, other; adjustment: count, loss, found, other; opening: opening
      * @param string $requestKey Key chosen by the client (8 to 80 letters, digits, colon, hyphen or underscore); repeating it records nothing new
      * @param ?string $note Note up to 500 characters; required for the reason other
+     * @param ?int $costMinor With the stock value on, the total cost of what comes in, with freight and other costs, in minor units; required for in and opening, except for a customer return
+     * @param ?int $saleMinor With the stock value on, the amount of the sale or of the return without taxes, in minor units; only for the margin report
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceStockRecorded, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: The movement and the new balance; replayed is true when the key was already used for it
      * 401: Authentication required
      * 403: Capability denied or module disabled
      * 404: Workspace not found
-     * 409: Not tracked, already opened, it would be negative, or the key belongs to another movement
-     * 422: Invalid kind, quantity, date, reason, note or key
+     * 409: Not tracked, already opened, it would be negative, the key belongs to another movement, the fiscal period is closed, or the product has units without a value
+     * 422: Invalid kind, quantity, date, reason, note, key or amount
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/stock/items/{itemId}/movements')]
     public function record(int $spaceId, int $itemId, string $kind = '', string $quantity = '', string $date = '',
-        string $reason = '', string $requestKey = '', ?string $note = null): JSONResponse {
-        return $this->answer(fn () => $this->stock->record($spaceId, $itemId, $kind, $quantity, $date, $reason, $note, $requestKey),
-            Http::STATUS_CREATED);
+        string $reason = '', string $requestKey = '', ?string $note = null, ?int $costMinor = null, ?int $saleMinor = null): JSONResponse {
+        return $this->answer(fn () => $this->stock->record($spaceId, $itemId, $kind, $quantity, $date, $reason, $note, $requestKey,
+            $costMinor, $saleMinor), Http::STATUS_CREATED);
     }
 
     /**
@@ -171,7 +180,7 @@ final class StockController extends ApiController {
      * 401: Authentication required
      * 403: Capability denied or module disabled
      * 404: Workspace or movement not found
-     * 409: Already corrected, itself a correction, not tracked, or it would be negative
+     * 409: Already corrected, itself a correction, not tracked, it would be negative, or the fiscal period is closed
      * 422: Invalid date, note or key
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]

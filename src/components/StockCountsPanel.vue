@@ -227,7 +227,8 @@ function back() {
     <NcDialog v-if="approving" size="normal" content-classes="lf-finance-dialog-content" :open="true" :name="t('librefinance', 'Approve the count')" @update:open="!$event && (approving = false)">
       <form class="lf-dialog-form" @submit.prevent="change('approve', approval)">
         <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
-        <p>{{ n('librefinance', '%n product gets an adjustment. No accounting entry is created.', '%n products get an adjustment. No accounting entry is created.', differences.length) }}</p>
+        <p>{{ n('librefinance', '%n product gets an adjustment.', '%n products get an adjustment.', differences.length) }}</p>
+        <p class="lf-muted">{{ t('librefinance', 'If the stock value is on, the cost of the differences is posted to the ledger.') }}</p>
         <NcTextField id="lf-count-reason" v-model="approval.reason" maxlength="300" required :label="t('librefinance', 'Reason of the differences')" :disabled="busy" />
         <NcCheckboxRadioSwitch v-if="count.whole && detail.missingTotal" v-model="approval.acceptMissing" type="checkbox">
           {{ n('librefinance', 'I know that %n product was not counted and keeps its balance', 'I know that %n products were not counted and keep their balances', detail.missingTotal) }}</NcCheckboxRadioSwitch>

@@ -52,7 +52,7 @@ $t->check('no stock data while off', $a, 'GET', $base . '/stock', null, 403, $er
 $module($base, $a, true);
 $module($other, $a, true);
 $t->check('nothing is tracked by itself', $a, 'GET', $base . '/stock', null, 200,
-    static fn(array $v): bool => $v === ['allowNegative' => false, 'products' => [], 'nextAfterId' => null]);
+    static fn(array $v): bool => $v === ['allowNegative' => false, 'valued' => false, 'products' => [], 'nextAfterId' => null]);
 
 $track = static fn(int $id, array $data, int $status = 200, ?callable $check = null, string $user = 'lfmaintestA'): array =>
     $t->check('track ' . json_encode($data) . ' -> ' . $status, $user, 'PUT', $base . '/stock/items/' . $id, $data, $status, $check);

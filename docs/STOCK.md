@@ -21,7 +21,8 @@ many units of each product a workspace has, and why the number changed.
 5. *Only below the minimum* lists what needs attention. The search finds a
    product by name, code or barcode, so a barcode reader that types works.
 
-Stock changes quantities only. It never creates an accounting entry, a bill, a
+Stock changes quantities only, unless the workspace turns on the
+[stock value](#value-and-cost-of-goods-sold). It never creates a bill, a
 receivable or a payment, and an invoice never moves stock by itself.
 
 ## Decisions
@@ -73,7 +74,90 @@ These are proposed by this first stage and are what the later stages build on.
 - Hiding the balances applies to the count. The product list still shows them to
   who can see stock.
 
+## Value and cost of goods sold
+
+**Waiting for the review of an accountant.** The method, the accounts and the
+rounding below are a proposal (#611). Until then, use it only for evaluation.
+
+*Stock value* is off by default. A manager turns it on by choosing five
+different accounts, which cannot be changed after the first entry:
+
+| Account | Class | Receives |
+| --- | --- | --- |
+| Stock | Asset | The value of what is on hand |
+| Purchases | Expense or liability | Where the **bills** of these goods and of their freight are recorded. Stock in takes the cost out of it, so a purchase is not an expense until it is sold |
+| Cost of goods sold | Expense | The cost of what was sold, less customer returns |
+| Adjustments | Expense | Losses, own use, counts, corrections and rounding |
+| Existing stock | Equity | The value of the stock that existed before |
+
+### Method
+
+The method is the moving weighted average. What is kept is the total value of
+the units on hand; the average is not rounded or stored. Units that leave take
+their share of that total (value x units / units on hand), rounded half up to the
+cent. The last units take what is left, so zero units are always worth zero.
+
+| Movement | Value | Debit | Credit |
+| --- | --- | --- | --- |
+| Purchase, production, other stock in | The cost typed, with freight and other costs | Stock | Purchases |
+| Sale | Average | Cost of goods sold | Stock |
+| Customer return | Average, or the last known cost with no units on hand | Stock | Cost of goods sold |
+| Return to supplier | Average | Purchases | Stock |
+| Own use, other stock out, loss, count | Average | Adjustments | Stock |
+| Found, count | Average, or the last known cost | Stock | Adjustments |
+| Opening quantity, first value | The amount typed | Stock | Existing stock |
+| Correction of stock in | Leaves at the average; the counterpart gets its own cost back | Counterpart, and Adjustments for the difference | Stock |
+| Correction of stock out | Comes back at the value it left with | Stock | Counterpart |
+
+### Rules
+
+- Each movement posts its journal in the same transaction. If the journal is
+  refused, the movement is too. So the sum of the values always equals what the
+  stock posted to its account.
+- The report shows the balance of the account beside the stock value. A
+  difference means that something else was posted to that account.
+- Values follow the order in which movements are recorded, not their dates. A
+  late movement is valued with the average of the moment it is recorded and never
+  changes an earlier entry. If its day is in a closed period, it is refused: record
+  it on an open day and say so in the note.
+- A stock journal cannot be reversed alone. Correct the movement instead.
+- Balances cannot be negative while the value is on, because units that are not
+  there have no cost.
+- A product that already had stock needs its first value before its next movement.
+- The margin compares the amounts typed on sales and returns with their cost. If a
+  sale has no amount, the margin of that product is shown as unknown. Invoices are
+  not read: their lines are not linked to stock.
+
+### Example
+
+Amounts calculated by hand; the integration suite `stock-value` checks each one.
+
+| Step | Units | Value of the movement | Units on hand | Stock value |
+| --- | ---: | ---: | ---: | ---: |
+| Purchase, 100.00 | +10 | +100.00 | 10 | 100.00 |
+| Purchase, 120.00 and 10.00 of freight | +10 | +130.00 | 20 | 230.00 |
+| Sale: 4 x 11.50 | -4 | -46.00 | 16 | 184.00 |
+| Customer return: 1 x 11.50 | +1 | +11.50 | 17 | 195.50 |
+| Loss: 1 x 11.50 | -1 | -11.50 | 16 | 184.00 |
+| Return to supplier: 1 x 11.50 | -1 | -11.50 | 15 | 172.50 |
+| Free sample | +5 | 0.00 | 20 | 172.50 |
+| Sale: 172.50 / 20 = 8.625, rounded | -1 | -8.63 | 19 | 163.87 |
+| Correction of the second purchase: 163.87 x 10 / 19. Purchases gets 130.00 back and Adjustments the other 43.75 | -10 | -86.25 | 9 | 77.62 |
+| Correction of the first sale | +4 | +46.00 | 13 | 123.62 |
+| Sale of all units | -13 | -123.62 | 0 | 0.00 |
+
+### For the accountant to confirm
+
+- The accounts above, in particular the use of a purchases account between the
+  bill and the stock.
+- That customer and supplier returns use the current average, not the cost of the
+  original movement.
+- That the difference of a corrected purchase goes to Adjustments.
+- Rounding half up at each movement, and which taxes belong to the cost. The app
+  uses the amount typed and calculates no recoverable tax.
+
 ## Not in this stage
 
-Cost and value of the stock, ledger postings, several warehouses, lots, serial
+Other costing methods, tax credits, freight that arrives after its goods (a
+manager can set the value, against Adjustments), several warehouses, lots, serial
 numbers, expiry, reservations, and movements created by invoices.

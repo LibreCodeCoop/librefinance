@@ -492,7 +492,8 @@ item pelo código de barras exato.
 
 Módulo opcional `librefinance_stock`, desligado até um gestor ativar (403
 `module_disabled`). Decisões e regras em [STOCK.md](STOCK.md). As quantidades são
-texto decimal exato (`"1.5"`) e nenhuma operação cria lançamento contábil.
+texto decimal exato (`"1.5"`). Sem o valor do estoque ligado, nenhuma operação
+cria lançamento contábil.
 
 - `GET /spaces/{id}/stock` (`stock.read`): produtos controlados com `balance`,
   `minimum` e `belowMinimum`, 50 por página (`afterId`); `search` por nome, código
@@ -510,6 +511,20 @@ texto decimal exato (`"1.5"`) e nenhuma operação cria lançamento contábil.
 - `POST /spaces/{id}/stock/movements/{movementId}/correct`: movimentação oposta,
   ligada à errada. Cada uma é corrigida uma vez. Não há edição nem exclusão.
 - `PUT /spaces/{id}/stock/settings` (`stock.manage`): `allowNegative`.
+
+Valor do estoque (método e exemplo em [STOCK.md](STOCK.md)):
+
+- `GET` e `PUT /spaces/{id}/stock/value/settings`: as cinco contas; o `PUT` exige
+  `stock.manage` e `accounts.manage` e responde 409 `stock_value_in_use` depois do
+  primeiro lançamento.
+- Com o valor ligado, a movimentação aceita `costMinor` (custo total do que entra,
+  com frete; obrigatório em `in` e `opening`, exceto devolução de cliente) e
+  `saleMinor` (venda ou devolução, só para a margem), e lança o custo na mesma
+  transação. Período fechado responde 409 `fiscal_period_closed`.
+- `PUT /spaces/{id}/stock/items/{itemId}/value` (`stock.manage`): valor total das
+  unidades em estoque (`valueMinor`, com `currentMinor`, `date` e `note`).
+- `GET /spaces/{id}/stock/value?from=&to=`: valor por produto, saldo da conta,
+  diferença e margem do período.
 
 Contagens, em `/spaces/{id}/stock/counts`:
 

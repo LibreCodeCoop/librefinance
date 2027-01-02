@@ -19251,11 +19251,15 @@
                 "type": "object",
                 "required": [
                     "allowNegative",
+                    "valued",
                     "products",
                     "nextAfterId"
                 ],
                 "properties": {
                     "allowNegative": {
+                        "type": "boolean"
+                    },
+                    "valued": {
                         "type": "boolean"
                     },
                     "products": {
@@ -19410,6 +19414,27 @@
                     }
                 }
             },
+            "StockProductValue": {
+                "type": "object",
+                "required": [
+                    "itemId",
+                    "quantity",
+                    "valueMinor"
+                ],
+                "properties": {
+                    "itemId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "quantity": {
+                        "type": "string"
+                    },
+                    "valueMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "StockRecorded": {
                 "type": "object",
                 "required": [
@@ -19437,6 +19462,171 @@
                 "properties": {
                     "allowNegative": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "StockValueReport": {
+                "type": "object",
+                "required": [
+                    "from",
+                    "to",
+                    "products",
+                    "withoutValue",
+                    "totalMinor",
+                    "ledgerMinor",
+                    "differenceMinor",
+                    "margins"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    },
+                    "products": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "itemId",
+                                "sku",
+                                "name",
+                                "unit",
+                                "quantity",
+                                "valueMinor"
+                            ],
+                            "properties": {
+                                "itemId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "sku": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "unit": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "quantity": {
+                                    "type": "string"
+                                },
+                                "valueMinor": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    },
+                    "withoutValue": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "ledgerMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "margins": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "itemId",
+                                "sku",
+                                "name",
+                                "unit",
+                                "quantity",
+                                "costMinor",
+                                "saleMinor",
+                                "unpriced",
+                                "marginMinor"
+                            ],
+                            "properties": {
+                                "itemId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "sku": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "unit": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "quantity": {
+                                    "type": "string"
+                                },
+                                "costMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "saleMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "unpriced": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "marginMinor": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "StockValueSettings": {
+                "type": "object",
+                "required": [
+                    "inventoryAccountId",
+                    "purchasesAccountId",
+                    "costAccountId",
+                    "adjustmentsAccountId",
+                    "openingAccountId"
+                ],
+                "properties": {
+                    "inventoryAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "purchasesAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "costAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "adjustmentsAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "openingAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -68762,6 +68952,16 @@
                                 }
                             }
                         }
+                    },
+                    "409": {
+                        "description": "The stock value is on and needs balances that are never negative",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -69038,7 +69238,8 @@
             },
             "post": {
                 "operationId": "stock-record",
-                "summary": "Record stock in, stock out, an adjustment or the opening quantity. It creates no accounting entry",
+                "summary": "Record stock in, stock out, an adjustment or the opening quantity",
+                "description": "It creates no accounting entry, unless the stock value is on: then the value of the units is posted.",
                 "tags": [
                     "stock"
                 ],
@@ -69087,6 +69288,20 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Note up to 500 characters; required for the reason other"
+                                    },
+                                    "costMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "With the stock value on, the total cost of what comes in, with freight and other costs, in minor units; required for in and opening, except for a customer return"
+                                    },
+                                    "saleMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "With the stock value on, the amount of the sale or of the return without taxes, in minor units; only for the margin report"
                                     }
                                 }
                             }
@@ -69182,7 +69397,7 @@
                         }
                     },
                     "409": {
-                        "description": "Not tracked, already opened, it would be negative, or the key belongs to another movement",
+                        "description": "Not tracked, already opened, it would be negative, the key belongs to another movement, the fiscal period is closed, or the product has units without a value",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -69192,7 +69407,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid kind, quantity, date, reason, note or key",
+                        "description": "Invalid kind, quantity, date, reason, note, key or amount",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -69335,7 +69550,7 @@
                         }
                     },
                     "409": {
-                        "description": "Already corrected, itself a correction, not tracked, or it would be negative",
+                        "description": "Already corrected, itself a correction, not tracked, it would be negative, or the fiscal period is closed",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -70217,7 +70432,7 @@
                         }
                     },
                     "409": {
-                        "description": "Not in review, products missing from a whole count, changed meanwhile, or a balance would be negative",
+                        "description": "Not in review, products missing from a whole count, changed meanwhile, a balance would be negative, or with the stock value on a closed fiscal period",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -70344,6 +70559,553 @@
                     },
                     "409": {
                         "description": "Already approved or cancelled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/stock/value/settings": {
+            "get": {
+                "operationId": "stock_value-settings",
+                "summary": "The accounts of the stock value",
+                "tags": [
+                    "stock_value"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The accounts; all null while the stock value is off",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StockValueSettings"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability stock.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "stock_value-save-settings",
+                "summary": "Turn the stock value on, or change its accounts before anything is posted",
+                "description": "The accounts are five different active leaf accounts in the currency of the workspace, none of them a bank account.",
+                "tags": [
+                    "stock_value"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "inventoryAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Asset account that holds the value of the stock"
+                                    },
+                                    "purchasesAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Expense or liability account where the bills of these goods are recorded"
+                                    },
+                                    "costAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Expense account of the cost of goods sold"
+                                    },
+                                    "adjustmentsAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Expense account of losses, internal use, counts and rounding"
+                                    },
+                                    "openingAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Equity account of the stock that existed before"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The accounts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StockValueSettings"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability stock.manage or accounts.manage denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Values were already posted, or balances are or may be negative",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "An account cannot be used",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/stock/value": {
+            "get": {
+                "operationId": "stock_value-report",
+                "summary": "Stock value beside the ledger, and margin of what was sold in a period",
+                "tags": [
+                    "stock_value"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "First day of the margin (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Last day of the margin (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Values and margins",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StockValueReport"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability stock.read or reports.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The stock value is off",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid dates",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/stock/items/{itemId}/value": {
+            "put": {
+                "operationId": "stock_value-set-value",
+                "summary": "Set the value of the units on hand: the first value of a product, or a correction",
+                "tags": [
+                    "stock_value"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "valueMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": -1,
+                                        "description": "Total value of the units on hand, in minor units"
+                                    },
+                                    "currentMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "The value it has now, in minor units; another one is refused as a concurrent change"
+                                    },
+                                    "date": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Day of the entry (YYYY-MM-DD), not in the future"
+                                    },
+                                    "note": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Where the value comes from"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "itemId",
+                        "in": "path",
+                        "description": "Catalog item identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The product and its value",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StockProductValue"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability stock.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found, or the product never tracked stock",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The stock value is off, no units on hand, the value changed meanwhile, or the fiscal period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value, date or note",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -71478,6 +72240,10 @@
         {
             "name": "stock_count",
             "description": "Stock counts and the approval of their differences."
+        },
+        {
+            "name": "stock_value",
+            "description": "Value of the stock and margin of what was sold."
         },
         {
             "name": "transfer",
