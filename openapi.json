@@ -58300,7 +58300,7 @@
                                 "properties": {
                                     "kind": {
                                         "type": "string",
-                                        "description": "entry (income or expense), transfer (between own accounts) or payment (of an open payable or receivable)"
+                                        "description": "entry (income or expense), transfer (between own accounts), payment (of an open payable or receivable) or payments (of several at once)"
                                     },
                                     "operationKey": {
                                         "type": "string",
@@ -58311,7 +58311,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "Income or expense account (entry without category, payment) or the other bank account (transfer)"
+                                        "description": "Income or expense account (entry without category, payment) or the other bank account (transfer; for payments, the own account the group passes through)"
                                     },
                                     "categoryId": {
                                         "type": "integer",
@@ -58336,6 +58336,33 @@
                                         "type": "boolean",
                                         "default": false,
                                         "description": "True after the user confirms that this is not the other side of a transfer already recorded"
+                                    },
+                                    "payments": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "For payments: 1 to 50 distinct payables or receivables with the amount and the income or expense account of each; the amounts add up to the bank transaction",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "obligationId",
+                                                "amountMinor",
+                                                "counterAccountId"
+                                            ],
+                                            "properties": {
+                                                "obligationId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "amountMinor": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "counterAccountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -58441,7 +58468,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid kind, key, account, category or payment",
+                        "description": "Invalid kind, key, account, category or payment, or amounts that do not add up to the bank transaction",
                         "content": {
                             "application/json": {
                                 "schema": {

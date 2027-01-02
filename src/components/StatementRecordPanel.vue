@@ -10,9 +10,10 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
-import { mdiPlus, mdiSwapHorizontal } from '@mdi/js'
+import { mdiFormatListChecks, mdiPlus, mdiSwapHorizontal } from '@mdi/js'
 import LfSearchField from './LfSearchField.vue'
 import LfSelect from './LfSelect.vue'
+import StatementGroupPanel from './StatementGroupPanel.vue'
 import { categoryOptions, documentCounterparts } from '../categories.js'
 import { formatLedgerDate } from '../date.js'
 import { latestRequest } from '../latestRequest.js'
@@ -37,7 +38,7 @@ let alive = true
 const request = latestRequest()
 onBeforeUnmount(() => { alive = false; request.stop() })
 
-// '' (choose what it is), 'bill', 'entry' or 'transfer'.
+// '' (choose what it is), 'bill', 'group', 'entry' or 'transfer'.
 const step = ref('')
 const bill = ref(null)
 const busy = ref(false)
@@ -227,6 +228,10 @@ async function record(separateMoney = false) {
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ incoming ? t('librefinance', 'Record as income') : t('librefinance', 'Record as expense') }}
         </NcButton>
+        <NcButton v-if="canPay" variant="secondary" :disabled="disabled" data-testid="statement-record-group" @click="choose('group')">
+          <template #icon><NcIconSvgWrapper :path="mdiFormatListChecks" :size="20" /></template>
+          {{ incoming ? t('librefinance', 'It is from several bills') : t('librefinance', 'It paid several bills') }}
+        </NcButton>
         <NcButton v-if="otherBanks.length" variant="secondary" :disabled="disabled" data-testid="statement-record-transfer"
           @click="choose('transfer')">
           <template #icon><NcIconSvgWrapper :path="mdiSwapHorizontal" :size="20" /></template>
@@ -234,6 +239,9 @@ async function record(separateMoney = false) {
         </NcButton>
       </div>
     </template>
+
+    <StatementGroupPanel v-else-if="step === 'group'" :line="line" :disabled="disabled"
+      @back="back" @busy="value => { busy = value }" @recorded="result => emit('recorded', result)" />
 
     <form v-else class="lf-dialog-form" @submit.prevent="record()">
       <h4 class="lf-dialog-section-heading">

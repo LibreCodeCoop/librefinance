@@ -1780,7 +1780,8 @@ recusada, nada fica gravado. Conta, data e valor vêm sempre do extrato e não
 são aceitos no pedido. Exige bank.reconcile e ledger.post.
 
 - `kind`: `entry` (receita ou despesa, conforme o sinal), `transfer` (entre
-  contas próprias) ou `payment` (baixa total ou parcial de uma conta em aberto).
+  contas próprias), `payment` (baixa total ou parcial de uma conta em aberto) ou
+  `payments` (várias contas pagas ou recebidas de uma vez, veja abaixo).
 - `operationKey`: chave idempotente de 12 a 55 caracteres. Repetir o mesmo
   pedido devolve o lançamento já gravado, com `replayed: true`.
 - `categoryId`: categoria de um `entry`, do sentido do dinheiro; ela define a conta,
@@ -1800,6 +1801,22 @@ esta conta em datas próximas; vale para todos os `kind`),
 amount_exceeds_balance e invoice_overpayment (o extrato tem mais que o saldo em
 aberto), invoice_tax_allocation_required (a fatura exige informar as retenções)
 e fiscal_period_closed.
+
+Com `kind: "payments"`, uma única linha do extrato baixa de 1 a 50 contas do mesmo
+sentido:
+
+- `payments`: lista de `{obligationId, amountMinor, counterAccountId}`, sem contas
+  repetidas. A soma tem de ser o valor da linha; senão a resposta é 422
+  payments_total_mismatch.
+- `counterAccountId`: a conta de passagem, uma conta bancária própria diferente da
+  conta do extrato, usada só para agrupar pagamentos.
+
+Cada conta é baixada na conta de passagem, com lançamento, recibo e regras
+próprios, e o valor total vai da conta de passagem para a conta do extrato (ou o
+contrário). O saldo da conta de passagem não muda. Tudo acontece na mesma transação: se uma
+baixa for recusada, nenhuma fica gravada. Desfazer depois uma das baixas deixa
+só o valor dela na conta de passagem, até receber o destino certo.
+
 ### Os dois extratos de uma transferência entre contas próprias
 
 Uma transferência é um só lançamento e aparece nos dois extratos. Cada linha é

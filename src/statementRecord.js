@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { documentCounterparts } from './categories.js'
+
 // Choices offered to give a bank statement line its entry in the ledger.
 
 /** How far (in percent) an open bill may be from the statement amount and still be suggested. */
@@ -31,6 +33,33 @@ export function openBillChoices(items, amountMinor, date, limit = MAX_SUGGESTION
     .sort((a, b) => Math.abs(a.leftMinor) - Math.abs(b.leftMinor) || days(a) - days(b)
       || a.obligationId - b.obligationId)
     .slice(0, limit)
+}
+
+/** How many bills one statement line may settle; the server has the same limit. */
+export const MAX_GROUP = 50
+/** Ledger code of the own account the payments of a group pass through. */
+export const PASSAGE_CODE = 'GROUPED'
+
+/** Open payables or receivables that may be part of one statement line, the first due first. */
+export function groupBillChoices(items, amountMinor) {
+  const direction = Number(amountMinor) > 0 ? 'in' : 'out'
+  return (items || [])
+    .filter(item => item.source === 'obligation' && item.state === 'planned' && item.kind === direction)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.obligationId - b.obligationId)
+}
+
+/** The ledger account told by the category of a bill, or 0 when the user has to choose one. */
+export function groupCounterpart(bill, accounts, records, direction) {
+  const category = bill.categoryId ? (records || []).find(c => Number(c.id) === Number(bill.categoryId)) : null
+  const id = Number(category?.effective_account_id) || 0
+  return documentCounterparts(accounts, records, direction, bill.categoryId ?? null)
+    .some(account => Number(account.id) === id) ? id : 0
+}
+
+/** The passage account of the workspace, never the account of the statement itself. */
+export function passageAccount(accounts, statementAccountId) {
+  return (accounts || []).find(account => account.code === PASSAGE_CODE && account.is_bank && account.active
+    && Number(account.id) !== Number(statementAccountId)) ?? null
 }
 
 /** Loaded entries that moved exactly this money in this account. */

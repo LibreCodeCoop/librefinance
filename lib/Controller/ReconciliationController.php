@@ -115,13 +115,14 @@ final class ReconciliationController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param int $transactionId Pending bank transaction identifier
-     * @param string $kind entry (income or expense), transfer (between own accounts) or payment (of an open payable or receivable)
+     * @param string $kind entry (income or expense), transfer (between own accounts), payment (of an open payable or receivable) or payments (of several at once)
      * @param string $operationKey Idempotency key, 12 to 55 characters of A-Z a-z 0-9 _ . : -
-     * @param ?int $counterAccountId Income or expense account (entry without category, payment) or the other bank account (transfer)
+     * @param ?int $counterAccountId Income or expense account (entry without category, payment) or the other bank account (transfer; for payments, the own account the group passes through)
      * @param ?int $categoryId Category of an entry; it determines the income or expense account
      * @param ?int $obligationId Open payable or receivable settled by a payment, in whole or in part
      * @param string $description Description of an entry or transfer; empty keeps the statement description
      * @param bool $separateMoney True after the user confirms that this is not the other side of a transfer already recorded
+     * @param list<array{obligationId: int, amountMinor: int, counterAccountId: int}> $payments For payments: 1 to 50 distinct payables or receivables with the amount and the income or expense account of each; the amounts add up to the bank transaction
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankRecorded, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Entry recorded and reconciled, or the same request replayed (replayed: true)
@@ -129,17 +130,17 @@ final class ReconciliationController extends Controller {
      * 403: Permission denied or module disabled
      * 404: Workspace, module, account, category, bank transaction, payable or receivable not found
      * 409: Transaction already matched, transfer already recorded from the other account, overpayment, document taxes require review, closed period, or concurrent change
-     * 422: Invalid kind, key, account, category or payment
+     * 422: Invalid kind, key, account, category or payment, or amounts that do not add up to the bank transaction
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/record')]
     public function record(int $spaceId, int $transactionId, string $kind, string $operationKey,
         ?int $counterAccountId = null, ?int $categoryId = null, ?int $obligationId = null,
-        string $description = '', bool $separateMoney = false): JSONResponse {
+        string $description = '', bool $separateMoney = false, array $payments = []): JSONResponse {
         try {
             return new JSONResponse($this->recording->record($spaceId, $transactionId, $kind, $operationKey,
-                $counterAccountId, $categoryId, $obligationId, $description, $separateMoney), 201);
+                $counterAccountId, $categoryId, $obligationId, $description, $separateMoney, $payments), 201);
         } catch (DomainException $exception) {
             $code = $exception->getMessage();
             return new JSONResponse(['error' => $code], match ($code) {
