@@ -36,7 +36,7 @@ SPDX-License-Identifier = "AGPL-3.0-or-later"
 # Generated bundles are not committed, but the release archive includes them,
 # these annotations, LICENSES/ and the existing attribution notices in docs/.
 [[annotations]]
-path = ["js/main.js", "js/admin.js"]
+path = ["js/main.js", "js/admin.js", "js/flow.js"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = [
     "2026 LibreCode Coop and contributors",

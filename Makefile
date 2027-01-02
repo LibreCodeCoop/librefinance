@@ -12,6 +12,7 @@ appstore_sources := appinfo lib templates l10n img docs LICENSE LICENSES README.
 appstore:
 	test -s js/main.js
 	test -s js/admin.js
+	test -s js/flow.js
 	test -s css/main.css
 	test -s css/admin.css
 	test -z "$$(git ls-files -- js css)"

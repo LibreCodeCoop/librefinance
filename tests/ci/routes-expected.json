@@ -1141,6 +1141,16 @@
       "route": "librefinance.import.neutralplan"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/events",
+      "request": "GET",
+      "route": "librefinance.financialevent.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/events",
+      "request": "PUT",
+      "route": "librefinance.financialevent.save"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/apply",
       "request": "POST",
       "route": "librefinance.import.neutralapply"
