@@ -6705,6 +6705,21 @@
                     }
                 }
             },
+            "Holiday": {
+                "type": "object",
+                "required": [
+                    "on",
+                    "name"
+                ],
+                "properties": {
+                    "on": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    }
+                }
+            },
             "ImportApplied": {
                 "type": "object",
                 "required": [
@@ -8997,6 +9012,22 @@
                     }
                 }
             },
+            "InvoiceEarlyDiscount": {
+                "type": "object",
+                "required": [
+                    "until",
+                    "discountMinor"
+                ],
+                "properties": {
+                    "until": {
+                        "type": "string"
+                    },
+                    "discountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "InvoiceHeader": {
                 "type": "object",
                 "required": [
@@ -9155,6 +9186,36 @@
                     }
                 }
             },
+            "InvoiceInstallment": {
+                "type": "object",
+                "required": [
+                    "position",
+                    "dueOn",
+                    "amountMinor",
+                    "paidMinor",
+                    "overdue"
+                ],
+                "properties": {
+                    "position": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "paidMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "overdue": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "InvoiceIssued": {
                 "type": "object",
                 "required": [
@@ -9175,6 +9236,148 @@
                     },
                     "isFiscalDocument": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "InvoiceLateCharges": {
+                "type": "object",
+                "required": [
+                    "graceDays",
+                    "fineBps",
+                    "monthlyInterestBps",
+                    "fineMinor",
+                    "interestMinor",
+                    "installments",
+                    "pendingFineMinor",
+                    "pendingInterestMinor",
+                    "decisions"
+                ],
+                "properties": {
+                    "graceDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fineBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "monthlyInterestBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fineMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "installments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoiceLateInstallment"
+                        }
+                    },
+                    "pendingFineMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "pendingInterestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "decisions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoiceLateDecision"
+                        }
+                    }
+                }
+            },
+            "InvoiceLateDecision": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "action",
+                    "throughOn",
+                    "fineMinor",
+                    "interestMinor",
+                    "reason",
+                    "obligationId",
+                    "actorUid",
+                    "createdAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "charge",
+                            "waive"
+                        ]
+                    },
+                    "throughOn": {
+                        "type": "string"
+                    },
+                    "fineMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "obligationId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "actorUid": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "InvoiceLateInstallment": {
+                "type": "object",
+                "required": [
+                    "position",
+                    "daysLate",
+                    "overdueMinor",
+                    "fineMinor",
+                    "interestMinor"
+                ],
+                "properties": {
+                    "position": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "daysLate": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "overdueMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fineMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "interestMinor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -9539,6 +9742,63 @@
                                 }
                             }
                         }
+                    }
+                }
+            },
+            "InvoiceTerms": {
+                "type": "object",
+                "required": [
+                    "invoiceId",
+                    "version",
+                    "on",
+                    "termId",
+                    "name",
+                    "installments",
+                    "discount",
+                    "late"
+                ],
+                "properties": {
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "on": {
+                        "type": "string"
+                    },
+                    "termId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "name": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "installments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoiceInstallment"
+                        }
+                    },
+                    "discount": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/InvoiceEarlyDiscount"
+                            }
+                        ]
+                    },
+                    "late": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/InvoiceLateCharges"
+                            }
+                        ]
                     }
                 }
             },
@@ -14617,6 +14877,178 @@
                     "paidMinor": {
                         "type": "integer",
                         "format": "int64"
+                    }
+                }
+            },
+            "PaymentTerm": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "active",
+                    "version",
+                    "installments",
+                    "businessDays",
+                    "discount",
+                    "late"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "active": {
+                        "type": "boolean"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "installments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentTermInstallment"
+                        }
+                    },
+                    "businessDays": {
+                        "type": "string",
+                        "enum": [
+                            "next",
+                            "none"
+                        ]
+                    },
+                    "discount": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PaymentTermDiscount"
+                            }
+                        ]
+                    },
+                    "late": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PaymentTermLateCharges"
+                            }
+                        ]
+                    }
+                }
+            },
+            "PaymentTermDefinition": {
+                "type": "object",
+                "required": [
+                    "installments"
+                ],
+                "properties": {
+                    "installments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentTermInstallment"
+                        }
+                    },
+                    "businessDays": {
+                        "type": "string",
+                        "enum": [
+                            "next",
+                            "none"
+                        ]
+                    },
+                    "discount": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PaymentTermDiscount"
+                            }
+                        ]
+                    },
+                    "late": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PaymentTermLateCharges"
+                            }
+                        ]
+                    }
+                }
+            },
+            "PaymentTermDiscount": {
+                "type": "object",
+                "required": [
+                    "withinDays",
+                    "bps"
+                ],
+                "properties": {
+                    "withinDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bps": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentTermInstallment": {
+                "type": "object",
+                "required": [
+                    "days",
+                    "shareBps"
+                ],
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "shareBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentTermLateCharges": {
+                "type": "object",
+                "required": [
+                    "graceDays",
+                    "fineBps",
+                    "monthlyInterestBps"
+                ],
+                "properties": {
+                    "graceDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fineBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "monthlyInterestBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PaymentTerms": {
+                "type": "object",
+                "required": [
+                    "terms",
+                    "holidays"
+                ],
+                "properties": {
+                    "terms": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PaymentTerm"
+                        }
+                    },
+                    "holidays": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Holiday"
+                        }
                     }
                 }
             },
@@ -53455,6 +53887,989 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-terms": {
+            "get": {
+                "operationId": "payment_terms-index",
+                "summary": "Payment terms and holidays of the workspace",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Terms, also the inactive ones, and the registered holidays",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentTerms"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "payment_terms-create",
+                "summary": "Create a payment term",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "name",
+                                    "definition"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "description": "Name, unique in the workspace, at most 80 characters"
+                                    },
+                                    "definition": {
+                                        "$ref": "#/components/schemas/PaymentTermDefinition",
+                                        "description": "Shares and rates in basis points (100 = 1%); the shares add up to 10000. Without late there are no late charges"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentTerm"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The name exists, or the limit of terms was reached",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid name or definition",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/payment-terms/{termId}": {
+            "put": {
+                "operationId": "payment_terms-update",
+                "summary": "Change a payment term",
+                "description": "Documents that already received it keep their own copy and never change.",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "name",
+                                    "definition",
+                                    "active",
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "description": "Name, unique in the workspace, at most 80 characters"
+                                    },
+                                    "definition": {
+                                        "$ref": "#/components/schemas/PaymentTermDefinition",
+                                        "description": "Shares and rates in basis points (100 = 1%); the shares add up to 10000. Without late there are no late charges"
+                                    },
+                                    "active": {
+                                        "type": "boolean",
+                                        "description": "Whether new documents can use it"
+                                    },
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version last read"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "termId",
+                        "in": "path",
+                        "description": "Payment term identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentTerm"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or payment term not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The name exists, or the term changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid name or definition",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/holidays": {
+            "put": {
+                "operationId": "payment_terms-holidays",
+                "summary": "Replace the holidays of the workspace",
+                "description": "They move only due dates calculated afterwards.",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "holidays"
+                                ],
+                                "properties": {
+                                    "holidays": {
+                                        "type": "array",
+                                        "description": "Every holiday, at most 1000",
+                                        "items": {
+                                            "$ref": "#/components/schemas/Holiday"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentTerms"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid or repeated date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/terms": {
+            "get": {
+                "operationId": "payment_terms-show",
+                "summary": "Installments, early discount and late charges of a document",
+                "description": "Read only: showing late charges never creates them.",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "on",
+                        "in": "query",
+                        "description": "Day of the calculation (YYYY-MM-DD); null is today in the workspace",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The copy of the term that the document received; termId is null without one",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoiceTerms"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or document not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "payment_terms-apply",
+                "summary": "Give a draft a payment term, or none",
+                "description": "The due date becomes the one of the last installment.",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Document version last read"
+                                    },
+                                    "termId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Active payment term; null removes it"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Installments calculated from the issue date and total",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoiceTerms"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, document or active payment term not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Not a draft, or changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/late-charges": {
+            "post": {
+                "operationId": "payment_terms-decide",
+                "summary": "Charge or waive the late charges accrued so far",
+                "description": "A charge becomes a separate receivable; the document itself never changes.",
+                "tags": [
+                    "payment_terms"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "action",
+                                    "on",
+                                    "expectedMinor"
+                                ],
+                                "properties": {
+                                    "action": {
+                                        "type": "string",
+                                        "description": "charge or waive"
+                                    },
+                                    "on": {
+                                        "type": "string",
+                                        "description": "Last day of the calculation, today or earlier"
+                                    },
+                                    "expectedMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Pending fine plus interest that the person saw"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Required to waive, at most 500 characters"
+                                    },
+                                    "dueOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Due date of the charge; null is today"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Recorded",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoiceTerms"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.issue or obligations.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or document not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The amount changed, nothing is due, or the document has no late charges",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request, future day or missing reason",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/cash-payments": {
             "post": {
                 "operationId": "payment_workflow-invoice",
@@ -69176,6 +70591,10 @@
         {
             "name": "payment_batch",
             "description": "Payment batches (lotes de pagamento): prepare, approve and follow outbound payments sent by the background job through a bank connection."
+        },
+        {
+            "name": "payment_terms",
+            "description": "Payment terms, installments and late charges."
         },
         {
             "name": "portal",

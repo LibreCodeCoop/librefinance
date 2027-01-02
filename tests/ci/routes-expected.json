@@ -1789,6 +1789,41 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-terms",
+      "request": "GET",
+      "route": "librefinance.paymentterms.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-terms",
+      "request": "POST",
+      "route": "librefinance.paymentterms.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/payment-terms/{termId}",
+      "request": "PUT",
+      "route": "librefinance.paymentterms.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/holidays",
+      "request": "PUT",
+      "route": "librefinance.paymentterms.holidays"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/terms",
+      "request": "GET",
+      "route": "librefinance.paymentterms.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/terms",
+      "request": "PUT",
+      "route": "librefinance.paymentterms.apply"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/late-charges",
+      "request": "POST",
+      "route": "librefinance.paymentterms.decide"
     }
   ],
   "librefinance_nfse": [

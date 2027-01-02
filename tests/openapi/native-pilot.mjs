@@ -30,7 +30,9 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
 
 // Invoice charges by Pix or boleto are checked in their own group below.
 const chargePath = path => /\/(invoices\/\{invoiceId\}\/charges|charges\/\{chargeId\}\/(refresh|cancel))$/.test(path)
-const invoicingPath = path => !chargePath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Payment terms, installments and late charges (#632).
+const termsPath = path => /\/(payment-terms(\/\{termId\})?|holidays|invoices\/\{invoiceId\}\/(terms|late-charges))$/.test(path)
+const invoicingPath = path => !chargePath(path) && !termsPath(path) && /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
@@ -2156,6 +2158,21 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.deepEqual(body.properties.method.enum ?? ['pix', 'boleto'], ['pix', 'boleto'])
   console.log('Strict native OpenAPI group: 4 invoice charge operations verified')
+}
+
+// Payment terms: every answer declares its closed error statuses.
+{
+  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => route.route.startsWith('librefinance.paymentterms.'))
+  const operations = new Map(Object.entries(native30.standard.paths).filter(([path]) => termsPath(path))
+    .flatMap(([path, item]) => ['get', 'post', 'put'].filter(method => item[method])
+      .map(method => [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.equal(routes.length, 7)
+  assert.deepEqual([...operations.keys()].sort(), routes.map(route => route.request + ' ' + route.path).sort())
+  for (const [key, operation] of operations) {
+    for (const status of ['401', '403', '404', '422']) assert(operation.responses[status], key + ': ' + status)
+  }
+  console.log('Strict native OpenAPI group: 7 payment term operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).

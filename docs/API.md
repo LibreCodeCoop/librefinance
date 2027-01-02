@@ -328,6 +328,29 @@ conta no Nextcloud apaga os acessos de portal dela.
 - Erros: 404 `portal_grant_not_found`, `portal_document_not_found` (documento de outro contato, rascunho,
   removido ou arquivado), `evidence_not_found`; 409 `portal_files_unavailable`, `evidence_unavailable`.
 
+### Condições de pagamento, parcelas e encargos por atraso (#632)
+
+- `GET /api/spaces/{spaceId}/payment-terms` (`invoice.read`); `POST` e `PUT …/{termId}` (`workspace.configure`): nome e
+  `definition`, com `installments` (dias após a emissão e parte em pontos-base, que somam 10000), `businessDays`, e
+  opcionais `discount` e `late`. Sem `late` não há encargos.
+- `PUT /api/spaces/{spaceId}/holidays` (`workspace.configure`): substitui os feriados do espaço.
+- `GET …/invoices/{invoiceId}/terms?on=` (`invoice.read`): parcelas, desconto e prévia dos encargos em um dia.
+- `PUT …/invoices/{invoiceId}/terms` (`invoice.manage`, só rascunho): aplica ou retira uma condição.
+- `POST …/invoices/{invoiceId}/late-charges` (`invoice.issue`; para cobrar também `obligations.manage`): `charge` cria um
+  título a receber separado, `waive` dispensa e exige `reason`. `expectedMinor` é o valor que a pessoa viu; se mudou, 409.
+
+**Parcelas.** Cada uma é a diferença entre partes acumuladas arredondadas para baixo, então a soma é sempre o total. O
+vencimento do documento é o da última parcela.
+
+**Fins de semana e feriados.** Com `businessDays: next` (padrão), um vencimento em sábado, domingo ou feriado cadastrado
+passa para o próximo dia útil; com `none`, fica como está. A entrada (0 dias) e o prazo do desconto nunca mudam. O
+aplicativo não traz feriados: cada espaço cadastra os seus.
+
+**Encargos.** Os pagamentos quitam as parcelas em ordem. O que for pago até o fim da carência não tem encargos. Depois
+dela, a multa incide uma vez sobre o que estava em aberto, e os juros simples contam por dia corrido desde o vencimento,
+a 1/30 da taxa mensal, sobre o que continua em aberto. O resultado de cada parcela é arredondado uma vez, meio para cima.
+O aplicativo não sugere taxas nem confere limites legais.
+
 ### Arquivos enviados pelo portal
 
 - `POST /api/portal/spaces/{spaceId}/contacts/{contactId}/documents/{documentId}/files` (multipart, campo
