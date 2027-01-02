@@ -476,6 +476,8 @@ test('purchase payment stays payable after language change and reopening the inv
   await page.getByRole('option').filter({ hasText: 'Fornecedor sintético locale' }).first().click()
   await create.getByRole('textbox', { name: 'Line 1 description' }).fill('Compra sintética locale')
   await create.getByRole('textbox', { name: 'Unit price' }).fill('125.75')
+  // Due today, the bill turns overdue when the test runs across midnight.
+  await create.locator('#lf-invoice-due').fill('2028-12-31')
   const created = page.waitForRequest(request => request.method() === 'POST' && /\/invoices$/.test(request.url()))
   await create.getByRole('button', { name: 'Save draft', exact: true }).click()
   const draft = (await created).postDataJSON()
