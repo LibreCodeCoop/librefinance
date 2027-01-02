@@ -1114,6 +1114,11 @@ Somente leitura, módulo `librefinance_reports`.
   (só `ledger`), `partyId` (só `invoices`) e `currency`. Documentos em categoria
   com conta de ativo, passivo ou patrimônio líquido não são receita nem despesa e
   ficam fora dos totais de `invoices`, exceto no relatório `tax`.
+  `breakdown` traz uma linha por moeda, mês (`YYYY-MM`) e categoria (`0` = sem
+  categoria), com `incomeMinor`, `expenseMinor` e `rowCount`; a soma das linhas é
+  igual aos totais de `currencies`. É o conjunto de dados para gráficos e BI
+  ([ADR 0007](ADR-0007-management-dashboards.md)). O encerramento do exercício e
+  o seu estorno ficam de fora, como na demonstração do resultado.
 - `GET /spaces/{spaceId}/financial-summary/detail` usa os mesmos filtros mais
   `snapshot`, `afterId` e `limit` (1 a 50) e lista as linhas que compõem os
   totais (detalhamento), por ID crescente.

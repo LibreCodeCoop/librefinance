@@ -12,6 +12,7 @@ use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Domain\Invoicing\TaxCalculator;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\CategoryService;
+use OCA\LibreFinance\Service\LedgerService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -389,6 +390,10 @@ final class FinancialSummaryService {
                 match ($scope['report']) {
                     'income' => ['revenue'], 'expense' => ['expense'], default => ['revenue', 'expense'],
                 }, IQueryBuilder::PARAM_STR_ARRAY)));
+        // A year-end closing, or its reversal, only moves the result to equity: the closed months keep theirs.
+        $q->andWhere('NOT EXISTS (SELECT 1 FROM *PREFIX*lf_journals cj WHERE cj.space_id = j.space_id'
+            . ' AND (cj.id = j.id OR cj.id = j.reversed_journal_id) AND cj.external_key LIKE '
+            . $q->createNamedParameter(LedgerService::CLOSING_KEY_PREFIX . '%') . ')');
         if ($scope['currency'] !== '') {
             $q->andWhere($q->expr()->eq($currency, $q->createNamedParameter($scope['currency'])));
         }
