@@ -225,10 +225,15 @@ class FiscalPeriodService {
         });
     }
 
-    /** ready_for_closure -> draft, so a definition can be corrected again. */
-    public function reopenYear(int $spaceId, int $yearId, int $expectedRevision): array {
+    /**
+     * ready_for_closure -> draft, so a definition can be corrected again.
+     *
+     * @param \Closure(string):void|null $undoClosing receives the last day of the year and undoes its result
+     *     closing in the same transaction (YearEndClosingService::reopenYear)
+     */
+    public function reopenYear(int $spaceId, int $yearId, int $expectedRevision, ?\Closure $undoClosing = null): array {
         self::revision($expectedRevision);
-        return $this->mutate($spaceId, function (string $actor, int $now) use ($spaceId, $yearId, $expectedRevision): array {
+        return $this->mutate($spaceId, function (string $actor, int $now) use ($spaceId, $yearId, $expectedRevision, $undoClosing): array {
             $year = $this->requireYear($spaceId, $yearId);
             self::requireRevision($year, $expectedRevision);
             if ((string)$year['status'] !== 'ready_for_closure') {
@@ -239,6 +244,9 @@ class FiscalPeriodService {
                     // Definitions of a year with a closed period stay frozen.
                     throw new DomainException('fiscal_year_has_closed_periods');
                 }
+            }
+            if ($undoClosing !== null) {
+                $undoClosing((string)$year['ends_on']);
             }
             $this->bump('lf_fiscal_years', $spaceId, $yearId, $expectedRevision,
                 ['status' => 'draft'], $actor, $now);
