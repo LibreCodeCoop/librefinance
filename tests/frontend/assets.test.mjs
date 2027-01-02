@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { disposalResult } from '../../src/assets.js'
+import { assetChanges, disposalResult } from '../../src/assets.js'
 import { availableSections, canOpenView } from '../../src/navigation.js'
 
 test('ending an asset shows the gain or loss before it is confirmed', () => {
@@ -14,4 +14,10 @@ test('ending an asset shows the gain or loss before it is confirmed', () => {
 
 test('the register needs no optional feature', () => {
   assert.equal(canOpenView(availableSections([], false), 'assets'), true)
+})
+
+test('the history tells what each change was and became', () => {
+  assert.deepEqual(assetChanges([{ field: 'location', from: null, to: 'Room 2' }, { field: 'situation', from: 'in_use', to: 'lent' },
+    { field: 'condition', from: 'good', to: null }]), ['Location: — → Room 2', 'Situation: In use → Lent', 'State of conservation: Good → —'])
+  assert.deepEqual(assetChanges(undefined), [])
 })

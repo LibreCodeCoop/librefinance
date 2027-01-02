@@ -141,6 +141,7 @@ namespace OCA\LibreFinance;
  *     spaceId: int,
  *     bankAccountId: int,
  *     providerId: string,
+ *     providerName: string,
  *     appId: string,
  *     currency: string,
  *     credentialReference: string,
@@ -2144,6 +2145,14 @@ namespace OCA\LibreFinance;
  *     reason: string,
  * }
  *
+ * @psalm-type LibreFinanceYearEndClosingBlocker = array{
+ *     kind: string,
+ *     id: int,
+ *     reference: string,
+ *     date: string,
+ *     reason: string,
+ * }
+ *
  * @psalm-type LibreFinanceYearEndClosingPreview = array{
  *     yearId: int,
  *     yearLabel: string,
@@ -2156,6 +2165,8 @@ namespace OCA\LibreFinance;
  *     remainingAccounts: int,
  *     finalStep: bool,
  *     unresolved: list<LibreFinanceYearEndClosingUnresolved>,
+ *     blockers: list<LibreFinanceYearEndClosingBlocker>,
+ *     blockerCount: int,
  *     canConfirm: bool,
  *     previewHash: string,
  * }
@@ -2209,6 +2220,8 @@ namespace OCA\LibreFinance;
  *     reference: ?string,
  *     location: ?string,
  *     responsible: ?string,
+ *     condition: ?string,
+ *     situation: ?string,
  *     currency: string,
  *     costMinor: int,
  *     residualMinor: int,
@@ -2237,6 +2250,7 @@ namespace OCA\LibreFinance;
  *     amountMinor: int,
  *     journalId: ?int,
  *     note: string,
+ *     changes: list<array{field: string, from: ?string, to: ?string}>,
  *     undoneOn: ?string,
  *     reversalJournalId: ?int,
  * }
@@ -2247,6 +2261,8 @@ namespace OCA\LibreFinance;
  *     reference: ?string,
  *     location: ?string,
  *     responsible: ?string,
+ *     condition: ?string,
+ *     situation: ?string,
  *     currency: string,
  *     costMinor: int,
  *     residualMinor: int,

@@ -124,8 +124,40 @@ $t->record('nothing of it was posted', $preview('2026-10')['totalMinor'] === $pl
 $move = static fn(int $id, array $data, int $status = 200, ?\Closure $test = null): array => $t->check('move asset', $a, 'PUT', $base . '/assets/' . $id,
     $data + ['expectedRevision' => $show($id)['revision'], 'name' => 'Synthetic machine', 'movedOn' => '2026-09-01'], $status, $test);
 $moved = $move($machine['id'], ['location' => 'Room 2', 'responsible' => 'Bia']);
-$t->record('the earlier place stays in the history', $moved['location'] === 'Room 2' && str_contains($moved['movements'][0]['note'], 'Room 1 / Ana → Room 2 / Bia'), 'history', $moved['movements'][0]);
+$t->record('the earlier place stays in the history', $moved['location'] === 'Room 2' && $moved['movements'][0]['kind'] === 'transfer'
+    && $moved['movements'][0]['changes'] === [['field' => 'reference', 'from' => 'T-1', 'to' => null], ['field' => 'location', 'from' => 'Room 1', 'to' => 'Room 2'],
+        ['field' => 'responsible', 'from' => 'Ana', 'to' => 'Bia']], 'history', $moved['movements'][0]);
 $move($machine['id'], ['expectedRevision' => 1], 409, $error('concurrent_change'));
+
+// Tag, condition and situation: the physical side, without any entry.
+$entries = static fn(): int => count($t->check('count entries', $a, 'GET', $base . '/journals', null, 200)['journals']);
+$before = $entries();
+$same = ['location' => 'Room 2', 'responsible' => 'Bia'];
+$tagged = $move($machine['id'], $same + ['reference' => 'Pat 001', 'condition' => 'good', 'situation' => 'in_use']);
+$t->record('tag, condition and situation are kept apart from a transfer', [$tagged['reference'], $tagged['condition'], $tagged['situation'],
+    $tagged['movements'][0]['kind'], count($tagged['movements'][0]['changes'])] === ['Pat 001', 'good', 'in_use', 'update', 3], 'asset', $tagged['movements'][0]);
+$kept = $move($machine['id'], $same + ['reference' => 'Pat 001', 'situation' => 'maintenance']);
+$t->record('what is not sent stays', [$kept['condition'], $kept['situation'], $kept['movements'][0]['changes']]
+    === ['good', 'maintenance', [['field' => 'situation', 'from' => 'in_use', 'to' => 'maintenance']]], 'asset', $kept['movements'][0]);
+$t->record('no change adds no history', count($move($machine['id'], $same + ['reference' => 'Pat 001'])['movements']) === count($kept['movements']), 'history', []);
+$move($machine['id'], $same + ['condition' => 'lent'], 422, $error('invalid_asset_state'));
+$move($machine['id'], $same + ['situation' => 'sold'], 422, $error('invalid_asset_state'));
+$new('same tag', ['reference' => 'PAT001'], 409, $error('asset_reference_in_use'));
+$move($car['id'], ['name' => 'Synthetic car', 'reference' => 'pat 0 01'], 409, $error('asset_reference_in_use'));
+$t->record('a custody change posts nothing', $entries() === $before, 'entries', []);
+$matches('after custody changes');
+$race = static fn(string $n): array => ['user' => $a, 'method' => 'POST', 'path' => $base . '/assets', 'data' => ['name' => 'Synthetic race ' . $n,
+    'costMinor' => 100, 'lifeMonths' => 7, 'acquiredOn' => '2026-12-01', 'inServiceOn' => '2026-12-01', 'assetAccountId' => $cost,
+    'accumulatedAccountId' => $accumulated, 'categoryId' => $wear, 'fundingAccountId' => $bank, 'reference' => 'Race', 'operationKey' => 'asset-race:' . $tag . ':' . $n]];
+$both = $t->parallel($race('one'), $race('two'));
+$codes = array_column($both, 'code');
+sort($codes);
+$t->record('two assets never take one tag at once', $codes === [201, 409], 'codes', $both);
+$raced = current(array_filter($t->check('list', $a, 'GET', $base . '/assets', null, 200)['assets'], static fn(array $v): bool => $v['reference'] === 'Race'));
+$t->check('remove the one that won', $a, 'DELETE', $base . '/assets/' . $raced['id'] . '?expectedRevision=' . $raced['revision'], null, 200);
+$freed = $new('freed tag', ['reference' => 'race', 'condition' => 'new']);
+$t->record('a removed asset frees its tag', $freed['condition'] === 'new' && $freed['situation'] === null, 'asset', $freed);
+$t->check('and the new one leaves too', $a, 'DELETE', $base . '/assets/' . $freed['id'] . '?expectedRevision=1', null, 200);
 
 // Sale with a gain, then undone; write-off with a loss.
 $sale = ['kind' => 'sale', 'endedOn' => '2026-08-15', 'proceedsMinor' => 5000, 'proceedsAccountId' => $bank, 'categoryId' => $gains];
@@ -138,6 +170,7 @@ $expect('a sale takes cost and depreciation out', [$cost => 100000, $gain => -50
 $matches('after the sale');
 $end($machine['id'], $sale, 409, $error('asset_not_active'));
 $carNow = $show($car['id']);
+$new('tag of a sold asset', ['reference' => 'PAT 001'], 409, $error('asset_reference_in_use'));
 $off = $end($car['id'], ['kind' => 'write_off', 'endedOn' => '2026-09-20', 'categoryId' => $losses, 'note' => 'Synthetic loss']);
 $expect('a write-off leaves the rest as a loss', [$cost => 0, $accumulated => 0, $loss => $carNow['bookMinor']]);
 $undoMonth('2026-08', 409, $error('asset_not_active'));
@@ -156,4 +189,7 @@ $matches('at the end');
 $t->check('a category in use is kept', $a, 'DELETE', $base . '/categories/' . $wear, null, 409, $error('category_in_use'));
 $other = $t->check('create another workspace', $a, 'POST', '/spaces', ['name' => 'Synthetic assets b' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
 $t->check('an asset of another workspace is not found', $a, 'GET', '/spaces/' . $other['id'] . '/assets/' . $car['id'], null, 404, $error('asset_not_found'));
+$viewer = $t->check('let B only read there', $a, 'POST', '/spaces/' . $other['id'] . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->check('a reader does not move an asset', $b, 'PUT', '/spaces/' . $other['id'] . '/assets/' . $car['id'],
+    ['expectedRevision' => 1, 'name' => 'Synthetic', 'movedOn' => '2026-09-01'], 403);
 $t->finish();

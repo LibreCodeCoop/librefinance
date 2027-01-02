@@ -29,7 +29,7 @@ final class AssetController extends ApiController {
     private const STATUS = ['asset_not_found' => 404, 'category_not_found' => 404, 'account_not_found' => 404,
         'asset_not_active' => 409, 'asset_not_ended' => 409, 'asset_has_depreciation' => 409, 'asset_preview_changed' => 409,
         'asset_nothing_to_depreciate' => 409, 'asset_not_newest_month' => 409, 'asset_depreciation_pending' => 409,
-        'asset_depreciation_ahead' => 409, 'concurrent_change' => 409, 'idempotency_conflict' => 409,
+        'asset_depreciation_ahead' => 409, 'concurrent_change' => 409, 'idempotency_conflict' => 409, 'asset_reference_in_use' => 409,
         'fiscal_period_closed' => 409, 'account_reference_busy' => 409];
 
     public function __construct(string $appName, IRequest $request, private AssetService $assets) {
@@ -74,20 +74,22 @@ final class AssetController extends ApiController {
      * @param int $categoryId Expense category of the depreciation
      * @param string $operationKey Idempotency key, 12 to 64 characters
      * @param int $residualMinor Residual value, which is not depreciated
-     * @param string $reference Tag or serial number
+     * @param string $reference Tag or serial number, unique in the workspace
      * @param string $location Where it is
      * @param string $responsible Who answers for it
      * @param int $openingMinor Depreciation recorded before this register
      * @param int $openingMonths Months of useful life already used before this register
      * @param int $fundingAccountId Account credited for the cost, posted now; 0 when the ledger already has it
      * @param string $postOn Date of that entry (Y-m-d); empty for the date of acquisition
+     * @param string $condition new, good, fair, poor or unusable; empty when unknown
+     * @param string $situation in_use, stored, lent, maintenance or missing; empty when unknown
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceAssetDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Asset; a retry returns the first one
      * 401: Authentication required
      * 403: Capability ledger.post denied
      * 404: Workspace, account or category not found
-     * 409: The key belongs to another request, or the period is closed
+     * 409: The key belongs to another request, the tag to another asset, or the period is closed
      * 422: Invalid value or account
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -96,12 +98,13 @@ final class AssetController extends ApiController {
     public function create(int $spaceId, string $name, int $costMinor, int $lifeMonths, string $acquiredOn, string $inServiceOn,
         int $assetAccountId, int $accumulatedAccountId, int $categoryId, string $operationKey, int $residualMinor = 0,
         string $reference = '', string $location = '', string $responsible = '', int $openingMinor = 0, int $openingMonths = 0,
-        int $fundingAccountId = 0, string $postOn = ''): JSONResponse {
+        int $fundingAccountId = 0, string $postOn = '', string $condition = '', string $situation = ''): JSONResponse {
         return $this->run(fn() => $this->assets->register($spaceId, ['name' => $name, 'costMinor' => $costMinor,
             'lifeMonths' => $lifeMonths, 'acquiredOn' => $acquiredOn, 'inServiceOn' => $inServiceOn, 'assetAccountId' => $assetAccountId,
             'accumulatedAccountId' => $accumulatedAccountId, 'categoryId' => $categoryId, 'residualMinor' => $residualMinor,
             'reference' => $reference, 'location' => $location, 'responsible' => $responsible, 'openingMinor' => $openingMinor,
-            'openingMonths' => $openingMonths, 'fundingAccountId' => $fundingAccountId, 'postOn' => $postOn], $operationKey), 201);
+            'openingMonths' => $openingMonths, 'fundingAccountId' => $fundingAccountId, 'postOn' => $postOn,
+            'condition' => $condition, 'situation' => $situation], $operationKey), 201);
     }
 
     /**
@@ -131,26 +134,28 @@ final class AssetController extends ApiController {
      * @param int $expectedRevision Revision last read
      * @param string $name Name
      * @param string $movedOn Date of the change (Y-m-d)
-     * @param string $reference Tag or serial number
+     * @param string $reference Tag or serial number, unique in the workspace
      * @param string $location Where it is now
      * @param string $responsible Who answers for it now
      * @param string $note Note kept in the history
+     * @param ?string $condition new, good, fair, poor or unusable; empty when unknown, absent to keep it
+     * @param ?string $situation in_use, stored, lent, maintenance or missing; empty when unknown, absent to keep it
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAssetDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Asset; the earlier place and person stay in its history
+     * 200: Asset; what changed, before and after, stays in its history
      * 401: Authentication required
      * 403: Capability ledger.post denied
      * 404: Workspace or asset not found
-     * 409: The asset ended or changed meanwhile
+     * 409: The asset ended or changed meanwhile, or the tag belongs to another asset
      * 422: Invalid value
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/assets/{assetId}')]
     public function update(int $spaceId, int $assetId, int $expectedRevision, string $name, string $movedOn, string $reference = '',
-        string $location = '', string $responsible = '', string $note = ''): JSONResponse {
+        string $location = '', string $responsible = '', string $note = '', ?string $condition = null, ?string $situation = null): JSONResponse {
         return $this->run(fn() => $this->assets->transfer($spaceId, $assetId, $expectedRevision, $name, $reference, $location,
-            $responsible, $movedOn, $note));
+            $responsible, $movedOn, $note, $condition, $situation));
     }
 
     /**

@@ -11,7 +11,27 @@ export function assetStatus(status) {
 
 export function assetMovement(kind) {
   return { acquisition: t('librefinance', 'Acquisition'), depreciation: t('librefinance', 'Depreciation'), transfer: t('librefinance', 'Transfer'),
-    sale: t('librefinance', 'Sale'), write_off: t('librefinance', 'Write-off') }[kind] || kind
+    update: t('librefinance', 'Description change'), sale: t('librefinance', 'Sale'), write_off: t('librefinance', 'Write-off') }[kind] || kind
+}
+
+export const assetConditions = () => [
+  { value: '', label: t('librefinance', 'Not informed') }, { value: 'new', label: t('librefinance', 'New') },
+  { value: 'good', label: t('librefinance', 'Good') }, { value: 'fair', label: t('librefinance', 'Fair') },
+  { value: 'poor', label: t('librefinance', 'Poor') }, { value: 'unusable', label: t('librefinance', 'Unusable') },
+]
+export const assetSituations = () => [
+  { value: '', label: t('librefinance', 'Not informed') }, { value: 'in_use', label: t('librefinance', 'In use') },
+  { value: 'stored', label: t('librefinance', 'Stored') }, { value: 'lent', label: t('librefinance', 'Lent') },
+  { value: 'maintenance', label: t('librefinance', 'Under maintenance') }, { value: 'missing', label: t('librefinance', 'Not found') },
+]
+
+/** One line per change of an asset: what it was and what it became. */
+export function assetChanges(changes) {
+  const names = { name: t('librefinance', 'Name'), reference: t('librefinance', 'Tag or serial number'), location: t('librefinance', 'Location'),
+    responsible: t('librefinance', 'Responsible'), condition: t('librefinance', 'State of conservation'), situation: t('librefinance', 'Situation') }
+  const options = { condition: assetConditions(), situation: assetSituations() }
+  const text = (field, value) => value ? options[field]?.find(option => option.value === value)?.label ?? value : '—'
+  return (changes || []).map(({ field, from, to }) => (names[field] || field) + ': ' + text(field, from) + ' → ' + text(field, to))
 }
 
 /** Gain (positive) or loss of ending an asset now, or null while the amount is not valid. */
@@ -24,6 +44,7 @@ export function assetError(code) {
     invalid_asset: t('librefinance', 'Check cost, residual value, useful life, earlier depreciation and dates.'),
     asset_account_incompatible: t('librefinance', 'Choose different accounts. Cost and accumulated depreciation need asset accounts that are not bank accounts.'),
     asset_category_incompatible: t('librefinance', 'Choose a category of the right kind that posts to a revenue or expense account.'),
+    asset_reference_in_use: t('librefinance', 'Another asset already has this tag or serial number.'),
     asset_preview_changed: t('librefinance', 'The depreciation changed since it was shown. Review it again.'),
     asset_nothing_to_depreciate: t('librefinance', 'There is nothing to depreciate.'),
     asset_not_newest_month: t('librefinance', 'Only the newest month can be undone.'),
