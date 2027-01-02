@@ -55,7 +55,7 @@ let generation = 0
 
 const connectionOptions = computed(() => props.connections
   .filter(c => c.status === 'active')
-  .map(c => ({ value: c.id, label: (w.accountNameById?.(c.bankAccountId) || '#' + c.bankAccountId) + ' · ' + c.providerId })))
+  .map(c => ({ value: c.id, label: (w.accountNameById?.(c.bankAccountId) || '#' + c.bankAccountId) + ' · ' + c.providerName })))
 const counterOptions = computed(() => w.accounts.value
   .filter(a => a.active && a.kind !== 'group' && !a.is_bank)
   .map(a => ({ value: a.id, label: [a.code, a.name].filter(Boolean).join(' · ') })))

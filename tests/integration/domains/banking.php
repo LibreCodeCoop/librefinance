@@ -2243,9 +2243,13 @@ $t->record('create stores an active versioned connection with the reference only
     $bcConn['status'] === 'active' && $bcConn['version'] === 1 && $bcConn['createdBy'] === $a
         && $bcConn['credentialReference'] === $bcRef($bcId, $bcBank) && $bcConn['appId'] === $bcStubApp,
     'created', $bcConn);
+$t->record('a connection carries the name its connector registered',
+    $bcConn['providerName'] === 'Synthetic bank'
+        && $bcService->list($bcId)['connections'][0]['providerName'] === 'Synthetic bank', 'name', $bcConn);
 $bcPath = $bcBase . '/connections/' . $bcConn['id'];
 $t->checkModule('inspect reports the connection and the created audit event', $a, $app, 'GET', $bcPath, null, 200,
-    static fn(array $v): bool => $v['connection']['status'] === 'active'
+    // The web process has no such connector registered, as after disabling its app: the id is shown.
+    static fn(array $v): bool => $v['connection']['status'] === 'active' && $v['connection']['providerName'] === $bcProvider
         && count($v['events']) === 1 && $v['events'][0]['action'] === 'created'
         && $v['events'][0]['actorUid'] === 'lfmaintestA' && $v['events'][0]['fromStatus'] === null);
 $bcExpect('a duplicate active binding is rejected', static fn() => $bcService->create($bcId, $bcBank,
