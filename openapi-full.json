@@ -43351,7 +43351,7 @@
         "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/drafts": {
             "post": {
                 "operationId": "invoice-several",
-                "summary": "Confirm or remove several drafts",
+                "summary": "Confirm, remove or change the due date of several drafts",
                 "description": "Each draft is done or refused alone and has its own result, so the answer is 200 even when some were refused. A draft that changed since it was read is refused.",
                 "tags": [
                     "invoice"
@@ -43377,7 +43377,7 @@
                                 "properties": {
                                     "action": {
                                         "type": "string",
-                                        "description": "issue to confirm them, remove to take them off the worklist"
+                                        "description": "issue to confirm them, remove to take them off the worklist, due to change their due date"
                                     },
                                     "documents": {
                                         "type": "array",
@@ -43399,6 +43399,12 @@
                                                 }
                                             }
                                         }
+                                    },
+                                    "dueOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "New due date (YYYY-MM-DD), required by the action due and refused with another one"
                                     }
                                 }
                             }
@@ -43464,7 +43470,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability invoice.issue (to confirm) or invoice.manage (to remove) denied",
+                        "description": "Capability invoice.issue (to confirm) or invoice.manage (to remove or change) denied",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -43484,7 +43490,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid action or list; nothing was changed",
+                        "description": "Invalid action, date or list; nothing was changed",
                         "content": {
                             "application/json": {
                                 "schema": {
