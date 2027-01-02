@@ -1485,7 +1485,7 @@ const columnClass = { bank_account_id: 'lf-col-secondary', status: 'lf-col-detai
             <th v-if="canManageConnections">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody><tr v-for="connection in connections" :key="connection.id" :data-connection="connection.id">
-            <td>{{ connection.providerId }}</td>
+            <td>{{ connection.providerName }}</td>
             <td><LfAccountName :id="connection.bankAccountId" :name="bankName(connection.bankAccountId)" /> · {{ connection.currency }}
               <div class="lf-muted" :data-provider-account="connection.id">{{ connection.providerAccountBound
                 ? t('librefinance', 'Authorized provider account: {mask}', {mask:connection.providerAccountMask})
