@@ -82,7 +82,7 @@ final class YearEndClosingController extends ApiController {
      * 403: Capability ledger.post or accounts.read denied
      * 404: Workspace, fiscal year or account not found
      * 409: Fiscal year not ready for closure or the closing date is in a closed period
-     * 422: Stale preview, nothing to close, unresolved accounts or confirmation missing
+     * 422: Stale preview, nothing to close, unresolved accounts, blocking items (closing_blocked) or confirmation missing
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]

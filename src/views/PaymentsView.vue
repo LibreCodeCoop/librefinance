@@ -78,7 +78,7 @@ function when(seconds) {
 }
 function connectionName(id) {
   const c = connections.value.find(item => Number(item.id) === Number(id))
-  return c ? w.accountNameById(c.bankAccountId) + ' · ' + c.providerId : '#' + id
+  return c ? w.accountNameById(c.bankAccountId) + ' · ' + c.providerName : '#' + id
 }
 
 async function loadConnections() {

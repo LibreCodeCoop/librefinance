@@ -44,7 +44,7 @@ const methodOptions = [
   { value: 'boleto', label: t('librefinance', 'Boleto') },
 ]
 const connectionOptions = computed(() => connections.value.filter(c => c.status === 'active')
-  .map(c => ({ value: Number(c.id), label: (w.accountById(c.bankAccountId)?.name ?? '#' + c.bankAccountId) + ' · ' + c.providerId })))
+  .map(c => ({ value: Number(c.id), label: (w.accountById(c.bankAccountId)?.name ?? '#' + c.bankAccountId) + ' · ' + c.providerName })))
 const counterOptions = computed(() => documentCounterparts(w.accounts.value, w.categoryRecords.value, 'income', props.record?.category_id)
   .map(a => ({ value: a.id, label: a.name })))
 const live = computed(() => charges.value.find(c => ['requested', 'open'].includes(c.status)) ?? null)
