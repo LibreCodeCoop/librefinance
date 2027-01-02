@@ -21,7 +21,7 @@ export function budgetTexts(months, lines, categoryId, valueId, format) {
 export function budgetPeriod(comparison, month) {
   const pick = row => month ? row.months.find(cell => cell.month === month) : row.total
   return (comparison?.rows ?? []).map(row => ({ ...row, cell: pick(row) }))
-    .filter(row => row.cell.budgetMinor !== null || row.cell.actualMinor !== 0)
+    .filter(row => row.cell.budgetMinor !== null || row.cell.actualMinor !== 0 || Boolean(row.cell.committedMinor))
 }
 
 export function budgetState(state) {
