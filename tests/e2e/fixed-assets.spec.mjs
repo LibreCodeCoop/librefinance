@@ -56,7 +56,7 @@ test('an asset is registered, depreciated once and compared with the ledger', as
   const move = page.getByRole('dialog', { name: 'Editar ou transferir' })
   await move.getByRole('textbox', { name: 'Local' }).fill('Sala 2')
   await move.locator('#lf-asset-move-situation').click()
-  await page.getByRole('option', { name: 'Em manutenção' }).click()
+  await page.getByRole('option').filter({ hasText: 'Em manutenção' }).click()
   await move.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByTestId('asset-detail')).toContainText('Local: Sala 1 → Sala 2')
   await expect(page.getByTestId('asset-detail')).toContainText('Situação: — → Em manutenção')
