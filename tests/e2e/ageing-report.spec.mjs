@@ -195,3 +195,33 @@ test('audit-less cancellation stays evidence unavailable and out of the total', 
   expect(lines).toHaveLength(6)
   expect(lines.some(line => line.includes('evidence_unavailable'))).toBe(true)
 })
+
+// A workspace accepts few report reads at a time, so a load replaced by a newer one must not
+// compete with it: the newer one would be refused as busy and the screen would show an error.
+test('changing the ageing filters quickly never reads the report twice at the same time', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  await goToView(page, 'Relatórios')
+  let running = 0
+  let most = 0
+  const cutoffs = []
+  await page.route('**/ageing-report**', async route => {
+    most = Math.max(most, ++running)
+    cutoffs.push(new URL(route.request().url()).searchParams.get('asOf'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    const response = await route.fetch()
+    running--
+    await route.fulfill({ response })
+  })
+  await page.getByRole('button', { name: /Vencimentos de contas a pagar e a receber/ }).click()
+  const view = page.getByRole('region', { name: 'Vencimentos de contas a pagar e a receber', exact: true })
+  for (const cutoff of ['2026-01-31', '2026-02-28', '2026-03-31']) {
+    await view.locator('#lf-ageing-as-of').fill(cutoff)
+    await view.getByRole('button', { name: 'Aplicar data de corte' }).click()
+  }
+  await expect(view.locator('time[datetime="2026-03-31"]')).toBeVisible()
+  await expect(view.getByRole('alert')).toHaveCount(0)
+  expect(most).toBe(1)
+  // Replaced before it started: the middle cutoff is never read.
+  expect(cutoffs).not.toContain('2026-02-28')
+})
