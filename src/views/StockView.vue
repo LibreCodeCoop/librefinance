@@ -15,6 +15,7 @@ import LfDateField from '../components/LfDateField.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSearchField from '../components/LfSearchField.vue'
 import LfSelect from '../components/LfSelect.vue'
+import StockCountsPanel from '../components/StockCountsPanel.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
 import { financeRead } from '../services/api.js'
 import { correctStock, recordStock, saveStockSettings, stockError, stockList, stockMovements, trackStock } from '../services/stock.js'
@@ -23,6 +24,7 @@ import { formatQuantity, kindNames, movementKinds, parseQuantity, reasonNames, s
 const w = inject('lfWorkspace')
 const manager = computed(() => Boolean(w.manager.value) && w.writable.value)
 const writable = computed(() => w.writable.value)
+const counting = ref(false)
 const products = ref([])
 const nextAfterId = ref(null)
 const allowNegative = ref(false)
@@ -185,13 +187,16 @@ const title = computed(() => ({
     <LfPageHeader :title="t('librefinance', 'Stock')" :eyebrow="t('librefinance', 'RECORDS')"
       :description="t('librefinance', 'How many units of each product you have and why. Stock never creates accounting entries.')">
       <template #actions>
+        <NcButton variant="secondary" data-testid="stock-counts-open" @click="counting = !counting">
+          {{ counting ? t('librefinance', 'Products in stock') : t('librefinance', 'Stock counts') }}</NcButton>
         <NcButton v-if="manager" variant="tertiary" data-testid="stock-settings" @click="open('settings')">{{ t('librefinance', 'Stock settings') }}</NcButton>
         <NcButton v-if="manager" variant="primary" data-testid="stock-choose" @click="choose">{{ t('librefinance', 'Track a product') }}</NcButton>
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="notice" type="success" role="status">{{ notice }}</NcNoteCard>
     <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
-    <section class="lf-surface">
+    <StockCountsPanel v-if="counting" @changed="load()" />
+    <section v-else class="lf-surface">
       <div class="lf-section-heading">
         <h2>{{ t('librefinance', 'Products in stock') }}</h2>
         <NcCheckboxRadioSwitch v-model="onlyBelow" type="switch">{{ t('librefinance', 'Only below the minimum') }}</NcCheckboxRadioSwitch>

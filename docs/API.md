@@ -511,6 +511,20 @@ texto decimal exato (`"1.5"`) e nenhuma operação cria lançamento contábil.
   ligada à errada. Cada uma é corrigida uma vez. Não há edição nem exclusão.
 - `PUT /spaces/{id}/stock/settings` (`stock.manage`): `allowNegative`.
 
+Contagens, em `/spaces/{id}/stock/counts`:
+
+- `GET` lista e `GET /{countId}` mostra o contado (`lines`), as diferenças e o que
+  falta contar (`missing`, até 50, com `missingTotal`).
+- `POST` inicia (`stock.record`): `name`, `whole` (todos os produtos), `blind`
+  (`expected` e `difference` vêm `null` até o fim da contagem) e `twice` (segunda
+  contagem do que tiver diferença).
+- `PUT /{countId}/items/{itemId}` grava `quantity`; `null` retira o registro.
+- `POST /{countId}/finish` passa para a segunda contagem ou para a revisão.
+- `POST /{countId}/approve`, `/reopen` e `/cancel` (`stock.manage`): a aprovação
+  exige `reason` e cria um ajuste por diferença, todos ou nenhum. Com produtos não
+  contados em uma contagem completa, exige `acceptMissing: true` (409
+  `stock_count_incomplete`).
+
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
 Os filtros de conta, situação e data são aplicados antes da paginação por ID. A resposta mantém `transactions` (até 50 registros) e `nextAfterId`; use os mesmos filtros nas páginas seguintes. Movimentações pendentes são evidências, não lançamentos no razão. Esta consulta não calcula totais de extrato.
