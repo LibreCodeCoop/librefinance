@@ -27,6 +27,7 @@ import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import { accrualReason } from '../accruals.js'
 import { documentStatusClass, documentStatusLabel } from '../documentStatus.js'
+import SeveralDraftsDialog from '../components/SeveralDraftsDialog.vue'
 import LinkMovementsDialog from '../components/LinkMovementsDialog.vue'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
@@ -669,6 +670,7 @@ const editStale=ref(false)
 const editIssueValid=ref(true)
 const editDueValid=ref(true)
 const removeTarget=ref(null)
+const severalOpen=ref(false)
 const removeError=ref('')
 const removeStale=ref(false)
 const editPurchase=computed(()=>editTarget.value?.kind==='bill')
@@ -1102,6 +1104,8 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         </NcButton>
       </template>
     </LfPageHeader>
+    <SeveralDraftsDialog v-if="severalOpen" :kind="invoiceFilter==='all' ? '' : invoiceFilter" :can-issue="Boolean(manager)"
+      @close="severalOpen=false" @changed="load" />
     <NcNoteCard v-if="tab==='taxes'" type="info">
       {{ t('librefinance', 'Configured rules are tax parameters; they do not represent fiscal qualification.') }}
     </NcNoteCard>
@@ -1115,6 +1119,10 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
         @typing="interruptSearch" @update:search="applySearch"
         @open-filter="id => { if (id === 'contact') loadOtherContacts() }"
         @update="updateFilter" @negate="negateFilter" @clear="clearFilters" />
+      <div v-if="writable && invoices.length" class="lf-form-actions">
+        <NcButton variant="tertiary" data-testid="several-drafts-open" :disabled="busy"
+          @click="severalOpen=true">{{ t('librefinance', 'Several drafts') }}</NcButton>
+      </div>
       <div v-if="(busy || refreshing) && !invoices.length" class="lf-loading" role="status">
         {{ t('librefinance', 'Loading invoices…') }}
       </div>

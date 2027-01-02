@@ -971,6 +971,29 @@ final class InvoiceService {
     }
 
     /**
+     * Confirm or remove several drafts. Each one is done or refused alone, with the rules, revision and
+     * permission of a single document checked again, so a refused one never undoes the others.
+     *
+     * @param array<array-key,mixed> $documents
+     * @return array{done:int,refused:int,results:list<array{id:int,done:bool,error:?string}>}
+     */
+    public function several(int $spaceId,string $action,array $documents):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, $action==='issue'?'invoice.issue':'invoice.manage');
+        $results=[];
+        foreach(DraftList::parse($action,$documents) as $row){
+            try{
+                $action==='issue' ? $this->issue($spaceId,$row['id'],$row['expectedVersion'])
+                    : $this->remove($spaceId,$row['id'],$row['expectedVersion']);
+                $results[]=['id'=>$row['id'],'done'=>true,'error'=>null];
+            }catch(DomainException $e){
+                $results[]=['id'=>$row['id'],'done'=>false,'error'=>$e->getMessage()];
+            }
+        }
+        $done=count(array_filter(array_column($results,'done')));
+        return ['done'=>$done,'refused'=>count($results)-$done,'results'=>$results];
+    }
+
+    /**
      * Commercial cancellation of an issued, unpaid document and its linked
      * obligation, with an audited reason. One transaction updates the document
      * (status, version), the obligation (status, version) and the audit row.
