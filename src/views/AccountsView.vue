@@ -20,6 +20,7 @@ import LfLogoField from '../components/LfLogoField.vue'
 import LfRecordLogo from '../components/LfRecordLogo.vue'
 import LfSelect from '../components/LfSelect.vue'
 import AccountMappingsDialog from '../components/AccountMappingsDialog.vue'
+import JournalEntryDialog from '../components/JournalEntryDialog.vue'
 import AccrualDialog from '../components/AccrualDialog.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
@@ -468,6 +469,7 @@ async function applyTemplate() {
 // Opening balances: the amounts are typed by the user, previewed by the server and
 // confirmed explicitly; nothing is posted from a source snapshot automatically.
 const obOpen = ref(false)
+const entryOpen = ref(false)
 const obDate = ref('')
 const obCounterpart = ref('')
 const obAmounts = ref({})
@@ -1016,6 +1018,9 @@ const columnClass = { class: 'lf-col-secondary', active: 'lf-col-secondary', cod
           @click="mappingsOpen = true">
           {{ t('librefinance', 'Report codes') }}
         </NcButton>
+        <NcButton v-if="w.writable.value && !props.bankOnly" variant="secondary" data-testid="journal-entry-open" @click="entryOpen = true">
+          {{ t('librefinance', 'Journal entry') }}
+        </NcButton>
         <NcButton v-if="manager && !props.bankOnly" variant="secondary" data-testid="opening-balances-open"
           @click="openOpeningBalances">
           {{ t('librefinance', 'Opening balances') }}
@@ -1030,6 +1035,7 @@ const columnClass = { class: 'lf-col-secondary', active: 'lf-col-secondary', cod
         </NcButton>
       </template>
     </LfPageHeader>
+    <JournalEntryDialog v-if="entryOpen" @close="entryOpen = false" @posted="refreshCurrent({ preserveView: true })" />
     <AccrualDialog :open="accrualOpen" :manager="manager" @close="accrualOpen = false" @changed="refreshCurrent({ preserveView: true })" />
     <AccountMappingsDialog :open="mappingsOpen" :manager="manager" @close="mappingsOpen = false" @changed="refreshCurrent({ preserveView: true })" />
     <details v-if="props.bankOnly" class="lf-finance-explanation">
