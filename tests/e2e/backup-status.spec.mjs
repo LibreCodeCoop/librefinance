@@ -8,7 +8,7 @@ test('an administrator reads the backup reports and hides paid services', async 
   const adminPassword = process.env.LF_TEST_ADMIN_PASSWORD
   test.skip(!adminPassword, 'Needs the synthetic administrator of the disposable installation')
   await page.goto('/index.php/login')
-  await page.locator('#user').fill('admin')
+  await page.locator('#user').fill('synthetictestadmin')
   await page.locator('#password').fill(adminPassword)
   await page.locator('button[type=submit]').first().click()
   await page.waitForURL(url => !url.pathname.endsWith('/login'), { timeout: 25_000 })
