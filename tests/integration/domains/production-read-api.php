@@ -435,11 +435,13 @@ $t->record('module reads never write', $before === [$count('lf_journals'), $coun
 // An imported payment recorded in another currency (legitimate: e.g. a USD bank account in a BRL book) is
 // never mixed into book-currency events: it is skipped and counted, the book-currency rows of the same
 // window are still returned, and skipped rows advance the cursor exactly once.
+// The windows from here on are far in the future: the reversals above are booked on the day the suite
+// runs, so a window that the calendar reaches would also hold them.
 $inserted = [];
 $usd = [];
 $brl = [];
 foreach (['USD', 'BRL', 'USD', 'BRL', 'USD'] as $i => $rowCurrency) {
-    $id = $history($imported, 'tx-mixed-' . $i . '-' . $tag, '2027-01-1' . $i, 'in', 330 + $i, $space, $rowCurrency);
+    $id = $history($imported, 'tx-mixed-' . $i . '-' . $tag, '2090-01-1' . $i, 'in', 330 + $i, $space, $rowCurrency);
     $inserted[] = $id;
     if ($rowCurrency === 'USD') {
         $usd[] = 'hist:' . $id;
@@ -447,7 +449,7 @@ foreach (['USD', 'BRL', 'USD', 'BRL', 'USD'] as $i => $rowCurrency) {
         $brl[] = 'hist:' . $id;
     }
 }
-$jan = $as($a, fn() => $api->cashEvents($space, $caller, '2027-01-01', '2027-01-31'));
+$jan = $as($a, fn() => $api->cashEvents($space, $caller, '2090-01-01', '2090-01-31'));
 $t->record('an imported payment in another currency is skipped and counted, book-currency rows still read',
     array_column($jan['events'], 'eventKey') === $brl && $jan['skippedForeignCurrency'] === 3
     && $jan['skippedForeignCurrencyKeys'] === $usd && $jan['nextCursor'] === null
@@ -475,7 +477,7 @@ $skipWalk = static function (string $from, string $through, int $limit) use ($as
     return ['events' => $events, 'skipped' => $skipped, 'count' => $count, 'pages' => $pages];
 };
 foreach ([1, 2] as $limit) {
-    $paged = $skipWalk('2027-01-01', '2027-01-31', $limit);
+    $paged = $skipWalk('2090-01-01', '2090-01-31', $limit);
     $t->record('paging with limit ' . $limit . ' counts every skipped row exactly once', $paged['events'] === $brl
         && $paged['skipped'] === $usd && $paged['count'] === 3 && $paged['pages'] === (int)ceil(count($brl) / $limit),
         'skip paging', $paged);
@@ -483,16 +485,16 @@ foreach ([1, 2] as $limit) {
 // A window holding only foreign rows, more than the key cap: one page, no event, never stalls.
 $febUsd = [];
 for ($i = 0; $i < FinanceApi::CASH_EVENTS_SKIPPED_KEYS_MAX + 5; $i++) {
-    $id = $history($imported, 'tx-usd-only-' . $i . '-' . $tag, '2027-02-15', 'out', 900 + $i, $space, 'USD');
+    $id = $history($imported, 'tx-usd-only-' . $i . '-' . $tag, '2090-02-15', 'out', 900 + $i, $space, 'USD');
     $inserted[] = $id;
     $febUsd[] = 'hist:' . $id;
 }
-$feb = $as($a, fn() => $api->cashEvents($space, $caller, '2027-02-01', '2027-02-28', null, 1));
+$feb = $as($a, fn() => $api->cashEvents($space, $caller, '2090-02-01', '2090-02-28', null, 1));
 $t->record('a window of only foreign rows is walked in one page, the key list capped', $feb['events'] === []
     && $feb['nextCursor'] === null && $feb['skippedForeignCurrency'] === count($febUsd)
     && $feb['skippedForeignCurrencyKeys'] === array_slice($febUsd, 0, FinanceApi::CASH_EVENTS_SKIPPED_KEYS_MAX),
     'skip cap', ['count' => $feb['skippedForeignCurrency'], 'next' => $feb['nextCursor']]);
-$both = $skipWalk('2027-01-01', '2027-02-28', 1);
+$both = $skipWalk('2090-01-01', '2090-02-28', 1);
 $t->record('skipped rows across a page boundary are each counted once', $both['events'] === $brl
     && $both['count'] === 3 + count($febUsd) && count($both['skipped']) === count(array_unique($both['skipped'])),
     'skip across pages', ['count' => $both['count'], 'pages' => $both['pages']]);
@@ -500,26 +502,26 @@ $dh = $db->getQueryBuilder();
 $dh->delete('lfi_hist_payments')->where($dh->expr()->in('id', $dh->createNamedParameter($inserted,
     IQueryBuilder::PARAM_INT_ARRAY)))->executeStatement();
 
-// March 2027 window. An imported payment whose cash-basis 'hctx:' journal is also allocated to a native
+// March 2090 window. An imported payment whose cash-basis 'hctx:' journal is also allocated to a native
 // document is reported once, as the allocation (the imported payment is not reported again).
-$dual = $document('dual-sale', 'invoice', $customer, '2027-03-31', 3000);
-$dualHist = $history($dual, 'tx-dual-' . $tag, '2027-03-05', 'in', 1000, $space);
-$dualJournal = $journal('dual-payment', '2027-03-05', $chart['1000'], $chart['4000'], 1000, $hctx('tx-dual-' . $tag));
+$dual = $document('dual-sale', 'invoice', $customer, '2090-03-31', 3000);
+$dualHist = $history($dual, 'tx-dual-' . $tag, '2090-03-05', 'in', 1000, $space);
+$dualJournal = $journal('dual-payment', '2090-03-05', $chart['1000'], $chart['4000'], 1000, $hctx('tx-dual-' . $tag));
 $allocate('imported payment journal', $dual, $dualJournal, 1000);
 // Allocations whose journal is not a realized receipt (a bank-to-bank move, a historical opening or a
 // historical transfer) are not events; an ordinary document payment allocation of the same document is.
-$odd = $document('odd-sale', 'invoice', $customer, '2027-03-31', 5000);
-$allocatedTransfer = $journal('allocated-bank-transfer', '2027-03-06', $chart['1000'], $chart['1100'], 500);
+$odd = $document('odd-sale', 'invoice', $customer, '2090-03-31', 5000);
+$allocatedTransfer = $journal('allocated-bank-transfer', '2090-03-06', $chart['1000'], $chart['1100'], 500);
 $allocate('bank-to-bank journal', $odd, $allocatedTransfer, 500);
-$allocatedHcop = $journal('allocated-historical-opening', '2027-03-07', $chart['1000'], $chart['3000'], 400,
+$allocatedHcop = $journal('allocated-historical-opening', '2090-03-07', $chart['1000'], $chart['3000'], 400,
     HistoricalCashPostingService::key(HistoricalCashPostingService::OPENING, $system, $company, 'op-alloc-' . $tag));
 $allocate('historical opening journal', $odd, $allocatedHcop, 400);
-$allocatedHctr = $journal('allocated-historical-transfer', '2027-03-08', $chart['1000'], $chart['1900'], 300,
+$allocatedHctr = $journal('allocated-historical-transfer', '2090-03-08', $chart['1000'], $chart['1900'], 300,
     HistoricalCashPostingService::key(HistoricalCashPostingService::TRANSFER, $system, $company, 'tr-alloc-' . $tag));
 $allocate('historical transfer journal', $odd, $allocatedHctr, 300);
-$ordinary = $journal('ordinary-document-payment', '2027-03-09', $chart['1000'], $chart['4000'], 200);
+$ordinary = $journal('ordinary-document-payment', '2090-03-09', $chart['1000'], $chart['4000'], 200);
 $allocate('ordinary document payment', $odd, $ordinary, 200);
-$mar = $walk('2027-03-01', '2027-03-31', 200);
+$mar = $walk('2090-03-01', '2090-03-31', 200);
 $marByKey = array_column($mar['events'], null, 'eventKey');
 $marJournals = array_values(array_filter(array_column($mar['events'], 'journalId')));
 $dualEvents = array_values(array_filter($mar['events'], static fn(array $e): bool => $e['journalId'] === $dualJournal));
@@ -537,7 +539,7 @@ $t->record('allocations of bank-to-bank, historical opening and transfer journal
     ['events' => array_column($mar['events'], 'eventKey')]);
 $t->record('the March window reports each journal once', count($marJournals) === count(array_unique($marJournals))
     && count($mar['events']) === 2, 'march uniqueness', ['events' => array_column($mar['events'], 'eventKey')]);
-$marPaged = $walk('2027-03-01', '2027-03-31', 1);
+$marPaged = $walk('2090-03-01', '2090-03-31', 1);
 $t->record('excluded allocations never end the allocation source early', array_column($marPaged['events'], 'eventKey')
     === array_column($mar['events'], 'eventKey') && $marPaged['pages'] === count($mar['events']), 'allocation paging',
     ['pages' => $marPaged['pages']]);

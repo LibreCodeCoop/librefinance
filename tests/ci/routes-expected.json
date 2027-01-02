@@ -1789,6 +1789,61 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims",
+      "request": "GET",
+      "route": "librefinance.expenseclaim.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}",
+      "request": "GET",
+      "route": "librefinance.expenseclaim.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}",
+      "request": "PUT",
+      "route": "librefinance.expenseclaim.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/submit",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.submit"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/withdraw",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.withdraw"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/cancel",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.cancel"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/approve",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.approve"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/decline",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.decline"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/close",
+      "request": "POST",
+      "route": "librefinance.expenseclaim.close"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/expense-claims/{claimId}/items/{itemId}/receipt",
+      "request": "GET",
+      "route": "librefinance.expenseclaim.receipt"
     }
   ],
   "librefinance_nfse": [

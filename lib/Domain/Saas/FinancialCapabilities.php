@@ -34,6 +34,11 @@ final class FinancialCapabilities {
         'invoice.issue' => ['manager', 'owner'],
         'obligations.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],
         'obligations.manage' => ['operator', 'manager', 'owner'],
+        // Expense claims: everyone but the auditor asks for their own money back; reading the claims
+        // of other people and deciding about them are separate, and nobody decides about their own.
+        'expenses.submit' => ['viewer', 'operator', 'manager', 'owner'],
+        'expenses.read' => ['auditor', 'manager', 'owner'],
+        'expenses.review' => ['manager', 'owner'],
         'imports.read' => ['manager', 'owner'],
         'imports.apply' => ['manager', 'owner'],
         'reports.read' => ['viewer', 'auditor', 'operator', 'manager', 'owner'],

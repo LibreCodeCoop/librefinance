@@ -4414,6 +4414,66 @@ namespace OCA\LibreFinance;
  *     downloadable: bool,
  *     files: list<LibreFinancePortalFile>,
  * }
+ *
+ * @psalm-type LibreFinanceExpenseItemInput = array{
+ *     spentOn: string,
+ *     description: string,
+ *     amountMinor: int,
+ *     fileId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceExpenseItem = array{
+ *     id: int,
+ *     spentOn: string,
+ *     description: string,
+ *     amountMinor: int,
+ *     fileId: ?int,
+ *     receiptName: ?string,
+ *     duplicates: list<array{reason: 'same_file'|'same_day_and_amount', claimId: ?int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceExpenseSettlement = array{
+ *     id: int,
+ *     amountMinor: int,
+ *     paidMinor: int,
+ *     status: string,
+ *     dueOn: string,
+ * }
+ *
+ * @psalm-type LibreFinanceExpenseClaim = array{
+ *     id: int,
+ *     kind: 'expense'|'advance',
+ *     status: 'draft'|'submitted'|'approved'|'declined'|'cancelled'|'settled',
+ *     version: int,
+ *     claimant: string,
+ *     claimantName: string,
+ *     title: string,
+ *     notes: ?string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     advanceId: ?int,
+ *     advanceTitle: ?string,
+ *     coveredMinor: int,
+ *     payableMinor: int,
+ *     accountedMinor: int,
+ *     availableMinor: int,
+ *     returnedMinor: int,
+ *     payable: ?LibreFinanceExpenseSettlement,
+ *     returnReceivable: ?LibreFinanceExpenseSettlement,
+ *     submittedAt: ?int,
+ *     decidedBy: ?string,
+ *     decidedAt: ?int,
+ *     decisionNote: ?string,
+ *     createdAt: int,
+ *     own: bool,
+ *     canReview: bool,
+ *     items: list<LibreFinanceExpenseItem>,
+ * }
+ *
+ * @psalm-type LibreFinanceExpenseClaimList = array{
+ *     claims: list<LibreFinanceExpenseClaim>,
+ *     nextBeforeId: ?int,
+ * }
  */
 final class ResponseDefinitions {
 }

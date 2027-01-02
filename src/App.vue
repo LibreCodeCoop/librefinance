@@ -53,6 +53,7 @@ import DocumentsView from './views/DocumentsView.vue'
 import SpacesView from './views/SpacesView.vue'
 import TaxRulesView from './views/TaxRulesView.vue'
 import ExchangeRatesView from './views/ExchangeRatesView.vue'
+import ExpensesView from './views/ExpensesView.vue'
 import ImportView from './views/ImportView.vue'
 import PortalView from './views/PortalView.vue'
 import PaymentsView from './views/PaymentsView.vue'
@@ -114,6 +115,7 @@ const screens = {
   invoicing: DocumentsView,
   taxes: TaxRulesView,
   exchangeRates: ExchangeRatesView,
+  expenses: ExpensesView,
   contacts: ContactsView,
   items: ItemsView,
   reports: ReportsView,
