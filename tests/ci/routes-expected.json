@@ -1789,6 +1789,26 @@
       "path": "/apps/librefinance/api/list-preferences/{list}",
       "request": "PUT",
       "route": "librefinance.listpreferences.save"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/receipt-layout",
+      "request": "GET",
+      "route": "librefinance.paymentreceipt.layout"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/receipt-layout",
+      "request": "PUT",
+      "route": "librefinance.paymentreceipt.configure"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/receipt",
+      "request": "GET",
+      "route": "librefinance.paymentreceipt.show"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/receipt/prints",
+      "request": "POST",
+      "route": "librefinance.paymentreceipt.print"
     }
   ],
   "librefinance_nfse": [

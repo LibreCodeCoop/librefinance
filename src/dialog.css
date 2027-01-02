@@ -137,3 +137,6 @@
 .lf-finance-dialog-content .lf-dialog-summary .lf-amount-in { color: var(--color-success-text, var(--color-success)); }
 .lf-finance-dialog-content .lf-amount-out,
 .lf-finance-dialog-content .lf-dialog-summary .lf-amount-out { color: var(--color-error-text, var(--color-error)); }
+.lf-finance-dialog-content .lf-receipt-frame {
+  display: block; margin-inline: auto; border: 1px solid var(--color-border-dark); background: #fff;
+}

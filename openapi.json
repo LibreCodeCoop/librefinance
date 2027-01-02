@@ -14544,6 +14544,104 @@
                     }
                 }
             },
+            "PaymentReceipt": {
+                "type": "object",
+                "required": [
+                    "journalId",
+                    "number",
+                    "direction",
+                    "amountMinor",
+                    "currency",
+                    "paidOn",
+                    "description",
+                    "paymentMethod",
+                    "documentNumber",
+                    "partyName",
+                    "partyDocument",
+                    "reversed",
+                    "issuer",
+                    "layout",
+                    "prints"
+                ],
+                "properties": {
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "number": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": [
+                            "received",
+                            "paid"
+                        ]
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "paidOn": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "paymentMethod": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "documentNumber": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "partyName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "partyDocument": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "reversed": {
+                        "type": "boolean"
+                    },
+                    "issuer": {
+                        "type": "object",
+                        "required": [
+                            "name",
+                            "taxId",
+                            "logoCompanyId"
+                        ],
+                        "properties": {
+                            "name": {
+                                "type": "string"
+                            },
+                            "taxId": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "logoCompanyId": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            }
+                        }
+                    },
+                    "layout": {
+                        "$ref": "#/components/schemas/ReceiptLayout"
+                    },
+                    "prints": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "PaymentRecorded": {
                 "type": "object",
                 "required": [
@@ -15737,6 +15835,39 @@
                     }
                 }
             },
+            "ReceiptLayout": {
+                "type": "object",
+                "required": [
+                    "paperMm",
+                    "showLogo",
+                    "customerDocument",
+                    "footer"
+                ],
+                "properties": {
+                    "paperMm": {
+                        "type": "integer",
+                        "format": "int64",
+                        "enum": [
+                            58,
+                            80
+                        ]
+                    },
+                    "showLogo": {
+                        "type": "boolean"
+                    },
+                    "customerDocument": {
+                        "type": "string",
+                        "enum": [
+                            "hidden",
+                            "short"
+                        ]
+                    },
+                    "footer": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "ReceiptNumber": {
                 "type": "object",
                 "required": [
@@ -15781,6 +15912,22 @@
                         "type": "boolean"
                     },
                     "inUse": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ReceiptPrint": {
+                "type": "object",
+                "required": [
+                    "printNo",
+                    "copy"
+                ],
+                "properties": {
+                    "printNo": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "copy": {
                         "type": "boolean"
                     }
                 }
@@ -53444,6 +53591,474 @@
                     },
                     "409": {
                         "description": "Payment method already used by a journal",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/receipt-layout": {
+            "get": {
+                "operationId": "payment_receipt-layout",
+                "summary": "Read how this workspace prints payment receipts",
+                "tags": [
+                    "payment_receipt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paper width, logo, customer document and footer",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReceiptLayout"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or journal not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "payment_receipt-configure",
+                "summary": "Save how this workspace prints payment receipts",
+                "tags": [
+                    "payment_receipt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "paperMm",
+                                    "showLogo",
+                                    "customerDocument"
+                                ],
+                                "properties": {
+                                    "paperMm": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Paper width: 58 or 80 millimetres"
+                                    },
+                                    "showLogo": {
+                                        "type": "boolean",
+                                        "description": "Print the logo of the company"
+                                    },
+                                    "customerDocument": {
+                                        "type": "string",
+                                        "description": "hidden, or short to print only the last four characters"
+                                    },
+                                    "footer": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Closing message, up to 200 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved layout",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReceiptLayout"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or journal not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid layout",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/receipt": {
+            "get": {
+                "operationId": "payment_receipt-show",
+                "summary": "Read the non-fiscal receipt of a recorded payment; nothing is printed or changed",
+                "tags": [
+                    "payment_receipt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "journalId",
+                        "in": "path",
+                        "description": "Journal identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Receipt content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentReceipt"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or journal not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The journal is a transfer, a reversal or not a payment",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/receipt/prints": {
+            "post": {
+                "operationId": "payment_receipt-print",
+                "summary": "Number the next print of a receipt; no financial record changes",
+                "tags": [
+                    "payment_receipt"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "journalId",
+                        "in": "path",
+                        "description": "Journal identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Print number; every print after the first is a copy",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReceiptPrint"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or journal not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The journal is a transfer, a reversal or not a payment",
                         "content": {
                             "application/json": {
                                 "schema": {

@@ -18,6 +18,7 @@ import { movementCategoryOptions } from '../categories.js'
 import LfCategory from './LfCategory.vue'
 import { formatInstant, formatLedgerDate } from '../date.js'
 import LfCustomFieldValues from './LfCustomFieldValues.vue'
+import PaymentReceiptDialog from './PaymentReceiptDialog.vue'
 
 const props = defineProps({
   row: { type: Object, default: null },
@@ -34,6 +35,7 @@ const journal = ref(null)
 const obligation = ref(null)
 const methodName = ref('')
 const loading = ref(false)
+const printing = ref(false)
 const error = ref('')
 // Money in or out of the bank accounts, for the fields of one direction only (a transfer is neither).
 const direction = computed(() => ['in', 'out'].includes(props.row?.kind) ? props.row.kind : null)
@@ -86,6 +88,7 @@ async function loadJournal(spaceId, id, token) {
 
 async function load() {
   const token = ++generation
+  printing.value = false
   journal.value = null
   obligation.value = null
   methodName.value = ''
@@ -195,6 +198,11 @@ watch(() => w.activeId.value, () => emit('close'))
           {{ t('librefinance', 'Link to an invoice') }}
         </NcButton>
       </div>
+
+      <div v-if="journal && journal.reversed_journal_id === null && ['in', 'out'].includes(row.kind)" class="lf-invoice-detail-actions">
+        <NcButton variant="secondary" @click="printing = true">{{ t('librefinance', 'Print receipt') }}</NcButton>
+      </div>
+      <PaymentReceiptDialog v-if="printing && journal" :journal-id="journal.id" @close="printing = false" />
 
       <form v-if="categoryEditable" class="lf-category-form lf-invoice-category-form"
         data-testid="movement-category-form" @submit.prevent="saveCategory">

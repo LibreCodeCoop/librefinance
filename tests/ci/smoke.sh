@@ -386,8 +386,8 @@ else
     }
   ' | tr -d '\r')"
 fi
-if [ "$count" -ne 57 ]; then
-  echo "FAIL: Expected 57 core tables including the calendar copies and the accrual tables; found $count" >&2
+if [ "$count" -ne 59 ]; then
+  echo "FAIL: Expected 59 core tables including the calendar copies, the accrual tables and the receipts; found $count" >&2
   exit 1
 fi
 
@@ -438,7 +438,8 @@ assert_integration_complete() {
   fi
   printf 'LF_INTEGRATION_SUITE_START %s\n' "$suite"
   if ! output="$(compose exec -T "$@" -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
-    -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud php "$script" 2>&1)"; then
+    -e LF_BASE_URL="${LF_SUITE_ORIGIN:-http://127.0.0.1}/index.php/apps/librefinance/api" nextcloud \
+    ${LF_SUITE_CLOCK:+faketime "$LF_SUITE_CLOCK"} php "$script" 2>&1)"; then
     printf '%s\n' "$output" >&2
     echo "FAIL: PHP integration $script exited nonzero" >&2
     exit 1
@@ -465,7 +466,7 @@ lf_integration_core() {
 lf_integration_finance() {
   # banking.php already requires banking-provider-staging.php before its final
   # completion marker; calling the latter directly reruns the entire suite.
-  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing external-draft-invoice payments payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
+  for domain_test in banking banking-candidates banking-record banking-sync-checkpoints obligations invoicing external-draft-invoice payments payment-receipts payment-classification payment-reversals accrual-posting accrual-opening portal-payee-destinations; do
     assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
   done
   echo "PASS: Native banking, obligations, invoicing and payments integration suites."
@@ -622,7 +623,16 @@ lf_integration_governance() {
   fi
   if [ "$LF_WITH_COOP_PRODUCTION" = 1 ]; then
     compose exec -T --user www-data nextcloud php occ app:enable librefinance_coop_production
+    # The fixtures of the pinned module belong to the tax year of 2026, and it rightly refuses to
+    # publish them in another one. Its suite therefore runs in that year, against a server of its
+    # own; every other suite keeps the real clock.
+    local LF_SUITE_CLOCK='2026-12-21 12:00:00' LF_SUITE_ORIGIN=http://127.0.0.1:8099
+    compose exec -d --user www-data -e PHP_CLI_SERVER_WORKERS=4 nextcloud \
+      faketime "$LF_SUITE_CLOCK" php -S 127.0.0.1:8099 -t /var/www/html
+    compose exec -T nextcloud curl --fail --silent --show-error --output /dev/null \
+      --retry 20 --retry-delay 1 --retry-connrefused "$LF_SUITE_ORIGIN/status.php"
     assert_integration_complete /var/www/html/custom_apps/librefinance_coop_production/tests/integration.php
+    unset LF_SUITE_CLOCK LF_SUITE_ORIGIN
     # Leave the later policy suites with the same enabled apps as before.
     compose exec -T --user www-data nextcloud php occ app:disable librefinance_coop_production
     echo "PASS: Independently installed cooperative production app passed its PHP suite."
