@@ -129,7 +129,8 @@ class BankConnectionService {
         $rows = $q->executeQuery()->fetchAllAssociative();
         $more = count($rows) > self::PAGE;
         $rows = array_slice($rows, 0, self::PAGE);
-        $connections = array_map(fn(array $row): array => $this->present($row), $rows);
+        $names = $rows === [] ? [] : $this->providers->names();
+        $connections = array_map(fn(array $row): array => $this->present($row, $names), $rows);
         return ['connections' => $connections,
             'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
@@ -601,11 +602,15 @@ class BankConnectionService {
 
     /**
      * @param array<string,mixed> $row
+     * @param ?array<string,string> $names provider names, when already read for a list
      * @return array<string,mixed>
      */
-    private function present(array $row): array {
+    private function present(array $row, ?array $names = null): array {
+        $names ??= $this->providers->names();
         return ['id' => (int)$row['id'], 'spaceId' => (int)$row['space_id'],
             'bankAccountId' => (int)$row['bank_account_id'], 'providerId' => (string)$row['provider_id'],
+            // Without its app the provider has no name to show: the id still tells which one it was.
+            'providerName' => $names[(string)$row['provider_id']] ?? (string)$row['provider_id'],
             'appId' => (string)$row['app_id'], 'currency' => (string)$row['currency'],
             'credentialReference' => (string)$row['credential_reference'],
             'providerAccountBound' => ($row['provider_account_ref'] ?? null) !== null,
