@@ -153,6 +153,7 @@
   margin: 0;
 }
 #librefinance-app .lf-nav-footer.lf-navigation-tools { padding: 7px 11px 8px; gap: 2px; }
+#librefinance-app .lf-nav-footer .app-navigation-entry__name,
 #librefinance-app .lf-nav-list .app-navigation-entry__name {
   font-size: 13.5px; font-weight: 475;
 }

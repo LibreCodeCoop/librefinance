@@ -39,6 +39,7 @@ export const PAGE_NAMES = Object.freeze({
   modules: t('librefinance', 'Installed features'),
   data: t('librefinance', 'Data and migration'),
   import: t('librefinance', 'Data migration'),
+  about: t('librefinance', 'About and help'),
 })
 
 // Icon names are mapped to local @mdi/js paths in the shell. No extension is
@@ -222,6 +223,8 @@ export function financeDirectionForView(id) {
 
 export function canOpenView(sections, id, { manager = false, migrationEnabled = false } = {}) {
   if (id === 'import') return manager && migrationEnabled
+  // Help is for everyone, also without any workspace.
+  if (id === 'about') return true
   const canonical = canonicalView(id)
   // The URL is only a closed screen key; permissions and optional module
   // availability must be checked against the authorized navigation.

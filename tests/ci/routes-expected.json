@@ -506,6 +506,16 @@
       "route": "librefinance.banking.index"
     },
     {
+      "path": "/apps/librefinance/api/about",
+      "request": "GET",
+      "route": "librefinance.about.index"
+    },
+    {
+      "path": "/apps/librefinance/api/about/support",
+      "request": "PUT",
+      "route": "librefinance.about.savesupport"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/bank-accounts/{accountId}/statement-closings",
       "request": "GET",
       "route": "librefinance.banking.statementclosings"

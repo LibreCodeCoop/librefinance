@@ -23,7 +23,7 @@ import {
   mdiFileUploadOutline, mdiCogOutline, mdiShapeOutline, mdiRobotOutline,
   mdiDomain, mdiFileDocumentOutline, mdiBookOpenPageVariantOutline,
   mdiRefresh, mdiMagnify, mdiArrowDownLeft, mdiArrowUpRight,
-  mdiFolderAccountOutline, mdiCartOutline, mdiAccountGroupOutline,
+  mdiFolderAccountOutline, mdiCartOutline, mdiAccountGroupOutline, mdiHelpCircleOutline,
 } from '@mdi/js'
 import {
   PAGE_NAMES, availableSections, canOpenView, navigationSearch,
@@ -56,6 +56,7 @@ import ExchangeRatesView from './views/ExchangeRatesView.vue'
 import ImportView from './views/ImportView.vue'
 import PortalView from './views/PortalView.vue'
 import PaymentsView from './views/PaymentsView.vue'
+import AboutView from './views/AboutView.vue'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { withoutScreenFilters } from './urlFilters.js'
@@ -96,6 +97,7 @@ const fieldStudioEntity = ref(fieldEntityKind(
   new URLSearchParams(window.location.search).get('entity')))
 provide('lfFieldStudioEntity', fieldStudioEntity)
 const screens = {
+  about: AboutView,
   dashboard: DashboardView,
   transactions: TransactionsView,
   accounts: AccountsView,
@@ -299,6 +301,11 @@ const breadcrumbs = computed(() => breadcrumbTrail(availableNav.value, readyView
 
 const initialQuery = new URLSearchParams(window.location.search)
 let pendingInitialView = canonicalView(initialQuery.get('view'), initialQuery.get('section'))
+// Help does not depend on a workspace or its modules: open it right away.
+if (pendingInitialView === 'about') {
+  activeTab.value = 'about'
+  pendingInitialView = null
+}
 const settingPanels = ['access', 'fields', 'paymentMethods', 'fileSettings', 'portalSettings', 'modules']
 function expandParent(view) {
   const id = parentOfView(availableNav.value, view)
@@ -535,7 +542,14 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
           </template>
         </NcAppNavigationList>
       </template>
-
+      <template #footer>
+        <ul class="lf-nav-footer">
+          <NcAppNavigationItem :name="labels.about" :href="viewHref('about')" :active="readyView === 'about'"
+            data-testid="lf-nav-about" @click="onNavClick($event, 'about')">
+            <template #icon><NcIconSvgWrapper :path="mdiHelpCircleOutline" :size="20" /></template>
+          </NcAppNavigationItem>
+        </ul>
+      </template>
     </NcAppNavigation>
 
     <NcAppContent>
@@ -566,7 +580,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onHistoryChange))
         <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
         <NcNoteCard v-if="message" type="success" role="status">{{ message }}</NcNoteCard>
 
-        <div v-if="spacesStatus === 'loading'" class="lf-loading" role="status">
+        <AboutView v-if="readyView === 'about'" />
+        <div v-else-if="spacesStatus === 'loading'" class="lf-loading" role="status">
           <NcLoadingIcon :size="44" />
           <p>{{ t('librefinance', 'Loading financial data…') }}</p>
         </div>
