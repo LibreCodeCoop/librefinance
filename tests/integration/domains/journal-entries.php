@@ -48,7 +48,7 @@ $first = $post($salary, 'payroll', 201, static fn(array $v): bool => $v['replaye
 $post($salary, 'payroll', 201, static fn(array $v): bool => $v['replayed'] === true && $v['id'] === $first['id']);
 $post([$line($expense, 5), $line($bank, 0, 5)], 'payroll', 409, $error('idempotency_conflict'));
 $postings = $t->check('read the entry', $a, 'GET', $base . '/journals/' . $first['id'], null, 200)['postings'];
-$amounts = array_column($postings, 'amount_minor', 'account_id');
+$amounts = array_column($postings, 'amountMinor', 'accountId');
 ksort($amounts);
 $expected = [$expense => 100000, $tax => -11000, $bank => -89000];
 ksort($expected);
