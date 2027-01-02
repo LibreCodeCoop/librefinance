@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { budgetLines, budgetPeriod, budgetTexts } from '../../src/budgets.js'
+import { budgetEffectText, budgetLines, budgetPeriod, budgetTexts } from '../../src/budgets.js'
 
 const months = ['2026-01', '2026-02', '2026-03']
 
@@ -27,4 +27,10 @@ test('a period lists what was planned or happened in it', () => {
   assert.deepEqual(budgetPeriod(comparison, '2026-02').map(row => row.categoryId), [1])
   assert.deepEqual(budgetPeriod(comparison, '').map(row => row.categoryId), [1, 2])
   assert.deepEqual(budgetPeriod(null, ''), [])
+})
+
+test('a purchase over the budget says how much, without a minus sign', () => {
+  const effect = { month: '2026-03', label: 'R&D', remainingMinor: -1, state: 'over' }
+  assert.equal(budgetEffectText(effect, amount => '<' + amount + '>'), 'This purchase goes <1> over the budget of its category in 03/2026 (R&D).')
+  assert.match(budgetEffectText({ ...effect, remainingMinor: 900, state: 'warning' }, String), /^After this purchase, 900 of the budget/)
 })

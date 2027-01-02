@@ -2102,6 +2102,8 @@
     "Will exceed the budget" : "Vai passar do orçamento",
     "Still open: bills not paid or received yet, in the month they are due. Overdue ones count in the current month." : "Em aberto: contas ainda não pagas ou recebidas, no mês do vencimento. As vencidas contam no mês atual.",
     "Near the limit" : "Perto do limite",
+    "This purchase goes {amount} over the budget of its category in {month} ({budget})." : "Esta compra passa {amount} do orçamento da categoria em {month} ({budget}).",
+    "After this purchase, {amount} of the budget of its category will be left in {month} ({budget})." : "Depois desta compra, sobram {amount} do orçamento da categoria em {month} ({budget}).",
     "No budget" : "Sem orçamento",
     "There is already a draft of this year. Finish or delete it first." : "Já existe um rascunho deste ano. Conclua ou exclua esse rascunho antes.",
     "There is nothing to copy from that year." : "Não há o que copiar desse ano.",

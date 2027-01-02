@@ -30,6 +30,7 @@ import { documentStatusClass, documentStatusLabel } from '../documentStatus.js'
 import LinkMovementsDialog from '../components/LinkMovementsDialog.vue'
 import InvoiceChargeDialog from '../components/InvoiceChargeDialog.vue'
 import InvoicePaymentReversals from '../components/InvoicePaymentReversals.vue'
+import InvoiceBudgetNote from '../components/InvoiceBudgetNote.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import InvoicePartySnapshot from '../components/InvoicePartySnapshot.vue'
 import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
@@ -1476,6 +1477,7 @@ onBeforeUnmount(()=>{++generation;++detailVersion;request.stop()})
           </ul>
         </section>
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
+        <InvoiceBudgetNote v-if="chosen.status==='draft'&&chosen.kind==='bill'&&chosen.category_id" :invoice="chosen" />
         <div v-if="chosen.status==='draft'&&(manager||writable)" class="lf-invoice-detail-actions">
           <template v-if="writable">
             <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">

@@ -32,6 +32,19 @@ export function budgetState(state) {
   }[state] || ''
 }
 
+/** One sentence about a purchase that was not confirmed yet; `money` formats minor units. */
+export function budgetEffectText(effect, money) {
+  const month = { month: effect.month.slice(5) + '/' + effect.month.slice(0, 4), budget: effect.label }
+  // Shown as text by Vue, which escapes it.
+  const plain = { escape: false, sanitize: false }
+  if (effect.state === 'over') {
+    return t('librefinance', 'This purchase goes {amount} over the budget of its category in {month} ({budget}).',
+      { ...month, amount: money(-effect.remainingMinor) }, plain)
+  }
+  return t('librefinance', 'After this purchase, {amount} of the budget of its category will be left in {month} ({budget}).',
+    { ...month, amount: money(effect.remainingMinor) }, plain)
+}
+
 export function budgetError(code) {
   return {
     budget_draft_exists: t('librefinance', 'There is already a draft of this year. Finish or delete it first.'),
