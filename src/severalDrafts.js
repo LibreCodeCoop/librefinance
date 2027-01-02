@@ -18,6 +18,7 @@ export function draftRefusal(code) {
     invoice_concurrent_change: t('librefinance', 'This draft changed since the list was read. Review it and try again.'),
     invoice_not_draft: t('librefinance', 'This document is no longer a draft.'),
     invoice_has_dependents: t('librefinance', 'This document has linked records and cannot be removed.'),
+    invalid_invoice_period: t('librefinance', 'The due date would be before the issue date of this draft.'),
     contact_required: t('librefinance', 'Choose the contact of this draft first.'),
   }[code] || t('librefinance', 'This draft could not be changed. Open it to review.')
 }
