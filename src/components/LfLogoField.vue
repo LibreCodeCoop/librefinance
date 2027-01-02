@@ -31,6 +31,9 @@ defineProps({
 const emit = defineEmits(['select', 'remove'])
 const input = ref(null)
 const source = ref(null)
+// One dialog per chosen file: a dialog reports its closing 300 ms after it is hidden, and that
+// late notice must not discard an image chosen meanwhile.
+const selection = ref(0)
 const sourceProblem = ref('')
 function select(event) {
   const file = event.target.files?.[0]
@@ -38,8 +41,10 @@ function select(event) {
   event.target.value = ''
   if (!file) return
   sourceProblem.value = ''
-  if (acceptedLogoFile(file)) source.value = file
-  else sourceProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 20 MB.')
+  if (acceptedLogoFile(file)) {
+    selection.value++
+    source.value = file
+  } else sourceProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 20 MB.')
 }
 function cropped(image) {
   source.value = null
@@ -76,7 +81,7 @@ function remove() {
       <small class="lf-muted">{{ t('librefinance', 'PNG, JPG or WebP. You can crop the image after choosing it.') }}</small>
       <NcNoteCard v-if="sourceProblem || problem" type="error">{{ sourceProblem || problem }}</NcNoteCard>
     </div>
-    <LfImageCropDialog v-if="source" :file="source" :freeform="freeform"
+    <LfImageCropDialog v-if="source" :key="selection" :file="source" :freeform="freeform"
       @crop="cropped" @cancel="source = null" @error="unreadable" />
   </div>
 </template>

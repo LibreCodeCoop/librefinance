@@ -27,15 +27,43 @@ use OCP\IDBConnection;
  * steps: each confirmation posts the next accounts and the allocation goes
  * with the last step. A later closing of the same year (after late
  * postings) posts only the difference.
+ *
+ * The year cannot be closed while documents issued up to its last day wait to
+ * be posted (accrual basis), a journal of the year does not balance or the
+ * result of an earlier year is still open: the preview lists them. The closing
+ * takes the whole balance of the result accounts, so an earlier result would
+ * enter this year's result and its allocation. Returning the year to draft
+ * reverses its closing.
  */
 class YearEndClosingService {
     private const MEMO_PREFIX = 'Year-end closing ';
+    /** Items listed by a preview; blockerCount has the total. */
+    private const MAX_BLOCKERS = 100;
 
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
         private LedgerService $ledger,
+        private AccrualPostingService $accruals,
+        private FiscalPeriodService $periods,
     ) {}
+
+    /**
+     * Return a prepared year to draft. Its closing journals that are still in
+     * effect are reversed in the same transaction (needs ledger.reverse).
+     *
+     * @return array<string, mixed>
+     */
+    public function reopenYear(int $spaceId, int $yearId, int $expectedRevision): array {
+        return $this->periods->reopenYear($spaceId, $yearId, $expectedRevision,
+            function (string $endsOn) use ($spaceId, $yearId): void {
+                // A concurrent confirmation holds this lock until it commits: read the journals after it.
+                $this->periods->assertPostingAllowed($spaceId, $endsOn);
+                foreach ($this->effectiveClosingIds($spaceId, $yearId) as $journalId) {
+                    $this->ledger->reverse($spaceId, $journalId);
+                }
+            });
+    }
 
     /**
      * @param list<mixed> $rules list of {accountId, basisPoints}
@@ -72,6 +100,9 @@ class YearEndClosingService {
         if (!hash_equals($preview['previewHash'], $previewHash)) {
             throw new DomainException('preview_stale');
         }
+        if ($preview['blockerCount'] > 0) {
+            throw new DomainException('closing_blocked');
+        }
         if (!$preview['canConfirm']) {
             throw new DomainException($preview['unresolved'] !== [] ? 'closing_unresolved' : 'closing_empty');
         }
@@ -81,6 +112,9 @@ class YearEndClosingService {
                 $again = $this->compute($spaceId, $yearId, $remainderAccountId, $rules)['preview'];
                 if (!hash_equals($again['previewHash'], $previewHash)) {
                     throw new DomainException('preview_stale');
+                }
+                if ($again['blockerCount'] > 0) {
+                    throw new DomainException('closing_blocked');
                 }
             });
         return ['journalId' => (int)$result['id'], 'replayed' => (bool)$result['replayed'], 'previewHash' => $previewHash];
@@ -120,8 +154,7 @@ class YearEndClosingService {
         $lines = [];
         $unresolved = [];
         foreach ($accounts as $id => $account) {
-            $nature = AccountNature::effective((string)$account['class'], $account['nature'] === null ? null : (string)$account['nature']);
-            if ($nature !== AccountNature::RESULT || (string)$account['kind'] !== AccountHierarchy::KIND_LEAF) {
+            if (!self::isResultLeaf($account)) {
                 continue;
             }
             $current = $total[$id] ?? 0;
@@ -162,6 +195,7 @@ class YearEndClosingService {
         sort($closingIds, SORT_NUMERIC);
         $hash = hash('sha256', json_encode(['year-close.v1', $spaceId, $yearId, $endsOn, $currency, $remainderAccountId,
             $rules, $legs, $plan['netResultMinor'], $closingIds], JSON_THROW_ON_ERROR));
+        $blockers = $this->blockers($spaceId, (string)$year['starts_on'], $endsOn, $accounts);
         $preview = [
             'yearId' => $yearId,
             'yearLabel' => (string)$year['label'],
@@ -174,10 +208,71 @@ class YearEndClosingService {
             'remainingAccounts' => $plan['remaining'],
             'finalStep' => $plan['final'],
             'unresolved' => $unresolved,
-            'canConfirm' => $unresolved === [] && count($legs) >= 2,
+            'blockers' => $blockers['items'],
+            'blockerCount' => $blockers['count'],
+            'canConfirm' => $unresolved === [] && $blockers['count'] === 0 && count($legs) >= 2,
             'previewHash' => $hash,
         ];
         return ['preview' => $preview, 'legs' => $legs];
+    }
+
+    /**
+     * What must be solved before the year is closed: the result of earlier
+     * years, documents waiting for their accrual and journals whose postings
+     * do not add up to zero.
+     *
+     * @param array<int, array<string,mixed>> $accounts
+     * @return array{count:int,items:list<array{kind:string,id:int,reference:string,date:string,reason:string}>}
+     */
+    private function blockers(int $spaceId, string $startsOn, string $endsOn, array $accounts): array {
+        $items = [];
+        $dayBefore = (new \DateTimeImmutable($startsOn))->modify('-1 day')->format('Y-m-d');
+        if ($this->hasOpenResult($spaceId, $dayBefore, $accounts)) {
+            $items[] = ['kind' => 'year', 'id' => 0, 'reference' => '', 'date' => $dayBefore, 'reason' => 'earlier_result_open'];
+        }
+        $earlier = count($items);
+        $pending = $this->accruals->pendingThrough($spaceId, $endsOn, self::MAX_BLOCKERS);
+        foreach ($pending['items'] as $d) {
+            $items[] = ['kind' => 'accrual', 'id' => $d['invoiceId'], 'reference' => $d['number'],
+                'date' => $d['issueOn'], 'reason' => $d['reason']];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('j.id', 'j.memo', 'j.effective_on')->from('lf_journals', 'j')
+            ->innerJoin('j', 'lf_postings', 'p', $q->expr()->eq('p.journal_id', 'j.id'))
+            ->where($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($startsOn)))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($endsOn)))
+            ->groupBy('j.id', 'j.memo', 'j.effective_on')
+            ->having($q->expr()->neq($q->func()->sum('p.amount_minor'), $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->orderBy('j.id', 'ASC');
+        $unbalanced = $q->executeQuery()->fetchAllAssociative();
+        foreach ($unbalanced as $row) {
+            $items[] = ['kind' => 'journal', 'id' => (int)$row['id'], 'reference' => (string)$row['memo'],
+                'date' => (string)$row['effective_on'], 'reason' => 'unbalanced'];
+        }
+        return ['count' => $earlier + $pending['count'] + count($unbalanced),
+            'items' => array_slice($items, 0, self::MAX_BLOCKERS)];
+    }
+
+    /**
+     * Whether a result account has a balance at the end of a day.
+     *
+     * @param array<int, array<string,mixed>> $accounts
+     */
+    private function hasOpenResult(int $spaceId, string $date, array $accounts): bool {
+        foreach ($this->sums($spaceId, $date, null) as $id => $amount) {
+            if ($amount !== 0 && isset($accounts[$id]) && self::isResultLeaf($accounts[$id])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @param array<string,mixed> $account */
+    private static function isResultLeaf(array $account): bool {
+        return (string)$account['kind'] === AccountHierarchy::KIND_LEAF
+            && AccountNature::effective((string)$account['class'],
+                $account['nature'] === null ? null : (string)$account['nature']) === AccountNature::RESULT;
     }
 
     /**
@@ -263,6 +358,20 @@ class YearEndClosingService {
             ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($key)));
         $id = $q->executeQuery()->fetchOne();
         return $id === false ? null : (int)$id;
+    }
+
+    /** Closing journals of this year that were not reversed, the latest first. @return list<int> */
+    private function effectiveClosingIds(int $spaceId, int $yearId): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('j.id')->from('lf_journals', 'j')
+            ->leftJoin('j', 'lf_journals', 'r', $q->expr()->andX(
+                $q->expr()->eq('r.reversed_journal_id', 'j.id'), $q->expr()->eq('r.space_id', 'j.space_id')))
+            ->where($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->like('j.external_key', $q->createNamedParameter(
+                $this->db->escapeLikeParameter(LedgerService::CLOSING_KEY_PREFIX . $yearId . ':') . '%')))
+            ->andWhere($q->expr()->isNull('r.id'))
+            ->orderBy('j.id', 'DESC');
+        return array_map('intval', $q->executeQuery()->fetchFirstColumn());
     }
 
     /** Closing journals of this year and the reversals of any of them. @return list<int> */
