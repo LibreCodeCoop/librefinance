@@ -43,6 +43,7 @@ em um StuStaPay de verdade e a revisão de alguém da contabilidade. Não use co
 | Cada barraca | receita |
 | Cancelamentos | a mesma receita da barraca |
 | Diferenças de caixa | despesa |
+| Taxas de pagamento | despesa; necessária para lançar a taxa do cartão |
 
 ## Evento de exemplo
 

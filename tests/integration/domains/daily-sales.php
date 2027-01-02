@@ -180,8 +180,10 @@ $t->checkModule('import the statement', $a, $bankModule, 'POST', $base . '/impor
     'csv' => "id,date,amount,description\ngroup-$tag,2026-12-04,565.70,Repasse marketplace\npart-$tag,2026-12-20,300.00,Repasse cartao\n"
         . "rest-$tag,2026-12-21,270.00,Repasse cartao resto\n"], 201);
 $bank = array_column($t->checkModule('read the statement', $a, $bankModule, 'GET', $base . '/transactions', null, 200)['transactions'], 'id', 'external_id');
-$payout = static fn(string $line, array $items, int $fee = 0): array => ['transactionId' => (int)$bank[$line . '-' . $tag],
-    'items' => array_map(static fn(array $i): array => ['depositId' => $i[0], 'amountMinor' => $i[1]], $items), 'feeMinor' => $fee];
+$payout = static function (string $line, array $items, int $fee = 0) use (&$bank, $tag): array {
+    return ['transactionId' => (int)$bank[$line . '-' . $tag],
+        'items' => array_map(static fn(array $i): array => ['depositId' => $i[0], 'amountMinor' => $i[1]], $items), 'feeMinor' => $fee];
+};
 $ids = array_column($open['deposits'], 'id');
 $revenue = [$balance($online), $balance($drinks), $balance($meals)];
 $t->check('a payout must match the bank to the cent', $a, 'POST', $base . '/sales-payouts',
@@ -214,7 +216,7 @@ $stall = $account('4150', 'revenue');
 $t->check('balances of customers are never revenue', $a, 'POST', $base . '/sales-stores',
     ['code' => 'x2', 'name' => 'X', 'roles' => ['customerBalances' => $stall]], 422, $error('sales_account_incompatible'));
 $t->check('register the event', $a, 'POST', $base . '/sales-stores', ['code' => 'festival', 'name' => 'Festival',
-    'roles' => ['customerBalances' => $owed, 'cancellations' => $stall, 'cashDifferences' => $discounts],
+    'roles' => ['customerBalances' => $owed, 'cancellations' => $stall, 'cashDifferences' => $discounts, 'paymentFees' => $cardFees],
     'methods' => ['Dinheiro' => $eventCash, 'Cartão' => $eventCards], 'categories' => ['Barraca 1' => $stall]], 201);
 $eventFile = (string)file_get_contents($examples . 'cashless-closing.json');
 $event = $t->check('receive the event', $a, 'POST', $base . '/sales-closings', $file($eventFile), 200,
