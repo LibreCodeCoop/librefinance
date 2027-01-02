@@ -1507,7 +1507,7 @@
         },
         {
             "name": "credit",
-            "description": "Credit notes of issued sales and purchases, and what is done with their credit."
+            "description": "Credits of customers and suppliers: credit notes, advances and what is done with them."
         },
         {
             "name": "dimension",

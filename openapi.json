@@ -3990,6 +3990,7 @@
                     "withheldMinor",
                     "totalMinor",
                     "availableMinor",
+                    "holdingAccountId",
                     "journalId",
                     "voidJournalId",
                     "voidReason",
@@ -4013,7 +4014,8 @@
                     },
                     "invoiceId": {
                         "type": "integer",
-                        "format": "int64"
+                        "format": "int64",
+                        "nullable": true
                     },
                     "contactId": {
                         "type": "integer",
@@ -4047,6 +4049,11 @@
                     "availableMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "holdingAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "journalId": {
                         "type": "integer",
@@ -4077,6 +4084,26 @@
                     }
                 }
             },
+            "CreditPage": {
+                "type": "object",
+                "required": [
+                    "credits",
+                    "nextBeforeId"
+                ],
+                "properties": {
+                    "credits": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Credit"
+                        }
+                    },
+                    "nextBeforeId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "CreditResult": {
                 "type": "object",
                 "required": [
@@ -4095,6 +4122,7 @@
                     "withheldMinor",
                     "totalMinor",
                     "availableMinor",
+                    "holdingAccountId",
                     "journalId",
                     "voidJournalId",
                     "voidReason",
@@ -4121,7 +4149,8 @@
                     },
                     "invoiceId": {
                         "type": "integer",
-                        "format": "int64"
+                        "format": "int64",
+                        "nullable": true
                     },
                     "contactId": {
                         "type": "integer",
@@ -4155,6 +4184,11 @@
                     "availableMinor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "holdingAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "journalId": {
                         "type": "integer",
@@ -4212,7 +4246,8 @@
                     },
                     "invoiceId": {
                         "type": "integer",
-                        "format": "int64"
+                        "format": "int64",
+                        "nullable": true
                     },
                     "invoiceNumber": {
                         "type": "string"
@@ -31066,6 +31101,341 @@
                     },
                     "422": {
                         "description": "Invalid amount, date, reason, number or key",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/credits": {
+            "get": {
+                "operationId": "credit-list",
+                "summary": "Credits of the workspace or of one contact, newest first",
+                "tags": [
+                    "credit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Optional contact filter; 0 for all contacts",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "description": "invoice for credits of customers, bill for credits with suppliers, empty for both",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "available",
+                        "in": "query",
+                        "description": "Only credits with an amount available",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
+                        "name": "beforeId",
+                        "in": "query",
+                        "description": "Cursor: nextBeforeId of the previous page",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of credits, void ones included unless only the available ones are asked for",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CreditPage"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid filter or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/advances": {
+            "post": {
+                "operationId": "credit-advance",
+                "summary": "Record an advance or an overpayment: money without a document yet, or above it",
+                "tags": [
+                    "credit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "kind",
+                                    "contactId",
+                                    "bankAccountId",
+                                    "holdingAccountId",
+                                    "amountMinor",
+                                    "receivedOn",
+                                    "description",
+                                    "operationKey"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "invoice: received from a customer; bill: paid to a supplier"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Contact identifier"
+                                    },
+                                    "bankAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Bank or cash account of the money"
+                                    },
+                                    "holdingAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Account that holds the credit: a liability for a customer, an asset for a supplier"
+                                    },
+                                    "amountMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Whole amount that moved, in minor units"
+                                    },
+                                    "receivedOn": {
+                                        "type": "string",
+                                        "description": "Date of the movement (Y-m-d)"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "description": "Description, 1 to 255 characters"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "description": "Unique key of this request, 12 to 64 characters"
+                                    },
+                                    "number": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Own number; empty creates one"
+                                    },
+                                    "invoiceId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Issued document that the money settles first; 0 for none. Only the rest is available"
+                                    },
+                                    "counterAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Revenue or expense account of that document when it is on the cash basis; 0 otherwise"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Recorded, or the same request replayed (replayed true)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CreditResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage or ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, contact, document or account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Document without an open amount or waiting for its posting, closed period or changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid value or account",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -70449,7 +70819,7 @@
         },
         {
             "name": "credit",
-            "description": "Credit notes of issued sales and purchases, and what is done with their credit."
+            "description": "Credits of customers and suppliers: credit notes, advances and what is done with them."
         },
         {
             "name": "dimension",

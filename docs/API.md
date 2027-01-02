@@ -1981,6 +1981,16 @@ Ledger: a document recognized at its issue gets the inverse of its own journal f
 
 Every creation is idempotent by `operationKey` (12 to 64 characters): the same request returns the first result with `replayed: true`, and another request with the same key gets 409 `idempotency_conflict`. Other conflicts: `credit_exceeds_invoice`, `credit_exceeds_available`, `credit_exceeds_open_amount`, `credit_in_use`, `credit_void`, `accrual_not_posted` (the document still waits for its accrual posting) and `fiscal_period_closed`. The credit and the documents change by version, so simultaneous requests never spend the same amount twice.
 
+##### Advances and overpayments
+
+An advance is money that moved before its document, or above it. It is a credit without a document (`invoiceId` null), used, refunded, reversed and voided with the same routes as a credit note.
+
+- `POST /spaces/{spaceId}/advances` (`invoice.manage`) takes `kind` (`invoice` received from a customer, `bill` paid to a supplier), `contactId`, `bankAccountId`, `holdingAccountId`, `amountMinor`, `receivedOn`, `description`, `operationKey` and the optional `number`. `holdingAccountId` is a liability account for a customer and an asset account for a supplier (422 `advance_account_incompatible` otherwise), so an advance is never revenue or expense before it is applied.
+- With `invoiceId`, the same request settles what is open in that document and only the rest is available: an overpayment with one bank journal. `counterAccountId` is needed when that document is on the cash basis.
+- `GET /spaces/{spaceId}/credits?contactId=&kind=&available=&beforeId=` (`invoice.read`) lists credits, newest first, 100 per page.
+
+Applying an advance moves it from its account to the receivable or payable of the document or, on the cash basis, to its revenue or expense account. In reports on the cash basis, that revenue or expense has the date of the application, not of the advance. When taxes are due on an advance was not reviewed by an accountant; no tax is calculated on it.
+
 The financial summary by documents shows documents at their issued value and says so with the limitation `credit_notes_not_deducted`; the ledger source deducts the credits.
 
 ### Cash-basis posting of imported history

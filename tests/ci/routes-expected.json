@@ -266,6 +266,16 @@
       "route": "librefinance.accrual.post"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/credits",
+      "request": "GET",
+      "route": "librefinance.credit.list"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/advances",
+      "request": "POST",
+      "route": "librefinance.credit.advance"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/credit-notes",
       "request": "GET",
       "route": "librefinance.credit.index"
