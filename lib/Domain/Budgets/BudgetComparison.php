@@ -12,19 +12,25 @@ namespace OCA\LibreFinance\Domain\Budgets;
  *
  * A month without a budget stays null: it has no difference and no percentage, and its actual amount is
  * still counted in the actual total. So the actual totals are always those of the report they come from.
+ *
+ * Committed amounts are bills that are still open. They are never part of the actual amount, and what is
+ * available is the budget less both.
  */
 final class BudgetComparison {
     /**
      * @param list<string> $months the twelve months, Y-m
      * @param list<array{direction:string,categoryId:int,valueId:?int,month:string,amountMinor:int}> $lines
      * @param list<array{direction:string,categoryId:int,valueId:?int,month:string,amountMinor:int}> $actuals
+     * @param null|list<array{direction:string,categoryId:int,valueId:?int,month:string,amountMinor:int}> $committed
+     *        open bills; null when they cannot be told apart from the actual amounts
      * @return array{rows:list<array<string,mixed>>,totals:array{income:array<string,mixed>,expense:array<string,mixed>}}
      */
-    public static function build(array $months, array $lines, array $actuals, int $warnPercent): array {
+    public static function build(array $months, array $lines, array $actuals, int $warnPercent, ?array $committed = null): array {
         $budget = [];
         $actual = [];
+        $open = [];
         $keys = [];
-        foreach ([[$lines, &$budget], [$actuals, &$actual]] as [$source, &$target]) {
+        foreach ([[$lines, &$budget], [$actuals, &$actual], [$committed ?? [], &$open]] as [$source, &$target]) {
             foreach ($source as $item) {
                 $key = $item['direction'] . '|' . $item['categoryId'] . '|' . ($item['valueId'] ?? 0);
                 $keys[$key] = ['direction' => $item['direction'], 'categoryId' => $item['categoryId'], 'valueId' => $item['valueId']];
@@ -39,8 +45,10 @@ final class BudgetComparison {
             foreach ($months as $month) {
                 $planned = $budget[$key][$month] ?? null;
                 $spent = $actual[$key][$month] ?? 0;
+                $due = $committed === null ? null : $open[$key][$month] ?? 0;
                 $cells[] = ['month' => $month] + self::cell($planned, $spent, $planned === null ? 0 : $spent,
-                    $identity['direction'], $warnPercent);
+                    $identity['direction'], $warnPercent)
+                    + ['committedMinor' => $due, 'availableMinor' => $planned === null || $due === null ? null : $planned - $spent - $due];
             }
             $rows[] = $identity + ['months' => $cells, 'total' => self::total($cells, $identity['direction'], $warnPercent)];
             array_push($sums[$identity['direction']], ...$cells);
@@ -60,14 +68,23 @@ final class BudgetComparison {
         $planned = null;
         $actual = 0;
         $comparable = 0;
+        $committed = null;
+        $available = null;
         foreach ($cells as $cell) {
             $actual += $cell['actualMinor'];
+            if ($cell['committedMinor'] !== null) {
+                $committed = ($committed ?? 0) + $cell['committedMinor'];
+            }
+            if ($cell['availableMinor'] !== null) {
+                $available = ($available ?? 0) + $cell['availableMinor'];
+            }
             if ($cell['budgetMinor'] !== null) {
                 $planned = ($planned ?? 0) + $cell['budgetMinor'];
                 $comparable += $cell['comparableMinor'];
             }
         }
-        return self::cell($planned, $actual, $comparable, $direction, $warnPercent);
+        return self::cell($planned, $actual, $comparable, $direction, $warnPercent)
+            + ['committedMinor' => $committed, 'availableMinor' => $available];
     }
 
     /**

@@ -49,6 +49,9 @@ const planned = direction => {
   const cells = rows.value.filter(row => row.direction === direction && row.cell.budgetMinor !== null)
   return cells.length ? cells.reduce((sum, row) => sum + row.cell.budgetMinor, 0) : null
 }
+// Open bills are told apart from the actual amounts on the cash basis only.
+const showsCommitted = computed(() => comparison.value?.totals.expense.committedMinor != null || comparison.value?.totals.income.committedMinor != null)
+const committed = direction => rows.value.filter(row => row.direction === direction).reduce((sum, row) => sum + (row.cell.committedMinor ?? 0), 0)
 const amount = minor => minor === null ? '—' : money(minor, comparison.value.budget)
 const index = computed(() => categoryIndex(w.categoryRecords.value))
 const nameOf = row => {
@@ -187,7 +190,7 @@ onBeforeUnmount(() => { generation++ })
         :options="budgetOptions" :disabled="busy" @update:model-value="choose" />
       <LfSelect v-if="comparison" id="lf-budget-month" v-model="month" :label="t('librefinance', 'Period')" :options="monthOptions" />
       <LfSelect v-if="comparison && !budget?.dimensionId" id="lf-budget-basis" :model-value="basis" :label="t('librefinance', 'Basis')" :disabled="busy"
-        :options="[{ value: 'accrual', label: t('librefinance', 'Accrual') }, { value: 'cash', label: t('librefinance', 'Cash') }]"
+        :options="[{ value: 'accrual', label: t('librefinance', 'Accrual basis') }, { value: 'cash', label: t('librefinance', 'Cash basis') }]"
         @update:model-value="chooseBasis" />
       <NcButton v-if="manager" variant="secondary" :disabled="busy" data-testid="budget-new" @click="beginNew">
         {{ t('librefinance', 'New budget') }}
@@ -247,6 +250,10 @@ onBeforeUnmount(() => { generation++ })
           <th class="lf-numeric">{{ t('librefinance', 'Actual') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Difference') }}</th>
           <th class="lf-numeric">{{ t('librefinance', 'Used') }}</th>
+          <template v-if="showsCommitted">
+            <th class="lf-numeric">{{ t('librefinance', 'Still open') }}</th>
+            <th class="lf-numeric">{{ t('librefinance', 'Available') }}</th>
+          </template>
           <th v-if="draft">{{ t('librefinance', 'Actions') }}</th>
         </tr></thead>
         <tbody v-for="direction in ['income', 'expense']" :key="direction">
@@ -257,18 +264,26 @@ onBeforeUnmount(() => { generation++ })
             <td class="lf-numeric">{{ amount(row.cell.actualMinor) }}</td>
             <td class="lf-numeric">{{ amount(row.cell.differenceMinor) }}</td>
             <td class="lf-numeric">{{ row.cell.usedPercent === null ? '—' : row.cell.usedPercent + '%' }}</td>
+            <template v-if="showsCommitted">
+              <td class="lf-numeric">{{ amount(row.cell.committedMinor) }}</td>
+              <td class="lf-numeric">{{ amount(row.cell.availableMinor) }}
+                <small v-if="direction === 'expense' && row.cell.availableMinor < 0 && row.cell.state !== 'over'" class="lf-state lf-state-warning">{{ t('librefinance', 'Will exceed the budget') }}</small></td>
+            </template>
             <td v-if="draft"><NcButton v-if="editable(row)" variant="tertiary" :disabled="busy" @click="beginEdit(row)">{{ t('librefinance', 'Edit') }}</NcButton></td>
           </tr>
           <tr :data-testid="'budget-total-' + direction">
             <th scope="row">{{ direction === 'income' ? t('librefinance', 'Total income') : t('librefinance', 'Total expenses') }}</th>
             <td class="lf-numeric"><strong>{{ amount(planned(direction)) }}</strong></td>
             <td class="lf-numeric"><strong>{{ amount(total(direction)) }}</strong></td>
-            <td /><td /><td v-if="draft" />
+            <td /><td />
+            <template v-if="showsCommitted"><td class="lf-numeric"><strong>{{ amount(committed(direction)) }}</strong></td><td /></template>
+            <td v-if="draft" />
           </tr>
         </tbody>
       </table></div>
       <NcEmptyContent v-else :name="t('librefinance', 'Nothing planned or recorded in this period')" />
       <p class="lf-muted">{{ t('librefinance', 'Actual amounts are those of the income and expense summary. Differences and percentages count only the months that have a budget.') }}</p>
+      <p v-if="showsCommitted" class="lf-muted">{{ t('librefinance', 'Still open: bills not paid or received yet, in the month they are due. Overdue ones count in the current month.') }}</p>
     </template>
     <NcEmptyContent v-else-if="!busy && !error && !mode" :name="t('librefinance', 'No budget yet')"
       :description="t('librefinance', 'Plan revenue and expenses by month and compare them with what happens.')" />

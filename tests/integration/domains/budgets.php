@@ -114,6 +114,51 @@ foreach (['accrual', 'cash'] as $basis) {
 $compare($draft['id'], 'other', 422, $error('invalid_basis'));
 $t->check('an operator reads it', $b, 'GET', $base . '/budgets/' . $draft['id'] . '/comparison', null, 200);
 
+// Open bills: apart from the actual amounts, and moving there when they are paid. A budget of the current year.
+$today = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+$year = (int)substr($today, 0, 4);
+$future = ($year + 1) . '-03';
+$open = $t->check('create a workspace for open bills', $a, 'POST', '/spaces', ['name' => 'Synthetic open ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$openBase = '/spaces/' . $open['id'];
+$openIds = array_map('intval', array_column($t->check('read its accounts', $a, 'GET', $openBase . '/accounts', null, 200)['accounts'], 'id', 'code'));
+$goods = (int)$t->check('create its category', $a, 'POST', $openBase . '/categories', ['code' => 'goods' . $tag, 'name' => 'Synthetic goods', 'kind' => 'expense', 'accountId' => $openIds['5000']], 201)['id'];
+$supplier = (int)$t->check('create a supplier', $a, 'POST', $openBase . '/contacts', ['name' => 'Synthetic supplier', 'kind' => 'vendor'], 201)['id'];
+$bill = static function (string $number, int $amount, string $due) use ($t, $a, $openBase, $supplier, $goods): array {
+    $bill = $t->check('create bill ' . $number, $a, 'POST', $openBase . '/invoices', ['number' => $number, 'kind' => 'bill', 'contactId' => $supplier,
+        'issueOn' => '2025-01-02', 'dueOn' => $due, 'country' => 'BR', 'lines' => [['description' => 'Synthetic', 'quantity' => 1, 'unitPriceMinor' => $amount]]], 201);
+    $t->check('classify it', $a, 'PUT', $openBase . '/invoices/' . $bill['id'] . '/category', ['categoryId' => $goods, 'expectedVersion' => $bill['version'] ?? 0], 200);
+    return $bill;
+};
+$issue = static fn(array $bill): array => $t->check('issue it', $a, 'POST', $openBase . '/invoices/' . $bill['id'] . '/issue', [], 200);
+$due = $bill('B-1', 30000, $future . '-10');
+$issue($due);
+$bill('B-draft', 1111, $future . '-11');
+$late = $bill('B-late', 700, '2025-02-01');
+$issue($late);
+$t->check('a bill without a category', $a, 'POST', $openBase . '/obligations', ['kind' => 'payable', 'description' => 'Synthetic loose', 'amountMinor' => 50,
+    'issuedOn' => '2025-01-02', 'dueOn' => $future . '-31'], 201);
+$planned = static function (int $year, int $month) use ($t, $a, $openBase, $goods): array {
+    $v = $t->check('budget ' . $year, $a, 'POST', $openBase . '/budgets', ['firstMonth' => $year . '-01', 'label' => 'Synthetic ' . $year], 201);
+    return $t->check('plan it', $a, 'PUT', $openBase . '/budgets/' . $v['id'], ['expectedRevision' => $v['revision'], 'label' => $v['label'], 'warnPercent' => 80,
+        'lines' => [['categoryId' => $goods, 'month' => sprintf('%d-%02d', $year, $month), 'amountMinor' => 40000]]], 200);
+};
+[$thisYear, $nextYear] = [$planned($year, (int)substr($today, 5, 2)), $planned($year + 1, 3)];
+$openCells = static function (array $budget, int $month, string $basis = 'cash', string $who = 'lfmaintestA') use ($t, $openBase, $goods, $row): array {
+    $v = $t->check('compare open bills', $who, 'GET', $openBase . '/budgets/' . $budget['id'] . '/comparison?basis=' . $basis, null, 200);
+    $cell = $row($v, $goods)['months'][$month - 1];
+    return [$cell['actualMinor'], $cell['committedMinor'], $cell['availableMinor'], $v['totals']['expense']['committedMinor']];
+};
+$found = $openCells($nextYear, 3);
+$t->record('an issued bill is committed, a draft is not', $found === [0, 30000, 10000, 30050], 'cells', $found);
+$found = $openCells($thisYear, (int)substr($today, 5, 2));
+$t->record('an overdue bill counts now', $found === [0, 700, 39300, 700], 'cells', $found);
+$found = $openCells($nextYear, 3, 'accrual');
+$t->record('the accrual basis does not tell them apart', array_slice($found, 1) === [null, null, null], 'cells', $found);
+$t->check('pay part of the late bill', $a, 'POST', $openBase . '/invoices/' . $late['id'] . '/cash-payments', ['bankAccountId' => $openIds['1000'],
+    'counterAccountId' => $openIds['5000'], 'amountMinor' => 200, 'paidOn' => $today, 'operationKey' => 'budget-open:' . $tag], 201);
+$found = $openCells($thisYear, (int)substr($today, 5, 2));
+$t->record('what was paid moves to the actual amount and is not counted twice', $found === [200, 500, 39300, 500], 'cells', $found);
+
 $approve = static fn(array $budget, int $status = 200, ?\Closure $test = null): array => $t->check('approve', $a, 'POST',
     $base . '/budgets/' . $budget['id'] . '/approve', ['expectedRevision' => $budget['revision']], $status, $test);
 $t->check('an operator cannot approve', $b, 'POST', $base . '/budgets/' . $draft['id'] . '/approve', ['expectedRevision' => $draft['revision']], 403);

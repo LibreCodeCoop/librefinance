@@ -83,6 +83,8 @@ const ageingExporting = ref(false)
 const ageingError = ref('')
 let ageingGeneration = 0
 let ageingApplied = null
+// The load in progress, even after a newer one replaced it.
+let ageingLoading = Promise.resolve()
 const ageingDirectionOptions = [
   { value: 'receivable', label: t('librefinance', 'Receivables') },
   { value: 'payable', label: t('librefinance', 'Payables') },
@@ -113,9 +115,16 @@ async function applyAgeing() {
   const spaceId = Number(activeId.value)
   const scope = ageingScope()
   ageingBusy.value = true
+  // Sequential: concurrent reads of one workspace compete for the report budget and can be refused as busy.
+  // A replaced load cannot be taken back from the server, so the next one waits for it.
+  const previous = ageingLoading
+  let finished
+  ageingLoading = new Promise(resolve => { finished = resolve })
   try {
-    // Sequential: concurrent reads of one workspace compete for the report budget and can be refused as busy.
+    await previous
+    if (token !== ageingGeneration) return
     const summary = await ageingSummary(spaceId, scope)
+    if (token !== ageingGeneration) return
     const page = await ageingDetail(spaceId, ageingDetailScope(scope))
     if (token !== ageingGeneration) return
     ageingApplied = { spaceId, scope }
@@ -123,7 +132,10 @@ async function applyAgeing() {
     ageingRows.value = page.items
     ageingNext.value = page.nextAfterId
   } catch (e) { if (token === ageingGeneration) ageingError.value = financeError(e) }
-  finally { if (token === ageingGeneration) ageingBusy.value = false }
+  finally {
+    finished()
+    if (token === ageingGeneration) ageingBusy.value = false
+  }
 }
 async function moreAgeing() {
   if (!ageingApplied || !ageingNext.value || ageingBusy.value || ageingApplied.spaceId !== Number(activeId.value)) return

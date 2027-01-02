@@ -37,6 +37,24 @@ final class BudgetComparisonTest extends TestCase {
         $this->assertNull($result['totals']['income']['budgetMinor']);
     }
 
+    public function testOpenBillsStayApartFromTheActualAmounts(): void {
+        $lines = [self::item('2026-01', 1000), self::item('2026-02', 1000)];
+        $actuals = [self::item('2026-01', 400)];
+        $result = BudgetComparison::build(self::MONTHS, $lines, $actuals, 80,
+            [self::item('2026-01', 700), self::item('2026-03', 50), self::item('2026-02', 5, 'expense', 9)]);
+        [$january, $february, $march] = $result['rows'][0]['months'];
+        $this->assertSame([400, 700, -100, 'ok'], [$january['actualMinor'], $january['committedMinor'], $january['availableMinor'], $january['state']]);
+        $this->assertSame([0, 0, 1000], [$february['actualMinor'], $february['committedMinor'], $february['availableMinor']]);
+        $this->assertSame([50, null], [$march['committedMinor'], $march['availableMinor']]);
+        $this->assertSame([0, 5, null], [$result['rows'][1]['total']['actualMinor'], $result['rows'][1]['total']['committedMinor'],
+            $result['rows'][1]['total']['availableMinor']]);
+        // Every open bill is in the total; what is available counts only the months with a budget.
+        $this->assertSame([400, 755, 900], [$result['totals']['expense']['actualMinor'], $result['totals']['expense']['committedMinor'],
+            $result['totals']['expense']['availableMinor']]);
+        $without = BudgetComparison::build(self::MONTHS, $lines, $actuals, 80);
+        $this->assertSame([null, null], [$without['totals']['expense']['committedMinor'], $without['rows'][0]['months'][0]['availableMinor']]);
+    }
+
     /** @return iterable<string,array{int,int,string,string}> */
     public static function states(): iterable {
         yield 'below the warning' => [1000, 799, 'expense', 'ok'];
