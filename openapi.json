@@ -3238,7 +3238,9 @@
                     "comparableMinor",
                     "differenceMinor",
                     "usedPercent",
-                    "state"
+                    "state",
+                    "committedMinor",
+                    "availableMinor"
                 ],
                 "properties": {
                     "month": {
@@ -3269,6 +3271,16 @@
                     },
                     "state": {
                         "type": "string"
+                    },
+                    "committedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "availableMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -3313,7 +3325,9 @@
                     "comparableMinor",
                     "differenceMinor",
                     "usedPercent",
-                    "state"
+                    "state",
+                    "committedMinor",
+                    "availableMinor"
                 ],
                 "properties": {
                     "budgetMinor": {
@@ -3341,6 +3355,16 @@
                     },
                     "state": {
                         "type": "string"
+                    },
+                    "committedMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "availableMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },

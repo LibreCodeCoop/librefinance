@@ -2255,6 +2255,8 @@ namespace OCA\LibreFinance;
  *     differenceMinor: ?int,
  *     usedPercent: ?int,
  *     state: string,
+ *     committedMinor: ?int,
+ *     availableMinor: ?int,
  * }
  *
  * @psalm-type LibreFinanceBudgetMonth = array{
@@ -2265,6 +2267,8 @@ namespace OCA\LibreFinance;
  *     differenceMinor: ?int,
  *     usedPercent: ?int,
  *     state: string,
+ *     committedMinor: ?int,
+ *     availableMinor: ?int,
  * }
  *
  * @psalm-type LibreFinanceBudgetRow = array{

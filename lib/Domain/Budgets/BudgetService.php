@@ -11,6 +11,7 @@ use DomainException;
 use OCA\LibreFinance\Domain\Invoicing\TaxCalculator;
 use OCA\LibreFinance\Domain\Reports\FinancialSummaryService;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\BusinessClock;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\WriteService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -36,6 +37,7 @@ final class BudgetService {
         private WriteService $write,
         private IDBConnection $db,
         private IUserSession $session,
+        private BusinessClock $clock,
     ) {}
 
     /** @return array{budgets:list<array<string,mixed>>} newest year first, then newest version */
@@ -190,6 +192,9 @@ final class BudgetService {
      * The budget beside what happened. On the cash basis there is no division by dimension: the entries that
      * settle a document do not carry one.
      *
+     * Open bills are shown only on the cash basis. There a bill is either still open or already paid, never
+     * both; on the accrual basis it may be in the ledger since it was issued and would count twice.
+     *
      * @return array<string,mixed>
      */
     public function comparison(int $spaceId, int $budgetId, string $basis): array {
@@ -198,6 +203,7 @@ final class BudgetService {
         $months = self::months((string)$budget['first_month']);
         $actuals = $this->actuals($spaceId, $months, (int)$budget['dimension_id'], $basis);
         $currency = (string)$budget['currency'];
+        $committed = $basis === 'cash' ? $this->committed($spaceId, $currency) : null;
         $kinds = $this->kinds($spaceId);
         $lines = array_map(static fn(array $l): array => $l + ['direction' => $kinds[$l['categoryId']] ?? 'expense'],
             $this->lines($spaceId, $budgetId));
@@ -205,7 +211,41 @@ final class BudgetService {
             'otherCurrencies' => array_values(array_unique(array_column(array_filter($actuals,
                 static fn(array $a): bool => $a['currency'] !== $currency), 'currency')))]
             + BudgetComparison::build($months, $lines, array_values(array_filter($actuals,
-                static fn(array $a): bool => $a['currency'] === $currency)), (int)$budget['warn_percent']);
+                static fn(array $a): bool => $a['currency'] === $currency)), (int)$budget['warn_percent'],
+                $committed === null ? null : array_values(array_filter($committed, static fn(array $c): bool => in_array($c['month'], $months, true))));
+    }
+
+    /**
+     * What is still open of the payables and receivables, by category and month of the due date. An overdue
+     * one counts in the current month, because its money did not move in the month that passed. Null when the
+     * person may not read them.
+     *
+     * @return null|list<array{direction:string,categoryId:int,valueId:null,month:string,amountMinor:int}>
+     */
+    private function committed(int $spaceId, string $currency): ?array {
+        try {
+            $this->finance->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.read');
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['module_disabled', 'module_not_found', 'permission_denied'], true)) {
+                return null;
+            }
+            throw $e;
+        }
+        $q = $this->db->getQueryBuilder();
+        // An open bill is classified by the document that created it.
+        $q->select('o.kind', 'o.due_on', 'i.category_id')
+            ->selectAlias($q->createFunction('SUM(o.amount_minor - o.paid_minor)'), 'open_minor')
+            ->from('lfob_obligations', 'o')
+            ->leftJoin('o', 'lf_invoice_obligation_links', 'l', 'l.obligation_id = o.id AND l.space_id = o.space_id')
+            ->leftJoin('l', 'lfi_invoices', 'i', 'i.id = l.invoice_id AND i.space_id = l.space_id')
+            ->where($q->expr()->eq('o.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('o.currency', $q->createNamedParameter($currency)))
+            ->andWhere($q->expr()->in('o.status', $q->createNamedParameter(['open', 'partial'], IQueryBuilder::PARAM_STR_ARRAY)))
+            ->groupBy('o.kind', 'o.due_on', 'i.category_id');
+        $current = substr($this->clock->today($spaceId), 0, 7);
+        return array_map(static fn(array $row): array => ['direction' => $row['kind'] === 'receivable' ? 'income' : 'expense',
+            'categoryId' => (int)$row['category_id'], 'valueId' => null, 'month' => max($current, substr((string)$row['due_on'], 0, 7)),
+            'amountMinor' => (int)$row['open_minor']], $q->executeQuery()->fetchAllAssociative());
     }
 
     /**
