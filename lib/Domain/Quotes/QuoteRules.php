@@ -42,7 +42,8 @@ final class QuoteRules {
     }
 
     /**
-     * Lines as an invoice takes them, nothing else. The invoice calculator validates their values.
+     * Lines as an invoice takes them, nothing else. The invoice calculator validates their values; the text is bounded here,
+     * because the line is stored as it is returned.
      *
      * @param array<mixed> $lines
      * @return list<array<string,mixed>>
@@ -51,10 +52,15 @@ final class QuoteRules {
         if ($lines === [] || count($lines) > self::MAX_LINES || !array_is_list($lines)) {
             throw new DomainException('invalid_invoice_lines');
         }
-        foreach ($lines as $line) {
+        foreach ($lines as $index => $line) {
             if (!is_array($line) || array_diff(array_keys($line), ['description', 'quantity', 'unitPriceMinor', 'taxRuleId', 'taxRuleIds', 'discountMinor']) !== []) {
                 throw new DomainException('invalid_invoice_lines');
             }
+            $description = is_string($line['description'] ?? null) ? trim($line['description']) : '';
+            if ($description === '' || mb_strlen($description) > 255) {
+                throw new DomainException('invalid_invoice_lines');
+            }
+            $lines[$index]['description'] = $description;
         }
         return $lines;
     }

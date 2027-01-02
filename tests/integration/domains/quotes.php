@@ -92,7 +92,7 @@ $appConfig = \OC::$server->get(\OCP\IConfig::class);
 $governance = $appConfig->getAppValue('librefinance', 'managed_spaces', 'no');
 $appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
 $t->record('and when the workspace is not open to people', $service->publicView($token) === null, '');
-// A hosted environment: its link works while it is active and stops when it is suspended.
+// A hosted environment: its link needs the policy for external sharing, and stops when the environment is suspended.
 $db = \OC::$server->get(\OCP\IDBConnection::class);
 $groups = \OC::$server->get(\OCP\IGroupManager::class);
 $gid = 'lfquote' . strtolower($tag);
@@ -106,18 +106,31 @@ $put = static function (string $table, array $values) use ($db): int {
 $environment = $put('lf_environments', ['public_id' => bin2hex(random_bytes(16)), 'name' => 'Quotes ' . $tag, 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]);
 $put('lf_environment_groups', ['environment_id' => $environment, 'group_gid' => $gid, 'state' => 'active', 'created_at' => $now, 'updated_at' => $now]);
 $put('lf_environment_spaces', ['environment_id' => $environment, 'space_id' => $id, 'review_state' => 'confirmed', 'created_at' => $now]);
+$policy = null;
 try {
-    $t->record('the link works in an active environment', $service->publicView($token) !== null, '');
+    $t->record('external sharing is off by default, and so is the link', $service->publicView($token) === null
+        && $service->publicAnswer($token, 'accepted', 'x', null) === false, '');
+    $group?->addUser(\OC::$server->get(\OCP\IUserManager::class)->get('lfmaintestA'));
+    sleep(4); // The web server may keep the configuration for 3 seconds.
+    $t->check('and no new link is made', $a, 'POST', $q . '/links', [], 409, $code('quote_links_disabled'));
+    $policy = $put('lf_saas_policy_values', ['scope_key' => 'instance', 'scope_type' => 'instance', 'policy_key' => 'externalSharing.enabled',
+        'value_json' => 'true', 'is_cleared' => 0, 'revision' => 1, 'updated_by' => 'lfmaintestA', 'updated_at' => $now]);
+    $t->record('the link works in an active environment that allows it', $service->publicView($token) !== null, '');
     $q2 = $db->getQueryBuilder();
     $q2->update('lf_environments')->set('status', $q2->createNamedParameter('suspended'))->where($q2->expr()->eq('id', $q2->createNamedParameter($environment)))->executeStatement();
     $t->record('and stops in a suspended one', $service->publicView($token) === null && $service->publicAnswer($token, 'accepted', 'x', null) === false, '');
 } finally {
+    if ($policy !== null) {
+        $q2 = $db->getQueryBuilder();
+        $q2->delete('lf_saas_policy_values')->where($q2->expr()->eq('id', $q2->createNamedParameter($policy)))->executeStatement();
+    }
     foreach (['lf_environment_spaces' => 'environment_id', 'lf_environment_groups' => 'environment_id', 'lf_environments' => 'id'] as $table => $column) {
         $q2 = $db->getQueryBuilder();
         $q2->delete($table)->where($q2->expr()->eq($column, $q2->createNamedParameter($environment)))->executeStatement();
     }
     $group?->delete();
     $appConfig->setAppValue('librefinance', 'managed_spaces', $governance);
+    sleep(4);
 }
 $t->record('a guessed link shows nothing', $service->publicView(str_repeat('a', 48)) === null && $service->publicView('x') === null, '');
 

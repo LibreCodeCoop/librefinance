@@ -137,7 +137,8 @@ final class AccessService {
 
     /**
      * Whether a workspace may be used without a signed-in user, as a private link does. The gates of requireRole() that do
-     * not depend on a person: a suspended environment, or a governed workspace without its group, stops the link too.
+     * not depend on a person: a suspended environment, or a governed workspace without its group, stops the link too. A hosted
+     * workspace also needs the policy for external sharing, which is off until every level allows it.
      */
     public function allowsUnattended(int $spaceId): bool {
         $scope = $this->saasScope($spaceId);
@@ -147,6 +148,7 @@ final class AccessService {
                 : $this->governance->enabled() && $this->groups->groupExists($bound);
         }
         return $this->policies->instance('environments.enabled')['effectiveValue'] === true
+            && $this->policies->workspace($spaceId, 'externalSharing.enabled')['effectiveValue'] === true
             && ($scope['review_state'] ?? null) === 'confirmed'
             && $this->governance->enabled()
             && (string)($scope['environment_status'] ?? '') === 'active'

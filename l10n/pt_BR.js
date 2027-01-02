@@ -3408,7 +3408,7 @@ OC.L10N.register(
     "Quote {number}, version {version}" : "Orçamento {number}, versão {version}",
     "Valid until {date}" : "Válido até {date}",
     "This quote already became an invoice." : "Este orçamento já virou fatura.",
-    "The administrator does not allow public links without a password. Record the answer of the customer here instead." : "A administração não permite links públicos sem senha. Registre aqui a resposta do cliente.",
+    "Public links are not allowed here. Record the answer of the customer here instead." : "Links públicos não são permitidos aqui. Registre a resposta do cliente nesta tela.",
     "Withholdings" : "Retenções",
     "Versions and answers" : "Versões e respostas",
     "sent on {date}" : "enviada em {date}",
