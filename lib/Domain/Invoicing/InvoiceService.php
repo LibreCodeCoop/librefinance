@@ -1331,6 +1331,17 @@ final class InvoiceService {
      */
     public function previewTotals(int $spaceId,string $issueOn,array $lines,string $country,
         ?string $region=null,bool $historical=false):array {
+        return $this->previewDocument($spaceId,$issueOn,$lines,$country,$region,$historical)['totals'];
+    }
+
+    /**
+     * Exact lines and totals of a document that is not one yet, such as a quote, by the rules of a draft. Writes nothing.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @return array{details:list<array<string,mixed>>,totals:array{baseMinor:int,taxMinor:int,withheldMinor:int,totalMinor:int}}
+     */
+    public function previewDocument(int $spaceId,string $issueOn,array $lines,string $country,
+        ?string $region=null,bool $historical=false):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         $country=strtoupper(trim($country));
         $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
@@ -1339,7 +1350,7 @@ final class InvoiceService {
             throw new DomainException('invalid_invoice_jurisdiction');
         }
         self::date($issueOn);
-        return $this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical)['totals'];
+        return $this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical);
     }
 
     /**

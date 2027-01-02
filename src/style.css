@@ -138,6 +138,31 @@
   margin: 12px 0;
 }
 #librefinance-app .lf-surface > p { line-height: 1.5; }
+/* The quote a customer opens from a private link: a server-rendered public page, outside the app root. */
+/* The public page of Nextcloud does not scroll by itself, so the card does. */
+.lf-quote { box-sizing: border-box; width: 100%; max-width: 860px; max-height: calc(100% - 48px); overflow-y: auto; margin: 24px auto; padding: 24px; background: var(--color-main-background); border-radius: var(--border-radius-large); }
+.lf-quote h2 { margin: 0 0 16px; }
+.lf-quote h3 { margin: 24px 0 8px; font-size: 16px; }
+.lf-quote dl { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0 0 16px; }
+.lf-quote dt, .lf-quote dd { display: block; width: auto; margin: 0; padding: 0; text-align: start; overflow-wrap: anywhere; }
+.lf-quote dt { color: var(--color-text-maxcontrast); }
+.lf-quote__scroll { overflow-x: auto; }
+.lf-quote table { width: 100%; border-collapse: collapse; }
+.lf-quote th, .lf-quote td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--color-border); text-align: start; white-space: normal; }
+.lf-quote .lf-quote__number { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lf-quote .lf-quote__totals { display: grid; gap: 4px; margin: 16px 0 0 auto; width: min(320px, 100%); }
+.lf-quote__totals > div { display: flex; justify-content: space-between; }
+.lf-quote__total { font-weight: bold; }
+.lf-quote__terms { white-space: pre-line; overflow-wrap: anywhere; }
+.lf-quote__muted { margin-top: 16px; color: var(--color-text-maxcontrast); }
+.lf-quote__form { display: grid; gap: 4px; max-width: 480px; }
+.lf-quote__form input, .lf-quote__form textarea { width: 100%; margin: 0 0 8px; }
+.lf-quote__buttons { display: flex; gap: 8px; }
+@media print {
+  .lf-quote__form { display: none; }
+  .lf-quote { max-height: none; overflow: visible; }
+  #content:has(> .lf-quote) { position: static; height: auto; overflow: visible; }
+}
 #librefinance-app .lf-section-heading {
   display: flex;
   justify-content: space-between;

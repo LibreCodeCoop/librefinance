@@ -4376,6 +4376,125 @@ namespace OCA\LibreFinance;
  *     currencyPrecision: ?int,
  * }
  *
+ * @psalm-type LibreFinanceQuoteLine = array{
+ *     description: string,
+ *     quantity: int,
+ *     unitPriceMinor: int,
+ *     taxRuleId?: ?int,
+ *     taxRuleIds?: ?list<int>,
+ *     discountMinor?: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteInput = array{
+ *     contactId?: ?int,
+ *     issueOn: string,
+ *     validUntil: string,
+ *     country: string,
+ *     region?: ?string,
+ *     terms?: ?string,
+ *     lines: list<LibreFinanceQuoteLine>,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteDetail = array{
+ *     description: string,
+ *     quantity: int,
+ *     unitPriceMinor: int,
+ *     baseMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteSummary = array{
+ *     id: int,
+ *     number: string,
+ *     isTemplate: bool,
+ *     contactId: ?int,
+ *     contactName: ?string,
+ *     state: 'draft'|'sent'|'accepted'|'declined'|'expired'|'cancelled',
+ *     actions: list<string>,
+ *     version: int,
+ *     revision: int,
+ *     validUntil: string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     invoiceId: ?int,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteList = array{
+ *     quotes: list<LibreFinanceQuoteSummary>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteAnswer = array{
+ *     answer: 'accepted'|'declined',
+ *     origin: 'link'|'user',
+ *     actorUid: ?string,
+ *     person: ?string,
+ *     note: ?string,
+ *     answeredAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteVersion = array{
+ *     version: int,
+ *     validUntil: string,
+ *     sentAt: ?int,
+ *     sentBy: ?string,
+ *     answer: ?LibreFinanceQuoteAnswer,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteLink = array{
+ *     id: int,
+ *     version: int,
+ *     expiresOn: string,
+ *     revokedAt: ?int,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceQuote = array{
+ *     id: int,
+ *     number: string,
+ *     isTemplate: bool,
+ *     contactId: ?int,
+ *     contactName: ?string,
+ *     state: 'draft'|'sent'|'accepted'|'declined'|'expired'|'cancelled',
+ *     actions: list<string>,
+ *     version: int,
+ *     revision: int,
+ *     validUntil: string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     invoiceId: ?int,
+ *     createdAt: int,
+ *     issueOn: string,
+ *     country: string,
+ *     region: ?string,
+ *     terms: ?string,
+ *     lines: list<LibreFinanceQuoteLine>,
+ *     details: list<LibreFinanceQuoteDetail>,
+ *     subtotalMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     shownVersion: int,
+ *     versions: list<LibreFinanceQuoteVersion>,
+ *     links: list<LibreFinanceQuoteLink>,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteLinkCreated = array{
+ *     id: int,
+ *     url: string,
+ *     expiresOn: string,
+ * }
+ *
+ * @psalm-type LibreFinanceQuoteConversion = array{
+ *     invoiceId: int,
+ *     created: bool,
+ *     totalMinor: int,
+ *     quoteTotalMinor: int,
+ * }
+ *
  * @psalm-type LibreFinancePortalDocuments = array{
  *     documents: list<LibreFinancePortalDocument>,
  * }
