@@ -168,7 +168,7 @@ final class SalesStoreService {
     }
 
     /**
-     * The one store a credential may send closings of.
+     * The one store a credential may send closings of. A suspended environment gets the same answer as an unknown credential.
      *
      * @return array{spaceId:int,storeId:int,tokenId:int,code:string}
      */
@@ -186,7 +186,7 @@ final class SalesStoreService {
                 ->andWhere($q->expr()->eq('w.archived', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)));
             $row = $q->executeQuery()->fetchAssociative();
         }
-        if ($row === false) {
+        if ($row === false || !$this->access->isInService((int)$row['space_id'])) {
             throw new DomainException('sales_token_invalid');
         }
         $this->writer->update(self::TOKENS, ['last_used_at' => $this->clock->timestamp()], ['id' => (int)$row['id']]);

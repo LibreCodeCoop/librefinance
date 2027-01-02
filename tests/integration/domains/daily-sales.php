@@ -257,6 +257,46 @@ $t->check('a viewer posts nothing', $b, 'POST', $waitingUrl . '/post', ['preview
 $t->check('a viewer creates no credential', $b, 'POST', $webUrl . '/tokens', ['name' => 'X'], 403, $error('permission_denied'));
 $t->check('grant operator', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'operator'], 200);
 $t->check('an operator changes no mapping', $b, 'PUT', $shopUrl, ['expectedVersion' => 2, 'name' => 'X', 'active' => true], 403, $error('permission_denied'));
+// The credential has no person behind it, so the state of the environment has to stop it.
+$stores = \OC::$server->getRegisteredAppContainer('librefinance')->get(\OCA\LibreFinance\Domain\Sales\SalesStoreService::class);
+$accepted = static function () use ($stores, $token): bool {
+    try {
+        return $stores->authenticate($token['token'])['spaceId'] > 0;
+    } catch (\DomainException $e) {
+        return $e->getMessage() !== 'sales_token_invalid';
+    }
+};
+$db = \OC::$server->get(\OCP\IDBConnection::class);
+$appConfig = \OC::$server->get(\OCP\IConfig::class);
+$governance = $appConfig->getAppValue('librefinance', 'managed_spaces', 'no');
+$gid = 'lfsales' . $tag;
+$group = \OC::$server->get(\OCP\IGroupManager::class)->createGroup($gid);
+$now = time();
+$put = static function (string $table, array $values) use ($db): int {
+    $q = $db->getQueryBuilder();
+    $q->insert($table)->values(array_map(static fn(int|string $v) => $q->createNamedParameter($v), $values))->executeStatement();
+    return (int)$db->lastInsertId('*PREFIX*' . $table);
+};
+$environment = $put('lf_environments', ['public_id' => bin2hex(random_bytes(16)), 'name' => 'Sales ' . $tag, 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]);
+try {
+    $t->record('the credential works', $accepted(), '');
+    $appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
+    $t->record('not in a workspace closed to people', !$accepted(), '');
+    $put('lf_environment_groups', ['environment_id' => $environment, 'group_gid' => $gid, 'state' => 'active', 'created_at' => $now, 'updated_at' => $now]);
+    $put('lf_environment_spaces', ['environment_id' => $environment, 'space_id' => (int)$space['id'], 'review_state' => 'confirmed', 'created_at' => $now]);
+    $t->record('it works in an active environment', $accepted(), '');
+    $q = $db->getQueryBuilder();
+    $q->update('lf_environments')->set('status', $q->createNamedParameter('suspended'))->where($q->expr()->eq('id', $q->createNamedParameter($environment)))->executeStatement();
+    $t->record('and stops in a suspended one', !$accepted(), '');
+} finally {
+    foreach (['lf_environment_spaces' => 'environment_id', 'lf_environment_groups' => 'environment_id', 'lf_environments' => 'id'] as $table => $column) {
+        $q = $db->getQueryBuilder();
+        $q->delete($table)->where($q->expr()->eq($column, $q->createNamedParameter($environment)))->executeStatement();
+    }
+    $group?->delete();
+    $appConfig->setAppValue('librefinance', 'managed_spaces', $governance);
+    sleep(4); // The web server may keep the configuration for 3 seconds.
+}
 $t->check('revoke the credential', $a, 'DELETE', $webUrl . '/tokens/' . (int)$token['id'], null, 200);
 $expect('a revoked credential stops at once', $send($token['token'], $sale), 401, 'sales_token_invalid');
 $t->finish();

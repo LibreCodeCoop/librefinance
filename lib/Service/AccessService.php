@@ -284,6 +284,26 @@ final class AccessService {
     }
 
     /**
+     * Whether a workspace is in use, for a request without a signed-in user, such as a system with its own credential. These
+     * are the gates of requireRole() that do not depend on a person, so suspending an environment stops those requests too.
+     */
+    public function isInService(int $spaceId): bool {
+        $scope = $this->saasScope($spaceId);
+        if ($scope === null) {
+            $bound = $this->governance->groupFor($spaceId);
+            return $bound === null ? !$this->governance->enabled()
+                : $this->governance->enabled() && $this->groups->groupExists($bound);
+        }
+        return $this->policies->instance('environments.enabled')['effectiveValue'] === true
+            && ($scope['review_state'] ?? null) === 'confirmed'
+            && $this->governance->enabled()
+            && (string)($scope['environment_status'] ?? '') === 'active'
+            && (string)($scope['group_state'] ?? '') === 'active'
+            && (string)($scope['group_gid'] ?? '') !== ''
+            && $this->groups->groupExists((string)$scope['group_gid']);
+    }
+
+    /**
      * Owner-only lifecycle access also permits an archived space. Ordinary
      * requireRole() intentionally denies financial reads from archived spaces.
      */

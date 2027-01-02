@@ -568,7 +568,7 @@ Formato e regras em [DAILY-SALES.md](DAILY-SALES.md).
 | `POST …/sales-closings/{closingId}/post`, `…/discard` | `ledger.post` | Lança o que foi conferido (`previewHash`) ou descarta |
 | `GET …/sales-deposits` | `ledger.read` | Depósitos ainda não recebidos |
 | `POST …/sales-payouts` | `ledger.post` e `bank.reconcile` | Baixa depósitos com um lançamento pendente do extrato e concilia |
-| `POST /sales/closings` | credencial da loja, sem usuário | Recebe um fechamento daquela loja; não lê nada |
+| `POST /sales/closings` | credencial da loja, sem usuário | Recebe um fechamento daquela loja; não lê nada. Com o ambiente suspenso, responde 401 |
 
 ### Lotes de pagamento
 
