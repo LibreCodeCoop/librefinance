@@ -57,6 +57,8 @@ are generated in `js/` and `css/`; these directories are ignored by Git.
 The source checkout must be built before using the web interface. Do not commit
 compiled assets.
 
+On a Windows machine, follow the [Windows guide](docs/WINDOWS.md).
+
 To prepare an **unsigned** App Store archive from a source checkout with the
 locked npm dependencies installed:
 
