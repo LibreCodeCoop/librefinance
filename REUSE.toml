@@ -7,7 +7,6 @@ SPDX-PackageDownloadLocation = "https://github.com/LibreCodeCoop/librefinance/"
 
 [[annotations]]
 path = [
-    ".github/workflows/*.patch",
     ".l10nignore",
     "composer.json",
     "composer.lock",
