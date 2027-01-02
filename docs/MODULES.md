@@ -281,6 +281,96 @@ and only `available` ones can start a bounded read-only preview. This is
 independent of `RegisterModulesEvent`/`ModuleDescriptor`: a descriptor has no
 write-grant field, and destination permissions and writes stay in core. Contract
 and handoff: `docs/SOURCE-DISCOVERY.md`.
+
+## Fiscal document sources
+
+An app that stores authorized fiscal documents (for example NFS-e) offers them
+to reports and accounting modules without exposing its tables. It implements
+`OCA\LibreFinance\PublicAPI\FiscalDocumentSourceInterface` and registers it when
+core dispatches `RegisterFiscalDocumentSourcesEvent`.
+
+Register the listener in the app's `Application::register()`:
+
+```php
+$context->registerEventListener(RegisterFiscalDocumentSourcesEvent::class, RegisterSource::class);
+```
+
+The listener offers the source:
+
+```php
+/** @template-implements IEventListener<Event> */
+class RegisterSource implements IEventListener {
+    public function __construct(private ExampleSource $source) {}
+
+    public function handle(Event $event): void {
+        if ($event instanceof RegisterFiscalDocumentSourcesEvent) {
+            $event->register($this->source);
+        }
+    }
+}
+```
+
+The source reads what the app already stored (`ExampleMapper` is the app's own
+table mapper):
+
+```php
+class ExampleSource implements FiscalDocumentSourceInterface {
+    public function __construct(private ExampleMapper $mapper) {}
+
+    public function id(): string {
+        return 'example';
+    }
+
+    public function appId(): string {
+        return 'example_app';
+    }
+
+    public function label(): string {
+        return 'Example documents';
+    }
+
+    public function documents(int $spaceId, string $from, string $to, string $afterKey, int $limit): array {
+        // WHERE space_id = :spaceId AND competence BETWEEN :from AND :to
+        //   AND document_key > :afterKey ORDER BY document_key LIMIT :limit
+        $rows = $this->mapper->findPage($spaceId, $from, $to, $afterKey, $limit);
+        return array_map(static fn (ExampleRow $row): FiscalDocument => new FiscalDocument(
+            key: $row->documentKey,
+            model: 'nfse',
+            direction: 'outbound',
+            status: $row->cancelled ? 'cancelled' : 'authorized',
+            number: $row->number,
+            issuedAt: $row->issuedAt,
+            competence: $row->competence,
+            issuerTaxId: $row->issuerTaxId,
+            counterpartyTaxId: $row->takerTaxId,
+            totalMinor: $row->totalMinor,
+            currency: 'BRL',
+            taxes: [new FiscalDocumentTax('ISS', $row->totalMinor, $row->issMinor, '5.00', withheld: false)],
+            invoiceId: $row->invoiceId,
+        ), $rows);
+    }
+}
+```
+
+- Core checks `reports.read` in the workspace before it calls `documents()`. The
+  source must return only documents of `$spaceId`: core cannot detect one of
+  another workspace.
+- Order by key as bytes (`strcmp`), strictly ascending. A database collation that
+  ignores case can break this order.
+- Core asks for one document more than the page of 200 to know whether another
+  page exists, so honor `$limit` instead of a fixed page size.
+- Keep cancelled and replaced documents in the list, with their `status`.
+- Amounts are integers in minor units, and `rate` is a decimal string.
+- Do not call a government service, write anything or return credentials.
+- A page out of order, out of the range or too long returns 502
+  `fiscal_source_invalid`; an exception returns 503 `fiscal_source_unavailable`,
+  and its message goes only to the server log.
+
+Consumers use `GET /spaces/{spaceId}/fiscal-documents` (see `docs/API.md`) or, in
+a module, `FinanceApi::fiscalDocuments()`. The integration suite covers this
+contract with the synthetic app in
+`tests/integration/fixtures/librefinance_fieldtest`.
+
 ## Atomic financial model
 
 An internally issued commercial invoice creates one linked financial
