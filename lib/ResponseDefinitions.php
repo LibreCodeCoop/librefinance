@@ -4414,6 +4414,125 @@ namespace OCA\LibreFinance;
  *     downloadable: bool,
  *     files: list<LibreFinancePortalFile>,
  * }
+ *
+ * @psalm-type LibreFinanceSalesStore = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     active: bool,
+ *     version: int,
+ *     roles: array<string, int>,
+ *     methods: array<string, int>,
+ *     categories: array<string, int>,
+ *     tokens: list<array{id: int, name: string, createdAt: int, lastUsedAt: ?int}>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesStoreList = array{
+ *     stores: list<LibreFinanceSalesStore>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesToken = array{
+ *     id: int,
+ *     name: string,
+ *     token: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesTokenRevoked = array{
+ *     id: int,
+ *     revoked: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesClosingSummary = array{
+ *     id: int,
+ *     storeId: int,
+ *     storeName: string,
+ *     closingId: string,
+ *     revision: int,
+ *     businessDate: string,
+ *     status: 'received'|'posted'|'superseded'|'discarded',
+ *     source: 'api'|'file',
+ *     grossSalesMinor: int,
+ *     receivedMinor: int,
+ *     journalId: ?int,
+ *     receivedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesClosingList = array{
+ *     closings: list<LibreFinanceSalesClosingSummary>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesContent = array{
+ *     format: string,
+ *     store: string,
+ *     closingId: string,
+ *     revision: int,
+ *     businessDate: string,
+ *     currency: string,
+ *     grossSalesMinor: int,
+ *     discountsMinor: int,
+ *     cancellationsMinor: int,
+ *     refundsMinor: int,
+ *     taxesMinor: int,
+ *     tipsMinor: int,
+ *     shippingMinor: int,
+ *     payments: list<array{method: string, amountMinor: int, feeMinor: int, platformFeeMinor: int, depositOn: ?string}>,
+ *     categories: list<array{category: string, amountMinor: int}>,
+ *     products: list<array{code: string, name: ?string, quantity: string}>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesClosingInput = array{
+ *     format: string,
+ *     store: string,
+ *     closingId: string,
+ *     revision?: int,
+ *     businessDate: string,
+ *     currency: string,
+ *     grossSalesMinor?: int,
+ *     discountsMinor?: int,
+ *     cancellationsMinor?: int,
+ *     refundsMinor?: int,
+ *     taxesMinor?: int,
+ *     tipsMinor?: int,
+ *     shippingMinor?: int,
+ *     payments?: list<array{method: string, amountMinor: int, feeMinor?: int, platformFeeMinor?: int, depositOn?: ?string}>,
+ *     categories?: list<array{category: string, amountMinor: int}>,
+ *     products?: list<array{code: string, name?: ?string, quantity: string}>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesEntry = array{
+ *     adjusts: ?int,
+ *     missing: array{roles: list<string>, methods: list<string>, categories: list<string>},
+ *     lines: list<array{accountId: int, amountMinor: int}>,
+ *     deposits: list<array{method: string, expectedOn: ?string, accountId: int, amountMinor: int}>,
+ *     previewHash: string,
+ *     otherClosings: list<string>,
+ *     salesAlreadyPostedMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesClosing = LibreFinanceSalesClosingSummary&array{
+ *     content: LibreFinanceSalesContent,
+ *     entry: ?LibreFinanceSalesEntry,
+ *     replayed?: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesDepositList = array{
+ *     deposits: list<array{id: int, storeId: int, storeName: string, closingId: string, businessDate: string, method: string, accountId: int, expectedOn: ?string, amountMinor: int, openMinor: int}>,
+ *     totalOpenMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesPayout = array{
+ *     transactionId: int,
+ *     journalId: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesReceipt = array{
+ *     closingId: string,
+ *     revision: int,
+ *     status: string,
+ *     replayed: bool,
+ * }
  */
 final class ResponseDefinitions {
 }

@@ -17171,6 +17171,764 @@
                     }
                 }
             },
+            "SalesClosing": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/SalesClosingSummary"
+                    },
+                    {
+                        "type": "object",
+                        "required": [
+                            "content",
+                            "entry"
+                        ],
+                        "properties": {
+                            "content": {
+                                "$ref": "#/components/schemas/SalesContent"
+                            },
+                            "entry": {
+                                "nullable": true,
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/SalesEntry"
+                                    }
+                                ]
+                            },
+                            "replayed": {
+                                "type": "boolean"
+                            }
+                        }
+                    }
+                ]
+            },
+            "SalesClosingInput": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "store",
+                    "closingId",
+                    "businessDate",
+                    "currency"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "store": {
+                        "type": "string"
+                    },
+                    "closingId": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "businessDate": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "grossSalesMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "discountsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "cancellationsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "refundsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "taxesMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "tipsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "shippingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "payments": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "method",
+                                "amountMinor"
+                            ],
+                            "properties": {
+                                "method": {
+                                    "type": "string"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "feeMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "platformFeeMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "depositOn": {
+                                    "type": "string",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    },
+                    "categories": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "category",
+                                "amountMinor"
+                            ],
+                            "properties": {
+                                "category": {
+                                    "type": "string"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "products": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "code",
+                                "quantity"
+                            ],
+                            "properties": {
+                                "code": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "quantity": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "SalesClosingList": {
+                "type": "object",
+                "required": [
+                    "closings",
+                    "nextBeforeId"
+                ],
+                "properties": {
+                    "closings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SalesClosingSummary"
+                        }
+                    },
+                    "nextBeforeId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "SalesClosingSummary": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "storeId",
+                    "storeName",
+                    "closingId",
+                    "revision",
+                    "businessDate",
+                    "status",
+                    "source",
+                    "grossSalesMinor",
+                    "receivedMinor",
+                    "journalId",
+                    "receivedAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "storeId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "storeName": {
+                        "type": "string"
+                    },
+                    "closingId": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "businessDate": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "received",
+                            "posted",
+                            "superseded",
+                            "discarded"
+                        ]
+                    },
+                    "source": {
+                        "type": "string",
+                        "enum": [
+                            "api",
+                            "file"
+                        ]
+                    },
+                    "grossSalesMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "receivedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "receivedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SalesContent": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "store",
+                    "closingId",
+                    "revision",
+                    "businessDate",
+                    "currency",
+                    "grossSalesMinor",
+                    "discountsMinor",
+                    "cancellationsMinor",
+                    "refundsMinor",
+                    "taxesMinor",
+                    "tipsMinor",
+                    "shippingMinor",
+                    "payments",
+                    "categories",
+                    "products"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "store": {
+                        "type": "string"
+                    },
+                    "closingId": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "businessDate": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "grossSalesMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "discountsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "cancellationsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "refundsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "taxesMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "tipsMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "shippingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "payments": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "method",
+                                "amountMinor",
+                                "feeMinor",
+                                "platformFeeMinor",
+                                "depositOn"
+                            ],
+                            "properties": {
+                                "method": {
+                                    "type": "string"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "feeMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "platformFeeMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "depositOn": {
+                                    "type": "string",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    },
+                    "categories": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "category",
+                                "amountMinor"
+                            ],
+                            "properties": {
+                                "category": {
+                                    "type": "string"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "products": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "code",
+                                "name",
+                                "quantity"
+                            ],
+                            "properties": {
+                                "code": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "quantity": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "SalesDepositList": {
+                "type": "object",
+                "required": [
+                    "deposits",
+                    "totalOpenMinor"
+                ],
+                "properties": {
+                    "deposits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "storeId",
+                                "storeName",
+                                "closingId",
+                                "businessDate",
+                                "method",
+                                "accountId",
+                                "expectedOn",
+                                "amountMinor",
+                                "openMinor"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "storeId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "storeName": {
+                                    "type": "string"
+                                },
+                                "closingId": {
+                                    "type": "string"
+                                },
+                                "businessDate": {
+                                    "type": "string"
+                                },
+                                "method": {
+                                    "type": "string"
+                                },
+                                "accountId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "expectedOn": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "openMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "totalOpenMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SalesEntry": {
+                "type": "object",
+                "required": [
+                    "adjusts",
+                    "missing",
+                    "lines",
+                    "deposits",
+                    "previewHash",
+                    "otherClosings",
+                    "salesAlreadyPostedMinor"
+                ],
+                "properties": {
+                    "adjusts": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "missing": {
+                        "type": "object",
+                        "required": [
+                            "roles",
+                            "methods",
+                            "categories"
+                        ],
+                        "properties": {
+                            "roles": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "methods": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "categories": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "accountId",
+                                "amountMinor"
+                            ],
+                            "properties": {
+                                "accountId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "deposits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "method",
+                                "expectedOn",
+                                "accountId",
+                                "amountMinor"
+                            ],
+                            "properties": {
+                                "method": {
+                                    "type": "string"
+                                },
+                                "expectedOn": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "accountId": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "amountMinor": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    },
+                    "otherClosings": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "salesAlreadyPostedMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SalesPayout": {
+                "type": "object",
+                "required": [
+                    "transactionId",
+                    "journalId",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "transactionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SalesReceipt": {
+                "type": "object",
+                "required": [
+                    "closingId",
+                    "revision",
+                    "status",
+                    "replayed"
+                ],
+                "properties": {
+                    "closingId": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "replayed": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "SalesStore": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "code",
+                    "name",
+                    "active",
+                    "version",
+                    "roles",
+                    "methods",
+                    "categories",
+                    "tokens"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "active": {
+                        "type": "boolean"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "roles": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "methods": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "categories": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "tokens": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "name",
+                                "createdAt",
+                                "lastUsedAt"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "createdAt": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "lastUsedAt": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "nullable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "SalesStoreList": {
+                "type": "object",
+                "required": [
+                    "stores"
+                ],
+                "properties": {
+                    "stores": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SalesStore"
+                        }
+                    }
+                }
+            },
+            "SalesToken": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "token"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "token": {
+                        "type": "string"
+                    }
+                }
+            },
+            "SalesTokenRevoked": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "revoked"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "revoked": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "SavedReport": {
                 "type": "object",
                 "required": [
@@ -31765,6 +32523,907 @@
                     },
                     "422": {
                         "description": "Unsupported entity kind, invalid value, a movement the field does not apply to (custom_field_not_applicable) or archived document history (invoice_archived)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-closings": {
+            "get": {
+                "operationId": "daily_sales-index",
+                "summary": "List received daily sales, newest first, 50 per page",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "received, posted, superseded or discarded; empty for all",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "beforeId",
+                        "in": "query",
+                        "description": "Cursor: only closings with a smaller identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of closings",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesClosingList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data, totals that do not add up, or a name without an account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "daily_sales-receive",
+                "summary": "Receive the daily sales of a file, without posting them",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "content"
+                                ],
+                                "properties": {
+                                    "content": {
+                                        "type": "string",
+                                        "description": "The CSV or JSON file, format librefinance.daily-sales.v1, up to 1 MiB"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing waiting for a decision, or the one already received",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesClosing"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The closing or bank entry changed or was already decided, or the period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data, totals that do not add up, or a name without an account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-closings/{closingId}": {
+            "get": {
+                "operationId": "daily_sales-show",
+                "summary": "Read a closing with the entry it would post",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "closingId",
+                        "in": "path",
+                        "description": "Closing identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing; entry is null once it was decided",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesClosing"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-closings/{closingId}/post": {
+            "post": {
+                "operationId": "daily_sales-post",
+                "summary": "Post the entry of a closing, or what a corrected closing changes",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "previewHash"
+                                ],
+                                "properties": {
+                                    "previewHash": {
+                                        "type": "string",
+                                        "description": "previewHash of the entry that was seen"
+                                    },
+                                    "postOn": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Only for a correction: date of the entry, when the month of the sales is closed"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "closingId",
+                        "in": "path",
+                        "description": "Closing identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing posted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesClosing"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The closing or bank entry changed or was already decided, or the period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data, totals that do not add up, or a name without an account",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-closings/{closingId}/discard": {
+            "post": {
+                "operationId": "daily_sales-discard",
+                "summary": "Discard a closing that was not posted",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "closingId",
+                        "in": "path",
+                        "description": "Closing identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing discarded; the record stays",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesClosing"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The closing or bank entry changed or was already decided, or the period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-deposits": {
+            "get": {
+                "operationId": "daily_sales-deposits",
+                "summary": "List deposits of payment methods that did not arrive yet",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "storeId",
+                        "in": "query",
+                        "description": "Only this store; 0 for all",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Open deposits by expected date, up to 200, and the total of all",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesDepositList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-payouts": {
+            "post": {
+                "operationId": "daily_sales-payout",
+                "summary": "Record a pending bank entry as the payment of deposits of one store",
+                "tags": [
+                    "daily_sales"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "transactionId",
+                                    "items"
+                                ],
+                                "properties": {
+                                    "transactionId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Pending entry of a bank statement"
+                                    },
+                                    "items": {
+                                        "type": "array",
+                                        "description": "Deposits it pays, whole or in part; negative for a deposit that takes money back",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "depositId",
+                                                "amountMinor"
+                                            ],
+                                            "properties": {
+                                                "depositId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "amountMinor": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "feeMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Extra fee kept by the payment company"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Entry posted and reconciled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesPayout"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or bank.reconcile denied, or the banking module is disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store, closing, deposit or bank entry not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The closing or bank entry changed or was already decided, or the period is closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data, totals that do not add up, or a name without an account",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -65703,6 +67362,790 @@
                     },
                     "422": {
                         "description": "Invalid name, kind, currency, colour, idempotency key or company data",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/sales/closings": {
+            "post": {
+                "operationId": "sales_intake-submit",
+                "summary": "Send the daily sales of one store with its own credential",
+                "description": "The credential goes in the header X-LibreFinance-Sales-Token. It only sends closings of its store and reads nothing.",
+                "tags": [
+                    "sales_intake"
+                ],
+                "security": [
+                    {},
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "closing"
+                                ],
+                                "properties": {
+                                    "closing": {
+                                        "$ref": "#/components/schemas/SalesClosingInput",
+                                        "description": "Closing in the format librefinance.daily-sales.v1"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "x-librefinance-sales-token",
+                        "in": "header",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closing received, or already received before with the same content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesReceipt"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unknown or revoked credential",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Another content was already received with this revision, or a later revision exists",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid closing or totals that do not add up",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-stores": {
+            "get": {
+                "operationId": "sales_store-index",
+                "summary": "List the stores that send daily sales, with their mapping and credentials",
+                "tags": [
+                    "sales_store"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Stores; a credential never shows its secret",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesStoreList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store or credential not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "sales_store-create",
+                "summary": "Register a store",
+                "tags": [
+                    "sales_store"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "code",
+                                    "name"
+                                ],
+                                "properties": {
+                                    "code": {
+                                        "type": "string",
+                                        "description": "Name the external system uses for the store"
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "description": "Name shown to people"
+                                    },
+                                    "roles": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Account identifier by total: discounts, cancellations, refunds, taxes, tips, shipping, paymentFees or platformFees",
+                                        "additionalProperties": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "methods": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Account identifier by payment method, as the external system names it",
+                                        "additionalProperties": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "categories": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Account identifier by sales category; \"sales\" is the one of a closing without categories",
+                                        "additionalProperties": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Store registered",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesStore"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store or credential not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The code is in use or the store changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data or an account of the wrong kind",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-stores/{storeId}": {
+            "put": {
+                "operationId": "sales_store-update",
+                "summary": "Save the name and the account mapping of a store; its code never changes",
+                "tags": [
+                    "sales_store"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion",
+                                    "name",
+                                    "active"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Version the change is based on"
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "description": "Name shown to people"
+                                    },
+                                    "active": {
+                                        "type": "boolean",
+                                        "description": "Whether it may send closings"
+                                    },
+                                    "roles": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Account identifier by total: discounts, cancellations, refunds, taxes, tips, shipping, paymentFees or platformFees",
+                                        "additionalProperties": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "methods": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Account identifier by payment method, as the external system names it",
+                                        "additionalProperties": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "categories": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Account identifier by sales category; \"sales\" is the one of a closing without categories",
+                                        "additionalProperties": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "storeId",
+                        "in": "path",
+                        "description": "Store identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Store saved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesStore"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store or credential not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The code is in use or the store changed meanwhile",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data or an account of the wrong kind",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-stores/{storeId}/tokens": {
+            "post": {
+                "operationId": "sales_store-create-token",
+                "summary": "Create a credential that may only send closings of this store",
+                "tags": [
+                    "sales_store"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "name"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "description": "What uses the credential"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "storeId",
+                        "in": "path",
+                        "description": "Store identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Credential, with its secret shown this once",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesToken"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store or credential not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid data or an account of the wrong kind",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/sales-stores/{storeId}/tokens/{tokenId}": {
+            "delete": {
+                "operationId": "sales_store-revoke-token",
+                "summary": "Revoke a credential at once",
+                "tags": [
+                    "sales_store"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "storeId",
+                        "in": "path",
+                        "description": "Store identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "tokenId",
+                        "in": "path",
+                        "description": "Credential identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Credential revoked",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SalesTokenRevoked"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, store or credential not found",
                         "content": {
                             "application/json": {
                                 "schema": {

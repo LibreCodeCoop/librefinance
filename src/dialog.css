@@ -137,3 +137,8 @@
 .lf-finance-dialog-content .lf-dialog-summary .lf-amount-in { color: var(--color-success-text, var(--color-success)); }
 .lf-finance-dialog-content .lf-amount-out,
 .lf-finance-dialog-content .lf-dialog-summary .lf-amount-out { color: var(--color-error-text, var(--color-error)); }
+
+.lf-finance-dialog-content .lf-sales-map { display: grid; gap: var(--default-grid-baseline); margin-block: calc(2 * var(--default-grid-baseline)); }
+.lf-finance-dialog-content .lf-sales-map > legend { font-weight: 600; }
+.lf-finance-dialog-content .lf-sales-map > button { justify-self: start; }
+.lf-finance-dialog-content .lf-sales-secret { overflow-wrap: anywhere; user-select: all; }
