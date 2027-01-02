@@ -37,6 +37,13 @@ final class BankProviderRegistry {
         return $event->providers()[$providerId]??null;
     }
 
+    /** @return array<string,string> display name of each registered provider, by id (no authorization) */
+    public function names():array {
+        $event=new RegisterBankProvidersEvent();
+        $this->events->dispatchTyped($event);
+        return array_map(static fn(BankProviderInterface $p):string=>$p->name(),$event->providers());
+    }
+
     /** Enabled for the signed-in user, as listed by list(). */
     public function isEnabledForCurrentUser(string $appId):bool {
         $user=$this->session->getUser();
