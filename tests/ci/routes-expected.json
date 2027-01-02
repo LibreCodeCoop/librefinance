@@ -301,6 +301,11 @@
       "route": "librefinance.budget.comparison"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/budgets/bill-effect/{invoiceId}",
+      "request": "GET",
+      "route": "librefinance.budget.effect"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/closing/preview",
       "request": "POST",
       "route": "librefinance.yearendclosing.preview"

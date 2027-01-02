@@ -159,6 +159,31 @@ $t->check('pay part of the late bill', $a, 'POST', $openBase . '/invoices/' . $l
 $found = $openCells($thisYear, (int)substr($today, 5, 2));
 $t->record('what was paid moves to the actual amount and is not counted twice', $found === [200, 500, 39300, 500], 'cells', $found);
 
+// Before a bill is confirmed: what it does to the approved budget. 30000 of 40000 are already open in that month.
+$effect = static fn(array $bill, string $who = 'lfmaintestA', int $status = 200, ?\Closure $test = null): array => $t->check('effect on the budget', $who, 'GET',
+    $openBase . '/budgets/bill-effect/' . $bill['id'], null, $status, $test);
+$small = $bill('B-small', 1000, $future . '-20');
+$t->record('a draft budget is not compared', $effect($small)['effect'] === null, 'draft');
+$t->check('approve it', $a, 'POST', $openBase . '/budgets/' . $nextYear['id'] . '/approve', ['expectedRevision' => $nextYear['revision']], 200);
+$found = $effect($small)['effect'];
+$t->record('what was open is counted once, without this bill', [$found['budgetId'], $found['month'], $found['budgetMinor'], $found['actualMinor'], $found['committedMinor'],
+    $found['availableMinor'], $found['documentMinor'], $found['remainingMinor'], $found['state']] === [$nextYear['id'], $future, 40000, 0, 30000, 10000, 1000, 9000, 'ok'], 'effect', $found);
+$large = $bill('B-large', 10001, $future . '-21');
+$found = $effect($large)['effect'];
+$t->record('one cent above is over', [$found['remainingMinor'], $found['state']] === [-1, 'over'], 'effect', $found);
+$found = $effect($bill('B-other-month', 1, ($year + 1) . '-04-01'))['effect'];
+$t->record('a month without a budget has no limit', [$found['budgetMinor'], $found['remainingMinor'], $found['state']] === [null, null, 'no_budget'], 'effect', $found);
+$t->record('a year without an approved budget is not compared', $effect($bill('B-later', 1, ($year + 2) . '-01-01'))['effect'] === null, 'later');
+$loose = $t->check('create a bill without a category', $a, 'POST', $openBase . '/invoices', ['number' => 'B-loose', 'kind' => 'bill', 'contactId' => $supplier,
+    'issueOn' => '2025-01-02', 'dueOn' => $future . '-22', 'country' => 'BR', 'lines' => [['description' => 'Synthetic', 'quantity' => 1, 'unitPriceMinor' => 5]]], 201);
+$t->record('nor is a bill without a category', $effect($loose)['effect'] === null, 'loose');
+$effect($small, $b, 404);
+$t->check('a bill of another workspace is not found', $a, 'GET', $base . '/budgets/bill-effect/' . $small['id'], null, 404, $error('invoice_not_found'));
+$issue($large);
+$t->record('it warns and does not block', $effect($large)['effect'] === null, 'issued');
+$found = $effect($small)['effect'];
+$t->record('the confirmed bill is now open for the others', [$found['committedMinor'], $found['remainingMinor']] === [40001, -1001], 'effect', $found);
+
 $approve = static fn(array $budget, int $status = 200, ?\Closure $test = null): array => $t->check('approve', $a, 'POST',
     $base . '/budgets/' . $budget['id'] . '/approve', ['expectedRevision' => $budget['revision']], $status, $test);
 $t->check('an operator cannot approve', $b, 'POST', $base . '/budgets/' . $draft['id'] . '/approve', ['expectedRevision' => $draft['revision']], 403);

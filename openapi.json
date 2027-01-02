@@ -3188,6 +3188,81 @@
                     }
                 }
             },
+            "BudgetEffect": {
+                "type": "object",
+                "required": [
+                    "effect"
+                ],
+                "properties": {
+                    "effect": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "budgetId",
+                            "label",
+                            "month",
+                            "categoryId",
+                            "currency",
+                            "budgetMinor",
+                            "actualMinor",
+                            "committedMinor",
+                            "availableMinor",
+                            "documentMinor",
+                            "remainingMinor",
+                            "state"
+                        ],
+                        "properties": {
+                            "budgetId": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "label": {
+                                "type": "string"
+                            },
+                            "month": {
+                                "type": "string"
+                            },
+                            "categoryId": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "currency": {
+                                "type": "string"
+                            },
+                            "budgetMinor": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "actualMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "committedMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "availableMinor": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "documentMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "remainingMinor": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "state": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
             "BudgetLine": {
                 "type": "object",
                 "required": [
@@ -28487,6 +28562,133 @@
                     },
                     "422": {
                         "description": "Invalid basis, or too many categories",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many reports at once",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/budgets/bill-effect/{invoiceId}": {
+            "get": {
+                "operationId": "budget-effect",
+                "summary": "What confirming a draft bill does to the approved budget",
+                "description": "For information before confirming: it changes and blocks nothing.",
+                "tags": [
+                    "budget"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Draft bill",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Effect in the month of its due date, or null when there is nothing to compare",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BudgetEffect"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or invoice.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or document not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The ledger changed while it was read",
                         "content": {
                             "application/json": {
                                 "schema": {
