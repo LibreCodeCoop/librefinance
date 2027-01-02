@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 declare(strict_types=1);
+// LF-CI-Shard: finance
 
 /*
  * Proof of concept of docs/studies/CRM.md: a won opportunity of a CRM finds or

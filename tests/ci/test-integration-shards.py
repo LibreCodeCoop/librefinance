@@ -9,6 +9,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARDS = ["core", "finance", "reports-import", "governance"]
+# Governance suites depend on the order of the instance policies: they stay in smoke.sh.
+DECLARING_SHARDS = SHARDS[:3]
 
 
 def bash(code, *args):
@@ -16,7 +18,37 @@ def bash(code, *args):
                           cwd=ROOT, text=True, capture_output=True, check=False)
 
 
+def declared_suites(directory):
+    """Suites whose own file names their shard, as lf_declared_suites() finds them."""
+    found = {}
+    for path in (ROOT / directory).glob("*.php"):
+        for line in re.findall(r"^.*LF-CI-Shard.*$", path.read_text(), re.M):
+            found.setdefault(path.stem, []).append(line)
+    return found
+
+
 class IntegrationShardTest(unittest.TestCase):
+    def test_declared_suites_run_once_in_a_known_shard(self):
+        smoke = (ROOT / "tests/ci/smoke.sh").read_text()
+        self.assertEqual(re.findall(r"^  lf_run_declared_suites (\S+)$", smoke, re.M), DECLARING_SHARDS)
+        for shard in DECLARING_SHARDS:
+            block = re.search(rf"^lf_integration_{shard.replace('-', '_')}\(\) \{{\n(.*?)^\}}", smoke, re.M | re.S)[1]
+            self.assertIn(f"  lf_run_declared_suites {shard}\n", block)
+        expected = {shard: [] for shard in DECLARING_SHARDS}
+        for directory in ("tests/integration", "tests/integration/domains"):
+            for name, lines in declared_suites(directory).items():
+                with self.subTest(suite=name):
+                    self.assertEqual(len(lines), 1, "one shard per suite")
+                    self.assertIn(lines[0], [f"// LF-CI-Shard: {shard}" for shard in DECLARING_SHARDS])
+                expected[lines[0].rpartition(" ")[2]].append(f"{directory}/{name}.php")
+        body = re.search(r"^lf_run_declared_suites\(\) \{\n.*?^\}", smoke, re.M | re.S)[0]
+        for shard, files in expected.items():
+            result = bash("set -o pipefail\nsource tests/ci/integration-shards.sh\n" + body
+                          + "\nassert_integration_complete() { echo \"$1\"; }\nlf_run_declared_suites \"$1\"", shard)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(),
+                             [f"/var/www/html/custom_apps/librefinance/{file}" for file in sorted(files)])
+
     def test_full_dispatch_and_each_matrix_cell(self):
         code = '''
 source tests/ci/integration-shards.sh
@@ -134,7 +166,9 @@ lf_run_integration_shards all
         discovered = {p.stem for p in (ROOT / "tests/integration").glob("*.php")}
         # These fragments run within basic.php (or are its test harness).
         fragments = {"TestHarness", "journal-reversal", "activity-feed", "business-dates"}
-        self.assertEqual(direct | fragments, discovered)
+        declared = set(declared_suites("tests/integration"))
+        self.assertFalse(declared & (direct | fragments), "listed and declared")
+        self.assertEqual(direct | fragments | declared, discovered)
         self.assertIn("require __DIR__ . '/journal-reversal.php';", (ROOT / "tests/integration/basic.php").read_text())
         self.assertIn("require __DIR__ . '/activity-feed.php';", (ROOT / "tests/integration/journal-reversal.php").read_text())
         self.assertIn("require __DIR__ . '/business-dates.php';", (ROOT / "tests/integration/journal-reversal.php").read_text())
@@ -184,7 +218,9 @@ assert_integration_complete "$1"
         self.assertFalse(nested & set(scheduled))
         self.assertEqual(len(scheduled), len(set(scheduled)))
         discovered = {p.stem for p in (ROOT / "tests/integration/domains").glob("*.php")}
-        self.assertEqual(set(scheduled) | nested, discovered)
+        declared = set(declared_suites("tests/integration/domains"))
+        self.assertFalse(declared & (set(scheduled) | nested), "listed and declared")
+        self.assertEqual(set(scheduled) | nested | declared, discovered)
 
 
 if __name__ == "__main__":
