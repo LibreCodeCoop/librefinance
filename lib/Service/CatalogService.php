@@ -437,6 +437,17 @@ final class CatalogService {
         }
     }
 
+    /** The same rules as a save, for one field of a contact or an item before anything is saved. */
+    public function checkField(string $field, string $value): void {
+        match ($field) {
+            'name' => $this->requiredName($value),
+            'email' => $this->normalizeEmail($value),
+            'taxId' => $this->normalizeTaxId($value),
+            'sku' => $this->sku($value),
+            'description' => $this->description($value),
+        };
+    }
+
     private function requiredName(string $name): string {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 160) {

@@ -383,6 +383,43 @@ Omitir active mantém o estado atual; false arquiva e true restaura explicitamen
 `userId` (criação e edição) liga o contato à própria conta do Nextcloud, cuja foto o representa quando ele não tem imagem enviada; omitir mantém a ligação, texto vazio remove, e uma conta inexistente retorna 404 `user_not_found`. As respostas trazem `user_id`. Excluir a conta desfaz a ligação. Ligar uma conta também dá a ela o acesso de portal a esse contato; trocar ou remover a conta retira esse acesso. Um acesso revogado nas configurações do portal continua revogado enquanto a conta não mudar.
 Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma verificação fiscal de CPF/CNPJ. IDs de outro espaço retornam 404.
 
+### Planilha de contatos e de itens
+
+Importação e exportação em CSV de contatos (`kind=contacts`) e de produtos e
+serviços (`kind=items`). O arquivo vai em `fileBase64` a cada chamada; nada é
+guardado no servidor antes da confirmação.
+
+- `POST /spaces/{id}/record-imports/preview` (`contacts.manage` ou
+  `items.manage`): reconhece os títulos em português e em inglês (ou usa
+  `mapping`, campo → número da coluna) e devolve cada linha como `new`,
+  `duplicate`, `imported` ou `invalid`, com todos os erros e, para os parecidos,
+  o que mudaria em cada cadastro. Opções: `decimal` (`,` ou `.`; vazio escolhe
+  pelo separador das colunas), `dates` (`dmy` ou `mdy`; ISO sempre vale) e
+  `defaultKind`.
+- `POST /spaces/{id}/record-imports`: o mesmo arquivo com `sha256` da prévia e
+  até 100 `decisions` (`create`, `update` com `id` e `fingerprint`, ou `skip`).
+  Cada linha é salva em transação própria e volta como `created`, `updated`,
+  `skipped` ou `rejected`. Repetir a chamada não cria nada duas vezes, então uma
+  importação interrompida continua com o mesmo arquivo.
+- `GET /spaces/{id}/record-exports/{kind}` (`contacts.read` ou `items.read`): o
+  mesmo formato, pronto para importar; `?template=1` traz só os títulos.
+
+Regras: contatos são parecidos por documento fiscal (sem pontuação), e-mail ou
+nome (sem acentos nem maiúsculas); documentos diferentes nunca são a mesma
+pessoa. Itens são parecidos por código ou nome, e o código não se repete. Uma
+atualização só troca os campos com valor na planilha e só se o cadastro ainda
+está como a prévia mostrou (`record_changed`). Valores são exatos: `10.50` em
+uma planilha com vírgula decimal é erro, não `1050`. Células que uma planilha
+executaria como fórmula saem com um apóstrofo, que a importação retira.
+
+Limites: 1 MiB, 2000 linhas, 80 colunas, 5000 caracteres por célula.
+
+**XLSX e ODS** foram avaliados e ficaram fora: os dois são arquivos ZIP com XML,
+o que pede uma biblioteca nova ou um leitor próprio com proteção contra arquivos
+que se expandem, e guardam documentos digitados como número sem os zeros à
+esquerda, o que o CSV salvo como texto evita. Um arquivo desses recebe 422
+`sheet_not_csv`, e a tela explica como salvar em CSV.
+
 ### Dados de pagamento do favorecido
 
 Cada contato pode ter destinos de pagamento: chaves Pix e contas bancárias para onde o espaço paga esse

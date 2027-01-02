@@ -18,6 +18,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSearchField from '../components/LfSearchField.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
+import RecordImportDialog from '../components/RecordImportDialog.vue'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import { financeApi, financeError, financeRead } from '../services/api.js'
@@ -32,6 +33,7 @@ const personal = computed(() => w.space.value?.kind === 'personal')
 const editId = ref(null)
 const editingItem = ref(null)
 const dialog = ref(false)
+const sheetDialog = ref(false)
 // One mounted NcDialog per open: NcModal closes 300ms after hide, and a stale close from a
 // previous open must not close the next draft. Not tied to the save generation.
 const dialogInstance = ref(0)
@@ -274,6 +276,11 @@ async function save() {
     problem.value = financeError(e)
   } finally { if (token === dialogGeneration) working.value = false }
 }
+async function reloadList() {
+  const spaceId = Number(activeId.value)
+  await refreshCurrent({ preserveView: true })
+  if (spaceId === Number(activeId.value) && searchTerm.value) await loadSearch()
+}
 // List columns that leave first when space is short (see style.css).
 const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku: 'lf-col-detail', active: 'lf-col-detail' }
 </script>
@@ -286,6 +293,7 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
         : t('librefinance', 'Manage the products and services used in sales and purchases.')">
       <template #actions>
         <FieldStudioShortcut entity-kind="item" />
+        <NcButton variant="secondary" data-testid="record-sheet-open" @click="sheetDialog = true">{{ t('librefinance', 'Spreadsheet') }}</NcButton>
         <NcButton v-if="manager" variant="primary" @click="newRecord">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{ t('librefinance', 'New product or service') }}
@@ -376,5 +384,6 @@ const columnClass = { unit_label: 'lf-col-secondary', kind: 'lf-col-extra', sku:
         </div>
       </form>
     </NcDialog>
+    <RecordImportDialog kind="items" :open="sheetDialog" :can-import="Boolean(manager)" @close="sheetDialog = false" @changed="reloadList" />
   </div>
 </template>

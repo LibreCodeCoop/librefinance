@@ -421,6 +421,21 @@
       "route": "librefinance.item.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/record-imports/preview",
+      "request": "POST",
+      "route": "librefinance.recordimport.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/record-imports",
+      "request": "POST",
+      "route": "librefinance.recordimport.apply"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/record-exports/{kind}",
+      "request": "GET",
+      "route": "librefinance.recordimport.export"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/modules",
       "request": "GET",
       "route": "librefinance.module.index"
