@@ -204,7 +204,8 @@ class CalendarFeedService {
             static fn(int $id): bool => $id > 0))) : [];
     }
 
-    private static function money(int $minor, string $currency): string {
+    /** An amount in minor units as text, with its currency code. */
+    public static function money(int $minor, string $currency): string {
         $precision = 2;
         try {
             $meta = CurrencyMetadata::readMetadata($currency);

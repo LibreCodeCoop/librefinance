@@ -132,6 +132,20 @@ final class TestHarness {
     }
 
     /**
+     * OCS request of a synthetic user to a Nextcloud app (dashboard, notifications...).
+     *
+     * @return array{code:int,data:mixed}
+     */
+    public function ocs(string $user, string $method, string $route, ?array $data = null): array {
+        if (preg_match('#^/ocs/v2\.php/apps/[a-z_]+/api/v[0-9]+/[a-z0-9/-]+(\?[A-Za-z0-9=&%._-]*)?$#D', $route) !== 1) {
+            throw new \InvalidArgumentException('Invalid synthetic OCS route');
+        }
+        $r = $this->nativeFiles($user, $method, $route, $data === null ? null : json_encode($data, JSON_THROW_ON_ERROR),
+            false, ['Accept: application/json', 'Content-Type: application/json']);
+        return ['code' => $r['code'], 'data' => json_decode($r['body'], true)['ocs']['data'] ?? null];
+    }
+
+    /**
      * Native Nextcloud Files/Sharing request (WebDAV or OCS) for synthetic evidence tests.
      * Only loopback and synthetic identities; paths are restricted to plain names.
      *
