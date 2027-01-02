@@ -11,5 +11,6 @@ test('only ticked drafts are sent, with the revision that was shown', () => {
 
 test('an unknown reason is never shown as a code', () => {
   assert.equal(draftRefusal('synthetic_code'), 'This draft could not be changed. Open it to review.')
+  assert.equal(draftRefusal('invalid_invoice_period'), 'The due date would be before the issue date of this draft.')
   assert.equal(draftRefusal('invoice_not_draft'), 'This document is no longer a draft.')
 })

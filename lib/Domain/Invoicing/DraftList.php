@@ -9,10 +9,24 @@ namespace OCA\LibreFinance\Domain\Invoicing;
 
 use DomainException;
 
-/** Drafts of one request to confirm or remove several: the whole list is checked before any is touched. */
+/** Drafts of one request to confirm, remove or postpone several: the whole list is checked before any is touched. */
 final class DraftList {
     public const MAX_ROWS = 50;
-    public const ACTIONS = ['issue', 'remove'];
+    public const ACTIONS = ['issue', 'remove', 'due'];
+
+    /** The new due date belongs to the action 'due' only: with another one it would be silently ignored. */
+    public static function dueDate(string $action, ?string $dueOn): ?string {
+        if (($action === 'due') !== ($dueOn !== null)) {
+            throw new DomainException('invalid_draft_list');
+        }
+        if ($dueOn !== null) {
+            $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $dueOn);
+            if (!$parsed || $parsed->format('Y-m-d') !== $dueOn) {
+                throw new DomainException('invalid_date');
+            }
+        }
+        return $dueOn;
+    }
 
     /**
      * @param array<array-key,mixed> $rows

@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-// Drafts to confirm or remove together. Each one is done or refused alone; what was refused stays ticked.
+// Drafts to confirm, remove or give another due date together. Each one is done or refused alone; what was refused stays ticked.
 import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -12,6 +12,7 @@ import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfContactName from './LfContactName.vue'
+import LfDateField from './LfDateField.vue'
 import { formatLedgerDate } from '../date.js'
 import { financeApi, financeError } from '../services/api.js'
 import { MAX_DRAFTS, draftRefusal, draftRows } from '../severalDrafts.js'
@@ -32,6 +33,9 @@ const chosen = ref(new Set())
 const refused = ref({})
 const done = ref(0)
 const removing = ref(false)
+const dating = ref(false)
+const dueOn = ref('')
+const dueValid = ref(true)
 const busy = ref(false)
 const error = ref('')
 const limit = computed(() => Math.min(MAX_DRAFTS, drafts.value.length))
@@ -69,16 +73,25 @@ const toggleAll = on => {
   chosen.value = new Set(on ? drafts.value.slice(0, MAX_DRAFTS).map(draft => Number(draft.id)) : [])
   removing.value = false
 }
+const openDate = () => {
+  removing.value = false
+  dueOn.value = ''
+  dueValid.value = true
+  dating.value = true
+}
 const send = action => run(async () => {
   refused.value = {}
   done.value = 0
   removing.value = false
-  const result = await api('/invoices/drafts', 'POST', { action, documents: draftRows(drafts.value, chosen.value) })
+  const result = await api('/invoices/drafts', 'POST', {
+    action, documents: draftRows(drafts.value, chosen.value), ...(action === 'due' ? { dueOn: dueOn.value } : {}),
+  })
   if (!alive) return
   const failed = result.results.filter(row => !row.done)
   refused.value = Object.fromEntries(failed.map(row => [row.id, draftRefusal(row.error)]))
   chosen.value = new Set(failed.map(row => row.id))
   done.value = result.done
+  dating.value = false
   emit('changed')
   await read()
 })
@@ -112,11 +125,20 @@ const send = action => run(async () => {
         <NcButton v-if="cursor" variant="tertiary" :disabled="busy" @click="run(() => read(true))">{{ t('librefinance', 'Load more') }}</NcButton>
       </template>
       <NcNoteCard v-if="removing" type="warning">{{ t('librefinance', 'Remove the selected drafts? Their numbers stay reserved.') }}</NcNoteCard>
+      <form v-if="dating" class="lf-several-date" @submit.prevent="send('due')">
+        <LfDateField id="lf-several-due" v-model="dueOn" :label="t('librefinance', 'New due date')" :disabled="busy"
+          @validity-change="dueValid = $event" />
+        <NcButton variant="tertiary" :disabled="busy" @click="dating = false">{{ t('librefinance', 'Cancel') }}</NcButton>
+        <NcButton type="submit" variant="primary" :disabled="busy || !chosen.size || !dueOn || !dueValid"
+          data-testid="drafts-due-save">{{ t('librefinance', 'Save due date') }}</NcButton>
+      </form>
       <div class="lf-form-actions">
         <NcButton variant="tertiary" :disabled="busy" @click="emit('close')">{{ t('librefinance', 'Close') }}</NcButton>
         <NcButton :variant="removing ? 'error' : 'secondary'" :disabled="busy || !chosen.size" data-testid="drafts-remove"
-          @click="removing ? send('remove') : removing = true">{{ t('librefinance', 'Remove selected') }}</NcButton>
-        <NcButton v-if="canIssue" variant="primary" :disabled="busy || !chosen.size" data-testid="drafts-issue" @click="send('issue')">{{ t('librefinance', 'Confirm selected') }}</NcButton>
+          @click="removing ? send('remove') : (removing = true, dating = false)">{{ t('librefinance', 'Remove selected') }}</NcButton>
+        <NcButton v-if="!dating" variant="secondary" :disabled="busy || !chosen.size" data-testid="drafts-due"
+          @click="openDate">{{ t('librefinance', 'Change due date') }}</NcButton>
+        <NcButton v-if="canIssue && !dating" variant="primary" :disabled="busy || !chosen.size" data-testid="drafts-issue" @click="send('issue')">{{ t('librefinance', 'Confirm selected') }}</NcButton>
       </div>
     </div>
   </NcDialog>
@@ -127,5 +149,6 @@ const send = action => run(async () => {
 .lf-several-drafts li { padding: 4px 12px; border: 1px solid var(--color-border); border-radius: var(--border-radius-large); }
 .lf-several-draft { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .lf-several-draft small { color: var(--color-text-maxcontrast); }
+.lf-several-date { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .lf-several-refused { margin: 0; color: var(--color-error-text); font-weight: 600; }
 </style>

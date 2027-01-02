@@ -2380,4 +2380,28 @@ $sevCall('a confirmed document is never removed', 'remove', [$sevOne, $sevTwo], 
 $sevFound = $sevStatus();
 $t->record('the draft left the list and the others stay', ($sevFound[$sevOne['id']] ?? null) === 'issued' && ($sevFound[$sevThree['id']] ?? null) === 'issued'
     && !isset($sevFound[$sevTwo['id']]), json_encode($sevFound));
+// Another due date for several drafts: nothing else of them changes.
+$dueOld = ['expectedVersion' => 0, 'id' => (int)$t->checkModule('a draft issued later', $a, $app, 'POST', $sevBase . '/invoices',
+    ['number' => 'SEV-LATE', 'kind' => 'invoice', 'contactId' => $sevContact, 'issueOn' => '2026-12-20', 'dueOn' => '2026-12-30', 'country' => 'BR',
+        'lines' => [['description' => 'Synthetic', 'quantity' => 1, 'unitPriceMinor' => 1000]]], 201)['id']];
+[$dueOne, $dueTwo] = [$sevDraft('4'), $sevDraft('5')];
+$dueCall = static fn(string $label, array $body, int $status = 200, ?callable $test = null, string $who = 'lfmaintestA'): array
+    => $t->checkModule($label, $who, $app, 'POST', $sevBase . '/invoices/drafts', $body + ['action' => 'due', 'documents' => [$dueOne]], $status, $test);
+$dueRead = static fn(array $row): array => $t->checkModule('read one draft', $a, $app, 'GET', $sevBase . '/invoices/' . $row['id'], null, 200)['invoice'];
+$dueBefore = $dueRead($dueOne);
+$dueCall('a reader changes no due date', ['dueOn' => '2026-12-15'], 403, null, $b);
+$dueCall('the date is required', [], 422);
+$dueCall('a day that does not exist is refused', ['dueOn' => '2026-02-30'], 422);
+$dueCall('confirming never takes a date', ['action' => 'issue', 'dueOn' => '2026-12-15'], 422);
+$t->record('refused requests change nothing', $dueRead($dueOne) == $dueBefore, 'draft');
+$dueCall('each draft takes the date or says why not', ['dueOn' => '2026-12-15', 'documents' => [$dueOne, $dueOld, ['expectedVersion' => 9] + $dueTwo, $sevOne, $sevForeign]], 200,
+    static fn(array $v): bool => array_column($v['results'], 'error') === [null, 'invalid_invoice_period', 'invoice_concurrent_change', 'invoice_not_draft', 'invoice_not_found']);
+$dueAfter = $dueRead($dueOne);
+$dueDiff = array_keys(array_filter($dueAfter, static fn(mixed $v, string $k): bool => $v != ($dueBefore[$k] ?? null), ARRAY_FILTER_USE_BOTH));
+sort($dueDiff);
+$t->record('only the due date and the revision changed', $dueAfter['due_on'] === '2026-12-15' && $dueAfter['version'] === 1 && $dueDiff === ['due_on', 'version'], json_encode($dueDiff));
+$dueCall('the earlier revision no longer counts', ['dueOn' => '2026-12-16'], 200, static fn(array $v): bool => $v['results'][0]['error'] === 'invoice_concurrent_change');
+$sevCall('the draft is confirmed with the new date', 'issue', [['expectedVersion' => 1] + $dueOne], 200, static fn(array $v): bool => $v['done'] === 1);
+$dueDates = array_column($t->checkModule('read the receivables again', $a, 'librefinance_obligations', 'GET', $sevBase . '/obligations', null, 200)['obligations'], 'due_on');
+$t->record('the receivable follows it', in_array('2026-12-15', $dueDates, true), json_encode($dueDates));
 $t->finish();

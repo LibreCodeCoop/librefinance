@@ -970,20 +970,51 @@ final class InvoiceService {
         }
     }
 
+    /** Only the due date of a draft: amounts, taxes, lines and the issue date stay as they are. */
+    private function changeDueDate(int $spaceId,int $invoiceId,int $expectedVersion,string $dueOn):void {
+        $this->db->beginTransaction();
+        try{
+            $locked=$this->find($spaceId,$invoiceId);
+            if(!$locked){throw new DomainException('invoice_not_found');}
+            $next=InvoiceDraftRevision::assertEditable($locked,$expectedVersion);
+            if($dueOn<(string)$locked['issue_on']){throw new DomainException('invalid_invoice_period');}
+            // Same compare-and-swap as update(): the draft either moves from this revision or stays.
+            $q=$this->db->getQueryBuilder();
+            $affected=$q->update('lfi_invoices')
+                ->set('due_on',$q->createNamedParameter($dueOn))
+                ->set('version',$q->createNamedParameter($next,IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status',$q->createNamedParameter(InvoiceDraftRevision::DRAFT_STATUS)))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('issued_at'))
+                ->executeStatement();
+            if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
+            $this->commitTransaction();
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
     /**
-     * Confirm or remove several drafts. Each one is done or refused alone, with the rules, revision and
+     * Confirm, remove or change the due date of several drafts. Each one is done or refused alone, with the rules, revision and
      * permission of a single document checked again, so a refused one never undoes the others.
      *
      * @param array<array-key,mixed> $documents
      * @return array{done:int,refused:int,results:list<array{id:int,done:bool,error:?string}>}
      */
-    public function several(int $spaceId,string $action,array $documents):array {
+    public function several(int $spaceId,string $action,array $documents,?string $dueOn=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, $action==='issue'?'invoice.issue':'invoice.manage');
+        $dueOn=DraftList::dueDate($action,$dueOn);
         $results=[];
         foreach(DraftList::parse($action,$documents) as $row){
             try{
-                $action==='issue' ? $this->issue($spaceId,$row['id'],$row['expectedVersion'])
-                    : $this->remove($spaceId,$row['id'],$row['expectedVersion']);
+                match(true){
+                    $dueOn!==null=>$this->changeDueDate($spaceId,$row['id'],$row['expectedVersion'],$dueOn),
+                    $action==='issue'=>$this->issue($spaceId,$row['id'],$row['expectedVersion']),
+                    default=>$this->remove($spaceId,$row['id'],$row['expectedVersion']),
+                };
                 $results[]=['id'=>$row['id'],'done'=>true,'error'=>null];
             }catch(DomainException $e){
                 $results[]=['id'=>$row['id'],'done'=>false,'error'=>$e->getMessage()];

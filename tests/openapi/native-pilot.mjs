@@ -2227,7 +2227,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.invoice.remove': ['200', write, ['id', 'number', 'status', 'version', 'disposition'],
       [['spaceId', true], ['invoiceId', true], ['expectedVersion', true]], null],
     'librefinance.invoice.several': ['200', read, ['done', 'refused', 'results'],
-      [['spaceId', true]], [['action', true], ['documents', true]]],
+      [['spaceId', true]], [['action', true], ['documents', true], ['dueOn', false]]],
     'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', false]]],
     'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId', 'replayed'],

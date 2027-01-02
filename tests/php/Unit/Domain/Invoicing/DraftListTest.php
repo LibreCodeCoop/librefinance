@@ -23,6 +23,20 @@ final class DraftListTest extends TestCase {
         self::assertCount(DraftList::MAX_ROWS, DraftList::parse('remove', array_map(self::row(...), range(1, DraftList::MAX_ROWS))));
     }
 
+    public function testTheDueDateBelongsToItsActionOnly(): void {
+        self::assertSame('2028-02-29', DraftList::dueDate('due', '2028-02-29'));
+        self::assertNull(DraftList::dueDate('issue', null));
+        foreach ([['due', null, 'invalid_draft_list'], ['issue', '2026-12-10', 'invalid_draft_list'], ['remove', '', 'invalid_draft_list'],
+            ['due', '', 'invalid_date'], ['due', '2026-02-29', 'invalid_date'], ['due', '10/12/2026', 'invalid_date']] as [$action, $date, $error]) {
+            try {
+                DraftList::dueDate($action, $date);
+                self::fail($action . ' ' . $date);
+            } catch (DomainException $e) {
+                self::assertSame($error, $e->getMessage());
+            }
+        }
+    }
+
     /** @return iterable<string,array{string,array<array-key,mixed>}> */
     public static function refused(): iterable {
         yield 'another action' => ['cancel', [self::row(1)]];

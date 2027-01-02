@@ -262,26 +262,27 @@ final class InvoiceController extends Controller {
         });
     }
     /**
-     * Confirm or remove several drafts
+     * Confirm, remove or change the due date of several drafts
      *
      * Each draft is done or refused alone and has its own result, so the answer is 200 even when some were refused. A draft that changed since it was read is refused.
      *
      * @param int $spaceId Workspace identifier
-     * @param string $action issue to confirm them, remove to take them off the worklist
+     * @param string $action issue to confirm them, remove to take them off the worklist, due to change their due date
      * @param list<array{id: int, expectedVersion: int}> $documents 1 to 50 drafts, each once, with the revision that was read
+     * @param string|null $dueOn New due date (YYYY-MM-DD), required by the action due and refused with another one
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceSeveralDrafts, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Result of each draft, in the order of the request
      * 401: Authentication required
-     * 403: Capability invoice.issue (to confirm) or invoice.manage (to remove) denied
+     * 403: Capability invoice.issue (to confirm) or invoice.manage (to remove or change) denied
      * 404: Workspace not found
-     * 422: Invalid action or list; nothing was changed
+     * 422: Invalid action, date or list; nothing was changed
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/drafts')]
-    public function several(int $spaceId,string $action,array $documents):JSONResponse {
-        return $this->respond(fn()=>$this->service->several($spaceId,$action,$documents));
+    public function several(int $spaceId,string $action,array $documents,?string $dueOn=null):JSONResponse {
+        return $this->respond(fn()=>$this->service->several($spaceId,$action,$documents,$dueOn));
     }
     /**
      * Issue a draft (creates the payable or receivable obligation once; no journal entry is posted)
