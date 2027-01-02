@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LibreFinance: finance inside your own Nextcloud</title>
+  <meta name="description" content="Free software for financial management inside your own Nextcloud. Development preview.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="../img/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="wrap">
+  <span class="brand"><img src="../img/logo.svg" width="32" height="32" alt=""> LibreFinance</span>
+  <nav aria-label="Main">
+    <ul>
+      <li><a href="#features">Features</a></li>
+      <li><a href="#limits">Limits</a></li>
+      <li><a href="#start">How to start</a></li>
+      <li><a href="#help">Help</a></li>
+      <li><a href="../" lang="pt-BR" hreflang="pt-BR">Português</a></li>
+    </ul>
+  </nav>
+</header>
+<main id="content" class="wrap" tabindex="-1">
+  <h1>Finance inside your own Nextcloud</h1>
+  <p class="lead">LibreFinance is free software to look after bills, payments and bank statements, on the server you already use.</p>
+  <div class="notice" role="note">
+    <p><strong>Development preview.</strong> Try it with made-up data. Do not use it yet as your only accounting system.</p>
+  </div>
+  <figure>
+    <img src="../img/painel.png" width="1280" height="800" alt="Dashboard with what is to receive and to pay this month, the cash balance, income, expenses and result.">
+    <figcaption>The dashboard of an example bakery, in Portuguese. All data on this page is made up.</figcaption>
+  </figure>
+
+  <h2 id="features">What you can do today</h2>
+  <ul>
+    <li>Keep personal, group and company finances apart, each with its own members.</li>
+    <li>Record bills, receivables and payments.</li>
+    <li>Import bank statements in OFX and CSV, and reconcile each line.</li>
+    <li>Prepare sales and purchase invoices.</li>
+    <li>See balances, overdue items, expected cash and the result of a period.</li>
+    <li>Follow every amount to its accounting entry. Corrections are reversals, and nothing is erased.</li>
+  </ul>
+  <div class="pair">
+    <figure>
+      <img src="../img/contas.png" width="1280" height="800" loading="lazy" alt="List of bills to pay and to receive, with due date, amount and state.">
+      <figcaption>Bills to pay and to receive.</figcaption>
+    </figure>
+    <figure>
+      <img src="../img/conciliacao.png" width="620" height="524" loading="lazy" alt="Bank statement line next to the open bill with the same amount.">
+      <figcaption>A statement line and the bill it paid.</figcaption>
+    </figure>
+  </div>
+
+  <h2 id="limits">What it does not do yet</h2>
+  <ul>
+    <li>It does not issue authorized tax invoices. The optional Brazilian NFS-e integration only creates drafts.</li>
+    <li>It does not connect to a bank by itself. Connectors are separate apps.</li>
+    <li>It does not mix currencies: each workspace uses only one.</li>
+    <li>Its screens are written first for Brazil, in Portuguese.</li>
+    <li>It does not replace an accountant.</li>
+  </ul>
+  <p>The full list is in the <a href="https://github.com/LibreCodeCoop/librefinance/blob/main/docs/FUNCTIONAL-COVERAGE.md">functional coverage</a>.</p>
+
+  <h2 id="start">How to start</h2>
+  <ol>
+    <li>Have Nextcloud 35 or 36, with PHP 8.3 to 8.5.</li>
+    <li>Install the app with the <a href="https://github.com/LibreCodeCoop/librefinance/blob/main/README.md#requirements-and-installation">installation guide</a>.</li>
+    <li>Create a workspace and add your first account.</li>
+  </ol>
+  <p>Installing it on your server is the complete option: every feature, no limits and no license fee. Your data stays with you.</p>
+  <h3 id="ways">Three ways to use it</h3>
+  <div class="scroll" role="region" aria-labelledby="ways" tabindex="0">
+    <table>
+      <thead>
+        <tr><td></td><th scope="col">Your own server</th><th scope="col">Hosted by someone</th><th scope="col">Assisted setup</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Features</th><td>all</td><td>the same</td><td>the same</td></tr>
+        <tr><th scope="row">Updates and backups</th><td>you</td><td>the provider</td><td>you, after the setup</td></tr>
+        <tr><th scope="row">Where the data is</th><td>with you</td><td>with the provider</td><td>with you</td></tr>
+        <tr><th scope="row">Leaving with your data</th><td>yes</td><td>ask the provider to guarantee it</td><td>yes</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="help">Help</h2>
+  <p>Read the <a href="https://github.com/LibreCodeCoop/librefinance/blob/main/docs/FINANCIAL-WORKFLOW.md">guide to sales, bills and accounting entries</a> or <a href="https://github.com/LibreCodeCoop/librefinance/issues">open an issue on GitHub</a>.</p>
+  <p>Issues are public: never send financial data, passwords or documents.</p>
+</main>
+<footer>
+  <div class="wrap">
+    <p>Developed by LibreCode Coop and contributors. License AGPL-3.0 or later. <a href="https://github.com/LibreCodeCoop/librefinance">Source code</a></p>
+    <p>This page uses no cookies and no trackers.</p>
+  </div>
+</footer>
+</body>
+</html>
