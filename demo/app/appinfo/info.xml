@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+  <id>librefinance_demo</id>
+  <name>LibreFinance demo</name>
+  <summary>Start page and temporary accounts of the public demo of LibreFinance.</summary>
+  <description>Only for the disposable demo server. It creates accounts for anyone who asks: never enable it on a server that holds real data.</description>
+  <version>0.1.0</version>
+  <licence>AGPL-3.0-or-later</licence>
+  <author mail="dev@librecodecoop.org.br">LibreCode Coop</author>
+  <namespace>LibreFinanceDemo</namespace>
+  <category>office</category>
+  <bugs>https://github.com/LibreCodeCoop/librefinance/issues</bugs>
+  <dependencies><php min-version="8.3" max-version="8.5"/><nextcloud min-version="35" max-version="36"/></dependencies>
+  <background-jobs>
+    <job>OCA\LibreFinanceDemo\BackgroundJob\ExpireVisitors</job>
+  </background-jobs>
+</info>

@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Disposable public demo of LibreFinance. Read README.md first: nothing here is safe for real data.
+name: librefinance-demo
+
+x-nextcloud: &nextcloud
+  image: ${NEXTCLOUD_IMAGE:-nextcloud:35-apache}
+  networks: [closed]
+  mem_limit: 1500m
+  cpus: 2
+  security_opt: [no-new-privileges:true]
+  logging: &logging {driver: local, options: {max-size: 5m, max-file: "2"}}
+
+services:
+  proxy:
+    image: haproxy:3.2
+    ports: ["${DEMO_LISTEN:-127.0.0.1:8080}:8080"]
+    # The only service with a way out: it forwards requests and runs nothing else.
+    networks: [closed, edge]
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./maintenance.http:/usr/local/etc/haproxy/maintenance.http:ro
+    mem_limit: 128m
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    logging: *logging
+
+  web:
+    <<: *nextcloud
+    depends_on: {db: {condition: service_healthy}}
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?use reset.sh}
+      NEXTCLOUD_ADMIN_USER: ${DEMO_ADMIN_USER:?use reset.sh}
+      NEXTCLOUD_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?use reset.sh}
+      NEXTCLOUD_TRUSTED_DOMAINS: ${DEMO_HOST:-127.0.0.1 localhost}
+      TRUSTED_PROXIES: ${DEMO_SUBNET:-172.31.243.0/24}
+      OVERWRITEPROTOCOL: ${DEMO_PROTOCOL:-http}
+      PHP_MEMORY_LIMIT: 512M
+      PHP_UPLOAD_LIMIT: 5M
+    volumes:
+      - html:/var/www/html
+      - ${LF_APP_DIR:?folder of the built LibreFinance app}:/var/www/html/custom_apps/librefinance:ro
+      - ./app:/var/www/html/custom_apps/librefinance_demo:ro
+      - ./setup.sh:/docker-entrypoint-hooks.d/post-installation/setup.sh:ro
+
+  cron:
+    <<: *nextcloud
+    entrypoint: /cron.sh
+    depends_on: [web]
+    volumes:
+      - html:/var/www/html
+      - ${LF_APP_DIR:?folder of the built LibreFinance app}:/var/www/html/custom_apps/librefinance:ro
+      - ./app:/var/www/html/custom_apps/librefinance_demo:ro
+
+  db:
+    image: postgres:17-alpine
+    networks: [closed]
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?use reset.sh}
+    # In memory: no copy of what a visitor typed survives the container.
+    tmpfs: ["/var/lib/postgresql/data:size=1g"]
+    mem_limit: 1500m
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U nextcloud -d nextcloud"], interval: 2s, retries: 30}
+    logging: *logging
+
+networks:
+  closed:
+    internal: true
+    driver_opts: {com.docker.network.bridge.gateway_mode_ipv4: isolated}
+    ipam: {config: [{subnet: "${DEMO_SUBNET:-172.31.243.0/24}"}]}
+  edge: {}
+
+volumes:
+  html: {}

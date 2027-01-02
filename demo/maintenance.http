@@ -1,0 +1,15 @@
+HTTP/1.1 503 Service Unavailable
+Cache-Control: no-store
+Retry-After: 300
+Content-Type: text/html; charset=utf-8
+Connection: close
+
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demonstração em manutenção</title></head>
+<body style="font:1.1rem/1.6 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem">
+<h1>Demonstração em manutenção</h1><p>Os dados estão sendo apagados e criados de novo. Tente em alguns minutos.</p>
+<p lang="en">The demo is being erased and created again. Try again in a few minutes.</p></body></html>
