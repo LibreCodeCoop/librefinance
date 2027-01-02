@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\BackgroundJob;
 
+use OCA\LibreFinance\Domain\Banking\ChargeRefundService;
 use OCA\LibreFinance\Domain\Banking\ChargeService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJob;
@@ -18,7 +19,8 @@ use Psr\Log\LoggerInterface;
  * Safety net for bank charges: every 5 minutes asks the bank about up to
  * ChargeService::MAX_SCAN live charges (and paid ones not yet settled), resuming
  * from a durable cursor. A webhook hint usually gets there first; this catches
- * missed or never-sent notifications. Does nothing when there is no charge.
+ * missed or never-sent notifications. Then looks for refunds and disputes of paid
+ * charges, each one at most once a day. Does nothing when there is no charge.
  */
 final class ChargeRefreshJob extends TimedJob {
     public const INTERVAL = 300;
@@ -27,6 +29,7 @@ final class ChargeRefreshJob extends TimedJob {
     public function __construct(
         ITimeFactory $time,
         private ChargeService $charges,
+        private ChargeRefundService $refunds,
         private IConfig $config,
         private LoggerInterface $logger,
     ) {
@@ -45,5 +48,10 @@ final class ChargeRefreshJob extends TimedJob {
             return;
         }
         $this->config->setAppValue('librefinance', self::CURSOR_KEY, (string)$result['nextAfterId']);
+        try {
+            $this->refunds->checkDue();
+        } catch (\Throwable) {
+            $this->logger->warning('LibreFinance charge reversal check failed', ['app' => 'librefinance']);
+        }
     }
 }

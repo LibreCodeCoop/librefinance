@@ -41,6 +41,8 @@ final class BankConnectorTest extends TestCase {
         $this->assertSame([], $c->capabilities());
         $ctx = self::context();
         $this->assertSame([], $c->chargeMethods($ctx));
+        $this->assertSame([], $c->refundableMethods($ctx));
+        $this->assertSame([], $c->chargeReversals($ctx, self::charge(), null)->refunds);
         $this->assertSame([], $c->outboundCapabilities($ctx));
         $this->assertNull($c->receipt($ctx, 'REF1'));
         $from = new DateTimeImmutable('2026-12-01');
@@ -51,6 +53,7 @@ final class BankConnectorTest extends TestCase {
             'pix_refund_not_sent' => fn () => $c->refundPix($ctx, 'E12345678202612011200abcdefghijk', 'R1', 1, ''),
             'balance_provider_unavailable' => fn () => $c->currentBalance($ctx),
             'charge_provider_unavailable' => fn () => $c->charge($ctx, self::charge(), null),
+            'charge_refund_not_sent' => fn () => $c->refundCharge($ctx, self::charge(), null, 'LF1', 100),
             'charge_method_unavailable' => fn () => $c->createCharge($ctx, self::charge()),
         ];
         foreach ($calls as $code => $call) {

@@ -1053,7 +1053,21 @@ app, or the 5-minute `ChargeRefreshJob`), the invoice is settled once through
 the regular cash payment workflow in the name of the user who issued the
 charge. When that workflow refuses (taxed invoice, closed period, different
 amount paid), the charge stays paid with settlement `manual` for a person to
-record. Nothing ever leaves the account.
+record. Issuing a charge never takes money out of the account.
+
+### Refunds and disputes
+
+A charge provider may also implement `ChargeRefundProviderInterface`. A person with
+`bank.manage` can then return a paid charge, in full or in part. The request is
+recorded before the provider is called, and concurrent requests together never pass
+the amount paid. Once a day, and on "Check with the bank", the core reads the refunds
+and disputes of charges paid in the last 180 days, including refunds made in the
+provider's own panel.
+
+LibreFinance never undoes a receipt by itself. The charge answers `needsReview`
+while the receipt is in the books and the money was returned or is disputed; a
+person checks the statement and reverses the receipt. A partial refund keeps
+`needsReview` until then, because the receipt is for the whole amount.
 
 ## Screens
 
