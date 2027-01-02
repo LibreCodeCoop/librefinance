@@ -1,0 +1,13 @@
+/*
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+/* The notice has its own line under the page, so it never covers a button. */
+:root { --lf-demo-notice: 2.5rem; }
+@media (width < 700px) { :root { --lf-demo-notice: 5.5rem; } }
+body { --body-height: calc(100% - env(safe-area-inset-bottom) - var(--header-height) - var(--body-container-margin) - var(--lf-demo-notice)) !important; }
+.lf-demo-notice {
+	position: fixed; inset-inline: 0; bottom: 0; z-index: 2000; height: var(--lf-demo-notice);
+	display: flex; align-items: center; justify-content: center; padding-inline: 1rem; overflow: auto;
+	background: #fdf3d3; color: #1b2423; font-size: .9rem; line-height: 1.3; text-align: center;
+}
