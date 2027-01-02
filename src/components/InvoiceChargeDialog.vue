@@ -148,7 +148,7 @@ async function act(charge, action) {
   try {
     const space = Number(w.activeId.value)
     const after = action === 'cancel' ? await cancelInvoiceCharge(space, charge.id) : await refreshInvoiceCharge(space, charge.id)
-    if (after.status === 'paid' && after.settlement === 'settled') {
+    if (charge.settlement !== 'settled' && after.settlement === 'settled') {
       notice.value = t('librefinance', 'The bank confirmed the payment and the invoice was settled.')
       emit('changed')
     }
@@ -205,8 +205,19 @@ async function copy(text) {
           <NcNoteCard v-if="c.settlement === 'manual'" type="warning">
             {{ t('librefinance', 'The bank received this payment but the invoice could not be settled automatically. Record the receipt or link the movement from the invoice.') }}
           </NcNoteCard>
+          <p v-if="c.refundedCents > 0" class="lf-muted">
+            {{ t('librefinance', 'Returned to the customer: {amount}', { amount: money(c.refundedCents) }, { escape: false, sanitize: false }) }}
+          </p>
+          <NcNoteCard v-if="c.dispute === 'open' || c.dispute === 'lost'" type="warning">
+            {{ c.dispute === 'open'
+              ? t('librefinance', 'The customer disputed this payment. The money may be taken back.')
+              : t('librefinance', 'The dispute was lost and the money was taken back.') }}
+          </NcNoteCard>
+          <NcNoteCard v-if="c.needsReview" type="warning">
+            {{ t('librefinance', 'The invoice is still recorded as received. Check the statement and reverse the receipt if the money was returned.') }}
+          </NcNoteCard>
           <div class="lf-form-actions">
-            <NcButton v-if="['requested', 'open'].includes(c.status) || (c.status === 'paid' && c.settlement === 'none')"
+            <NcButton v-if="['requested', 'open', 'paid'].includes(c.status)"
               variant="tertiary" :disabled="busy" @click="act(c, 'refresh')">
               {{ t('librefinance', 'Check with the bank') }}
             </NcButton>

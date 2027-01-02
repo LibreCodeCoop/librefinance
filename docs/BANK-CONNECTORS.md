@@ -21,6 +21,7 @@ parts your bank offers and the kit gives the rest.
 | pix | `PixProviderInterface` | per-minute received-Pix poll, Pix refunds |
 | balance | `BalanceProviderInterface` | bank balance vs ledger |
 | charges | `ChargeProviderInterface` | invoice charges by Pix and boleto |
+| charge refunds (optional) | `ChargeRefundProviderInterface`, implemented by the charges part | refunds and disputes of paid charges |
 | payments | `OutboundPaymentProviderInterface` | approved payment batches |
 
 Each part implements only its interface. Register them together:

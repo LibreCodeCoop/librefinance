@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Controller;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Banking\ChargeRefundService;
 use OCA\LibreFinance\Domain\Banking\ChargeService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
@@ -22,9 +23,12 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceCharge from ResponseDefinitions
  * @psalm-import-type LibreFinanceChargeList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceChargeRefund from ResponseDefinitions
+ * @psalm-import-type LibreFinanceChargeRefundList from ResponseDefinitions
  */
 final class ChargeController extends Controller {
-    public function __construct(string $appName, IRequest $request, private ChargeService $charges) {
+    public function __construct(string $appName, IRequest $request, private ChargeService $charges,
+        private ChargeRefundService $refunds) {
         parent::__construct($appName, $request);
     }
 
@@ -85,6 +89,8 @@ final class ChargeController extends Controller {
     /**
      * Ask the bank again for a charge's state; settles the invoice when it was paid
      *
+     * For a paid charge it also reads what was refunded or disputed since.
+     *
      * @param int $spaceId Workspace identifier
      * @param int $chargeId Stored charge identifier
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceCharge, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_TOO_MANY_REQUESTS|Http::STATUS_SERVICE_UNAVAILABLE, LibreFinanceError, array{}>
@@ -102,7 +108,7 @@ final class ChargeController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/charges/{chargeId}/refresh')]
     public function refresh(int $spaceId, int $chargeId): JSONResponse {
-        return $this->respond(fn () => $this->charges->refresh($spaceId, $chargeId));
+        return $this->respond(fn () => $this->refunds->refreshCharge($spaceId, $chargeId));
     }
 
     /**
@@ -128,18 +134,93 @@ final class ChargeController extends Controller {
         return $this->respond(fn () => $this->charges->cancel($spaceId, $chargeId));
     }
 
+    /**
+     * Return the money of a paid charge to its payer, in full or in part. MOVES MONEY
+     *
+     * Nothing is posted to the ledger: the money leaves in a statement line, and a person
+     * reverses the receipt of the invoice.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $chargeId Stored charge identifier
+     * @param int $amountCents Amount to return, up to what was paid and not yet returned
+     * @param string $reason Why it is returned (1-140), kept in LibreFinance only
+     * @param string $requestKey Caller idempotency key (8-64 of A-Z a-z 0-9 _ -): repeating it replays the same refund
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceChargeRefund, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_TOO_MANY_REQUESTS|Http::STATUS_SERVICE_UNAVAILABLE, LibreFinanceError, array{}>
+     *
+     * 201: Refund recorded with the provider's answer (refunded, processing or failed)
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module, connection or charge not found
+     * 409: Request key reused with different data, charge not paid or disputed, or connection not active
+     * 422: Invalid amount, reason or key, amount no longer refundable, or provider without refunds
+     * 429: Provider rate limited
+     * 503: Provider temporarily unavailable
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/charges/{chargeId}/refunds')]
+    public function refund(int $spaceId, int $chargeId, int $amountCents, string $reason, string $requestKey): JSONResponse {
+        return $this->respond(fn () => $this->refunds->refund($spaceId, $chargeId, $amountCents, $reason, $requestKey), Http::STATUS_CREATED);
+    }
+
+    /**
+     * List the refunds requested for a charge, newest first
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $chargeId Stored charge identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceChargeRefundList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Stored refund requests
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or charge not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/charges/{chargeId}/refunds')]
+    public function refunds(int $spaceId, int $chargeId): JSONResponse {
+        return $this->respond(fn () => $this->refunds->refunds($spaceId, $chargeId));
+    }
+
+    /**
+     * Ask the provider about a refund without a final answer
+     *
+     * A refund the provider does not know is sent again with the same identifier.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $chargeId Stored charge identifier
+     * @param int $refundId Stored refund identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceChargeRefund, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_TOO_MANY_REQUESTS|Http::STATUS_SERVICE_UNAVAILABLE, LibreFinanceError, array{}>
+     *
+     * 200: Refund with the provider's current state
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module, connection, charge or refund not found
+     * 409: Connection not active
+     * 422: Rejected access or provider without refunds
+     * 429: Provider rate limited
+     * 503: Provider temporarily unavailable
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/charges/{chargeId}/refunds/{refundId}/refresh')]
+    public function refreshRefund(int $spaceId, int $chargeId, int $refundId): JSONResponse {
+        return $this->respond(fn () => $this->refunds->refresh($spaceId, $chargeId, $refundId));
+    }
+
     private function respond(callable $operation, int $status = Http::STATUS_OK): JSONResponse {
         try {
             return new JSONResponse($operation(), $status);
         } catch (DomainException $exception) {
             $code = $exception->getMessage();
             return new JSONResponse(['error' => $code], match ($code) {
-                'space_not_found', 'module_not_found', 'connection_not_found', 'charge_not_found', 'invoice_not_found',
+                'space_not_found', 'module_not_found', 'connection_not_found', 'charge_not_found', 'charge_refund_not_found', 'invoice_not_found',
                 'payment_account_not_found' => Http::STATUS_NOT_FOUND,
                 'permission_denied', 'module_disabled' => Http::STATUS_FORBIDDEN,
                 'authentication_required' => Http::STATUS_UNAUTHORIZED,
                 'idempotency_conflict', 'sync_connection_inactive', 'invoice_not_issued', 'charge_already_open',
-                'charge_not_confirmed' => Http::STATUS_CONFLICT,
+                'charge_not_confirmed', 'charge_not_paid', 'charge_disputed' => Http::STATUS_CONFLICT,
                 'charge_rate_limited' => Http::STATUS_TOO_MANY_REQUESTS,
                 'charge_provider_unavailable' => Http::STATUS_SERVICE_UNAVAILABLE,
                 default => Http::STATUS_UNPROCESSABLE_ENTITY,

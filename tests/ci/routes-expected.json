@@ -651,6 +651,21 @@
       "route": "librefinance.charge.cancel"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/charges/{chargeId}/refunds",
+      "request": "POST",
+      "route": "librefinance.charge.refund"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/charges/{chargeId}/refunds",
+      "request": "GET",
+      "route": "librefinance.charge.refunds"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/charges/{chargeId}/refunds/{refundId}/refresh",
+      "request": "POST",
+      "route": "librefinance.charge.refreshrefund"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/contacts/{contactId}/payment-destinations",
       "request": "GET",
       "route": "librefinance.payeedestination.index"

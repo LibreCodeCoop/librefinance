@@ -81,7 +81,20 @@ final class ChargeValueObjectsTest extends TestCase {
         $this->assertNull($row['dueOn']);
         $this->assertSame(['id', 'connectionId', 'invoiceId', 'method', 'chargeId', 'reference', 'amountCents', 'issuedOn', 'dueOn',
             'expiresInSeconds', 'counterAccountId', 'status', 'failureCode', 'providerRef', 'pixCopyPaste', 'boletoLine', 'barcode',
-            'paidCents', 'paidAt', 'paymentRef', 'settlement', 'settlementCode', 'journalId', 'requestedBy', 'createdAt', 'updatedAt'],
+            'paidCents', 'paidAt', 'paymentRef', 'settlement', 'settlementCode', 'journalId', 'refundedCents', 'dispute', 'disputedCents', 'needsReview', 'requestedBy', 'createdAt', 'updatedAt'],
             array_keys($row));
+    }
+
+    public function testReviewIsAskedOnlyWhileTheReceiptIsInTheBooks(): void {
+        $row = static fn (array $with): bool => ChargeService::row($with + array_fill_keys(['id', 'connection_id', 'invoice_id', 'method',
+            'charge_id', 'reference', 'amount', 'issued_on', 'due_on', 'expires_in', 'counter_account_id', 'status', 'failure_code',
+            'provider_ref', 'pix_copy_paste', 'boleto_line', 'barcode', 'paid_amount', 'paid_at', 'payment_ref', 'settlement_code',
+            'journal_id', 'requested_by', 'created_at', 'updated_at'], null) + ['settlement' => 'settled'])['needsReview'];
+        $this->assertFalse($row([]));
+        $this->assertTrue($row(['refunded_amount' => '1']));
+        $this->assertTrue($row(['dispute' => 'open']));
+        $this->assertTrue($row(['dispute' => 'lost']));
+        $this->assertFalse($row(['dispute' => 'won']));
+        $this->assertFalse($row(['refunded_amount' => '1', 'settlement' => 'reversed']));
     }
 }

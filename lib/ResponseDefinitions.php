@@ -231,9 +231,31 @@ namespace OCA\LibreFinance;
  *     settlement: string,
  *     settlementCode: ?string,
  *     journalId: ?int,
+ *     refundedCents: int,
+ *     dispute: ?string,
+ *     disputedCents: ?int,
+ *     needsReview: bool,
  *     requestedBy: string,
  *     createdAt: int,
  *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceChargeRefund = array{
+ *     id: int,
+ *     chargeId: int,
+ *     refundId: string,
+ *     amountCents: int,
+ *     reason: string,
+ *     status: string,
+ *     failureCode: ?string,
+ *     providerRef: ?string,
+ *     requestedBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceChargeRefundList = array{
+ *     refunds: list<LibreFinanceChargeRefund>,
  * }
  *
  * @psalm-type LibreFinanceChargeList = array{

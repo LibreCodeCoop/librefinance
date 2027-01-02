@@ -14,6 +14,7 @@ use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargePayer;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeRequest;
+use OCA\LibreFinance\Domain\Banking\Providers\ChargeReversals;
 use OCA\LibreFinance\Domain\Banking\Providers\ProviderCharge;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\CategoryService;
@@ -485,6 +486,16 @@ class ChargeService {
         return [$context, $provider];
     }
 
+    /**
+     * @internal for ChargeRefundService; the caller checks the capability.
+     * @param array<string,mixed> $row
+     * @return array{0:BankConnectionContext,1:ChargeProviderInterface,2:ChargeRequest}
+     */
+    public function providerCall(array $row, bool $scheduled): array {
+        [$context, $provider] = $this->chargeContext((int)$row['space_id'], (int)$row['connection_id'], $scheduled);
+        return [$context, $provider, $this->requestFor($row, $this->payerForRow($row))];
+    }
+
     private static function read(callable $call): mixed {
         try {
             return $call();
@@ -545,8 +556,11 @@ class ChargeService {
         return $q->executeQuery()->fetchAllAssociative();
     }
 
-    /** @return array<string,mixed> */
-    private function ownRow(int $spaceId, int $id): array {
+    /**
+     * @internal for ChargeRefundService; the caller checks the capability.
+     * @return array<string,mixed>
+     */
+    public function ownRow(int $spaceId, int $id): array {
         $row = $this->rowById($id);
         if ($row === null || (int)$row['space_id'] !== $spaceId) {
             throw new DomainException('charge_not_found');
@@ -679,7 +693,12 @@ class ChargeService {
             'boletoLine' => $str($r['boleto_line']), 'barcode' => $str($r['barcode']),
             'paidCents' => $int($r['paid_amount']), 'paidAt' => $int($r['paid_at']), 'paymentRef' => $str($r['payment_ref']),
             'settlement' => (string)$r['settlement'], 'settlementCode' => $str($r['settlement_code']),
-            'journalId' => $int($r['journal_id']), 'requestedBy' => (string)$r['requested_by'],
+            'journalId' => $int($r['journal_id']), 'refundedCents' => (int)($r['refunded_amount'] ?? 0),
+            'dispute' => $str($r['dispute'] ?? null), 'disputedCents' => $int($r['disputed_amount'] ?? null),
+            // The receipt is still in the books although the provider returned or is holding the money.
+            'needsReview' => $r['settlement'] === self::SETTLEMENT_SETTLED && ((int)($r['refunded_amount'] ?? 0) > 0
+                || in_array($r['dispute'] ?? null, [ChargeReversals::DISPUTE_OPEN, ChargeReversals::DISPUTE_LOST], true)),
+            'requestedBy' => (string)$r['requested_by'],
             'createdAt' => (int)$r['created_at'], 'updatedAt' => (int)$r['updated_at']];
     }
 }

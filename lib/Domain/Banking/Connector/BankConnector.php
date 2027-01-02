@@ -15,7 +15,10 @@ use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\BankTimeZoneInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeProviderInterface;
+use OCA\LibreFinance\Domain\Banking\Providers\ChargeRefund;
+use OCA\LibreFinance\Domain\Banking\Providers\ChargeRefundProviderInterface;
 use OCA\LibreFinance\Domain\Banking\Providers\ChargeRequest;
+use OCA\LibreFinance\Domain\Banking\Providers\ChargeReversals;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPayment;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPaymentException;
 use OCA\LibreFinance\Domain\Banking\Providers\OutboundPaymentProviderInterface;
@@ -43,7 +46,7 @@ use OCA\LibreFinance\Domain\Banking\Providers\ReceivedPix;
  *         statements: new MyBankStatements(...), pix: new BacenPixProvider(...)));
  */
 final class BankConnector implements BankProviderInterface, PixProviderInterface, BalanceProviderInterface,
-    ChargeProviderInterface, OutboundPaymentProviderInterface, BankTimeZoneInterface {
+    ChargeProviderInterface, ChargeRefundProviderInterface, OutboundPaymentProviderInterface, BankTimeZoneInterface {
     public function __construct(
         private readonly string $appId,
         private readonly string $providerId,
@@ -140,6 +143,26 @@ final class BankConnector implements BankProviderInterface, PixProviderInterface
 
     public function cancelCharge(BankConnectionContext $context, ChargeRequest $request, ?string $providerRef): ProviderCharge {
         return self::part($this->charges, 'charge_provider_unavailable')->cancelCharge($context, $request, $providerRef);
+    }
+
+    public function refundableMethods(BankConnectionContext $context): array {
+        return $this->charges instanceof ChargeRefundProviderInterface ? $this->charges->refundableMethods($context) : [];
+    }
+
+    public function refundCharge(BankConnectionContext $context, ChargeRequest $request, ?string $providerRef,
+        string $refundId, int $amountCents): ChargeRefund {
+        // Without this part nothing can have reached the bank.
+        return self::part($this->refunds(), 'charge_refund_not_sent')->refundCharge($context, $request, $providerRef, $refundId, $amountCents);
+    }
+
+    public function chargeReversals(BankConnectionContext $context, ChargeRequest $request, ?string $providerRef): ChargeReversals {
+        // Charges that cannot be refunded here have nothing to report.
+        return $this->refunds()?->chargeReversals($context, $request, $providerRef) ?? new ChargeReversals();
+    }
+
+    /** The charges part, when it can also refund. */
+    private function refunds(): ?ChargeRefundProviderInterface {
+        return $this->charges instanceof ChargeRefundProviderInterface ? $this->charges : null;
     }
 
     public function outboundCapabilities(BankConnectionContext $context): array {
