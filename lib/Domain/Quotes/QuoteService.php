@@ -214,7 +214,7 @@ final class QuoteService {
     /** @return array<string,mixed> */
     public function cancel(int $spaceId, int $quoteId, int $expectedRevision): array {
         $quote = $this->begin($spaceId, $quoteId, 'cancel', $expectedRevision);
-        if ((int)$quote['invoice_id'] > 0) {
+        if ((int)$quote['invoice_id'] > 0 || (int)$quote['order_id'] > 0) {
             throw new DomainException('quote_converted');
         }
         $this->write(function () use ($spaceId, $quoteId, $expectedRevision, $quote): void {
@@ -290,6 +290,9 @@ final class QuoteService {
                 $total = (int)$this->invoices->show($spaceId, (int)$quote['invoice_id'])['invoice']['total_minor'];
                 return ['invoiceId' => (int)$quote['invoice_id'], 'created' => false, 'totalMinor' => $total, 'quoteTotalMinor' => (int)$quote['total_minor']];
             }
+            if ((int)$quote['order_id'] > 0) {
+                throw new DomainException('quote_converted');
+            }
             QuoteRules::assertAllowed('convert', QuoteRules::state((string)$quote['status'], (string)$quote['valid_until'], $this->clock->today($spaceId)));
             $content = self::content($this->versions($spaceId, $quoteId)[(int)$quote['version']]);
             $invoice = $this->invoices->create($spaceId, $number, 'invoice', (int)$quote['contact_id'], $issueOn, $dueOn, $content['lines'],
@@ -299,6 +302,16 @@ final class QuoteService {
             $this->audit($spaceId, 'quote.converted', $quoteId);
             return ['invoiceId' => (int)$invoice['id'], 'created' => true, 'totalMinor' => (int)$invoice['totalMinor'], 'quoteTotalMinor' => (int)$quote['total_minor']];
         });
+    }
+
+    /** Give an accepted quote to the order made from it, inside the transaction of the caller, which has checked access. */
+    public function claimForOrder(int $spaceId, int $quoteId, int $expectedRevision, int $orderId): void {
+        $quote = $this->quote($spaceId, $quoteId);
+        if ((int)$quote['invoice_id'] > 0 || (int)$quote['order_id'] > 0) {
+            throw new DomainException('quote_converted');
+        }
+        $this->move($spaceId, $quoteId, $expectedRevision, 'accepted', ['order_id' => $orderId]);
+        $this->audit($spaceId, 'quote.ordered', $quoteId);
     }
 
     /**
@@ -543,9 +556,10 @@ final class QuoteService {
         $state = QuoteRules::state((string)$r['status'], (string)$r['valid_until'], $today);
         return ['id' => (int)$r['id'], 'number' => (string)$r['number'], 'isTemplate' => (bool)$r['is_template'],
             'contactId' => $r['contact_id'] === null ? null : (int)$r['contact_id'], 'contactName' => $r['contact_name'] ?? null, 'state' => $state,
-            'actions' => (bool)$r['is_template'] ? ['edit', 'cancel'] : ((int)$r['invoice_id'] > 0 ? [] : QuoteRules::actions($state)),
+            'actions' => (bool)$r['is_template'] ? ['edit', 'cancel'] : ((int)$r['invoice_id'] > 0 || (int)$r['order_id'] > 0 ? [] : QuoteRules::actions($state)),
             'version' => (int)$r['version'], 'revision' => (int)$r['revision'], 'validUntil' => (string)$r['valid_until'], 'currency' => (string)$r['currency'],
-            'totalMinor' => (int)$r['total_minor'], 'invoiceId' => (int)$r['invoice_id'] > 0 ? (int)$r['invoice_id'] : null, 'createdAt' => (int)$r['created_at']];
+            'totalMinor' => (int)$r['total_minor'], 'invoiceId' => (int)$r['invoice_id'] > 0 ? (int)$r['invoice_id'] : null, 'orderId' => (int)$r['order_id'] > 0 ? (int)$r['order_id'] : null,
+            'createdAt' => (int)$r['created_at']];
     }
 
     /** @param array<string,mixed> $version @return array<string,mixed> */

@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
@@ -19,13 +19,11 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSelect from '../components/LfSelect.vue'
 import QuoteDetail from '../components/QuoteDetail.vue'
 import { businessToday, formatLedgerDate } from '../date.js'
-import { formatContextMoney, formatMinorUnits, parseContextMoney, parseMinorUnits, resolveMoneyContext } from '../money.js'
-import { addCatalogLine, emptyQuoteLine, quoteFormLines, quoteLine } from '../quotes.js'
+import { emptyQuoteLine } from '../quotes.js'
 import { duplicateQuote, listQuotes, quoteError, quoteStates, readQuote, saveQuote } from '../quotesApi.js'
-import { buildInvoiceLinePayload, financeApi } from '../services/api.js'
+import { useSaleLines } from '../useSaleLines.js'
 
-const w = inject('lfWorkspace')
-const { activeId, writable, space, items } = w
+const { activeId, writable } = inject('lfWorkspace')
 const quotes = ref([])
 const next = ref(null)
 const filter = ref('all')
@@ -34,36 +32,12 @@ const formProblem = ref('')
 const busy = ref(false)
 const form = ref(null)
 const chosen = ref(null)
-const taxes = ref([])
-const taxNext = ref(null)
+const { rules, taxNext, loadTaxes, parsePrice, parseDiscount, money, taxOptions, catalog, addItem, addLine, formLines, payload } = useSaleLines(form)
 let generation = 0
 let alive = true
 const filters = [{ value: 'all', label: t('librefinance', 'All quotes') }, { value: 'open', label: t('librefinance', 'Open quotes') },
   { value: 'expiring', label: t('librefinance', 'About to expire') }, ...Object.entries(quoteStates).map(([value, label]) => ({ value, label })),
   { value: 'template', label: t('librefinance', 'Templates') }]
-const precision = () => {
-  const context = resolveMoneyContext(space.value)
-  if (!context) throw new Error(t('librefinance', 'Amount outside the permitted limits.'))
-  return context.precision
-}
-const parsePrice = price => parseContextMoney(price, space.value, [], { allowZero: true })
-const parseDiscount = value => String(value ?? '').trim() === '' ? 0 : parseMinorUnits(value, precision())
-const money = minor => formatContextMoney(Number(minor), space.value)
-const amountInput = minor => w.amountInput(minor)
-const label = rule => rule.label + ' (' + (rule.rate_bps / 100).toLocaleString() + '%)'
-const rules = computed(() => {
-  const known = taxes.value.map(rule => ({ value: rule.id, label: label(rule) }))
-  const ids = new Set(known.map(option => Number(option.value)))
-  // A stored rule beyond the loaded page stays selectable.
-  for (const id of (form.value?.lines || []).flatMap(line => [line.taxRuleId, ...line.taxRuleIds])) {
-    if (Number(id) > 0 && !ids.has(Number(id))) { ids.add(Number(id)); known.push({ value: Number(id), label: t('librefinance', 'Tax') + ' #' + id }) }
-  }
-  return known
-})
-const taxOptions = computed(() => [{ value: 0, label: t('librefinance', 'No tax') }, ...rules.value])
-const catalog = computed(() => [{ value: 0, label: t('librefinance', 'Add a registered product or service') },
-  ...items.value.filter(item => item.active).map(item => ({ value: item.id, label: item.name }))])
-
 async function load(more = false) {
   const token = more ? generation : ++generation
   const id = Number(activeId.value)
@@ -77,21 +51,10 @@ async function load(more = false) {
     next.value = data.nextBeforeId
   } catch (cause) { if (alive && token === generation) problem.value = quoteError(cause) }
 }
-async function loadTaxes(more = false) {
-  const id = Number(activeId.value)
-  try {
-    const data = await financeApi('librefinance_invoicing', id, '/tax-rules' + (more ? '?afterId=' + Number(taxNext.value) : ''))
-    if (!alive || id !== Number(activeId.value)) return
-    taxes.value = more ? [...taxes.value, ...data.rules] : data.rules
-    taxNext.value = data.nextAfterId
-  } catch { /* quotes without tax still work */ }
-}
 watch(activeId, () => {
   form.value = null
   chosen.value = null
-  taxes.value = []
   load()
-  loadTaxes()
 }, { immediate: true })
 watch(filter, () => load())
 onBeforeUnmount(() => { alive = false })
@@ -101,7 +64,7 @@ function begin(quote = null) {
   formProblem.value = ''
   form.value = quote ? { id: quote.id, revision: quote.revision, number: quote.number, isTemplate: quote.isTemplate, contactId: quote.contactId || 0,
     issueOn: quote.issueOn, validUntil: quote.validUntil, country: quote.country, region: quote.region || '', terms: quote.terms || '',
-    lines: quoteFormLines(quote.lines, { amountInput, discountInput: minor => formatMinorUnits(minor, precision()) }) }
+    lines: formLines(quote.lines) }
     : { id: 0, number: '', isTemplate: filter.value === 'template', contactId: 0, issueOn: businessToday(), validUntil: shift(businessToday(), 15), country: 'BR', region: '',
       terms: '', lines: [emptyQuoteLine()] }
   if (quote) chosen.value = null
@@ -127,7 +90,7 @@ async function run(target, task) {
 function save() {
   return run(formProblem, async () => {
     const f = form.value
-    const lines = f.lines.map(line => quoteLine(buildInvoiceLinePayload(line, { parsePrice, parseDiscount })))
+    const lines = payload()
     const saved = await saveQuote(Number(activeId.value), f, { contactId: Number(f.contactId) || null, issueOn: f.issueOn, validUntil: f.validUntil,
       country: f.country, region: f.region.trim() || null, terms: f.terms.trim() || null, lines })
     form.value = null
@@ -183,10 +146,10 @@ function changed(quote) {
           <NcTextField v-model="form.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
         </div>
         <LfSelect v-if="catalog.length > 1" id="lf-quote-item" :model-value="0" :label="t('librefinance', 'Products and services')" :options="catalog"
-          @update:model-value="id => { const item = items.find(i => i.id === id); if (item) form.lines = addCatalogLine(form.lines, item, amountInput) }" />
+          @update:model-value="addItem" />
         <InvoiceLinesEditor v-model="form.lines" id-prefix="lf-quote" :title="t('librefinance', 'Items')" :tax-options="taxOptions" :component-rules="rules"
           :disabled="busy" :more-taxes="Boolean(taxNext)" :parse-price="parsePrice" :parse-discount="parseDiscount" :format-amount="money"
-          @add="form.lines.push(emptyQuoteLine())" @load-taxes="loadTaxes(true)" />
+          @add="addLine" @load-taxes="loadTaxes(true)" />
         <NcTextArea v-model="form.terms" :label="t('librefinance', 'Terms shown to the customer (optional)')" maxlength="4000" />
         <NcCheckboxRadioSwitch v-if="!form.id" v-model="form.isTemplate">{{ t('librefinance', 'Save as a template to reuse') }}</NcCheckboxRadioSwitch>
         <div class="lf-form-actions">

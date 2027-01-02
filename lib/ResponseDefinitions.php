@@ -4419,6 +4419,7 @@ namespace OCA\LibreFinance;
  *     currency: string,
  *     totalMinor: int,
  *     invoiceId: ?int,
+ *     orderId: ?int,
  *     createdAt: int,
  * }
  *
@@ -4467,6 +4468,7 @@ namespace OCA\LibreFinance;
  *     currency: string,
  *     totalMinor: int,
  *     invoiceId: ?int,
+ *     orderId: ?int,
  *     createdAt: int,
  *     issueOn: string,
  *     country: string,
@@ -4493,6 +4495,121 @@ namespace OCA\LibreFinance;
  *     created: bool,
  *     totalMinor: int,
  *     quoteTotalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderLineInput = array{
+ *     description: string,
+ *     quantity: int,
+ *     unitPriceMinor: int,
+ *     taxRuleId?: ?int,
+ *     taxRuleIds?: ?list<int>,
+ *     discountMinor?: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderInput = array{
+ *     contactId: int,
+ *     orderedOn: string,
+ *     deliverBy?: ?string,
+ *     country: string,
+ *     region?: ?string,
+ *     note?: ?string,
+ *     lines: list<LibreFinanceSalesOrderLineInput>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderPart = array{
+ *     lineId: int,
+ *     quantity: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderLineContent = array{
+ *     description: string,
+ *     unitPriceMinor: int,
+ *     taxRuleId?: ?int,
+ *     taxRuleIds?: ?list<int>,
+ *     discountMinor?: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderLine = array{
+ *     id: int,
+ *     description: string,
+ *     quantity: int,
+ *     totalMinor: int,
+ *     delivered: int,
+ *     invoiced: int,
+ *     discountUsed: int,
+ *     content: LibreFinanceSalesOrderLineContent,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderEvent = array{
+ *     id: int,
+ *     kind: 'delivery'|'invoice',
+ *     on: string,
+ *     note: ?string,
+ *     invoiceId: ?int,
+ *     invoiceNumber: ?string,
+ *     invoiceStatus: ?string,
+ *     counts: bool,
+ *     excessReason: ?string,
+ *     excessBy: ?string,
+ *     undoneBy: ?string,
+ *     actorUid: string,
+ *     createdAt: int,
+ *     parts: list<LibreFinanceSalesOrderPart>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderSummary = array{
+ *     id: int,
+ *     number: string,
+ *     contactId: int,
+ *     contactName: string,
+ *     quoteId: ?int,
+ *     status: 'open'|'closed'|'cancelled',
+ *     revision: int,
+ *     orderedOn: string,
+ *     deliverBy: ?string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     note: ?string,
+ *     closeReason: ?string,
+ *     toDeliver: int,
+ *     toInvoice: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderList = array{
+ *     orders: list<LibreFinanceSalesOrderSummary>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrder = array{
+ *     id: int,
+ *     number: string,
+ *     contactId: int,
+ *     contactName: string,
+ *     quoteId: ?int,
+ *     status: 'open'|'closed'|'cancelled',
+ *     revision: int,
+ *     orderedOn: string,
+ *     deliverBy: ?string,
+ *     currency: string,
+ *     totalMinor: int,
+ *     note: ?string,
+ *     closeReason: ?string,
+ *     toDeliver: int,
+ *     toInvoice: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     country: string,
+ *     region: ?string,
+ *     lines: list<LibreFinanceSalesOrderLine>,
+ *     events: list<LibreFinanceSalesOrderEvent>,
+ * }
+ *
+ * @psalm-type LibreFinanceSalesOrderInvoice = array{
+ *     invoiceId: int,
+ *     created: bool,
+ *     order: LibreFinanceSalesOrder,
  * }
  *
  * @psalm-type LibreFinancePortalDocuments = array{
