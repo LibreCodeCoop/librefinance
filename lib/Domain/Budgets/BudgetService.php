@@ -216,6 +216,63 @@ final class BudgetService {
     }
 
     /**
+     * What confirming a draft bill does to the approved budget, to show before it is confirmed. It blocks
+     * nothing: who confirms decides. Null when there is nothing to compare: not a draft bill, no category,
+     * no approved budget of that month, or a person who may not read what is open.
+     *
+     * @return array{effect:null|array<string,mixed>}
+     */
+    public function effect(int $spaceId, int $invoiceId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.read');
+        $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('kind', 'status', 'currency', 'category_id', 'due_on', 'total_minor')->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, IQueryBuilder::PARAM_INT)));
+        $bill = $q->executeQuery()->fetchAssociative() ?: throw new DomainException('invoice_not_found');
+        $categoryId = (int)$bill['category_id'];
+        if ($bill['kind'] !== 'bill' || $bill['status'] !== 'draft' || $categoryId === 0) {
+            return ['effect' => null];
+        }
+        // The month in which the open bill will be counted.
+        $month = max(substr($this->clock->today($spaceId), 0, 7), substr((string)$bill['due_on'], 0, 7));
+        $currency = (string)$bill['currency'];
+        $budget = $this->approvedFor($spaceId, $month, $currency);
+        $committed = $budget === null ? null : $this->committed($spaceId, $currency);
+        if ($budget === null || $committed === null) {
+            return ['effect' => null];
+        }
+        $sum = static fn(array $items): int => array_sum(array_column(array_filter($items, static fn(array $i): bool =>
+            $i['direction'] === 'expense' && $i['categoryId'] === $categoryId && $i['month'] === $month), 'amountMinor'));
+        $planned = array_filter($this->lines($spaceId, (int)$budget['id']),
+            static fn(array $l): bool => $l['categoryId'] === $categoryId && $l['month'] === $month);
+        $actuals = array_filter($this->actuals($spaceId, [$month], 0, 'cash'), static fn(array $a): bool => $a['currency'] === $currency);
+        return ['effect' => ['budgetId' => (int)$budget['id'], 'label' => (string)$budget['label'], 'month' => $month,
+            'categoryId' => $categoryId, 'currency' => $currency]
+            + BudgetComparison::effect($planned === [] ? null : array_values($planned)[0]['amountMinor'], $sum($actuals), $sum($committed),
+                (int)$bill['total_minor'], (int)$budget['warn_percent'])];
+    }
+
+    /**
+     * The approved budget by category that includes a month; the one that starts last when two do.
+     *
+     * @return null|array<string,mixed>
+     */
+    private function approvedFor(int $spaceId, string $month, string $currency): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_budgets')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('approved')))
+            ->andWhere($q->expr()->eq('dimension_id', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('currency', $q->createNamedParameter($currency)))
+            ->andWhere($q->expr()->lte('first_month', $q->createNamedParameter($month)))
+            ->andWhere($q->expr()->gt('first_month', $q->createNamedParameter(
+                (new \DateTimeImmutable($month . '-01'))->modify('-' . self::MONTHS . ' months')->format('Y-m'))))
+            ->orderBy('first_month', 'DESC')->setMaxResults(1);
+        return $q->executeQuery()->fetchAssociative() ?: null;
+    }
+
+    /**
      * What is still open of the payables and receivables, by category and month of the due date. An overdue
      * one counts in the current month, because its money did not move in the month that passed. Null when the
      * person may not read them.
@@ -254,7 +311,7 @@ final class BudgetService {
      */
     private function actuals(int $spaceId, array $months, int $dimensionId, string $basis): array {
         $from = $months[0] . '-01';
-        $through = (new \DateTimeImmutable($months[self::MONTHS - 1] . '-01'))->format('Y-m-t');
+        $through = (new \DateTimeImmutable($months[count($months) - 1] . '-01'))->format('Y-m-t');
         if ($dimensionId !== 0 && $basis !== 'accrual') {
             throw new DomainException('budget_dimension_basis');
         }

@@ -83,4 +83,21 @@ final class BudgetComparisonTest extends TestCase {
         $this->assertSame([10, 15, 0], [$result['totals']['expense']['budgetMinor'], $result['totals']['expense']['actualMinor'],
             $result['totals']['expense']['comparableMinor']]);
     }
+
+    /** @return iterable<string,array{?int,int,?int,?int,string}> */
+    public static function effects(): iterable {
+        yield 'it fits' => [1000, 200, 600, 400, 'ok'];
+        yield 'it reaches the warning' => [1000, 400, 600, 200, 'warning'];
+        yield 'it uses all of it' => [1000, 600, 600, 0, 'warning'];
+        yield 'one cent above' => [1000, 601, 600, -1, 'over'];
+        yield 'nothing was planned' => [0, 1, -400, -401, 'over'];
+        yield 'no budget that month' => [null, 1, null, null, 'no_budget'];
+    }
+
+    #[DataProvider('effects')]
+    public function testEffectOfOneMoreExpense(?int $budget, int $document, ?int $available, ?int $remaining, string $state): void {
+        $this->assertSame(['budgetMinor' => $budget, 'actualMinor' => 300, 'committedMinor' => 100, 'availableMinor' => $available,
+            'documentMinor' => $document, 'remainingMinor' => $remaining, 'state' => $state],
+            BudgetComparison::effect($budget, 300, 100, $document, 80));
+    }
 }

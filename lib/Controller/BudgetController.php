@@ -23,9 +23,10 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBudgetList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBudgetDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceBudgetComparison from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBudgetEffect from ResponseDefinitions
  */
 final class BudgetController extends ApiController {
-    private const STATUS = ['budget_not_found' => 404, 'dimension_definition_not_found' => 404, 'budget_approved' => 409,
+    private const STATUS = ['budget_not_found' => 404, 'dimension_definition_not_found' => 404, 'invoice_not_found' => 404, 'budget_approved' => 409,
         'budget_draft_exists' => 409, 'dimension_definition_archived' => 409, 'ledger_report_changed' => 409,
         'ledger_report_busy' => 429, 'ledger_report_budget_exceeded' => 429];
 
@@ -192,5 +193,28 @@ final class BudgetController extends ApiController {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/budgets/{budgetId}/comparison')]
     public function comparison(int $spaceId, int $budgetId, string $basis = 'accrual'): JSONResponse {
         return $this->run(fn() => $this->budgets->comparison($spaceId, $budgetId, $basis));
+    }
+
+    /**
+     * What confirming a draft bill does to the approved budget
+     *
+     * For information before confirming: it changes and blocks nothing.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Draft bill
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBudgetEffect, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{}>
+     *
+     * 200: Effect in the month of its due date, or null when there is nothing to compare
+     * 401: Authentication required
+     * 403: Capability reports.read or invoice.read denied
+     * 404: Workspace or document not found
+     * 409: The ledger changed while it was read
+     * 429: Too many reports at once
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/budgets/bill-effect/{invoiceId}')]
+    public function effect(int $spaceId, int $invoiceId): JSONResponse {
+        return $this->run(fn() => $this->budgets->effect($spaceId, $invoiceId));
     }
 }

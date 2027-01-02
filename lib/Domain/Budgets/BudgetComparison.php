@@ -61,6 +61,20 @@ final class BudgetComparison {
     }
 
     /**
+     * What one more expense does to a month of its category. The expense is not part of the committed amount yet.
+     *
+     * @param ?int $budget null when that month has no budget
+     * @return array{budgetMinor:?int,actualMinor:int,committedMinor:int,availableMinor:?int,documentMinor:int,remainingMinor:?int,state:string}
+     */
+    public static function effect(?int $budget, int $actual, int $committed, int $document, int $warnPercent): array {
+        $after = $actual + $committed + $document;
+        return ['budgetMinor' => $budget, 'actualMinor' => $actual, 'committedMinor' => $committed,
+            'availableMinor' => $budget === null ? null : $budget - $actual - $committed, 'documentMinor' => $document,
+            'remainingMinor' => $budget === null ? null : $budget - $after,
+            'state' => self::cell($budget, $after, $after, 'expense', $warnPercent)['state']];
+    }
+
+    /**
      * @param list<array<string,mixed>> $cells
      * @return array<string,mixed>
      */

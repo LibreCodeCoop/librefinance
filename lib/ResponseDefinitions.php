@@ -2279,6 +2279,23 @@ namespace OCA\LibreFinance;
  *     total: LibreFinanceBudgetTotal,
  * }
  *
+ * @psalm-type LibreFinanceBudgetEffect = array{
+ *     effect: null|array{
+ *         budgetId: int,
+ *         label: string,
+ *         month: string,
+ *         categoryId: int,
+ *         currency: string,
+ *         budgetMinor: ?int,
+ *         actualMinor: int,
+ *         committedMinor: int,
+ *         availableMinor: ?int,
+ *         documentMinor: int,
+ *         remainingMinor: ?int,
+ *         state: string,
+ *     },
+ * }
+ *
  * @psalm-type LibreFinanceBudgetComparison = array{
  *     budget: LibreFinanceBudget,
  *     basis: string,
