@@ -2177,7 +2177,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || fileLayoutPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 48)
+  assert.equal(routes.length, 49)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -2299,6 +2299,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.paymentworkflow.unlinkinvoice': ['200', write,
       ['replayed', 'invoiceId', 'allocationId', 'journalId', 'amountMinor', 'status', 'paidMinor'],
       [['spaceId', true], ['invoiceId', true], ['allocationId', true]], [['operationKey', true]]],
+    'librefinance.paymentworkflow.several': ['200', read, ['recorded', 'refused', 'results'],
+      [['spaceId', true]], [['bankAccountId', true], ['paidOn', true], ['payments', true]]],
     'librefinance.paymentworkflow.obligation': ['201', write, ['replayed', 'journalId', 'id', 'sourceId', 'receiptNumber'],
       [['spaceId', true], ['obligationId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
@@ -2615,6 +2617,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const responses = operations.get(post + name).responses
     assert(responses['201'] && !responses['200'], name)
   }
+  // Each bill of a list has its own result, so a partly refused list is still an answer.
+  assert(operations.get(post + 'obligations/cash-payments').responses['200'])
   assert(operations.get(post + 'invoices').responses['201'])
   // Invoice line input: InvoiceService reads these with `??`, so an explicit null equals an omitted key.
   const lineInput = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.properties

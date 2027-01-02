@@ -1235,4 +1235,81 @@ $t->checkModule('control totals keep a BRL scope with zero after a verified canc
         && ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '0']
         && $v['diagnostics'] === []);
 
+// Several payments at once: each bill is recorded or refused alone (issue #46).
+$sev = $t->check('create a space for several payments', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic several payments', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$sevBase = '/spaces/' . (int)$sev['id'];
+$sevChart = array_column($t->check('read its chart', $a, 'GET', $sevBase . '/accounts', null, 200)['accounts'], 'id', 'code');
+$sevBill = static fn(string $name, int $amount, string $in = ''): int => (int)$t->checkModule('open bill ' . $name, $a, $app, 'POST',
+    ($in ?: $sevBase) . '/obligations', ['kind' => 'payable', 'description' => 'Synthetic ' . $name, 'amountMinor' => $amount,
+        'issuedOn' => '2026-11-01', 'dueOn' => '2026-12-10'], 201)['id'];
+$sevFull = $sevBill('full', 5000);
+$sevPart = $sevBill('part', 9000);
+$sevOver = $sevBill('over', 1000);
+$sevForeign = $sevBill('of another space', 3000, $base);
+$sevVendor = $t->check('create a supplier', $a, 'POST', $sevBase . '/contacts', ['name' => 'Synthetic several vendor', 'kind' => 'vendor'], 201);
+$sevDoc = $t->checkModule('create a purchase document', $a, 'librefinance_invoicing', 'POST', $sevBase . '/invoices',
+    ['number' => 'SEV-' . $token, 'kind' => 'bill', 'contactId' => (int)$sevVendor['id'], 'issueOn' => '2026-11-01', 'dueOn' => '2026-12-10',
+        'country' => 'BR', 'lines' => [['description' => 'Synthetic line', 'quantity' => 1, 'unitPriceMinor' => 2500]]], 201);
+$t->checkModule('issue it', $a, 'librefinance_invoicing', 'POST', $sevBase . '/invoices/' . (int)$sevDoc['id'] . '/issue', [], 200);
+$sevLinked = (int)$t->checkModule('read its payable', $a, 'librefinance_invoicing', 'GET', $sevBase . '/invoices/' . (int)$sevDoc['id'], null, 200)['obligationId'];
+$sevRow = static fn(int $bill, int $amount, string $key = ''): array => ['obligationId' => $bill, 'amountMinor' => $amount,
+    'counterAccountId' => (int)$sevChart['5000'], 'operationKey' => 'several:' . $token . ':' . ($key ?: $bill)];
+$sevBody = static fn(array $rows, array $changes = []): array => $changes + ['bankAccountId' => (int)$sevChart['1000'],
+    'paidOn' => '2026-12-05', 'payments' => $rows];
+$sevPath = $sevBase . '/obligations/cash-payments';
+$sevJournals = static fn(): int => count($t->check('count entries', $a, 'GET', $sevBase . '/journals', null, 200)['journals']);
+$sevError = static fn(string $code): callable => static fn(array $v): bool => ($v['error'] ?? null) === $code;
+$t->checkModule('a stranger cannot record payments', $b, $app, 'POST', $sevPath, $sevBody([$sevRow($sevFull, 5000)]), 404);
+$t->check('let B read', $a, 'POST', $sevBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('a reader cannot record payments', $b, $app, 'POST', $sevPath, $sevBody([$sevRow($sevFull, 5000)]), 403);
+$t->checkModule('an empty list is refused', $a, $app, 'POST', $sevPath, $sevBody([]), 422, $sevError('invalid_payment_list'));
+$t->checkModule('a bill twice is refused', $a, $app, 'POST', $sevPath,
+    $sevBody([$sevRow($sevFull, 2500), $sevRow($sevFull, 2500, 'again')]), 422, $sevError('invalid_payment_list'));
+$t->checkModule('an invalid date is refused', $a, $app, 'POST', $sevPath,
+    $sevBody([$sevRow($sevFull, 5000)], ['paidOn' => '2026-02-30']), 422, $sevError('invalid_date'));
+$t->checkModule('an account that is not a bank is refused', $a, $app, 'POST', $sevPath,
+    $sevBody([$sevRow($sevFull, 5000)], ['bankAccountId' => (int)$sevChart['5000']]), 404, $sevError('bank_account_not_found'));
+$t->record('refused lists record nothing', $sevJournals() === 0, 'no entry');
+$sevRows = [$sevRow($sevFull, 5000), $sevRow($sevOver, 1001), $sevRow($sevForeign, 3000), $sevRow($sevLinked, 2500), $sevRow($sevPart, 4000)];
+$sevFirst = $t->checkModule('good bills are recorded and the others say why not', $a, $app, 'POST', $sevPath, $sevBody($sevRows), 200,
+    static fn(array $v): bool => $v['recorded'] === 3 && $v['refused'] === 2
+        && array_column($v['results'], 'obligationId') === array_column($sevRows, 'obligationId')
+        && array_column($v['results'], 'error') === [null, 'amount_exceeds_balance', 'obligation_not_found', null, null]
+        && array_column($v['results'], 'replayed') === [false, false, false, false, false]);
+$sevState = static fn(int $bill): array => array_intersect_key($t->checkModule('read the bill', $a, $app, 'GET',
+    $sevBase . '/obligations/' . $bill, null, 200)['obligation'], ['status' => 1, 'paid_minor' => 1]);
+$sevExpected = [['paid_minor' => 5000, 'status' => 'settled'], ['paid_minor' => 0, 'status' => 'open'],
+    ['paid_minor' => 2500, 'status' => 'settled'], ['paid_minor' => 4000, 'status' => 'partial']];
+$sevStates = static fn(): array => array_map(static function (int $bill) use ($sevState): array {
+    $state = $sevState($bill);
+    ksort($state);
+    return $state;
+}, [$sevFull, $sevOver, $sevLinked, $sevPart]);
+$sevFound = $sevStates();
+$t->record('each bill shows exactly its own payment', $sevFound == $sevExpected, json_encode($sevFound));
+$t->record('one entry per recorded bill', $sevJournals() === 3, 'three entries');
+$t->checkModule('the bill of another space stays open', $a, $app, 'GET', $base . '/obligations/' . $sevForeign, null, 200,
+    static fn(array $v): bool => $v['obligation']['paid_minor'] === 0);
+$sevAgain = $sevRows;
+$sevAgain[1] = $sevRow($sevOver, 1000, 'corrected');
+$t->checkModule('sending again records only what was missing', $a, $app, 'POST', $sevPath, $sevBody($sevAgain), 200,
+    static fn(array $v): bool => $v['recorded'] === 4 && $v['refused'] === 1
+        && array_column($v['results'], 'replayed') === [true, false, false, true, true]
+        && $v['results'][0]['journalId'] === $sevFirst['results'][0]['journalId']);
+$t->record('no payment was repeated', $sevJournals() === 4, 'four entries');
+$sevBalances = array_column($t->check('read balances', $a, 'GET', $sevBase . '/accounts', null, 200)['accounts'], 'balance_minor', 'code');
+$t->record('the bank lost exactly what was paid', $sevBalances['1000'] === -12500 && $sevBalances['5000'] === 12500, json_encode($sevBalances));
+$sevYear = $t->check('define a fiscal year', $a, 'POST', $sevBase . '/fiscal-years',
+    ['key' => 'sev-2026', 'label' => 'Synthetic 2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31'], 201)['year'];
+$sevYear = $t->check('with one period', $a, 'POST', $sevBase . '/fiscal-years/' . $sevYear['id'] . '/periods',
+    ['key' => 'sev-p', 'label' => 'Synthetic 2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31', 'expectedRevision' => $sevYear['revision']], 201)['year'];
+$sevYear = $t->check('ready', $a, 'POST', $sevBase . '/fiscal-years/' . $sevYear['id'] . '/prepare', ['expectedRevision' => $sevYear['revision']], 200)['year'];
+$t->check('close the period', $a, 'POST', $sevBase . '/fiscal-periods/' . $sevYear['periods'][0]['id'] . '/close',
+    ['expectedRevision' => $sevYear['periods'][0]['revision'], 'reason' => 'Synthetic close'], 200);
+$t->checkModule('a closed period refuses new payments and still answers for the recorded ones', $a, $app, 'POST', $sevPath,
+    $sevBody([$sevRow($sevFull, 5000), $sevRow($sevPart, 100, 'late')]), 200,
+    static fn(array $v): bool => array_column($v['results'], 'error') === [null, 'fiscal_period_closed'] && $v['results'][0]['replayed'] === true);
+$t->record('the closed period did not change', $sevJournals() === 4, 'four entries');
+
 $t->finish();

@@ -1281,6 +1281,11 @@
       "route": "librefinance.paymentworkflow.unlinkinvoice"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/obligations/cash-payments",
+      "request": "POST",
+      "route": "librefinance.paymentworkflow.several"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/obligations/{obligationId}/cash-payments",
       "request": "POST",
       "route": "librefinance.paymentworkflow.obligation"

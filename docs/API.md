@@ -143,6 +143,23 @@ razão e no extrato e pode ser ligada a outro documento. Repetir o pedido repete
 `payment_unlink_unavailable` um pagamento feito por cobrança, por lote ou direto em contas a receber ou a pagar, que deve ser
 estornado, e com 409 `fiscal_period_closed` um pagamento em período fechado.
 
+## Marcar várias contas como pagas
+
+`POST /spaces/{spaceId}/obligations/cash-payments` (`obligations.manage`; também `invoice.manage` nas contas que vêm de um
+documento) registra de 1 a 50 pagamentos ou recebimentos **que já aconteceram**. Nada é enviado ao banco.
+
+```json
+{"bankAccountId": 1, "paidOn": "2026-12-05", "payments": [
+  {"obligationId": 7, "amountMinor": 48790, "counterAccountId": 5, "operationKey": "several:0f3c-synthetic"}]}
+```
+
+- Cada conta é registrada ou recusada **sozinha**: uma recusa não desfaz as outras. A resposta é 200 com `recorded`, `refused` e
+  um item em `results` por conta, na ordem do pedido, com `journalId` e `receiptNumber` ou com `error`.
+- Repetir o mesmo pedido, com as mesmas chaves, registra só o que falta; o que já existia volta com `replayed: true`.
+- Lista, data ou chave inválida: 422 e nada é registrado. A mesma conta duas vezes na lista também é recusada.
+- Valem as regras do pagamento de uma conta: período fechado, valor maior que o saldo, moeda e impostos. O acesso é conferido
+  de novo a cada conta.
+
 ## Número do comprovante de pagamento
 
 Cada pagamento lançado recebe um número de comprovante atribuído pelo servidor, na mesma transação do

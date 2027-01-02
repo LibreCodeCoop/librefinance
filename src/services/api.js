@@ -1088,6 +1088,11 @@ export function statementRecordError(error) {
   return [404, 409, 422].includes(status) && Object.hasOwn(known, code) ? known[code] : financeError(error)
 }
 
+/** The reason one bill of a list was refused; the code comes from the result of that bill. */
+export function paymentRowError(code) {
+  return statementRecordError({ response: { status: code === 'permission_denied' ? 403 : 409, data: { error: code } } })
+}
+
 /** Closed mapping of failures when classifying a posted movement; bodies are never echoed. */
 export function movementCategoryError(error) {
   const known = {

@@ -11,6 +11,7 @@ use DomainException;
 use OCA\LibreFinance\Domain\Banking\ChargeService;
 use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
+use OCA\LibreFinance\Domain\Obligations\PaymentList;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -57,6 +58,44 @@ final class PaymentWorkflowService {
         string $paidOn, string $operationKey): array {
         return $this->pay('obligation', $spaceId, $obligationId, $bankAccountId,
             $counterAccountId, $amountMinor, $paidOn, $operationKey);
+    }
+
+    /**
+     * Payments that already happened, one per bill. Each row is a payment of its own, recorded or refused
+     * alone: a refused row never undoes the others, and the same request sent again records only what is
+     * missing. The role is checked again for every row, so access revoked meanwhile stops the rest.
+     *
+     * @param array<array-key,mixed> $rows
+     * @return array{recorded:int,refused:int,results:list<array{obligationId:int,recorded:bool,replayed:bool,journalId:?int,receiptNumber:?string,error:?string}>}
+     */
+    public function forSeveral(int $spaceId, int $bankAccountId, string $paidOn, array $rows): array {
+        $this->finance->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.manage');
+        $rows = PaymentList::parse($rows);
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $paidOn);
+        if (!$date || $date->format('Y-m-d') !== $paidOn) {
+            throw new DomainException('invalid_date');
+        }
+        $this->finance->requireBankAccount($spaceId, 'librefinance_obligations', $bankAccountId);
+        $results = [];
+        foreach ($rows as $row) {
+            try {
+                $invoiceId = $this->obligations->show($spaceId, $row['obligationId'])['obligation']['linkedInvoiceId'];
+                $paid = $invoiceId !== null
+                    ? $this->forInvoice($spaceId, (int)$invoiceId, $bankAccountId, $row['counterAccountId'],
+                        $row['amountMinor'], $paidOn, $row['operationKey'])
+                    : $this->forObligation($spaceId, $row['obligationId'], $bankAccountId, $row['counterAccountId'],
+                        $row['amountMinor'], $paidOn, $row['operationKey']);
+                $results[] = ['obligationId' => $row['obligationId'], 'recorded' => true, 'replayed' => (bool)$paid['replayed'],
+                    'journalId' => (int)$paid['journalId'],
+                    'receiptNumber' => ($paid['receiptNumber'] ?? null) === null ? null : (string)$paid['receiptNumber'],
+                    'error' => null];
+            } catch (DomainException $e) {
+                $results[] = ['obligationId' => $row['obligationId'], 'recorded' => false, 'replayed' => false,
+                    'journalId' => null, 'receiptNumber' => null, 'error' => $e->getMessage()];
+            }
+        }
+        $recorded = count(array_filter($results, static fn (array $result): bool => $result['recorded']));
+        return ['recorded' => $recorded, 'refused' => count($results) - $recorded, 'results' => $results];
     }
 
     /**

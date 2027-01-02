@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -27,6 +27,7 @@ import LfFilterBar from '../components/LfFilterBar.vue'
 import LfSelect from '../components/LfSelect.vue'
 import StatementReviewDialog from '../components/StatementReviewDialog.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
+import SeveralPaymentsDialog from '../components/SeveralPaymentsDialog.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
@@ -798,6 +799,12 @@ async function onPaid() {
   await w.refreshCurrent({ preserveView:true })
   load()
 }
+const severalOpen = ref(false)
+async function onSeveralRecorded(count) {
+  success.value = n('librefinance', '%n bill recorded.', '%n bills recorded.', count)
+  await w.refreshCurrent({ preserveView: true })
+  load()
+}
 const formOpen = ref(false)
 const formSaving = ref(false)
 const formError = ref('')
@@ -1086,6 +1093,9 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
         </NcActions>
         <NcButton v-if="w.writable.value && banks.length>1" variant="secondary" @click="startTransfer">
           {{ t('librefinance', 'Transfer between accounts') }}
+        </NcButton>
+        <NcButton v-if="w.writable.value && canPlan && banks.length" variant="secondary" @click="severalOpen = true">
+          {{ t('librefinance', 'Mark several as paid') }}
         </NcButton>
         <NcButton v-if="w.writable.value && canReviewBank" variant="secondary" data-test="pay-in-batch" @click="payInBatch">
           {{ t('librefinance', 'Pay in batch') }}
@@ -1502,5 +1512,6 @@ const stateClass = row => overdue(row) ? 'lf-state-error' : ({ pending: 'lf-stat
     <CashPaymentDialog :open="Boolean(payment)" :source="payment?.source||'obligation'"
       :record="payment?.record" :kind="payment?.kind||'payable'"
       @update:open="!$event && (payment=null)" @paid="onPaid" />
+    <SeveralPaymentsDialog v-if="severalOpen" @close="severalOpen = false" @recorded="onSeveralRecorded" />
   </div>
 </template>
